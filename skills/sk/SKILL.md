@@ -19,7 +19,7 @@ In a repository whose instructions ban npx, add `--runner pnpm` (or `--runner bu
 
 ## find
 
-`/sk find <words>`, or the user asks whether a skill exists.
+`/sk find <words>` (`$sk find <words>` in Codex), or the user asks whether a skill exists.
 
 ```bash
 node <sk> find <words>
@@ -33,7 +33,7 @@ When the user confirms one ("2", "yes", "the pdf one"), run **use** on it straig
 
 Any of these is a request to load a skill now:
 
-- `/sk use <name>` or `/sk <name>`: a skill in the local library, in whatever category it sits. `/sk use security/vault` names the path when two categories hold the same name.
+- `/sk use <name>` or `/sk <name>` (`$sk use <name>` in Codex): a skill in the local library, in whatever category it sits. `/sk use security/vault` names the path when two categories hold the same name.
 - `/sk use @lib:<name>`: the same, picked from Claude Code's `@` menu, which `sk mcp --resources` fills with the library. Pass the target as typed; `sk.mjs` drops the `@<server>:` (or `@plugin:<plugin>:<server>:`) prefix. Any attached resource from that server is only that pointer, not the skill.
 - `/sk use owner/repo@skill`: a registry skill.
 - `/sk use path/to/skill`: a skill folder on disk.
@@ -66,7 +66,9 @@ This removes only the copy's `SKILL.md`. The skill's base directory and its `scr
 
 `link` refuses to replace a skill of the same name it didn't make, and says so. The copy drops `disable-model-invocation`, so a skill its author kept for `/<name>` loads too: the user asked for it. If `link` fails or the Skill tool still refuses the skill, unlink and load it as text instead.
 
-### Without one (Codex and others), or as the fallback
+### Through sk in Codex and other agents, or as the fallback
+
+Codex's optional native `$<name>` autocomplete loads the selected library skill directly. Follow instructions already supplied by that selection. When the user invokes sk to find or load a skill, use the text path below.
 
 ```bash
 node <sk> use <target> --out

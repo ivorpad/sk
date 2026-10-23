@@ -2,7 +2,7 @@
 
 One skill that loads every other skill on demand.
 
-Every installed skill puts its description in the agent's context at the start of every session, whether you use it or not. On my machine that was 78 skills and about 23,000 characters of descriptions, roughly 6k tokens, before I typed anything. `sk` is the only skill you install. The rest stay out of the agent's skill folders and get loaded when you ask, through [`npx skills use`](https://github.com/vercel-labs/skills), which prints a skill as a prompt without installing it.
+Agents normally put installed skill descriptions in context at the start of every session, whether you use them or not. On my machine that was 78 skills and about 23,000 characters of descriptions, roughly 6k tokens, before I typed anything. By default, `sk` is the only skill you install. The rest stay in a library and get loaded when you ask, through [`npx skills use`](https://github.com/vercel-labs/skills), which prints a skill as a prompt without installing it. Codex can also expose that library in its native autocomplete while keeping the automatic model-visible catalog off.
 
 ![A pasted skills.sh prompt run through /sk in Claude Code: one shell command links the skill, Skill(minimalist-ui) loads it natively, a second shell command removes the link](docs/native-load.png)
 
@@ -23,7 +23,7 @@ To also move your other skills into the library, or on any other agent, tell you
 Follow https://raw.githubusercontent.com/ivorpad/sk/main/INSTALL.md
 ```
 
-It installs `sk` only where it's missing, moves your other skills into one library folder after showing you the list and backing them up, and checks the result. On Claude Code it then offers the `/` autocomplete described below. [INSTALL.md](INSTALL.md) has the steps.
+It installs `sk` only where it's missing, moves your other skills into one library folder after showing you the list and backing them up, and checks the result. It covers Claude Code's `/` autocomplete and Codex's optional `$` autocomplete. [INSTALL.md](INSTALL.md) has the steps.
 
 By hand: `npx skills add ivorpad/sk -g`, then move your skills into `~/.skills/<name>/SKILL.md`, or `~/.skills/<category>/<name>/SKILL.md` to group them (or the folder `SKILLS_HOME` points at). With no library at all, `sk` searches the [skills.sh](https://skills.sh) registry only.
 
@@ -38,11 +38,12 @@ Needs Node 18 or later, which you already have if `npx` works. macOS, Linux and 
 /sk prune                        # remove what loaded skills left on disk (automatic with the plugin)
 /sk index                        # write INDEX.md and INDEX.json from the library's frontmatter
 /vau                             # Claude Code: pick /lib:vault (MCP) from the / menu (needs the MCP server below)
+$vault                           # Codex: pick the native library skill (needs the Codex setup below)
 ```
 
 The copy-paste prompts on skills.sh work too. Paste `Run npx skills use "https://github.com/owner/repo" --skill "name" and follow the generated skill instructions now.` and `sk` takes it: it saves the whole skill to a temp file, reads all of it, then follows it.
 
-`find` shows a numbered list. Answer with a number and the skill loads without another prompt. Saying "use the X skill" or "is there a skill for X" works too.
+`find` shows a numbered list. Answer with a number and the skill loads without another prompt. Saying "use the X skill" or "is there a skill for X" works too. In Codex, use `$sk find pdf` or `$sk use pdf` to invoke sk explicitly.
 
 Under the hood the agent runs `scripts/sk.mjs`, a dependency-free Node script, so the same commands work in bash, zsh, PowerShell and cmd:
 
@@ -83,6 +84,21 @@ The server reads the library folders, not `INDEX.json`, and checks them every 5 
 
 `mcp --resources` also lists the library in the `@` menu, where `/sk use @lib:vau` offers `@lib:vault`. You have to type the `lib:`. Claude Code ranks files by their position in the file list (the best file scores 0) and resources by a separate fuzzy score with 0.15 added, so with a bare `@vault` the files that fuzzy-match sort above the skills and Tab picks the first of them. File matching needs every typed character in the path, and paths have no `:`, so `@lib:vau` returns the library only. It's off by default. While a server that lists resources is connected, Claude Code adds three resource tools to every session (`ListMcpResourcesTool`, `ReadMcpResourceTool`, `ReadMcpResourceDirTool`), and the skill names start turning up in plain `@` searches too.
 
+### Autocomplete in Codex
+
+Codex's desktop app and terminal CLI complete native skills after `$`. Link the library into `<codex home>/skills/library`, then set this in `<codex home>/config.toml` (`<codex home>` is `$CODEX_HOME`, else `~/.codex`):
+
+```toml
+[skills]
+include_instructions = false
+```
+
+The picker still lists the library, but the setting suppresses the automatic model-visible skills catalog. Type `$vault`, select Vault, and add your request in the same message. Codex loads the selected skill directly from the library; this path does not run `sk use` or need the MCP server. For search and registry skills, keep using sk.
+
+Turning off the catalog also hides sk's description from the model. The [Codex install steps](INSTALL.md#codex-autocomplete) add a one-line pointer to sk in your global `AGENTS.md` so worded requests still work. They also cover preserving config, checking both pickers and verifying catalog suppression in a fresh conversation. Earlier catalog messages stay in existing conversation history.
+
+The pickers were checked on macOS with CLI 0.163.0 and desktop backend 0.163.0-alpha.11.1. Codex scans deeper than sk's library search, so nested examples and duplicate names may also appear. Check the path when choosing between them.
+
 ## Why not just `npx skills use`
 
 `sk` calls `npx skills use` for every load, so the skill still isn't installed. What it adds:
@@ -112,13 +128,13 @@ The temp folder a registry skill is fetched into is deleted as soon as `link` ha
 
 - On Claude Code, `sk` loads skills natively. It copies the skill into `~/.claude/skills`, which Claude Code watches, calls the Skill tool, then deletes the copy's `SKILL.md`. You see the usual `Skill(name)` launch and nothing stays listed, while `scripts/` and `references/` stay reachable for the session. That the Skill tool accepts a skill added mid-session is observed behavior (Claude Code 2.1.299), not documented. If it stops working, `sk` falls back to the text load.
 - As a plugin, the skill is `/sk:sk`, since Claude Code prefixes plugin skills with the plugin name. Asking in words ("use the pdf skill") works either way.
-- Other agents (Codex and the rest) have no Skill tool, so the skill arrives as tool output. The instructions still land in context and the agent follows them.
+- When Codex or another agent loads through sk, the skill arrives as tool output. With Codex's optional native autocomplete, picking `$<name>` loads the library skill directly instead.
 - A skill installed with `disable-model-invocation: true` is one the Skill tool refuses unless you type `/<name>`. Ask for it in words ("use the deploy skill") and `sk` loads it anyway, since you asked: a bare name resolves from the library, then `./.claude/skills`, then `~/.claude/skills`, and the linked copy drops the flag. A plugin's skill needs its folder path.
 - A skill that hands off to another one ("call the Skill tool with X") can't reach X through the native loader, because X isn't installed. `sk` tells the agent to load X the same way.
 - Registry skills are other people's instructions. `sk` names the source repo before following one and asks before running any script it ships.
 - In a repo whose instructions ban `npx`, the agent passes `--runner pnpm` or `--runner bun`. `SK_RUNNER` sets a default.
 - The description says to load skills only when you ask. Agents mostly respect that, but it's a description, not a lock.
-- Tested on macOS with Claude Code 2.1.299 and 2.1.301 (the `/` menu autocomplete on 2.1.301 only) and skills CLI from npm. Windows support is written but untested; issues welcome.
+- Tested on macOS with Claude Code 2.1.299 and 2.1.301 (the `/` menu autocomplete on 2.1.301 only), Codex CLI 0.163.0, Codex desktop backend 0.163.0-alpha.11.1 and skills CLI from npm. Windows support is written but untested; issues welcome.
 
 ## License
 
