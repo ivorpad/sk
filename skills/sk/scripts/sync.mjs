@@ -428,6 +428,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
     // difference stops it, and the lock file is never written.
     if (frozen) {
       const differs = [...new Set([...Object.keys(p.locked.skills), ...Object.keys(lock.skills ?? {})])].filter((n) => JSON.stringify(p.locked.skills[n]) !== JSON.stringify(lock.skills?.[n]));
+      for (const name of Object.keys(p.locked.sources)) if (JSON.stringify(p.locked.sources[name]) !== JSON.stringify(lock.sources?.[name])) differs.push(`source ${name}`);
       if (differs.length > 0) throw new Refusal(`--frozen: the lock file does not match what would be installed for ${differs.join(", ")}; run sync without --frozen to update it`);
     }
   } catch (e) {

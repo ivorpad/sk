@@ -336,6 +336,15 @@ test("--frozen stops on any difference from the lock file and never writes it", 
   assert.equal(edited.status, 1);
   assert.match(edited.stderr, /does not match what would be installed for deploy/);
   assert.equal(readFileSync(file, "utf8"), tampered);
+
+  // The same commit under another ref name is still a difference: the lock says which ref.
+  writeFileSync(file, lock);
+  sh(team.work, "push", "-q", "origin", "HEAD:refs/heads/stable");
+  w.write({ sources: [{ name: "team", repo: team.remote, ref: "stable" }], skills: { deploy: { tier: "core" } } });
+  const renamed = w.sk("sync", "--frozen");
+  assert.equal(renamed.status, 1);
+  assert.match(renamed.stderr, /does not match what would be installed for source team/);
+  assert.equal(readFileSync(file, "utf8"), lock);
 });
 
 test("a ref that is both a branch and a tag is refused, so a tag pin cannot turn into a channel", () => {
