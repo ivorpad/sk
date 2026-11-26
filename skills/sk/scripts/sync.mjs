@@ -88,7 +88,7 @@ function writeJson(file, value) {
 // checkout, the commit is that checkout's. The hash covers what git tracks or
 // would track, so a __pycache__ git ignores does not make a new version, and
 // it reads through links, so a linked file's content counts.
-function stamp(dir) {
+export function stamp(dir) {
   const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8" });
   const version = git("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
   const dirty = version === null || git("status", "--porcelain", "--", ".").stdout.trim() !== "";

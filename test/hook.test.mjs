@@ -1,0 +1,117 @@
+// Run: node --test test/
+// Each test feeds the hook the JSON an agent sends (shapes captured from Claude
+// Code 2.1.332 and Codex 0.171.0) in its own home folder and library.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.mjs");
+const CANARY = "zebra-canary-7f3a";
+
+function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-hook-")));
+  const home = join(root, "home");
+  const lib = join(root, "library");
+  for (const path of ["security/vault", "git/commit"]) {
+    mkdirSync(join(lib, path), { recursive: true });
+    writeFileSync(join(lib, path, "SKILL.md"), `---\nname: ${path.split("/")[1]}\ndescription: x\n---\n`);
+  }
+  const git = (...a) => execFileSync("git", ["-C", lib, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "first");
+  const state = join(home, ".local", "state", "sk");
+  mkdirSync(join(home, ".claude", "skills"), { recursive: true });
+  symlinkSync(join(lib, "security", "vault"), join(home, ".claude", "skills", "vault"));
+  return {
+    home,
+    lib,
+    state,
+    head: git("rev-parse", "HEAD").toString().trim(),
+    hook: (agent, event) =>
+      spawnSync(process.execPath, [SK, "hook", agent], {
+        encoding: "utf8",
+        input: typeof event === "string" ? event : JSON.stringify({ session_id: "s1", prompt_id: "p1", cwd: `/work/${CANARY}`, transcript_path: `/t/${CANARY}`, ...event }),
+        env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib },
+      }),
+    usage: () => (existsSync(join(state, "usage.jsonl")) ? readFileSync(join(state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []),
+  };
+}
+
+const quiet = (run) => assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
+
+test("a skill the agent chose is logged once with its version", () => {
+  const w = world();
+  quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault" }, tool_response: { success: true, commandName: "vault" } }));
+  const [r, ...rest] = w.usage();
+  assert.equal(rest.length, 0);
+  assert.deepEqual(
+    [r.agent, r.skill, r.path, r.source, r.version, r.dirty, r.trigger, r.via, r.session, r.prompt],
+    ["claude", "vault", "security/vault", "library", w.head, false, "agent", "skill-tool", "s1", "p1"],
+  );
+  assert.match(r.digest, /^[0-9a-f]{16}$/);
+});
+
+test("a skill the user typed is logged as theirs, and a slash command that is no skill is not logged", () => {
+  const w = world();
+  const typed = { hook_event_name: "UserPromptExpansion", expansion_type: "slash_command", command_source: "userSettings", command_args: CANARY, prompt: `/vault ${CANARY}` };
+  quiet(w.hook("claude", { ...typed, command_name: "vault" }));
+  quiet(w.hook("claude", { ...typed, command_name: "my-command", prompt_id: "p2" }));
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.trigger, r.via]), [["vault", "user", "slash"]]);
+});
+
+test("a skill loaded through sk is the user's, named for its library folder, and counted once with the lib menu pick", () => {
+  const w = world();
+  const copy = join(w.home, ".claude", "skills", "0831ddb9-commit");
+  mkdirSync(copy);
+  writeFileSync(join(copy, "SKILL.md"), "copy\n");
+  writeFileSync(join(copy, ".sk-link"), JSON.stringify({ source: join(w.lib, "git", "commit"), session: "s1" }));
+  quiet(w.hook("claude", { hook_event_name: "UserPromptExpansion", expansion_type: "mcp_prompt", command_name: "mcp__lib__commit", command_source: "mcp" }));
+  quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "0831ddb9-commit" }, tool_response: { success: true } }));
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.path, r.trigger, r.via, r.version]), [["commit", "git/commit", "user", "lib", w.head]]);
+  quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "0831ddb9-commit" }, tool_response: { success: true }, prompt_id: "p2" }));
+  assert.deepEqual(w.usage().map((r) => r.via), ["lib", "sk"]);
+});
+
+test("a plugin skill is logged by name without a version, and a failed Skill call is not logged", () => {
+  const w = world();
+  quiet(w.hook("claude", { hook_event_name: "UserPromptExpansion", expansion_type: "slash_command", command_name: "pstack:bro", command_source: "plugin" }));
+  quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault" }, tool_response: { success: false }, prompt_id: "p2" }));
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.source, r.version, r.trigger]), [["pstack:bro", "plugin", null, "user"]]);
+});
+
+test("Codex: each $name that is a skill is logged, and other $words are not", () => {
+  const w = world();
+  mkdirSync(join(w.home, ".codex", "skills"), { recursive: true });
+  symlinkSync(w.lib, join(w.home, ".codex", "skills", "library"));
+  quiet(w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, model: "m", prompt: `$vault print $HOME and $nothing then ${CANARY} $commit` }));
+  assert.deepEqual(w.usage().map((r) => [r.agent, r.skill, r.path, r.trigger, r.via, r.prompt, r.version]), [
+    ["codex", "vault", "security/vault", "user", "dollar", "t1", w.head],
+    ["codex", "commit", "git/commit", "user", "dollar", "t1", w.head],
+  ]);
+});
+
+test("nothing from the prompt, its arguments or the working folder reaches the state folder", () => {
+  const w = world();
+  w.hook("claude", { hook_event_name: "UserPromptExpansion", expansion_type: "slash_command", command_name: "vault", command_source: "userSettings", command_args: CANARY, prompt: `/vault ${CANARY}` });
+  w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault", args: CANARY }, tool_response: { success: true }, prompt_id: "p2" });
+  w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, prompt: `$vault ${CANARY}` });
+  w.hook("claude", `{"prompt": "${CANARY}", broken`);
+  const files = readdirSync(w.state);
+  assert.deepEqual(files.sort(), ["hook-errors.log", "usage.jsonl"]);
+  for (const f of files) assert.equal(readFileSync(join(w.state, f), "utf8").includes(CANARY), false, f);
+  assert.equal(w.usage().length, 3);
+});
+
+test("bad input, an unknown agent and an unrelated event all end quietly with exit 0", () => {
+  const w = world();
+  quiet(w.hook("claude", "not json"));
+  quiet(w.hook("cursor", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault" }, tool_response: { success: true } }));
+  quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: CANARY } }));
+  assert.equal(w.usage().length, 0);
+  assert.match(readFileSync(join(w.state, "hook-errors.log"), "utf8"), /claude unread SyntaxError\n$/);
+});

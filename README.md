@@ -122,6 +122,37 @@ After a sync the manifest also records, per skill, its library `path`, `version`
 
 Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short. A skill with `disable-model-invocation: true` keeps it: the link is the library folder itself, so on Claude Code it shows up as a `/` command and stays out of the model's list.
 
+## Which skills get used: `sk hook`
+
+Off unless you add it. `sk hook` is what an agent's hook runs to log a skill load: one line in `~/.local/state/sk/usage.jsonl` (`$SK_STATE` moves it) with the skill, its version and whether you typed it or the agent chose it.
+
+```json
+{"ts":"2026-11-26T18:58:07.412Z","agent":"claude","skill":"uncomplect","path":"review/uncomplect","source":"library","version":"e4e6dcef…","dirty":false,"digest":"a75f58f08580d94d","trigger":"agent","via":"skill-tool","session":"…","prompt":"…"}
+```
+
+`trigger` is `user` or `agent`. `via` says how it arrived: `slash` (you typed `/name`), `lib` (you picked it from the `lib` menu), `sk` (`/sk use name` linked it), `skill-tool` (the model called the Skill tool) or `dollar` (`$name` in Codex). `version`, `dirty` and `digest` are read from the skill's folder at that moment, the same way `sync` stamps them. A plugin's skill is logged by name with no version. `session` and `prompt` are the agent's own ids, and a skill is logged once per prompt.
+
+The hook reads the prompt to find `$name` in Codex and reads the working folder to find a project skill. Neither is written anywhere, nor are the arguments you typed after the name. It prints nothing and always exits 0, so it can't block or change a session. A failure adds a line with the time, agent, event and error code to `hook-errors.log` beside the usage file.
+
+Claude Code, in `~/.claude/settings.json` (merge into the `hooks` you have):
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [{ "matcher": "Skill", "hooks": [{ "type": "command", "command": "node /absolute/path/to/skills/sk/scripts/sk.mjs hook claude" }] }],
+    "UserPromptExpansion": [{ "hooks": [{ "type": "command", "command": "node /absolute/path/to/skills/sk/scripts/sk.mjs hook claude" }] }]
+  }
+}
+```
+
+Codex, in `~/.codex/hooks.json`, then open `/hooks` in Codex and trust it, since Codex skips a hook it hasn't seen you approve:
+
+```json
+{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node /absolute/path/to/skills/sk/scripts/sk.mjs hook codex" }] }] } }
+```
+
+What it can't see: a skill Codex's model picks without a `$name` (Codex has no event for it), a skill that arrives as text through `sk use --out`, a Skill call Claude Code refuses, and anything in Cursor or OpenCode. Checked with Claude Code 2.1.332 and Codex CLI 0.171.0.
+
 ## Why not just `npx skills use`
 
 `sk` calls `npx skills@1.9.0 use` for a registry skill and builds the same prompt itself for a library one, so the skill still isn't installed. The release is pinned, and a runner that hasn't answered in 90 seconds (`$SK_RUNNER_TIMEOUT`, in milliseconds) is stopped with an error instead of hanging the agent. What it adds:
