@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -72,7 +72,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const prints = folders.map(fingerprint);
   assert.match(prints[0], /^deploy,tone /);
   assert.deepEqual(prints, [prints[0], prints[0], prints[0], prints[0]]);
-  const manifest = JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.lock.json"), "utf8"));
   assert.deepEqual([manifest.skills.tone.version, manifest.skills.tone.dirty, manifest.skills.deploy.path], [head, false, "ops/deploy"]);
   assert.match(ok(sk("sync")), /: 0 change\(s\)/);
 
@@ -111,4 +111,30 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const start = fire(command(".claude/settings.json", "SessionStart"), { hook_event_name: "SessionStart", session_id: "s3" });
   assert.deepEqual([start.status, start.stdout, start.stderr], [0, "", ""]);
   for (const folder of folders) assert.match(readFileSync(join(folder, "tone", "SKILL.md"), "utf8"), /Tone, revised/);
+
+  // sk claude and sk codex: the usual way to start an agent. Stand-ins for the
+  // two programs record their arguments and what Codex's skill folder held.
+  const agents = join(root, "agents-bin");
+  mkdirSync(agents);
+  for (const name of ["claude", "codex"]) {
+    writeFileSync(join(agents, name), `#!/bin/sh\nprintf '%s\\n' "$@" > "${root}/${name}.args"\nls "${home}/.codex/skills" > "${root}/${name}.saw"\nexit 3\n`);
+    chmodSync(join(agents, name), 0o755);
+  }
+  const launchEnv = { ...env, PATH: [agents, env.PATH].join(delimiter) };
+  ok(sk("add", "rollback"));
+  writeFileSync(join(author, "ops", "rollback", "extra", "more.md"), "more\n");
+  git("add", "-A");
+  git("commit", "-qm", "more rollback");
+  git("push", "-q", "origin", "HEAD:main");
+  const pushed = git("rev-parse", "HEAD");
+  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "checkouts", readdirSync(join(home, ".local", "share", "sk", "checkouts"))[0], ".git", "FETCH_HEAD")]);
+  const claude = spawnSync("sk", ["claude", "--resume", "two words"], { encoding: "utf8", env: launchEnv, cwd: home });
+  assert.deepEqual([claude.status, claude.stdout, claude.stderr], [3, "", ""]);
+  assert.equal(readFileSync(join(root, "claude.args"), "utf8"), "--resume\ntwo words\n");
+  assert.equal(readFileSync(join(root, "claude.saw"), "utf8"), "deploy\nrollback\ntone\n");
+  assert.equal(readFileSync(join(home, ".cursor", "skills", "rollback", "extra", "more.md"), "utf8"), "more\n");
+  assert.equal(JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.lock.json"), "utf8")).sources.team.commit, pushed);
+  const codex = spawnSync("sk", ["codex", "exec", "--json"], { encoding: "utf8", env: launchEnv, cwd: home });
+  assert.equal(codex.status, 3);
+  assert.equal(readFileSync(join(root, "codex.args"), "utf8"), "exec\n--json\n");
 });

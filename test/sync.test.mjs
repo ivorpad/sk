@@ -42,6 +42,7 @@ function world(skills = { "security/vault": "Vault", "git/commit": "Commit" }) {
     home,
     lib,
     manifest: join(home, ".config", "sk", "manifest.json"),
+    locked: (name) => JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.lock.json"), "utf8")).skills[name],
     receipts: join(home, ".local", "state", "sk", "receipts.jsonl"),
     head: git("rev-parse", "HEAD").toString().trim(),
     sk: (...args) =>
@@ -154,11 +155,13 @@ test("the manifest and the receipts carry the commit, and a changed file shows a
   const w = world();
   w.write(["vault"]);
   w.sk("sync");
-  const clean = JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault;
+  const clean = w.locked("vault");
   assert.deepEqual(
-    { tier: clean.tier, path: clean.path, version: clean.version, dirty: clean.dirty },
-    { tier: "always-on", path: "security/vault", version: w.head, dirty: false },
+    { source: clean.source, path: clean.path, version: clean.version, dirty: clean.dirty },
+    { source: "library", path: "security/vault", version: w.head, dirty: false },
   );
+  // The manifest stays as the person wrote it: the stamp lives in the lock file.
+  assert.deepEqual(JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault, { tier: "always-on" });
   const receipts = () => readFileSync(w.receipts, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(receipts().map((r) => [r.skill, r.agent, r.version]), [
     ["vault", "claude", w.head],
@@ -171,14 +174,14 @@ test("the manifest and the receipts carry the commit, and a changed file shows a
 
   writeFileSync(join(w.lib, "security", "vault", "references", "note.txt"), "edited\n");
   w.sk("sync");
-  const edited = JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault;
+  const edited = w.locked("vault");
   assert.equal(edited.dirty, true);
   assert.equal(edited.version, w.head);
   assert.notEqual(edited.digest, clean.digest);
   assert.equal(receipts().length, 8);
 });
 
-test("dangling links go, and a different skill folder sync did not make stays and is reported", () => {
+test("--prune clears dangling links, and a different skill folder sync did not make stays and is reported", () => {
   const w = world();
   w.write(["vault", "commit"]);
   const cursor = join(w.home, ".cursor", "skills");
@@ -188,7 +191,9 @@ test("dangling links go, and a different skill folder sync did not make stays an
   mkdirSync(join(claude, "vault"), { recursive: true });
   writeFileSync(join(claude, "vault", "SKILL.md"), "mine\n");
 
-  const run = w.sk("sync");
+  const plain = w.sk("sync", "--dry-run");
+  assert.doesNotMatch(plain.stdout, /gone/);
+  const run = w.sk("sync", "--prune");
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /did remove .*\.cursor\/skills\/gone -> \.\.\/\.\.\/\.agents\/skills\/local\/gone \(dangling\)/);
   assert.equal(existsSync(join(cursor, "gone")), false);
@@ -303,7 +308,7 @@ test("a file git ignores does not make a new version, and a linked file's conten
   execFileSync("git", ["-C", w.lib, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "link"]);
   w.write(["vault"]);
   w.sk("sync");
-  const digest = () => JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault.digest;
+  const digest = () => w.locked("vault").digest;
   const first = digest();
 
   mkdirSync(join(vault, "__pycache__"));
@@ -316,16 +321,32 @@ test("a file git ignores does not make a new version, and a linked file's conten
   assert.notEqual(digest(), first);
 });
 
-test("a manifest that is a link stays a link", () => {
+test("a manifest that is a link stays a link, untouched, and its lock file sits beside the real file", () => {
   const w = world();
-  const kept = join(w.home, "dotfiles-manifest.json");
-  writeFileSync(kept, JSON.stringify({ version: 1, skills: { vault: { tier: "core", owner: "me" } } }));
+  const kept = join(w.home, "dotfiles", "manifest.json");
+  const text = JSON.stringify({ version: 1, skills: { vault: { tier: "core", owner: "me" } } });
+  mkdirSync(dirname(kept), { recursive: true });
+  writeFileSync(kept, text);
   mkdirSync(dirname(w.manifest), { recursive: true });
   symlinkSync(kept, w.manifest);
   assert.equal(w.sk("sync").status, 0);
   assert.equal(readlinkSync(w.manifest), kept);
-  const entry = JSON.parse(readFileSync(kept, "utf8")).skills.vault;
-  assert.deepEqual([entry.tier, entry.owner, entry.version], ["core", "me", w.head]);
+  assert.equal(readFileSync(kept, "utf8"), text);
+  assert.equal(JSON.parse(readFileSync(join(w.home, "dotfiles", "manifest.lock.json"), "utf8")).skills.vault.version, w.head);
+});
+
+test("a manifest an earlier sk stamped hands its stamps to the lock file, with no receipt for a skill that did not change", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const lock = w.locked("vault");
+  mkdirSync(dirname(w.manifest), { recursive: true });
+  writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: { vault: { tier: "always-on", path: lock.path, version: lock.version, dirty: lock.dirty, digest: lock.digest } } }));
+  execFileSync("rm", [join(w.home, ".config", "sk", "manifest.lock.json")]);
+  const run = w.sk("sync");
+  assert.match(run.stdout, /: 0 change\(s\), 0 skipped, 0 receipt\(s\)/);
+  assert.deepEqual(JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault, { tier: "always-on" });
+  assert.equal(w.locked("vault").digest, lock.digest);
 });
 
 test("--json lists the plan, and --manifest picks the file", () => {
@@ -367,7 +388,7 @@ test("a dangling link the manifest says to keep stays", () => {
   symlinkSync("/Volumes/away/other", join(claude, "other"));
   mkdirSync(dirname(w.manifest), { recursive: true });
   writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: {}, keep: ["terminal-browser"] }));
-  assert.equal(w.sk("sync").status, 0);
+  assert.equal(w.sk("sync", "--prune").status, 0);
   assert.deepEqual(readdirSync(claude), ["terminal-browser"]);
 });
 
@@ -433,4 +454,23 @@ test("init --hooks changes no file when one of them cannot be read, and keeps wh
     const groups = JSON.parse(readFileSync(codex, "utf8")).hooks.UserPromptSubmit;
     assert.deepEqual([groups.length, groups[0].hooks[0].command], [2, wrapped], wrapped);
   }
+});
+
+test("a harness's own entries are never read, counted or touched: dot folders, and anything that is not sync's link", () => {
+  const w = world();
+  w.write(["vault"]);
+  const codex = join(w.home, ".codex", "skills");
+  mkdirSync(join(codex, ".system", "vault"), { recursive: true });
+  writeFileSync(join(codex, ".system", "vault", "SKILL.md"), "built in\n");
+  mkdirSync(join(codex, "plugin-skill"));
+  symlinkSync("/nowhere/at/all", join(codex, "someone-elses-dangling-link"));
+  const before = tree(join(codex, ".system"));
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /Reachable: claude 1, codex 1, opencode 1, cursor 1\. Every agent gets the same skills/);
+  assert.equal(tree(join(codex, ".system")), before);
+  assert.deepEqual(readdirSync(codex), [".system", "plugin-skill", "someone-elses-dangling-link", "vault"]);
+  w.write([]);
+  w.sk("sync");
+  assert.deepEqual(readdirSync(codex), [".system", "plugin-skill", "someone-elses-dangling-link"]);
 });

@@ -48,7 +48,7 @@ function world() {
       }),
     write: (names, source = {}, extra = {}) =>
       writeFileSync(w.manifest, JSON.stringify({ version: 1, source: { repo: remote, branch: "main", ...source }, skills: Object.fromEntries(names.map((n) => [n, { tier: "core" }])), ...extra })),
-    read: () => JSON.parse(readFileSync(w.manifest, "utf8")),
+    read: () => JSON.parse(readFileSync(w.manifest.replace(".json", ".lock.json"), "utf8")),
     push: (message, change) => {
       change(other);
       sh(other, "add", "-A");

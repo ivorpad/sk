@@ -1,8 +1,11 @@
 // A manifest's git source: the repository the skills come from, kept as a
 // checkout that `sync` brings to the wanted commit before it links anything.
 //
-//   "source": { "repo": "https://github.com/you/skills.git", "branch": "main",
-//               "commit": "<sha, to pin>", "path": "<your own checkout, to use it>" }
+//   { "name": "team", "repo": "https://github.com/you/skills.git", "ref": "main",
+//     "commit": "<sha, to pin>", "path": "<your own checkout, to use it>" }
+//
+// `ref` is a branch, which moves and so works as a channel ("stable"), or a
+// tag, which does not ("v1.4.0"). `branch` is the older spelling of `ref`.
 //
 // Without `path` the checkout is sync's own, in sk's data folder (paths.mjs),
 // and sync moves it freely. With `path` it is yours: sync only fast-forwards the
@@ -67,11 +70,19 @@ export function prepare(source, { dry, unattended, timeout }) {
   if (!source.repo) throw new Refusal('the manifest\'s "source" needs a "repo"');
   const dir = checkoutPath(source);
   const managed = !source.path;
-  const branch = source.branch || "main";
+  const branch = source.ref || source.branch || "main";
   const notes = [];
-  const result = { dir, root: dir, head: null, target: null, notes, done: () => {}, move: () => {} };
-  const pick = (at) => git(at, ["rev-parse", "--verify", "--quiet", source.commit ? `${source.commit}^{commit}` : `refs/remotes/origin/${branch}`]).out;
-  const missing = (at) => new Refusal(`${plain(source.repo)} has no ${source.commit ? `commit ${source.commit}` : `branch ${branch}`} that ${at} knows of`);
+  const result = { dir, root: dir, head: null, target: null, ref: branch, kind: "branch", notes, done: () => {}, move: () => {} };
+  // A pinned commit, else the branch of that name on origin, else the tag.
+  const pick = (at) => {
+    const find = (name) => git(at, ["rev-parse", "--verify", "--quiet", name]).out;
+    if (source.commit) return find(`${source.commit}^{commit}`);
+    const tip = find(`refs/remotes/origin/${branch}`);
+    if (tip) return tip;
+    result.kind = "tag";
+    return find(`refs/tags/${branch}^{commit}`);
+  };
+  const missing = (at) => new Refusal(`${plain(source.repo)} has no ${source.commit ? `commit ${source.commit}` : `branch or tag ${branch}`} that ${at} knows of`);
 
   if (!existsSync(join(dir, ".git"))) {
     if (!managed) throw new Refusal(`${dir} is not a git checkout; clone ${plain(source.repo)} there, or drop "path" to let sync keep its own`);
@@ -117,7 +128,7 @@ export function prepare(source, { dry, unattended, timeout }) {
     fetched = statSync(join(dir, ".git", "FETCH_HEAD")).mtimeMs;
   } catch {}
   if (!(unattended && Date.now() - fetched < 600_000)) {
-    const fetch = git(dir, ["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], timeout);
+    const fetch = git(dir, ["fetch", "--quiet", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"], timeout);
     if (!fetch.ok) notes.push(`could not reach ${plain(source.repo)} (${fetch.why}); using what is already here`);
   }
   const target = pick(dir);
@@ -130,7 +141,7 @@ export function prepare(source, { dry, unattended, timeout }) {
   if (!managed) {
     // Your own checkout: only ever a fast-forward of the branch you are on.
     const on = git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).out;
-    if (source.commit || on !== branch) {
+    if (source.commit || result.kind !== "branch" || on !== branch) {
       throw new Refusal(
         `${dir} is your own checkout, on ${on || "no branch"} at ${head.slice(0, 12)}; sync only fast-forwards ${branch} there. Move it to ${target.slice(0, 12)} yourself, or drop "path"`,
       );

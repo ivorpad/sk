@@ -16,7 +16,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { skillsIn } from "./library.mjs";
 import { agentHomes, stateDir as stateFolder } from "./paths.mjs";
 import { libraries } from "./sources.mjs";
-import { stamp } from "./sync.mjs";
+import { stamp } from "./stamp.mjs";
 
 const stateDir = stateFolder();
 
@@ -45,10 +45,13 @@ function identify(dir) {
 // A library skill by its folder name, else by the name in its frontmatter,
 // which is what an agent lists when the two differ.
 function inLibrary(name) {
-  const all = skillsIn(libraries()[0]);
-  let hits = all.filter((s) => s.name === name);
-  if (hits.length === 0) hits = all.filter((s) => s.title === name);
-  return hits.length === 1 ? hits[0].dir : undefined;
+  for (const root of libraries()) {
+    const all = skillsIn(root);
+    let hits = all.filter((s) => s.name === name);
+    if (hits.length === 0) hits = all.filter((s) => s.title === name);
+    if (hits.length === 1) return hits[0].dir;
+  }
+  return undefined;
 }
 
 // What an agent can call a skill or an id. Anything else in a hook event is

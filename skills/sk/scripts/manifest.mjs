@@ -2,6 +2,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { agentHomes, manifestPath } from "./paths.mjs";
+import { now } from "./sync.mjs";
 
 const TIERS = ["always-on", "core", "domain"];
 
@@ -80,19 +81,36 @@ function hooks(file, wanted, sk) {
   return { config, changed: JSON.stringify(config) !== before };
 }
 
-// init [--repo <git url>] [--branch <name>] [--hooks]
+// init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]
+// With --repo or --dir it adds that source, or updates the one of that name.
+// The first source is the team's; later ones only add.
 export function init(args) {
   args = [...args];
   const repo = take(args, "--repo");
-  const branch = take(args, "--branch");
+  const dir = take(args, "--dir");
+  const ref = take(args, "--ref") ?? take(args, "--branch");
+  const name = take(args, "--name");
   const withHooks = args.includes("--hooks");
   const rest = args.filter((a) => a !== "--hooks");
-  if (repo === null || branch === null || rest.length > 0) return fail("usage: init [--repo <git url>] [--branch <name>] [--hooks]");
+  if ([repo, dir, ref, name].includes(null) || rest.length > 0 || (repo && dir)) {
+    return fail("usage: init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]");
+  }
   const file = manifestPath();
   const manifest = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { version: 1, skills: {} };
   const before = JSON.stringify(manifest);
-  if (repo) manifest.source = { ...manifest.source, repo, ...(branch && { branch }) };
-  else if (branch && manifest.source) manifest.source.branch = branch;
+  if (repo || dir || ref) {
+    // An earlier manifest's single "source" becomes the first of "sources".
+    manifest.sources ??= manifest.source ? [{ name: "team", ...manifest.source }] : [];
+    delete manifest.source;
+    const called = name ?? (manifest.sources.length === 0 || !(repo || dir) ? (manifest.sources[0]?.name ?? "team") : repo ? "personal" : "local");
+    let source = manifest.sources.find((s) => s.name === called);
+    if (!source) manifest.sources.push((source = { name: called }));
+    if (repo) Object.assign(source, { repo });
+    if (dir) Object.assign(source, { dir });
+    if (ref) Object.assign(source, { ref });
+    if (ref) delete source.branch;
+    if (!source.repo && !source.dir) return fail(`source ${called} needs --repo or --dir`);
+  }
   if (!existsSync(file) || JSON.stringify(manifest) !== before) {
     writeJson(file, manifest);
     console.log(`Wrote ${file}`);
@@ -120,31 +138,43 @@ export function init(args) {
     if (!sk.lasting) console.log(`sk is not on your PATH, so the hooks run ${sk.text}, which may not last; install it with npm install -g and run init --hooks again`);
     if (existsSync(homes.codex)) console.log("Codex runs a new or changed hook only after you open /hooks in Codex and trust it");
   }
-  console.log("Next: sk add <skill name>..., then sk sync");
+  console.log("Next: sk add <skill name>...");
   return 0;
 }
 
+// Changes the manifest's skill list and installs the result in every agent's
+// folder at once. If the new list cannot be installed, the manifest goes back
+// to what it was.
 function edit(change) {
   const file = manifestPath();
   if (!existsSync(file)) return fail(`no manifest at ${file}; run: sk init`);
-  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  const text = readFileSync(file, "utf8");
+  const manifest = JSON.parse(text);
   manifest.skills ??= {};
   const said = change(manifest.skills);
+  if (typeof said === "number") return said;
   writeJson(file, manifest);
-  console.log(`${said}. Run: sk sync`);
+  const code = now();
+  if (code !== 0) {
+    writeFileSync(realpathSync(file), text);
+    process.stderr.write(`sk: the manifest is back as it was\n`);
+    return code;
+  }
+  console.log(said);
   return 0;
 }
 
-// add <name>... [--tier always-on|core|domain]
+// add <name>... [--tier always-on|core|domain] [--from <source>]
 export function add(args) {
   args = [...args];
   const tier = take(args, "--tier") ?? "core";
-  if (!TIERS.includes(tier) || args.length === 0 || args.some((a) => a.startsWith("--"))) {
-    return fail(`usage: add <skill name>... [--tier ${TIERS.join("|")}]`);
+  const from = take(args, "--from");
+  if (!TIERS.includes(tier) || from === null || args.length === 0 || args.some((a) => a.startsWith("--"))) {
+    return fail(`usage: add <skill name>... [--tier ${TIERS.join("|")}] [--from <source>]`);
   }
   return edit((skills) => {
-    for (const name of args) skills[name] = { ...skills[name], tier };
-    return `Added ${args.join(", ")} as ${tier}`;
+    for (const name of args) skills[name] = { ...skills[name], tier, ...(from && { from }) };
+    return `Added ${args.join(", ")} as ${tier}${from ? ` from ${from}` : ""}`;
   });
 }
 
@@ -152,7 +182,9 @@ export function add(args) {
 export function remove(args) {
   if (args.length === 0 || args.some((a) => a.startsWith("--"))) return fail("usage: remove <skill name>...");
   return edit((skills) => {
-    const gone = args.filter((name) => delete skills[name] && true);
-    return `Removed ${gone.join(", ")}`;
+    const absent = args.filter((name) => !(name in skills));
+    if (absent.length > 0) return fail(`${absent.join(", ")} not in your manifest; a skill a source lists for everyone is removed in that source`);
+    for (const name of args) delete skills[name];
+    return `Removed ${args.join(", ")}`;
   });
 }

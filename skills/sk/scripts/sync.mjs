@@ -1,26 +1,32 @@
-// sk sync: install the skills a manifest lists into each agent's native skill
-// folder, as symlinks to the library, and stamp each with its version.
+// sk sync: install the skills a manifest lists into each agent's own skill
+// folder, from one or more sources, and record exactly what was installed.
 //
-// Manifest: $SK_MANIFEST, else manifest.json in sk's config folder (paths.mjs)
+// Manifest (paths.mjs says where it lives):
 //   { "version": 1,
-//     "source": { "repo": "https://github.com/you/skills.git", "branch": "main" },
-//     "skills": { "vault": { "tier": "always-on" } },
-//     "keep": ["terminal-browser"], "exposeLibrary": false }
-// `source` makes a git repository the library: sync brings a checkout of it up
-// to date first (source.mjs), so every machine with the same manifest gets the
-// same files. Without it the library is $SKILLS_HOME as it stands.
-// `keep` names links sync must never remove, such as one whose target is on a
-// disk that is not always mounted. `exposeLibrary: false` removes a link that
-// hands an agent the whole library, so it sees the manifest's skills only.
-// sync fills in each skill's path, version (the last commit that touched it),
-// dirty (uncommitted changes, or no commit at all) and digest (its files).
-// "agents": ["claude", "codex"] limits sync to those agents; the default is all four.
-// State: $SK_STATE, else sk's state folder: receipts.jsonl gets one line per
-// skill and agent whenever a skill arrives or its version changes, and
-// sync.json lists the links sync made and where each pointed, the only live
-// links it ever removes.
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+//     "sources": [
+//       { "name": "team", "repo": "https://example.com/team/skills.git", "ref": "stable" },
+//       { "name": "mine", "repo": "https://example.com/me/skills.git" },
+//       { "name": "local", "dir": "~/skills" } ],
+//     "skills": { "vault": { "tier": "core" }, "notes": { "tier": "domain", "from": "mine" } },
+//     "agents": ["claude", "codex"], "keep": ["terminal-browser"], "exposeLibrary": false,
+//     "launch": { "cursor": "cursor-agent" } }
+//
+// Sources are layers, in order. A git source (source.mjs) is kept as a checkout
+// at `ref`, a branch that moves (a channel) or a tag that does not, or at a
+// pinned `commit`. A `dir` source is a plain folder used as it stands. With no
+// sources the one layer is the folder $SKILLS_HOME points at. A source may
+// carry an `sk.json` at its root, { "skills": { name: { tier } } }: the skills
+// everyone using that source gets. The manifest's own list only adds to those.
+// A name two sources both have is never picked silently: the manifest entry
+// must say `from`.
+//
+// Each skill is a symlink in each agent's folder. A skill whose metadata asks
+// for something a harness spells its own way (adapt.mjs) gets a copy with that
+// harness's spelling instead. What was installed, from which commit, goes to
+// manifest.lock.json beside the manifest, and `--frozen` installs exactly that.
+// State (paths.mjs): receipts.jsonl gets a line per skill and agent whenever a
+// skill arrives or its version changes, and sync.json lists the links sync
+// made, the only links it ever removes unless `--prune` is given.
 import {
   appendFileSync,
   existsSync,
@@ -37,11 +43,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { adaptation, materialize } from "./adapt.mjs";
+import { stamp } from "./stamp.mjs";
 import { library, skillsIn } from "./library.mjs";
-import { agentHomes, manifestPath, stateDir as stateFolder } from "./paths.mjs";
+import { agentHomes, dataDir, manifestPath, stateDir as stateFolder } from "./paths.mjs";
 import { prepare, Refusal } from "./source.mjs";
+import { declared, tilde } from "./sources.mjs";
 
 const TIERS = ["always-on", "core", "domain"];
+const STAMP = ["source", "path", "version", "dirty", "digest"];
 
 // Where each agent looks for skills. `write` is the agent's own folder, where
 // sync links every manifest skill. `reads` are the other folders the agent also
@@ -49,7 +59,7 @@ const TIERS = ["always-on", "core", "domain"];
 // there under a manifest name, because the agent would list that one too.
 // Cursor and OpenCode list a skill once however many of their folders hold it.
 // Read folders: each agent's skills docs, checked 26 Nov 2026.
-function agents(only) {
+export function agents(only) {
   const homes = agentHomes();
   const at = (name) => join(homes[name], "skills");
   const table = [
@@ -91,96 +101,134 @@ function writeJson(file, value) {
   renameSync(`${file}.tmp`, file);
 }
 
-// The last commit that touched the skill, whether its files differ from that
-// commit, and a hash of the files themselves, which is what identifies a skill
-// with uncommitted changes. For a skill folder that links into another
-// checkout, the commit is that checkout's. The hash covers what git tracks or
-// would track, so a __pycache__ git ignores does not make a new version, and
-// it reads through links, so a linked file's content counts.
-export function stamp(dir) {
-  const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 30_000 });
-  const version = git("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
-  const dirty = version === null || git("status", "--porcelain", "--", ".").stdout.trim() !== "";
-  const listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".");
-  const files = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean) : walk(dir, "");
-  const hash = createHash("sha256");
-  for (const name of files.flatMap((f) => expand(dir, f)).sort()) {
-    hash.update(`${name}\0`).update(readFileSync(join(dir, name))).update("\0");
-  }
-  return { version, dirty, digest: hash.digest("hex").slice(0, 16) };
-}
+export const lockPath = (manifestFile) => manifestFile.replace(/(\.json)?$/, ".lock.json");
 
-// Every file under dir/rel, for a library that is not a git checkout.
-function walk(dir, rel) {
-  return readdirSync(join(dir, rel))
-    .filter((n) => ![".git", "node_modules", ".DS_Store"].includes(n))
-    .flatMap((n) => expand(dir, rel ? `${rel}/${n}` : n));
-}
-
-// A listed path as the files it holds: itself, the files of a folder (git
-// lists a link to a folder as one entry), or nothing when it is gone.
-function expand(dir, rel) {
-  let st;
+// Each source as a layer: `root` is the folder to read skills from for this
+// run and `home` is where links point. They differ only when a git source's
+// wanted commit is being previewed before the checkout moves to it.
+function layers(manifest, lock, { dry, unattended, frozen, timeout }) {
+  const opened = [];
   try {
-    st = statSync(join(dir, rel));
-  } catch {
-    return [];
+    for (const source of declared(manifest)) {
+      if (source.dir) {
+        const dir = tilde(source.dir);
+        opened.push({ name: source.name, root: dir, home: dir, notes: existsSync(dir) ? [] : [`${dir} does not exist`], done: () => {}, move: () => {} });
+        continue;
+      }
+      const pinned = frozen ? lock.sources?.[source.name]?.commit : undefined;
+      if (frozen && !pinned) throw new Refusal(`--frozen needs ${source.name} in the lock file; run sync once without it`);
+      const checkout = prepare({ ...source, ...(pinned && { commit: pinned }) }, { dry, unattended, timeout });
+      opened.push({ name: source.name, repo: source.repo, home: checkout.dir, ...checkout });
+    }
+  } catch (e) {
+    for (const layer of opened) layer.done();
+    throw e;
   }
-  return st.isDirectory() ? walk(dir, rel) : st.isFile() ? [rel] : [];
+  return opened;
 }
 
-// Everything sync would do, as data: nothing here writes. `root` is the folder
-// the skills are read from and `home` is where links point, which differ only
-// in a dry run that previews a commit the checkout is not at yet.
-function plan(manifest, state, { root, home, unattended }) {
-  const known = skillsIn(root);
-  // Every problem with the manifest is reported at once, before anything is planned.
+// Everything sync would do, as data: nothing here writes.
+function plan(manifest, state, lock, sources, { unattended, prune }) {
+  // What is wanted: each source's own list first, then the manifest's, which only adds.
   const problems = [];
-  const skills = Object.entries(manifest.skills ?? {}).flatMap(([name, entry]) => {
+  const wanted = new Map();
+  for (const layer of sources) {
+    const listed = readJson(join(layer.root, "sk.json"), {}).skills ?? {};
+    for (const [name, entry] of Object.entries(listed)) {
+      if (wanted.has(name)) problems.push(`${name}: listed by both ${wanted.get(name).from} and ${layer.name}`);
+      else wanted.set(name, { ...entry, tier: entry.tier ?? "always-on", from: layer.name, listed: layer.name });
+    }
+  }
+  for (const [name, entry] of Object.entries(manifest.skills ?? {})) {
+    const team = wanted.get(name);
+    if (team && entry.from && entry.from !== team.from) {
+      problems.push(`${name}: ${team.from} lists it for everyone, so the one in ${entry.from} cannot take its name; rename yours`);
+    } else if (!team) wanted.set(name, entry);
+  }
+
+  const known = new Map(sources.map((layer) => [layer.name, skillsIn(layer.root)]));
+  const skills = [...wanted].flatMap(([name, entry]) => {
     if (!TIERS.includes(entry.tier)) problems.push(`${name}: tier must be one of ${TIERS.join(", ")}`);
-    const hits = known.filter((s) => (entry.path ? s.path === entry.path : s.name === name));
-    if (hits.length !== 1) {
-      problems.push(`${name}: ${hits.length} skills match in ${home}${hits.length ? `: ${hits.map((s) => s.path).join(", ")}; set "path"` : ""}`);
+    if (entry.from && !known.has(entry.from)) {
+      problems.push(`${name}: no source named ${entry.from}; sources are ${[...known.keys()].join(", ")}`);
       return [];
     }
-    const dir = join(home, hits[0].path);
-    return [{ name, entry, dir, real: real(dir) ?? dir, path: hits[0].path, ...stamp(hits[0].dir) }];
+    const hits = sources
+      .filter((layer) => !entry.from || layer.name === entry.from)
+      .flatMap((layer) => known.get(layer.name).filter((s) => (entry.path ? s.path === entry.path : s.name === name)).map((s) => ({ layer, s })));
+    const from = [...new Set(hits.map((h) => h.layer.name))];
+    if (from.length > 1) {
+      problems.push(`${name}: both ${from.join(" and ")} have a skill of that name; choose one with: sk add ${name} --from <source>`);
+      return [];
+    }
+    if (hits.length !== 1) {
+      const where = entry.from ?? sources.map((l) => l.name).join(", ");
+      problems.push(`${name}: ${hits.length} skills match in ${where}${hits.length ? `: ${hits.map((h) => h.s.path).join(", ")}; set "path"` : ""}`);
+      return [];
+    }
+    const { layer, s } = hits[0];
+    const dir = join(layer.home, s.path);
+    return [{ name, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, ...stamp(s.dir) }];
   });
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
 
   const table = agents(manifest.agents);
-  const active = new Set(table.map((a) => a.write));
-  // What each folder holds once the removals below are done: name -> where it leads.
+  const active = new Map(table.map((a) => [a.write, a]));
+  // What each folder holds once the removals below are done: name -> where it
+  // leads. Dot entries are the harness's own (Codex's .system) and are never
+  // read, counted or touched.
   const folders = new Map();
   const listing = (folder) => {
     if (!folders.has(folder)) {
-      const names = existsSync(folder) ? readdirSync(folder) : [];
+      const names = existsSync(folder) ? readdirSync(folder).filter((n) => !n.startsWith(".")) : [];
       folders.set(folder, new Map(names.map((n) => [n, real(join(folder, n))])));
     }
     return folders.get(folder);
   };
 
-  // A link goes when it leads nowhere, when sync made it, it still points
-  // where sync pointed it, and that is no longer where a manifest skill lives,
-  // or when it hands over the whole library and the manifest says not to.
-  // An agent starting only clears up after sync itself.
+  // Where each agent's link for a skill should lead: the skill's own folder,
+  // or a copy in that harness's spelling when the skill needs one.
+  const copies = [];
+  const target = new Map();
+  for (const agent of table) {
+    for (const skill of skills) {
+      const change = adaptation(agent.name, skill.read);
+      if (!change) {
+        target.set(`${agent.name}/${skill.name}`, { dir: skill.dir, real: skill.real });
+        continue;
+      }
+      const dir = join(dataDir(), "adapted", agent.name, skill.name);
+      const made = readJson(join(dir, ".sk-adapted.json"), {});
+      if (made.digest !== skill.digest || made.change !== change.id) copies.push({ agent: agent.name, skill: skill.name, from: skill.read, dir, change, digest: skill.digest });
+      target.set(`${agent.name}/${skill.name}`, { dir, real: real(dir) ?? dir, adapted: change.id });
+    }
+  }
+  const leads = (agent, skill) => target.get(`${agent.name}/${skill.name}`);
+  // Every folder that is some agent's install of this skill.
+  const installs = (skill) => new Set([skill.real, ...table.map((a) => leads(a, skill).real)]);
+
+  // A link goes when sync made it, it still points where sync pointed it, and
+  // that is no longer where this agent's copy of a manifest skill lives; or
+  // when it hands over the whole library and the manifest says not to. A
+  // dangling link sync did not make goes only with --prune.
   const removals = [];
-  const wanted = new Set(skills.map((s) => s.real));
   const made = new Map(state.links.map((l) => [l.path, l.target]));
-  const whole = new Set([real(library), real(home)].filter(Boolean));
+  const whole = new Set([real(library), ...sources.map((l) => real(l.home))].filter(Boolean));
   const exposed = [];
   for (const folder of agents().map((a) => a.write)) {
-    for (const [name, target] of listing(folder)) {
+    const agent = active.get(folder);
+    const wantedHere = new Set(agent ? skills.map((s) => leads(agent, s).real) : []);
+    for (const [name, leadsTo] of listing(folder)) {
       const path = join(folder, name);
       const text = linkText(path);
       if (text === undefined || (manifest.keep ?? []).includes(name)) continue;
       const mine = made.get(path) === text;
       let reason;
       // An agent the manifest no longer lists keeps everything but sync's own links.
-      if (!active.has(folder)) reason = mine ? "that agent is not in the manifest" : undefined;
-      else if (target === undefined) reason = mine || !unattended ? "dangling" : undefined;
-      else if (mine && !wanted.has(target)) reason = skills.some((s) => s.name === name) ? "the skill moved" : "not in the manifest";
-      else if (whole.has(target)) {
+      if (!agent) reason = mine ? "that agent is not in the manifest" : undefined;
+      else if (leadsTo === undefined) reason = mine || (prune && !unattended) ? "dangling" : undefined;
+      else if (mine && !wantedHere.has(leadsTo)) reason = skills.some((s) => s.name === name) ? "the skill moved" : "not in the manifest";
+      else if (whole.has(leadsTo)) {
         if (manifest.exposeLibrary === false && !unattended) reason = "it exposes the whole library";
         else exposed.push(path);
       }
@@ -190,10 +238,10 @@ function plan(manifest, state, { root, home, unattended }) {
     }
   }
 
-  // Is the folder at `there` this skill: the skill itself, or a copy with the same files?
+  // Is the folder at `there` this skill: one of its installs, or a copy with the same files?
   const digests = new Map();
   const same = (there, skill) => {
-    if (there === skill.real) return true;
+    if (installs(skill).has(there)) return true;
     if (!there || !existsSync(join(there, "SKILL.md"))) return false;
     if (!digests.has(there)) digests.set(there, stamp(there).digest);
     return digests.get(there) === skill.digest;
@@ -214,8 +262,9 @@ function plan(manifest, state, { root, home, unattended }) {
       }
       // In the agent's own folder: sync's link under any name, or the skill's
       // name already holding the same files.
+      const lead = leads(agent, skill);
       const own = listing(agent.write);
-      const linked = [...own].find(([, t]) => t === skill.real)?.[0];
+      const linked = [...own].find(([, t]) => t === lead.real)?.[0];
       if (linked ?? (own.has(skill.name) && same(own.get(skill.name), skill))) {
         reach.push({ agent: agent.name, skill: skill.name, via: join(agent.write, linked ?? skill.name), ...(!linked && { copy: true }) });
         continue;
@@ -225,16 +274,24 @@ function plan(manifest, state, { root, home, unattended }) {
         skips.push({ agent: agent.name, skill: skill.name, path, reason: "name taken by a different skill sync did not make" });
         continue;
       }
-      links.push({ path, target: skill.dir, skill: skill.name });
-      own.set(skill.name, skill.real);
-      reach.push({ agent: agent.name, skill: skill.name, via: path, fresh: true });
+      links.push({ path, target: lead.dir, skill: skill.name });
+      own.set(skill.name, lead.real);
+      reach.push({ agent: agent.name, skill: skill.name, via: path, fresh: true, ...(lead.adapted && { adapted: lead.adapted }) });
     }
   }
 
+  // The lock: which commit each source is at, and what each skill is.
+  const locked = {
+    version: 1,
+    sources: Object.fromEntries(sources.filter((l) => l.repo).map((l) => [l.name, { repo: l.repo, ref: l.ref, kind: l.kind, commit: l.target }])),
+    skills: Object.fromEntries(skills.map((s) => [s.name, Object.fromEntries(STAMP.map((k) => [k, s[k]]))])),
+  };
+  // Manifests sync stamped before the lock file existed carry the stamp themselves.
+  const before = (s) => lock.skills?.[s.name] ?? (s.entry.digest ? { ...s.entry, source: s.source } : {});
   const stamps = skills
-    .filter((s) => ["path", "version", "dirty", "digest"].some((k) => s.entry[k] !== s[k]))
-    .map((s) => ({ skill: s.name, from: s.entry.version ?? null, to: s.version, dirty: s.dirty, digest: s.digest }));
-  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, agents: table.map((a) => a.name) };
+    .filter((s) => STAMP.some((k) => before(s)[k] !== s[k]))
+    .map((s) => ({ skill: s.name, from: before(s).version ?? null, to: s.version, dirty: s.dirty, digest: s.digest }));
+  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, locked, agents: table.map((a) => a.name) };
 }
 
 function apply(p, manifestFile, stateFile, stateDir) {
@@ -243,6 +300,7 @@ function apply(p, manifestFile, stateFile, stateDir) {
   const gone = new Set();
   const added = [];
   try {
+    for (const c of p.copies) materialize(c);
     for (const r of p.removals) {
       if (linkText(r.path) === r.target) rmSync(r.path);
       gone.add(r.path);
@@ -256,21 +314,24 @@ function apply(p, manifestFile, stateFile, stateDir) {
     const links = [...p.state.links.filter((l) => !gone.has(l.path)), ...added];
     if (added.length > 0 || links.length !== p.state.links.length) writeJson(stateFile, { links });
   }
-  if (p.stamps.length > 0) {
-    for (const s of p.skills) {
-      p.manifest.skills[s.name] = { ...s.entry, path: s.path, version: s.version, dirty: s.dirty, digest: s.digest };
+  const lockFile = lockPath(real(manifestFile));
+  if (JSON.stringify(readJson(lockFile, null)) !== JSON.stringify(p.locked)) writeJson(lockFile, p.locked);
+  // A manifest stamped by an earlier sk gives its stamps up to the lock file.
+  const stamped = Object.values(p.manifest.skills ?? {}).some((e) => "digest" in e);
+  if (stamped) {
+    for (const [name, entry] of Object.entries(p.manifest.skills)) {
+      p.manifest.skills[name] = Object.fromEntries(Object.entries(entry).filter(([k]) => !["path", "version", "dirty", "digest"].includes(k)));
     }
-    // Through a linked manifest, so the link stays a link.
     writeJson(real(manifestFile), p.manifest);
   }
 
-  const restamped = new Set(p.stamps.map((s) => s.skill));
+  const changed = new Set([...p.stamps.map((s) => s.skill), ...p.copies.map((c) => c.skill)]);
   const ts = new Date().toISOString();
   const receipts = p.reach
-    .filter((r) => r.fresh || restamped.has(r.skill))
+    .filter((r) => r.fresh || changed.has(r.skill))
     .map((r) => {
       const s = p.skills.find((k) => k.name === r.skill);
-      return { ts, event: "install", skill: s.name, path: s.path, version: s.version, dirty: s.dirty, digest: s.digest, agent: r.agent, via: r.via };
+      return { ts, event: "install", skill: s.name, source: s.source, path: s.path, version: s.version, dirty: s.dirty, digest: s.digest, agent: r.agent, via: r.via, ...(r.adapted && { adapted: r.adapted }) };
     });
   if (receipts.length > 0) {
     mkdirSync(stateDir, { recursive: true });
@@ -279,71 +340,115 @@ function apply(p, manifestFile, stateFile, stateDir) {
   return receipts.length;
 }
 
-// sync [--dry-run] [--manifest <file>] [--json] [--hook]
+const FLAGS = ["--dry-run", "--json", "--manifest", "--hook", "--frozen", "--prune"];
+
+// sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook]
 // --hook is for an agent's SessionStart hook: it says nothing, always exits 0,
 // gives the network five seconds, and steps aside when another sync is running.
 export function sync(flags) {
   // A mistyped --dry-run must not turn into a real run.
   const usage = (message) => {
-    process.stderr.write(`sk: ${message}; usage: sync [--dry-run] [--manifest <file>] [--json] [--hook]\n`);
+    process.stderr.write(`sk: ${message}; usage: sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook]\n`);
     return 2;
   };
   const mi = flags.indexOf("--manifest");
   if (mi !== -1 && (flags[mi + 1] === undefined || flags[mi + 1].startsWith("--"))) return usage("--manifest needs a file");
-  const unknown = flags.filter((f, i) => !["--dry-run", "--json", "--manifest", "--hook"].includes(f) && !(mi !== -1 && i === mi + 1));
+  const unknown = flags.filter((f, i) => !FLAGS.includes(f) && !(mi !== -1 && i === mi + 1));
   if (unknown.length > 0) return usage(`sync does not take ${unknown.join(" ")}`);
   const dry = flags.includes("--dry-run");
   const unattended = flags.includes("--hook");
   if (dry && unattended) return usage("--hook does not go with --dry-run");
-  const manifestFile = (mi !== -1 && flags[mi + 1]) || manifestPath();
-  const stateDir = stateFolder();
-  if (!unattended) return run({ dry, manifestFile, stateDir, json: flags.includes("--json"), say: (line) => console.log(line) });
-
-  // One sync at a time. A lock left by a run that died is taken over after two minutes.
-  const lock = join(stateDir, "sync.lock");
-  try {
-    mkdirSync(stateDir, { recursive: true });
-    try {
-      mkdirSync(lock);
-    } catch {
-      if (Date.now() - statSync(lock).mtimeMs < 120_000) return 0;
-    }
-    try {
-      const code = run({ unattended, manifestFile, stateDir, say: () => {}, fail: (m) => appendFileSync(join(stateDir, "hook-errors.log"), `${new Date().toISOString()} sync ${m}\n`) });
-      void code;
-    } finally {
-      rmSync(lock, { recursive: true, force: true });
-    }
-  } catch {}
-  return 0;
+  const options = { manifestFile: (mi !== -1 && flags[mi + 1]) || manifestPath(), frozen: flags.includes("--frozen"), prune: flags.includes("--prune") };
+  if (unattended) {
+    quietly(options);
+    return 0;
+  }
+  return locked(dry, () => run({ ...options, dry, json: flags.includes("--json"), say: (line) => console.log(line) }));
 }
 
-function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) => process.stderr.write(`sk: ${m}\n`) }) {
+// One sync writes at a time. A lock left by a run that died is taken over after two minutes.
+function locked(dry, work, held = () => (process.stderr.write("sk: another sync is running; try again in a moment\n"), 1)) {
+  if (dry) return work();
+  const lock = join(stateFolder(), "sync.lock");
+  // The first folder this had to create, so a run that writes nothing can take it away again.
+  const created = mkdirSync(stateFolder(), { recursive: true });
+  try {
+    mkdirSync(lock);
+  } catch {
+    if (Date.now() - statSync(lock).mtimeMs < 120_000) return held();
+  }
+  try {
+    return work();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+    if (created && readdirSync(stateFolder()).length === 0) rmSync(created, { recursive: true, force: true });
+  }
+}
+
+// A sync nobody is watching: an agent starting, or sk about to start one. It
+// prints nothing, never clones, gives the network five seconds and steps aside
+// when another sync is running. A problem goes to hook-errors.log and comes
+// back as `problem`, for a caller that has a terminal to say it on.
+export function quietly(options = {}) {
+  const stateDir = stateFolder();
+  let problem;
+  let code = 0;
+  try {
+    code = locked(
+      false,
+      () =>
+        run({
+          manifestFile: manifestPath(),
+          ...options,
+          unattended: true,
+          say: () => {},
+          fail: (m) => {
+            problem = m;
+            appendFileSync(join(stateDir, "hook-errors.log"), `${new Date().toISOString()} sync ${m}\n`);
+          },
+        }),
+      () => 0,
+    );
+  } catch (e) {
+    problem = e.message;
+  }
+  return { code, problem };
+}
+
+// A sync for add and remove: it prints what changed and returns the exit code.
+export function now() {
+  return locked(false, () => run({ manifestFile: manifestPath(), say: (line) => console.log(line) }));
+}
+
+function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (m) => process.stderr.write(`sk: ${m}\n`) }) {
+  const stateDir = stateFolder();
   const stateFile = join(stateDir, "sync.json");
-  let checkout;
+  let sources = [];
+  const done = () => sources.forEach((l) => l.done());
   let p;
   try {
-    if (!existsSync(manifestFile)) {
-      throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
-    }
+    if (!existsSync(manifestFile)) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
     const manifest = readJson(manifestFile);
     const state = readJson(stateFile, { links: [] });
-    if (manifest.source) {
-      const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
-      checkout = prepare(manifest.source, { dry, unattended, timeout });
-    }
-    p = plan(manifest, state, { root: checkout?.root ?? library, home: checkout?.dir ?? library, unattended });
+    const lock = readJson(lockPath(real(manifestFile)), {});
+    const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
+    sources = layers(manifest, lock, { dry, unattended, frozen, timeout });
+    p = plan(manifest, state, lock, sources, { unattended, prune });
   } catch (e) {
-    checkout?.done();
+    done();
     fail(e.message);
     return e instanceof Refusal ? 1 : 2;
   }
-  // The plan holds for the wanted commit, so the checkout may move to it now.
+  // The plan holds for the wanted commits, so the checkouts may move to them
+  // now. Copies in a harness's spelling are then made from the moved checkout.
   let receipts = 0;
   try {
-    if (!dry) checkout?.move();
+    if (!dry) {
+      for (const layer of sources) layer.move();
+      for (const copy of p.copies) copy.from = p.skills.find((s) => s.name === copy.skill).dir;
+    }
   } catch (e) {
-    checkout?.done();
+    done();
     fail(e.message);
     return 1;
   }
@@ -353,19 +458,21 @@ function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) =>
     fail(`sync stopped part way: ${e.message}. Fix that and run it again; it picks up where it stopped`);
     return 1;
   } finally {
-    checkout?.done();
+    done();
   }
-  const moved = checkout && checkout.head !== null && checkout.head !== checkout.target;
+  const git = sources.filter((l) => l.repo);
+  const moved = git.filter((l) => l.head !== null && l.head !== l.target);
+  const identical = p.skips.length + p.clashes.length + p.exposed.length === 0;
   if (json) {
-    const { removals, links, skips, reach, stamps, exposed, clashes } = p;
-    const identical = skips.length === 0 && clashes.length === 0 && exposed.length === 0;
-    const source = checkout && { checkout: checkout.dir, from: checkout.head, to: checkout.target, notes: checkout.notes };
-    say(JSON.stringify({ dryRun: Boolean(dry), source, identical, removals, links, skips, clashes, reach, stamps, exposed }, null, 1));
+    const { removals, links, skips, reach, stamps, exposed, clashes, copies } = p;
+    const from = git.map((l) => ({ name: l.name, checkout: l.home, ref: l.ref, kind: l.kind, from: l.head, to: l.target, notes: l.notes }));
+    say(JSON.stringify({ dryRun: Boolean(dry), sources: from, identical, removals, links, copies: copies.map(({ agent, skill, change }) => ({ agent, skill, change: change.id })), skips, clashes, reach, stamps, exposed }, null, 1));
     return 0;
   }
   const verb = dry ? "would" : "did";
-  for (const note of checkout?.notes ?? []) say(note);
-  if (moved) say(`${verb} move ${checkout.dir} from ${checkout.head.slice(0, 12)} to ${checkout.target.slice(0, 12)}`);
+  for (const layer of sources) for (const note of layer.notes ?? []) say(note);
+  for (const l of moved) say(`${verb} move ${l.home} from ${l.head.slice(0, 12)} to ${l.target.slice(0, 12)}`);
+  for (const c of p.copies) say(`${verb} write ${c.dir} (${c.skill} for ${c.agent}: ${c.change.id})`);
   for (const r of p.removals) say(`${verb} remove ${r.path} -> ${r.target} (${r.reason})`);
   for (const l of p.links) say(`${verb} link ${l.path} -> ${l.target}`);
   for (const s of p.skips) say(`skipped ${s.skill} for ${s.agent}: ${s.path} (${s.reason})`);
@@ -374,13 +481,13 @@ function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) =>
   for (const s of p.stamps) {
     say(`${verb} stamp ${s.skill} ${s.to?.slice(0, 12) ?? "no commit"}${s.dirty ? " dirty" : ""} ${s.digest}`);
   }
-  const changes = (moved ? 1 : 0) + p.removals.length + p.links.length + p.stamps.length;
+  const changes = moved.length + p.copies.length + p.removals.length + p.links.length + p.stamps.length;
   const reached = (a) => p.reach.filter((r) => r.agent === a).length;
-  const at = checkout ? ` from ${checkout.dir} at ${checkout.target.slice(0, 12)}` : "";
+  const at = git.length > 0 ? ` from ${git.map((l) => `${l.name} ${l.ref}@${l.target.slice(0, 12)}`).join(", ")}` : "";
   say(
     `${p.skills.length} skills in ${manifestFile}${at}: ${changes} change(s)${dry ? " pending (dry run, nothing written)" : ""}, ` +
       `${p.skips.length} skipped, ${receipts} receipt(s). Reachable: ${p.agents.map((a) => `${a} ${reached(a)}`).join(", ")}. ` +
-      (p.skips.length + p.clashes.length + p.exposed.length === 0
+      (identical
         ? "Every agent gets the same skills"
         : `Not the same in every agent: ${p.skips.length} skipped, ${p.clashes.length} other cop${p.clashes.length === 1 ? "y" : "ies"} under a manifest name, ` +
           `${p.exposed.length} link(s) to the whole library`),
