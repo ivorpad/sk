@@ -87,8 +87,12 @@ const RULES = [
       const out = [];
       const loud = [...new Set(words.match(/\b(MUST( NOT)?|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|DO NOT)\b/g) ?? [])];
       if (loud.length > 0) out.push(`emphasis in capitals (${loud.join(", ")}); say it plainly and give the reason`);
-      const run = /\b[A-Z]{2,}(?:[ ,]+[A-Z]{2,}){2,}\b/.exec(words.replace(/\b(MUST|NOT|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|DO)\b/g, "x"));
-      if (run) out.push(`a run of words in capitals ("${run[0].slice(0, 40)}")`);
+      // Three or more words in capitals in a row, at least two of them long: a
+      // shouted phrase, not a list of acronyms such as "HTTP, SSE, RPC".
+      const run = (words.replace(/\b(MUST|NOT|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|DO)\b/g, "x").match(/\b[A-Z]{2,}(?:[ ,]+[A-Z]{2,}){2,}\b/g) ?? []).find(
+        (r) => r.split(/[ ,]+/).filter((w) => w.length >= 5).length >= 2,
+      );
+      if (run) out.push(`a run of words in capitals ("${run.slice(0, 40)}")`);
       return out;
     },
   ],
@@ -148,14 +152,18 @@ const RULES = [
   [
     "reference-depth",
     "error",
-    ({ dir, all }) =>
-      all
-        .filter((f) => f.endsWith(".md") && f !== "SKILL.md")
+    ({ dir, all }) => {
+      // Files for people (README, LICENSE, NOTICE, CHANGELOG) are not reference files.
+      const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename(f));
+      const deep = all
+        .filter((f) => f.endsWith(".md") && f !== "SKILL.md" && !human(f))
         .flatMap((f) => {
           const text = prose(readFileSync(join(dir, f), "utf8"));
-          const links = [...text.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename(l) !== "SKILL.md");
-          return links.length > 0 ? [`${f} links to ${links[0]}; reference files are one level deep`] : [];
-        }),
+          const links = [...text.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename(l) !== "SKILL.md" && !human(l));
+          return links.length > 0 ? [`${f} links to ${links[0]}`] : [];
+        });
+      return deep.length > 0 ? [`${deep.length} reference file(s) link to another, first: ${deep[0]}; reference files are one level deep`] : [];
+    },
   ],
   [
     "portable",

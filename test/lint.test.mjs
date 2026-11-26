@@ -98,7 +98,7 @@ test("files that break a rule: .mcp.json, overlays, and a reference file that li
 
 test("warnings do not fail a run unless --strict, and wording inside code is not read as wording", () => {
   const warned = GOOD.replace("metadata:", "disable-model-invocation: true\nmetadata:").replace("Group them by area", "Never drop a pull request. Group them by area");
-  const w = world(warned + "\n```sh\nexport MUST_HAVE=1 # NEVER EVER DO THIS\n```\nSet `ALWAYS_ON` to 1.\n");
+  const w = world(warned + "\n```sh\nexport MUST_HAVE=1 # NEVER EVER DO THIS\n```\nSet `ALWAYS_ON` to 1. It speaks HTTP, SSE, RPC and JSON.\n");
   const run = w.run(w.dir, "--json");
   assert.equal(run.status, 0, run.stdout);
   assert.deepEqual(rules(run), ["bare-never", "harness-fields"]);
