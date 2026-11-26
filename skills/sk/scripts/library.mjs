@@ -29,6 +29,11 @@ function field(file, key) {
 // SKILL.md is a skill, any other folder is a category one level down.
 // `name` is the folder name, which is what `use <name>` takes.
 export function localSkills() {
+  return skillsIn(library);
+}
+
+// The same for any library folder, such as the checkout `sync` keeps of a git source.
+export function skillsIn(library) {
   if (!existsSync(library)) return [];
   const found = [];
   for (const top of folders(library)) {

@@ -1,0 +1,248 @@
+// Run: node --test test/
+// sync with a git source. Each test has its own "GitHub" (a bare repository),
+// a second machine that pushes to it, and a home folder that syncs from it.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.mjs");
+const sh = (dir, ...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).trim();
+
+function skill(dir, name, body = name) {
+  mkdirSync(join(dir, name), { recursive: true });
+  writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name.split("/").pop()}\ndescription: ${body}\n---\n`);
+}
+
+function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-src-")));
+  const remote = join(root, "remote.git");
+  const other = join(root, "other-machine");
+  const home = join(root, "home");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+  execFileSync("git", ["clone", "-q", remote, other], { stdio: "ignore" });
+  skill(other, "security/vault");
+  skill(other, "git/commit");
+  sh(other, "add", "-A");
+  sh(other, "commit", "-qm", "first");
+  sh(other, "push", "-q", "origin", "HEAD:main");
+  mkdirSync(join(home, ".config", "sk"), { recursive: true });
+  const w = {
+    root,
+    remote,
+    other,
+    home,
+    first: sh(other, "rev-parse", "HEAD"),
+    manifest: join(home, ".config", "sk", "manifest.json"),
+    checkout: join(home, ".local", "share", "sk", "checkouts", `${root.split("/").pop().toLowerCase()}-remote`),
+    state: join(home, ".local", "state", "sk"),
+    env: {},
+    sk: (...args) =>
+      spawnSync(process.execPath, [SK, ...args], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: join(root, "no-library"), ...w.env },
+      }),
+    write: (names, source = {}, extra = {}) =>
+      writeFileSync(w.manifest, JSON.stringify({ version: 1, source: { repo: remote, branch: "main", ...source }, skills: Object.fromEntries(names.map((n) => [n, { tier: "core" }])), ...extra })),
+    read: () => JSON.parse(readFileSync(w.manifest, "utf8")),
+    push: (message, change) => {
+      change(other);
+      sh(other, "add", "-A");
+      sh(other, "commit", "-qm", message);
+      sh(other, "push", "-q", "origin", "HEAD:main");
+      return sh(other, "rev-parse", "HEAD");
+    },
+  };
+  return w;
+}
+
+test("the first sync clones the source and links from the checkout, at the commit on the remote", () => {
+  const w = world();
+  w.write(["vault"]);
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(realpathSync(join(w.home, ".claude", "skills", "vault")), join(w.checkout, "security", "vault"));
+  assert.equal(realpathSync(join(w.home, ".codex", "skills", "vault")), join(w.checkout, "security", "vault"));
+  const entry = w.read().skills.vault;
+  assert.deepEqual([entry.version, entry.dirty, entry.path], [w.first, false, "security/vault"]);
+  assert.match(w.sk("sync").stdout, /: 0 change\(s\), 0 skipped, 0 receipt\(s\)/);
+});
+
+test("a skill pushed from another machine arrives on the next sync, and a changed one is restamped", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const before = w.read().skills.vault.digest;
+  const second = w.push("canary", (dir) => {
+    skill(dir, "testing/canary");
+    skill(dir, "security/vault", "edited elsewhere");
+  });
+  w.write(["vault", "canary"]);
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, new RegExp(`did move .* from ${w.first.slice(0, 12)} to ${second.slice(0, 12)}`));
+  assert.match(readFileSync(join(w.home, ".claude", "skills", "canary", "SKILL.md"), "utf8"), /name: canary/);
+  assert.match(readFileSync(join(w.home, ".codex", "skills", "vault", "SKILL.md"), "utf8"), /edited elsewhere/);
+  const now = w.read().skills;
+  assert.deepEqual([now.canary.version, now.vault.version, now.vault.dirty], [second, second, false]);
+  assert.notEqual(now.vault.digest, before);
+  assert.match(w.sk("sync").stdout, /: 0 change\(s\)/);
+});
+
+test("a dry run shows what the new commit brings without moving the checkout", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const second = w.push("canary", (dir) => skill(dir, "testing/canary"));
+  w.write(["vault", "canary"]);
+  const run = w.sk("sync", "--dry-run");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, new RegExp(`would move .* to ${second.slice(0, 12)}`));
+  assert.match(run.stdout, /would link .*\.claude\/skills\/canary -> .*checkouts.*testing\/canary/);
+  assert.equal(sh(w.checkout, "rev-parse", "HEAD"), w.first);
+  assert.equal(existsSync(join(w.home, ".claude", "skills", "canary")), false);
+  assert.equal(sh(w.checkout, "worktree", "list").split("\n").length, 1);
+});
+
+test("a checkout with uncommitted work is left alone and sync stops", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  w.push("more", (dir) => skill(dir, "testing/canary"));
+  writeFileSync(join(w.checkout, "security", "vault", "SKILL.md"), "my unsaved edit\n");
+  writeFileSync(join(w.checkout, "notes.txt"), "untracked\n");
+  w.write(["vault", "canary"]);
+  const run = w.sk("sync");
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /has 2 uncommitted change\(s\).*sync changed nothing/);
+  assert.equal(readFileSync(join(w.checkout, "security", "vault", "SKILL.md"), "utf8"), "my unsaved edit\n");
+  assert.equal(readFileSync(join(w.checkout, "notes.txt"), "utf8"), "untracked\n");
+  assert.equal(sh(w.checkout, "rev-parse", "HEAD"), w.first);
+  assert.equal(existsSync(join(w.home, ".claude", "skills", "canary")), false);
+});
+
+test("a pinned commit holds while the branch moves on", () => {
+  const w = world();
+  w.push("later", (dir) => skill(dir, "security/vault", "newer"));
+  w.write(["vault"], { commit: w.first });
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(sh(w.checkout, "rev-parse", "HEAD"), w.first);
+  assert.equal(w.read().skills.vault.version, w.first);
+  assert.doesNotMatch(readFileSync(join(w.home, ".claude", "skills", "vault", "SKILL.md"), "utf8"), /newer/);
+});
+
+test("your own checkout is only fast-forwarded, and never when it has diverged or is another repository", () => {
+  const w = world();
+  const mine = join(w.root, "my-library");
+  execFileSync("git", ["clone", "-q", w.remote, mine], { stdio: "ignore" });
+  const second = w.push("canary", (dir) => skill(dir, "testing/canary"));
+  w.write(["vault", "canary"], { path: mine });
+  assert.equal(w.sk("sync").status, 0);
+  assert.deepEqual([sh(mine, "rev-parse", "HEAD"), sh(mine, "symbolic-ref", "--short", "HEAD")], [second, "main"]);
+  assert.equal(realpathSync(join(w.home, ".claude", "skills", "canary")), join(mine, "testing", "canary"));
+
+  skill(mine, "git/local-only");
+  sh(mine, "add", "-A");
+  sh(mine, "commit", "-qm", "not pushed");
+  const local = sh(mine, "rev-parse", "HEAD");
+  w.push("third", (dir) => skill(dir, "git/third"));
+  const diverged = w.sk("sync");
+  assert.equal(diverged.status, 1);
+  assert.match(diverged.stderr, /cannot fast-forward/);
+  assert.equal(sh(mine, "rev-parse", "HEAD"), local);
+
+  const stranger = join(w.root, "stranger");
+  execFileSync("git", ["init", "-q", "-b", "main", stranger]);
+  sh(stranger, "remote", "add", "origin", "https://example.invalid/someone/else.git");
+  w.write(["vault"], { path: stranger });
+  const wrong = w.sk("sync");
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /is a checkout of https:\/\/example\.invalid\/someone\/else\.git, not/);
+});
+
+test("links sync made into a plain library follow the skill when a source is added", () => {
+  const w = world();
+  const lib = join(w.root, "old-library");
+  skill(lib, "security/vault");
+  w.env = { SKILLS_HOME: lib };
+  writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: { vault: { tier: "core" } } }));
+  w.sk("sync");
+  assert.equal(readlinkSync(join(w.home, ".claude", "skills", "vault")), join(lib, "security", "vault"));
+  w.write(["vault"]);
+  const run = w.sk("sync");
+  assert.match(run.stdout, /did remove .*\.claude\/skills\/vault -> .*old-library\/security\/vault \(the skill moved\)/);
+  assert.equal(readlinkSync(join(w.home, ".claude", "skills", "vault")), join(w.checkout, "security", "vault"));
+  assert.equal(readlinkSync(join(w.home, ".codex", "skills", "vault")), join(w.checkout, "security", "vault"));
+});
+
+test("a remote that never answers costs the timeout and nothing else", async () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const server = createServer(() => {});
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const dead = `http://127.0.0.1:${server.address().port}/remote.git`;
+  sh(w.checkout, "remote", "set-url", "origin", dead);
+  w.write(["vault"], { repo: dead, path: w.checkout });
+  w.env = { SK_FETCH_TIMEOUT: "1500" };
+  const started = Date.now();
+  const run = w.sk("sync");
+  server.close();
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`);
+  assert.match(run.stdout, /could not reach .* \(no answer in 1\.5 s\); using what is already here/);
+  assert.equal(realpathSync(join(w.home, ".claude", "skills", "vault")), join(w.checkout, "security", "vault"));
+});
+
+test("--hook brings in a new commit without a word, and leaves links it did not make", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const cursor = join(w.home, ".cursor", "skills");
+  mkdirSync(cursor, { recursive: true });
+  symlinkSync("/Volumes/away/thing", join(cursor, "thing"));
+  w.push("canary", (dir) => skill(dir, "testing/canary"));
+  w.write(["vault", "canary"]);
+  execFileSync("touch", ["-t", "202001010000", join(w.checkout, ".git", "FETCH_HEAD")]);
+  const run = w.sk("sync", "--hook");
+  assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
+  assert.equal(existsSync(join(w.home, ".claude", "skills", "canary", "SKILL.md")), true);
+  assert.deepEqual(readdirSync(cursor), ["thing"]);
+  assert.equal(existsSync(join(w.state, "sync.lock")), false);
+});
+
+test("--hook stays quiet and exits 0 when it cannot run: no manifest, a dirty checkout, another sync running", () => {
+  const w = world();
+  const quiet = (run) => assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
+  quiet(w.sk("sync", "--hook"));
+  w.write(["vault"]);
+  w.sk("sync");
+  writeFileSync(join(w.checkout, "notes.txt"), "untracked\n");
+  quiet(w.sk("sync", "--hook"));
+  assert.match(readFileSync(join(w.state, "hook-errors.log"), "utf8"), /sync .*uncommitted change/);
+  execFileSync("rm", [join(w.checkout, "notes.txt")]);
+  w.push("canary", (dir) => skill(dir, "testing/canary"));
+  w.write(["vault", "canary"]);
+  execFileSync("touch", ["-t", "202001010000", join(w.checkout, ".git", "FETCH_HEAD")]);
+  mkdirSync(join(w.state, "sync.lock"));
+  quiet(w.sk("sync", "--hook"));
+  assert.equal(existsSync(join(w.home, ".claude", "skills", "canary")), false);
+});
+
+test("the usage hook names a skill linked from the checkout by its path in the source", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const event = { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault" }, tool_response: { success: true }, session_id: "s", prompt_id: "p" };
+  const run = spawnSync(process.execPath, [SK, "hook", "claude"], { encoding: "utf8", input: JSON.stringify(event), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library") } });
+  assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
+  const r = JSON.parse(readFileSync(join(w.state, "usage.jsonl"), "utf8"));
+  assert.deepEqual([r.skill, r.path, r.source, r.version, r.dirty], ["vault", "security/vault", "library", w.first, false]);
+  const codex = spawnSync(process.execPath, [SK, "hook", "codex"], { encoding: "utf8", input: JSON.stringify({ hook_event_name: "UserPromptSubmit", turn_id: "t", prompt: "$commit go" }), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library") } });
+  assert.equal(codex.status, 0);
+  assert.equal(readFileSync(join(w.state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))[1].path, "git/commit");
+});

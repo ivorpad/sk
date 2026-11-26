@@ -14,7 +14,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { library, localSkills } from "./library.mjs";
+import { library, skillsIn } from "./library.mjs";
+import { checkoutPath } from "./source.mjs";
 import { stamp } from "./sync.mjs";
 
 const stateDir = process.env.SK_STATE || join(homedir(), ".local", "state", "sk");
@@ -27,21 +28,36 @@ function real(path) {
   }
 }
 
+// The folders skills are installed from: the checkout of the manifest's git
+// source when it has one, which is where sync's links lead, then $SKILLS_HOME.
+function libraries() {
+  const roots = [library];
+  try {
+    const file = process.env.SK_MANIFEST || join(homedir(), ".config", "sk", "manifest.json");
+    const source = JSON.parse(readFileSync(file, "utf8")).source;
+    if (source) roots.unshift(checkoutPath(source));
+  } catch {}
+  return roots;
+}
+
 // A skill folder as a record's identity: where it sits and which version it is.
 function identify(dir) {
-  const root = real(library);
   const at = real(dir);
-  const inside = root && at && (at + sep).startsWith(root + sep);
-  // A library skill that links to another checkout resolves outside the library.
-  const known = inside ? undefined : localSkills().find((s) => real(s.dir) === at);
-  const path = inside ? relative(root, at).split(sep).join("/") : (known?.path ?? null);
-  return { skill: basename(known?.dir ?? at), path, source: path ? "library" : "user", ...stamp(at) };
+  for (const root of libraries().map(real).filter(Boolean)) {
+    if (at && (at + sep).startsWith(root + sep)) {
+      return { skill: basename(at), path: relative(root, at).split(sep).join("/"), source: "library", ...stamp(at) };
+    }
+    // A library skill that links to another checkout resolves outside the library.
+    const known = skillsIn(root).find((s) => real(s.dir) === at);
+    if (known) return { skill: known.name, path: known.path, source: "library", ...stamp(at) };
+  }
+  return { skill: basename(at), path: null, source: "user", ...stamp(at) };
 }
 
 // A library skill by its folder name, else by the name in its frontmatter,
 // which is what an agent lists when the two differ.
 function inLibrary(name) {
-  const all = localSkills();
+  const all = skillsIn(libraries()[0]);
   let hits = all.filter((s) => s.name === name);
   if (hits.length === 0) hits = all.filter((s) => s.title === name);
   return hits.length === 1 ? hits[0].dir : undefined;

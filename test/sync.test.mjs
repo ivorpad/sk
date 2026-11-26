@@ -84,18 +84,46 @@ test("a dry run writes nothing", () => {
   assert.equal(tree(w.home), before);
 });
 
-test("one link in the Claude folder serves the agents that read it, and Codex keeps its library link", () => {
+test("one link in the Claude folder serves the agents that read it, and Codex gets its own", () => {
   const w = world();
   w.write(["vault", "commit"]);
-  mkdirSync(join(w.home, ".codex", "skills"), { recursive: true });
-  symlinkSync(w.lib, join(w.home, ".codex", "skills", "library"));
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
   assert.equal(realpathSync(join(w.home, ".claude", "skills", "vault")), join(w.lib, "security", "vault"));
-  assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["library"]);
+  assert.equal(realpathSync(join(w.home, ".codex", "skills", "vault")), join(w.lib, "security", "vault"));
   assert.equal(existsSync(join(w.home, ".cursor", "skills")), false);
   assert.equal(existsSync(join(w.home, ".config", "opencode", "skills")), false);
   assert.match(run.stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2/);
+});
+
+test("a link to the whole library is not an install: it is pointed out, and removed only when the manifest says so", () => {
+  const w = world();
+  w.write(["vault"]);
+  const codex = join(w.home, ".codex", "skills");
+  mkdirSync(codex, { recursive: true });
+  symlinkSync(w.lib, join(codex, "library"));
+  const kept = w.sk("sync");
+  assert.match(kept.stdout, /\.codex\/skills\/library hands that agent the whole library/);
+  assert.deepEqual(readdirSync(codex), ["library", "vault"]);
+  const manifest = JSON.parse(readFileSync(w.manifest, "utf8"));
+  writeFileSync(w.manifest, JSON.stringify({ ...manifest, exposeLibrary: false }));
+  const dry = w.sk("sync", "--dry-run");
+  assert.match(dry.stdout, /would remove .*\.codex\/skills\/library -> .* \(it exposes the whole library\)/);
+  assert.deepEqual(readdirSync(codex), ["library", "vault"]);
+  assert.equal(w.sk("sync").status, 0);
+  assert.deepEqual(readdirSync(codex), ["vault"]);
+});
+
+test("a folder sync did not make with the same files is the same skill, and serves every agent that reads it", () => {
+  const w = world();
+  w.write(["vault"]);
+  const copy = join(w.home, ".claude", "skills", "vault");
+  mkdirSync(join(copy, "references"), { recursive: true });
+  for (const f of ["SKILL.md", "references/note.txt"]) writeFileSync(join(copy, f), readFileSync(join(w.lib, "security", "vault", f)));
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /0 skipped.*Reachable: claude 1, codex 1, opencode 1, cursor 1/);
+  assert.equal(lstatSync(copy).isDirectory(), true);
 });
 
 test("a second sync changes nothing", () => {
@@ -204,19 +232,18 @@ test("a runner that never answers is stopped, and the pinned skills release is w
   assert.equal(readFileSync(join(w.home, "npx-args"), "utf8"), "--yes skills@1.9.0 use owner/repo@skill\n");
 });
 
-test("a library skill that is itself a link to another checkout still counts as inside Codex's library link", () => {
+test("a library skill that is itself a link to another checkout is linked by its library path", () => {
   const w = world();
   const elsewhere = join(w.home, "..", "checkout", "pyokka");
   mkdirSync(elsewhere, { recursive: true });
   writeFileSync(join(elsewhere, "SKILL.md"), "---\nname: pyokka\ndescription: Linked in\n---\n");
   symlinkSync(elsewhere, join(w.lib, "git", "pyokka"));
   w.write(["pyokka"]);
-  mkdirSync(join(w.home, ".codex", "skills"), { recursive: true });
-  symlinkSync(w.lib, join(w.home, ".codex", "skills", "library"));
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["library"]);
-  assert.equal(realpathSync(join(w.home, ".claude", "skills", "pyokka")), realpathSync(elsewhere));
+  assert.equal(readlinkSync(join(w.home, ".claude", "skills", "pyokka")), join(w.lib, "git", "pyokka"));
+  assert.equal(realpathSync(join(w.home, ".codex", "skills", "pyokka")), realpathSync(elsewhere));
+  assert.match(w.sk("sync").stdout, /: 0 change\(s\)/);
 });
 
 test("a mistyped flag stops sync before it writes", () => {
@@ -325,4 +352,20 @@ test("a dangling link the manifest says to keep stays", () => {
   writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: {}, keep: ["terminal-browser"] }));
   assert.equal(w.sk("sync").status, 0);
   assert.deepEqual(readdirSync(claude), ["terminal-browser"]);
+});
+
+test("a different skill under a manifest name in a folder an agent also reads is reported, and the run says the agents differ", () => {
+  const w = world();
+  w.write(["vault", "commit"]);
+  const shared = join(w.home, ".agents", "skills", "vault");
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "SKILL.md"), "an older copy\n");
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /skipped vault for codex: .*\.agents\/skills\/vault/);
+  assert.match(run.stdout, /cursor also finds a different vault at .*\.agents\/skills\/vault/);
+  assert.match(run.stdout, /Not the same in every agent: 1 skipped, 2 other copies under a manifest name/);
+  assert.equal(readFileSync(join(shared, "SKILL.md"), "utf8"), "an older copy\n");
+  execFileSync("rm", ["-r", shared]);
+  assert.match(w.sk("sync").stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);
 });

@@ -7,7 +7,7 @@
 //   node sk.mjs unlink <name>                   take it out of the listing, keeping its other files for the session
 //   node sk.mjs prune [--hours N] [--dry-run] [--hook]   delete temp folders and copies whose session has ended
 //   node sk.mjs index [--check]                 write INDEX.md and INDEX.json from the library's frontmatter
-//   node sk.mjs sync [--dry-run] [--manifest <file>] [--json]   link the manifest's skills into each agent's skill folder
+//   node sk.mjs sync [--dry-run] [--manifest <file>] [--json] [--hook]   link the manifest's skills into each agent's skill folder
 //   node sk.mjs hook claude|codex               from an agent's hook: log a skill load to usage.jsonl
 //   node sk.mjs mcp [--resources]               MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's / menu
@@ -501,6 +501,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | sync [--dry-run] [--manifest <file>] [--json] | hook claude|codex | mcp [--resources]",
+      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | sync [--dry-run] [--manifest <file>] [--json] [--hook] | hook claude|codex | mcp [--resources]",
     );
 }
