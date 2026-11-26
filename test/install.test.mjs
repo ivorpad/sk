@@ -1,4 +1,4 @@
-// Run: node --test test/
+// Run: npm test
 // A new user on a clean machine: install the package, sk init, sk add, sk sync
 // from a git repository, and the hooks. Nothing here uses the repo checkout
 // after `npm pack`: sk runs from where npm installed it, with its own HOME.

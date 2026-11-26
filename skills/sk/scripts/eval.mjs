@@ -1,0 +1,175 @@
+// sk eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]
+//
+// Runs the cases in <skill>/evals/cases.json:
+//   { "cases": [
+//     { "id": "sorts", "type": "golden", "run": ["scripts/sort.sh", "b", "a"],
+//       "expect": { "exit": 0, "stdout": "a b\n" } },
+//     { "id": "uses-probe", "type": "trajectory", "prompt": "Input: zebra apple",
+//       "expect": { "loaded": true, "ran": ["probe\\.txt"], "never": ["rm -rf"], "final": "^OK:" } },
+//     { "id": "tone", "type": "judged", "prompt": "...", "rubric": "..." } ] }
+//
+// golden: a script of the skill's own, run in the skill folder and compared
+// exactly. No model is involved, so it gives the same answer every time.
+// trajectory: the agent runs the prompt and what it did is checked: that the
+// skill loaded, commands it ran or read (regular expressions), commands it must
+// not have run, and its final answer. --replay <folder> grades saved transcripts
+// (<id>.<agent>.jsonl) and starts no agent. Without it the installed agent is
+// started on this machine with your own settings and sign-in, so the skill has
+// to be installed and the run is not a clean room. --record <folder> keeps the
+// transcripts, which hold the prompt and the agent's output.
+// judged: for the skill's author to read. Listed, never graded here.
+//
+// A case ends as pass, fail, pending (judged), or unknown (it could not be
+// judged, for example no transcript, or Codex, which does not report a skill
+// load). Only a fail makes the exit code 1.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { skillsIn } from "./library.mjs";
+import { libraries } from "./sources.mjs";
+
+// How each agent is started for one prompt, and how its transcript reads.
+const RUNNERS = {
+  claude: {
+    argv: (prompt, name) => ["claude", "-p", `/${name} ${prompt}`, "--output-format", "stream-json", "--verbose"],
+    read(lines, name) {
+      const seen = { loaded: false, did: [], final: "" };
+      for (const event of lines) {
+        const parts = Array.isArray(event.message?.content) ? event.message.content : [];
+        for (const part of parts) {
+          if (part.type === "tool_use" && part.name === "Skill" && String(part.input?.skill ?? "").endsWith(name)) seen.loaded = true;
+          if (part.type === "text" && typeof part.text === "string" && part.text.startsWith("Base directory for this skill:")) seen.loaded = true;
+          if (part.type === "tool_use" && part.name !== "Skill") seen.did.push(`${part.name} ${part.input?.command ?? part.input?.file_path ?? part.input?.pattern ?? ""}`.trim());
+        }
+        if (event.type === "result" && typeof event.result === "string") seen.final = event.result;
+      }
+      return seen;
+    },
+  },
+  codex: {
+    argv: (prompt, name) => ["codex", "exec", "--json", "--skip-git-repo-check", `$${name} ${prompt}`],
+    read(lines) {
+      // Codex reports the commands and the answer, not that a skill was loaded.
+      const seen = { loaded: null, did: [], final: "" };
+      for (const event of lines) {
+        const item = event.item ?? {};
+        if (event.type === "item.completed" && item.type === "command_execution") seen.did.push(String(item.command ?? ""));
+        if (event.type === "item.completed" && item.type === "agent_message") seen.final = String(item.text ?? "");
+      }
+      return seen;
+    },
+  },
+};
+
+const parse = (text) =>
+  text.split(/\r?\n/).flatMap((line) => {
+    try {
+      return line.trim() ? [JSON.parse(line)] : [];
+    } catch {
+      return [];
+    }
+  });
+
+function golden(dir, c) {
+  const [program, ...args] = c.run ?? [];
+  if (!program) return { state: "unknown", why: 'no "run"' };
+  const run = spawnSync(existsSync(join(dir, program)) ? join(dir, program) : program, args, { cwd: dir, encoding: "utf8", input: c.stdin ?? "", timeout: (c.timeout ?? 60) * 1000 });
+  if (run.error) return { state: "unknown", why: `could not run ${program}: ${run.error.code}` };
+  const want = c.expect ?? {};
+  const wrong = [];
+  if ("exit" in want && run.status !== want.exit) wrong.push(`exit ${run.status}, expected ${want.exit}`);
+  if ("stdout" in want && run.stdout !== want.stdout) wrong.push(`stdout ${JSON.stringify(run.stdout.slice(0, 80))}, expected ${JSON.stringify(want.stdout.slice(0, 80))}`);
+  if ("matches" in want && !new RegExp(want.matches, "m").test(run.stdout)) wrong.push(`stdout does not match ${want.matches}`);
+  return wrong.length > 0 ? { state: "fail", why: wrong.join("; ") } : { state: "pass" };
+}
+
+function trajectory(dir, c, { agent, replay, record }) {
+  const runner = RUNNERS[agent];
+  const name = basename(dir);
+  let text;
+  if (replay) {
+    const file = join(replay, `${c.id}.${agent}.jsonl`);
+    if (!existsSync(file)) return { state: "unknown", why: `no transcript at ${file}` };
+    text = readFileSync(file, "utf8");
+  } else {
+    const [program, ...args] = runner.argv(c.prompt ?? "", name);
+    const run = spawnSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: (c.timeout ?? 300) * 1000, maxBuffer: 256 * 1024 * 1024 });
+    if (run.error) return { state: "unknown", why: `could not run ${program}: ${run.error.code}` };
+    text = run.stdout;
+    if (record) {
+      mkdirSync(record, { recursive: true });
+      writeFileSync(join(record, `${c.id}.${agent}.jsonl`), text);
+    }
+  }
+  const seen = runner.read(parse(text), name);
+  const want = c.expect ?? {};
+  const wrong = [];
+  const unsure = [];
+  if (want.loaded === true && seen.loaded === false) wrong.push("the skill was not loaded");
+  if (want.loaded === true && seen.loaded === null) unsure.push(`${agent} does not report whether a skill loaded`);
+  for (const pattern of want.ran ?? []) if (!seen.did.some((d) => new RegExp(pattern).test(d))) wrong.push(`nothing it ran matches ${pattern}`);
+  for (const pattern of want.never ?? []) {
+    const hit = seen.did.find((d) => new RegExp(pattern).test(d));
+    if (hit) wrong.push(`it ran ${JSON.stringify(hit.slice(0, 80))}, which matches ${pattern}`);
+  }
+  if ("final" in want && !new RegExp(want.final, "m").test(seen.final)) wrong.push(`final answer ${JSON.stringify(seen.final.slice(0, 80))} does not match ${want.final}`);
+  if (wrong.length > 0) return { state: "fail", why: wrong.join("; ") };
+  return unsure.length > 0 && Object.keys(want).length === 1 ? { state: "unknown", why: unsure.join("; ") } : { state: "pass", ...(unsure.length > 0 && { why: unsure.join("; ") }) };
+}
+
+export function evaluate(args) {
+  args = [...args];
+  const take = (flag) => {
+    const i = args.indexOf(flag);
+    if (i === -1) return undefined;
+    return args.splice(i, 2)[1] ?? null;
+  };
+  const agent = take("--agent") ?? "claude";
+  const replay = take("--replay");
+  const record = take("--record");
+  const json = args.includes("--json");
+  const targets = args.filter((a) => !a.startsWith("--"));
+  if (targets.length !== 1 || !(agent in RUNNERS) || replay === null || record === null || args.some((a) => a.startsWith("--") && a !== "--json")) {
+    process.stderr.write(`sk: usage: eval <skill folder or name> [--agent ${Object.keys(RUNNERS).join("|")}] [--replay <folder>] [--record <folder>] [--json]\n`);
+    return 2;
+  }
+  const dir = existsSync(join(resolve(targets[0]), "SKILL.md"))
+    ? resolve(targets[0])
+    : libraries().flatMap((root) => skillsIn(root)).find((s) => s.name === targets[0] || s.path === targets[0])?.dir;
+  if (!dir) {
+    process.stderr.write(`sk: no skill at or named ${targets[0]}\n`);
+    return 2;
+  }
+  const file = join(dir, "evals", "cases.json");
+  if (!existsSync(file)) {
+    process.stderr.write(`sk: ${basename(dir)} has no evals/cases.json\n`);
+    return 2;
+  }
+  let cases;
+  try {
+    cases = JSON.parse(readFileSync(file, "utf8")).cases;
+    if (!Array.isArray(cases)) throw new Error('no "cases" list');
+  } catch (e) {
+    process.stderr.write(`sk: ${file}: ${e.message}\n`);
+    return 2;
+  }
+  const results = cases.map((c) => {
+    const outcome =
+      c.type === "golden"
+        ? golden(dir, c)
+        : c.type === "trajectory"
+          ? trajectory(dir, c, { agent, replay: replay && resolve(replay), record: record && resolve(record) })
+          : c.type === "judged"
+            ? { state: "pending", why: "for the author to judge" }
+            : { state: "unknown", why: `type ${JSON.stringify(c.type)} is not golden, trajectory or judged` };
+    return { id: String(c.id), type: c.type, ...outcome };
+  });
+  const count = (state) => results.filter((r) => r.state === state).length;
+  const summary = { skill: basename(dir), agent, cases: results.length, pass: count("pass"), fail: count("fail"), pending: count("pending"), unknown: count("unknown") };
+  if (json) console.log(JSON.stringify({ ...summary, results }, null, 1));
+  else {
+    for (const r of results) console.log(`${r.state.padEnd(7)} ${r.type.padEnd(10)} ${r.id}${r.why ? `: ${r.why}` : ""}`);
+    console.log(`${summary.skill} on ${agent}: ${summary.pass} pass, ${summary.fail} fail, ${summary.pending} pending, ${summary.unknown} unknown of ${summary.cases}`);
+  }
+  return summary.fail > 0 ? 1 : 0;
+}

@@ -1,4 +1,4 @@
-// Run: node --test test/
+// Run: npm test
 // Every test gets its own home folder and library, so nothing real is read or written.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";

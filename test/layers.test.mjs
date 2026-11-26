@@ -1,4 +1,4 @@
-// Run: node --test test/
+// Run: npm test
 // Sources as layers, tags and channels, the lock file, per-harness copies,
 // add and remove, and the launcher. Remotes are bare repositories on disk.
 import assert from "node:assert/strict";
@@ -292,4 +292,20 @@ test("the agent still starts, after one line, when the skills cannot be refreshe
   assert.equal(missing.status, 0);
   assert.match(missing.stderr, /^sk: skills not refreshed: ghost: 0 skills match/);
   assert.equal(readFileSync(join(w.root, "codex.args"), "utf8"), "two\n");
+});
+
+test("a skill that carries per-model overlays is installed as its base only, and sync says so", () => {
+  const w = world();
+  const team = repo(w.root, "team", (dir) => {
+    skill(dir, "ops/deploy", "base wording");
+    mkdirSync(join(dir, "ops", "deploy", "overlays"));
+    writeFileSync(join(dir, "ops", "deploy", "overlays", "claude.md"), "Claude-only wording\n");
+  });
+  w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } } });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /deploy has overlays\/: per-model wording is not applied/);
+  for (const agent of AGENTS) {
+    assert.equal(readFileSync(join(w.folder(agent), "deploy", "SKILL.md"), "utf8"), readFileSync(join(team.work, "ops", "deploy", "SKILL.md"), "utf8"), agent);
+  }
 });

@@ -10,5 +10,5 @@
   "bin": { "sk": "skills/sk/scripts/sk.mjs" },
   "files": ["skills/sk"],
   "engines": { "node": ">=18" },
-  "scripts": { "test": "node --test test/" }
+  "scripts": { "test": "node --test test/*.test.mjs" }
 }

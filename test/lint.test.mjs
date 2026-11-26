@@ -1,4 +1,4 @@
-// Run: node --test test/
+// Run: npm test
 // One skill that passes every rule, then one change per rule that must fail it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

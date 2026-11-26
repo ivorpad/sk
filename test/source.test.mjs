@@ -1,4 +1,4 @@
-// Run: node --test test/
+// Run: npm test
 // sync with a git source. Each test has its own "GitHub" (a bare repository),
 // a second machine that pushes to it, and a home folder that syncs from it.
 import assert from "node:assert/strict";

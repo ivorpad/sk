@@ -1,4 +1,4 @@
-// Run: node --test test/
+// Run: npm test
 // Each test feeds the hook the JSON an agent sends (shapes captured from Claude
 // Code 2.1.332 and Codex 0.171.0) in its own home folder and library.
 import assert from "node:assert/strict";

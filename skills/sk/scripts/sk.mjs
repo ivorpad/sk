@@ -12,6 +12,7 @@
 //   node sk.mjs add <name>... [--tier T] [--from <source>] | remove <name>...   change the manifest and install at once
 //   node sk.mjs sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook]   install the manifest's skills in every agent
 //   node sk.mjs lint [<folder or name>...] [--all] [--json] [--strict]   check skills against the authoring rules
+//   node sk.mjs eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]   run the skill's eval cases
 //   node sk.mjs hook claude|codex               from an agent's hook: log a skill load to usage.jsonl
 //   node sk.mjs mcp [--resources]               MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's / menu
@@ -41,6 +42,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { library, localSkills } from "./library.mjs";
 import { mcp } from "./mcp.mjs";
 import { sync } from "./sync.mjs";
+import { evaluate } from "./eval.mjs";
 import { hook } from "./hook.mjs";
 import { index } from "./index.mjs";
 import { AGENTS, launch } from "./launch.mjs";
@@ -442,6 +444,8 @@ switch (command) {
     process.exit(remove(rest));
   case "lint":
     process.exit(lint(rest));
+  case "eval":
+    process.exit(evaluate(rest));
   case "sync":
     process.exit(sync(rest));
   case "hook":
@@ -451,6 +455,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | hook claude|codex | mcp [--resources]",
+      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | hook claude|codex | mcp [--resources]",
     );
 }

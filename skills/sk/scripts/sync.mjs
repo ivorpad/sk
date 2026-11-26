@@ -204,6 +204,9 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
     }
   }
   const leads = (agent, skill) => target.get(`${agent.name}/${skill.name}`);
+  // Wording for one model family is never installed: every agent folder is
+  // one Cursor also reads, and Cursor runs any model.
+  const refused = skills.filter((s) => existsSync(join(s.read, "overlays"))).map((s) => s.name);
   // Every folder that is some agent's install of this skill.
   const installs = (skill) => new Set([skill.real, ...table.map((a) => leads(a, skill).real)]);
 
@@ -291,7 +294,7 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
   const stamps = skills
     .filter((s) => STAMP.some((k) => before(s)[k] !== s[k]))
     .map((s) => ({ skill: s.name, from: before(s).version ?? null, to: s.version, dirty: s.dirty, digest: s.digest }));
-  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, locked, agents: table.map((a) => a.name) };
+  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, refused, locked, agents: table.map((a) => a.name) };
 }
 
 function apply(p, manifestFile, stateFile, stateDir) {
@@ -477,6 +480,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   for (const l of p.links) say(`${verb} link ${l.path} -> ${l.target}`);
   for (const s of p.skips) say(`skipped ${s.skill} for ${s.agent}: ${s.path} (${s.reason})`);
   for (const c of p.clashes) say(`${c.agent} also finds a different ${c.skill} at ${c.path}`);
+  for (const name of p.refused) say(`${name} has overlays/: per-model wording is not applied, because every agent's folder is one Cursor reads with any model`);
   for (const e of p.exposed) say(`${e} hands that agent the whole library; "exposeLibrary": false in the manifest removes it`);
   for (const s of p.stamps) {
     say(`${verb} stamp ${s.skill} ${s.to?.slice(0, 12) ?? "no commit"}${s.dirty ? " dirty" : ""} ${s.digest}`);
