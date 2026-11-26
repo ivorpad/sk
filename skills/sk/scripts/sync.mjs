@@ -2,7 +2,9 @@
 // folder, as symlinks to the library, and stamp each with its version.
 //
 // Manifest: $SK_MANIFEST, else ~/.config/sk/manifest.json
-//   { "version": 1, "skills": { "vault": { "tier": "always-on" } } }
+//   { "version": 1, "skills": { "vault": { "tier": "always-on" } }, "keep": ["terminal-browser"] }
+// `keep` names links sync must never remove, such as one whose target is on a
+// disk that is not always mounted.
 // sync fills in path, version (the last commit that touched the skill),
 // dirty (uncommitted changes, or no commit at all) and digest (its files).
 // State: $SK_STATE, else ~/.local/state/sk: receipts.jsonl gets one line per
@@ -158,7 +160,7 @@ function plan(manifestFile, stateFile) {
     for (const [name, target] of listing(root)) {
       const path = join(root, name);
       const text = linkText(path);
-      if (text === undefined) continue;
+      if (text === undefined || (manifest.keep ?? []).includes(name)) continue;
       const dropped = made.get(path) === text && !wanted.has(target);
       if (target !== undefined && !dropped) continue;
       removals.push({ path, target: text, reason: target === undefined ? "dangling" : "not in the manifest" });

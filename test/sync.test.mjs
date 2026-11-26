@@ -314,3 +314,15 @@ test("a folder sync cannot write to stops it with a message, and the next run fi
   assert.deepEqual(readdirSync(join(w.home, ".claude", "skills")), []);
   assert.deepEqual(readdirSync(join(codex, "skills")), []);
 });
+
+test("a dangling link the manifest says to keep stays", () => {
+  const w = world();
+  const claude = join(w.home, ".claude", "skills");
+  mkdirSync(claude, { recursive: true });
+  symlinkSync("/Volumes/away/terminal-browser", join(claude, "terminal-browser"));
+  symlinkSync("/Volumes/away/other", join(claude, "other"));
+  mkdirSync(dirname(w.manifest), { recursive: true });
+  writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: {}, keep: ["terminal-browser"] }));
+  assert.equal(w.sk("sync").status, 0);
+  assert.deepEqual(readdirSync(claude), ["terminal-browser"]);
+});
