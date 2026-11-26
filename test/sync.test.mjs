@@ -474,3 +474,15 @@ test("a harness's own entries are never read, counted or touched: dot folders, a
   w.sk("sync");
   assert.deepEqual(readdirSync(codex), [".system", "plugin-skill", "someone-elses-dangling-link"]);
 });
+
+test("a stamped manifest keeps its path when that is what tells two skills of one name apart", () => {
+  const w = world({ "security/vault": "Vault", "git/commit": "Commit", "other/vault": "Other vault" });
+  mkdirSync(dirname(w.manifest), { recursive: true });
+  writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: { vault: { tier: "core", path: "other/vault", version: "x", dirty: false, digest: "y" }, commit: { tier: "core", path: "git/commit", version: "x", dirty: false, digest: "y" } } }));
+  assert.equal(w.sk("sync").status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(w.manifest, "utf8")).skills, { vault: { tier: "core", path: "other/vault" }, commit: { tier: "core" } });
+  const again = w.sk("sync");
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /: 0 change\(s\)/);
+  assert.equal(realpathSync(join(w.home, ".claude", "skills", "vault")), join(w.lib, "other", "vault"));
+});

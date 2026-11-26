@@ -47,8 +47,8 @@ import { adaptation, materialize } from "./adapt.mjs";
 import { stamp } from "./stamp.mjs";
 import { library, skillsIn } from "./library.mjs";
 import { agentHomes, dataDir, manifestPath, stateDir as stateFolder } from "./paths.mjs";
-import { prepare, Refusal } from "./source.mjs";
-import { declared, tilde } from "./sources.mjs";
+import { Refusal } from "./source.mjs";
+import { layers } from "./sources.mjs";
 
 const TIERS = ["always-on", "core", "domain"];
 const STAMP = ["source", "path", "version", "dirty", "digest"];
@@ -103,30 +103,6 @@ function writeJson(file, value) {
 
 export const lockPath = (manifestFile) => manifestFile.replace(/(\.json)?$/, ".lock.json");
 
-// Each source as a layer: `root` is the folder to read skills from for this
-// run and `home` is where links point. They differ only when a git source's
-// wanted commit is being previewed before the checkout moves to it.
-function layers(manifest, lock, { dry, unattended, frozen, timeout }) {
-  const opened = [];
-  try {
-    for (const source of declared(manifest)) {
-      if (source.dir) {
-        const dir = tilde(source.dir);
-        opened.push({ name: source.name, root: dir, home: dir, notes: existsSync(dir) ? [] : [`${dir} does not exist`], done: () => {}, move: () => {} });
-        continue;
-      }
-      const pinned = frozen ? lock.sources?.[source.name]?.commit : undefined;
-      if (frozen && !pinned) throw new Refusal(`--frozen needs ${source.name} in the lock file; run sync once without it`);
-      const checkout = prepare({ ...source, ...(pinned && { commit: pinned }) }, { dry, unattended, timeout });
-      opened.push({ name: source.name, repo: source.repo, home: checkout.dir, ...checkout });
-    }
-  } catch (e) {
-    for (const layer of opened) layer.done();
-    throw e;
-  }
-  return opened;
-}
-
 // Everything sync would do, as data: nothing here writes.
 function plan(manifest, state, lock, sources, { unattended, prune }) {
   // What is wanted: each source's own list first, then the manifest's, which only adds.
@@ -147,6 +123,8 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
   }
 
   const known = new Map(sources.map((layer) => [layer.name, skillsIn(layer.root)]));
+  // A skill a source lists for everyone wins its name. Say so when a later source has one too.
+  const hidden = [...wanted].filter(([, e]) => e.listed).flatMap(([name, e]) => sources.filter((l) => l.name !== e.listed && known.get(l.name).some((s) => s.name === name)).map((l) => `${name}: ${e.listed} lists it for everyone, so the ${name} in ${l.name} is not installed; rename it to use it`));
   const skills = [...wanted].flatMap(([name, entry]) => {
     if (!TIERS.includes(entry.tier)) problems.push(`${name}: tier must be one of ${TIERS.join(", ")}`);
     if (entry.from && !known.has(entry.from)) {
@@ -168,7 +146,9 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
     }
     const { layer, s } = hits[0];
     const dir = join(layer.home, s.path);
-    return [{ name, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, ...stamp(s.dir) }];
+    // Whether the name alone finds this skill, or the manifest's "path" is what tells two apart.
+    const alone = sources.flatMap((l) => known.get(l.name).filter((k) => k.name === name)).length === 1;
+    return [{ name, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, alone, ...stamp(s.dir) }];
   });
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
 
@@ -204,9 +184,13 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
     }
   }
   const leads = (agent, skill) => target.get(`${agent.name}/${skill.name}`);
-  // Wording for one model family is never installed: every agent folder is
-  // one Cursor also reads, and Cursor runs any model.
   const refused = skills.filter((s) => existsSync(join(s.read, "overlays"))).map((s) => s.name);
+  // Copies sync wrote earlier for a skill or a request that is gone.
+  const kept = new Set([...target.values()].filter((t) => t.adapted).map((t) => t.dir));
+  const stale = agents().flatMap((a) => {
+    const folder = join(dataDir(), "adapted", a.name);
+    return (existsSync(folder) ? readdirSync(folder) : []).map((n) => join(folder, n)).filter((d) => !kept.has(d) && existsSync(join(d, ".sk-adapted.json")));
+  });
   // Every folder that is some agent's install of this skill.
   const installs = (skill) => new Set([skill.real, ...table.map((a) => leads(a, skill).real)]);
 
@@ -294,7 +278,7 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
   const stamps = skills
     .filter((s) => STAMP.some((k) => before(s)[k] !== s[k]))
     .map((s) => ({ skill: s.name, from: before(s).version ?? null, to: s.version, dirty: s.dirty, digest: s.digest }));
-  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, refused, locked, agents: table.map((a) => a.name) };
+  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, stale, refused, hidden, locked, agents: table.map((a) => a.name) };
 }
 
 function apply(p, manifestFile, stateFile, stateDir) {
@@ -304,6 +288,7 @@ function apply(p, manifestFile, stateFile, stateDir) {
   const added = [];
   try {
     for (const c of p.copies) materialize(c);
+    for (const dir of p.stale) rmSync(dir, { recursive: true, force: true });
     for (const r of p.removals) {
       if (linkText(r.path) === r.target) rmSync(r.path);
       gone.add(r.path);
@@ -322,8 +307,10 @@ function apply(p, manifestFile, stateFile, stateDir) {
   // A manifest stamped by an earlier sk gives its stamps up to the lock file.
   const stamped = Object.values(p.manifest.skills ?? {}).some((e) => "digest" in e);
   if (stamped) {
+    // "path" goes too, unless it is what tells two skills of one name apart.
     for (const [name, entry] of Object.entries(p.manifest.skills)) {
-      p.manifest.skills[name] = Object.fromEntries(Object.entries(entry).filter(([k]) => !["path", "version", "dirty", "digest"].includes(k)));
+      const drop = ["version", "dirty", "digest", ...(p.skills.find((s) => s.name === name)?.alone ? ["path"] : [])];
+      p.manifest.skills[name] = Object.fromEntries(Object.entries(entry).filter(([k]) => !drop.includes(k)));
     }
     writeJson(real(manifestFile), p.manifest);
   }
@@ -437,6 +424,12 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
     const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
     sources = layers(manifest, lock, { dry, unattended, frozen, timeout });
     p = plan(manifest, state, lock, sources, { unattended, prune });
+    // --frozen installs what the lock file says and nothing else: any
+    // difference stops it, and the lock file is never written.
+    if (frozen) {
+      const differs = [...new Set([...Object.keys(p.locked.skills), ...Object.keys(lock.skills ?? {})])].filter((n) => JSON.stringify(p.locked.skills[n]) !== JSON.stringify(lock.skills?.[n]));
+      if (differs.length > 0) throw new Refusal(`--frozen: the lock file does not match what would be installed for ${differs.join(", ")}; run sync without --frozen to update it`);
+    }
   } catch (e) {
     done();
     fail(e.message);
@@ -480,7 +473,9 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   for (const l of p.links) say(`${verb} link ${l.path} -> ${l.target}`);
   for (const s of p.skips) say(`skipped ${s.skill} for ${s.agent}: ${s.path} (${s.reason})`);
   for (const c of p.clashes) say(`${c.agent} also finds a different ${c.skill} at ${c.path}`);
-  for (const name of p.refused) say(`${name} has overlays/: per-model wording is not applied, because every agent's folder is one Cursor reads with any model`);
+  for (const name of p.refused) say(`${name} has overlays/: per-model wording is left out of every agent's copy, because each folder is one Cursor reads with any model`);
+  for (const note of p.hidden) say(note);
+  for (const dir of p.stale) say(`${verb} remove ${dir} (a copy nothing uses now)`);
   for (const e of p.exposed) say(`${e} hands that agent the whole library; "exposeLibrary": false in the manifest removes it`);
   for (const s of p.stamps) {
     say(`${verb} stamp ${s.skill} ${s.to?.slice(0, 12) ?? "no commit"}${s.dirty ? " dirty" : ""} ${s.digest}`);

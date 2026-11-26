@@ -294,7 +294,7 @@ test("the agent still starts, after one line, when the skills cannot be refreshe
   assert.equal(readFileSync(join(w.root, "codex.args"), "utf8"), "two\n");
 });
 
-test("a skill that carries per-model overlays is installed as its base only, and sync says so", () => {
+test("per-model overlays never reach an agent's folder: the skill is installed as its base only, and sync says so", () => {
   const w = world();
   const team = repo(w.root, "team", (dir) => {
     skill(dir, "ops/deploy", "base wording");
@@ -304,8 +304,92 @@ test("a skill that carries per-model overlays is installed as its base only, and
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } } });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /deploy has overlays\/: per-model wording is not applied/);
+  assert.match(run.stdout, /deploy has overlays\/: per-model wording is left out of every agent's copy/);
   for (const agent of AGENTS) {
     assert.equal(readFileSync(join(w.folder(agent), "deploy", "SKILL.md"), "utf8"), readFileSync(join(team.work, "ops", "deploy", "SKILL.md"), "utf8"), agent);
+    assert.equal(existsSync(join(w.folder(agent), "deploy", "overlays")), false, agent);
   }
+});
+
+test("--frozen stops on any difference from the lock file and never writes it", () => {
+  const w = world();
+  const team = repo(w.root, "team", (dir) => {
+    skill(dir, "ops/deploy");
+    skill(dir, "ops/rollback");
+  });
+  const sources = [{ name: "team", repo: team.remote }];
+  w.write({ sources, skills: { deploy: { tier: "core" } } });
+  w.sk("sync");
+  const file = w.manifest.replace(".json", ".lock.json");
+  const lock = readFileSync(file, "utf8");
+  w.write({ sources, skills: { deploy: { tier: "core" }, rollback: { tier: "core" } } });
+  const extra = w.sk("sync", "--frozen");
+  assert.equal(extra.status, 1);
+  assert.match(extra.stderr, /--frozen: the lock file does not match what would be installed for rollback/);
+  assert.equal(readFileSync(file, "utf8"), lock);
+  assert.equal(existsSync(join(w.folder("claude"), "rollback")), false);
+
+  w.write({ sources, skills: { deploy: { tier: "core" } } });
+  writeFileSync(file, lock.replace(/"digest": "[0-9a-f]{4}/, '"digest": "0000'));
+  const tampered = readFileSync(file, "utf8");
+  const edited = w.sk("sync", "--frozen");
+  assert.equal(edited.status, 1);
+  assert.match(edited.stderr, /does not match what would be installed for deploy/);
+  assert.equal(readFileSync(file, "utf8"), tampered);
+});
+
+test("a ref that is both a branch and a tag is refused, so a tag pin cannot turn into a channel", () => {
+  const w = world();
+  const team = repo(w.root, "team", (dir) => skill(dir, "ops/deploy", "v1"));
+  sh(team.work, "tag", "v1");
+  sh(team.work, "push", "-q", "origin", "v1");
+  w.write({ sources: [{ name: "team", repo: team.remote, ref: "v1" }], skills: { deploy: { tier: "core" } } });
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(w.lock().sources.team.kind, "tag");
+  team.push("v2", (dir) => skill(dir, "ops/deploy", "v2"));
+  sh(team.work, "push", "-q", "origin", "HEAD:refs/heads/v1");
+  const run = w.sk("sync");
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /has both a branch and a tag named v1; pin "commit", or rename one/);
+  assert.match(readFileSync(join(w.folder("claude"), "deploy", "SKILL.md"), "utf8"), /description: v1/);
+  assert.equal(w.lock().sources.team.commit, team.first);
+});
+
+test("a harness copy follows the skill: a comment after the value, an existing policy, and removal when nothing asks for it", () => {
+  const w = world();
+  const team = repo(w.root, "team", (dir) => {
+    skill(dir, "ops/deploy", "Deploys. Use when asked.", "metadata:\n  sk-invocation: explicit   # load only when asked\n");
+    mkdirSync(join(dir, "ops", "deploy", "agents"));
+    writeFileSync(join(dir, "ops", "deploy", "agents", "openai.yaml"), "interface:\n  display_name: Deploy\npolicy:\n  other: 1\n");
+    mkdirSync(join(dir, "ops", "deploy", "node_modules", "dep"), { recursive: true });
+    writeFileSync(join(dir, "ops", "deploy", "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+  });
+  w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } } });
+  assert.equal(w.sk("sync").status, 0);
+  assert.match(readFileSync(join(w.folder("claude"), "deploy", "SKILL.md"), "utf8"), /^---\ndisable-model-invocation: true\n/);
+  assert.equal(readFileSync(join(w.folder("codex"), "deploy", "agents", "openai.yaml"), "utf8"), "interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: false\n  other: 1\n");
+  assert.equal(existsSync(join(w.folder("cursor"), "deploy", "node_modules", "dep", "index.js")), true);
+  const copies = join(w.home, ".local", "share", "sk", "adapted");
+  assert.deepEqual(readdirSync(join(copies, "codex")), ["deploy"]);
+
+  team.push("no longer explicit", (dir) => skill(dir, "ops/deploy", "Deploys. Use when asked."));
+  const run = w.sk("sync");
+  assert.match(run.stdout, /did remove .*adapted\/codex\/deploy \(a copy nothing uses now\)/);
+  assert.deepEqual(readdirSync(join(copies, "codex")), []);
+  assert.equal(realpathSync(join(w.folder("codex"), "deploy")), realpathSync(join(w.folder("claude"), "deploy")));
+});
+
+test("a skill the team lists hides a same-named one in a later source, and sync says so", () => {
+  const w = world();
+  const team = repo(w.root, "team", (dir) => {
+    skill(dir, "ops/review", "team review");
+    writeFileSync(join(dir, "sk.json"), JSON.stringify({ skills: { review: {} } }));
+  });
+  const local = join(w.root, "local-skills");
+  skill(local, "review", "my review");
+  w.write({ sources: [{ name: "team", repo: team.remote }, { name: "local", dir: local }], skills: {} });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /review: team lists it for everyone, so the review in local is not installed; rename it to use it/);
+  assert.match(readFileSync(join(w.folder("claude"), "review", "SKILL.md"), "utf8"), /team review/);
 });

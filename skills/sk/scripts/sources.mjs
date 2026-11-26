@@ -1,9 +1,9 @@
 // The manifest's sources, and the folders they put skills in.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { library } from "./library.mjs";
 import { manifestPath } from "./paths.mjs";
-import { checkoutPath } from "./source.mjs";
+import { checkoutPath, prepare, Refusal } from "./source.mjs";
 
 // The manifest's sources as written, whichever spelling it uses: `sources`, the
 // single `source` of earlier manifests, or none, which means $SKILLS_HOME.
@@ -26,4 +26,28 @@ export function libraries() {
     roots = declared(JSON.parse(readFileSync(manifestPath(), "utf8"))).map((s) => (s.dir ? tilde(s.dir) : checkoutPath(s)));
   } catch {}
   return roots.includes(library) ? roots : [...roots, library];
+}
+
+// Each source as a layer: `root` is the folder to read skills from for this
+// run and `home` is where links point. They differ only when a git source's
+// wanted commit is being previewed before the checkout moves to it.
+export function layers(manifest, lock, { dry, unattended, frozen, timeout }) {
+  const opened = [];
+  try {
+    for (const source of declared(manifest)) {
+      if (source.dir) {
+        const dir = tilde(source.dir);
+        opened.push({ name: source.name, root: dir, home: dir, notes: existsSync(dir) ? [] : [`${dir} does not exist`], done: () => {}, move: () => {} });
+        continue;
+      }
+      const pinned = frozen ? lock.sources?.[source.name]?.commit : undefined;
+      if (frozen && !pinned) throw new Refusal(`--frozen needs ${source.name} in the lock file; run sync once without it`);
+      const checkout = prepare({ ...source, ...(pinned && { commit: pinned }) }, { dry, unattended, timeout });
+      opened.push({ name: source.name, repo: source.repo, home: checkout.dir, ...checkout });
+    }
+  } catch (e) {
+    for (const layer of opened) layer.done();
+    throw e;
+  }
+  return opened;
 }

@@ -194,7 +194,7 @@ test("a remote that never answers costs the timeout and nothing else", async () 
   server.close();
   assert.equal(run.status, 0, run.stderr);
   assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`);
-  assert.match(run.stdout, /could not reach .* \(no answer in 1\.5 s\); using what is already here/);
+  assert.match(run.stdout, /could not fetch from .* \(no answer in 1\.5 s\); using what is already here/);
   assert.equal(realpathSync(join(w.home, ".claude", "skills", "vault")), join(w.checkout, "security", "vault"));
 });
 
@@ -327,7 +327,7 @@ test("the same repository written as https, scp-style ssh or ssh:// is one repos
     w.write(["vault"], { repo, path: w.checkout });
     const run = w.sk("sync");
     assert.equal(run.status, 0, `${origin} vs ${repo}: ${run.stderr}`);
-    assert.match(run.stdout, /could not reach/);
+    assert.match(run.stdout, /could not fetch from/);
   }
 });
 

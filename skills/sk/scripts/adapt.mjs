@@ -20,7 +20,13 @@ const frontmatter = (text) => /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "
 function requests(text) {
   const fm = frontmatter(text);
   const meta = /^metadata:\s*\r?\n((?:[ \t]+.*\r?\n?)+)/m.exec(`${fm}\n`)?.[1] ?? "";
-  const value = (key) => new RegExp(`^[ \\t]+${key}:[ \\t]*["']?([^"'\\r\\n]+)["']?`, "m").exec(meta)?.[1]?.trim();
+  // The value of a key: quoted, or bare up to a trailing "# comment".
+  const value = (key) => {
+    const raw = new RegExp(`^[ \\t]+${key}:[ \\t]*(.*)$`, "m").exec(meta)?.[1]?.trim();
+    if (raw === undefined) return undefined;
+    const quoted = /^(["'])(.*?)\1/.exec(raw);
+    return quoted ? quoted[2] : raw.replace(/\s+#.*$/, "").trim();
+  };
   return { explicit: value("sk-invocation") === "explicit", paths: value("sk-paths") };
 }
 
@@ -38,7 +44,12 @@ const codexPolicy = (dir) => {
   const text = existsSync(file) ? readFileSync(file, "utf8") : "";
   if (/allow_implicit_invocation/.test(text)) return;
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}policy:\n  allow_implicit_invocation: false\n`);
+  // Under the policy the file already has, or in a new one.
+  const policy = /^policy:[ \t]*\r?\n/m;
+  const next = policy.test(text)
+    ? text.replace(policy, (line) => `${line}  allow_implicit_invocation: false\n`)
+    : `${text}${text && !text.endsWith("\n") ? "\n" : ""}policy:\n  allow_implicit_invocation: false\n`;
+  writeFileSync(file, next);
 };
 
 const noModel = field("disable-model-invocation", "true");
@@ -56,6 +67,9 @@ export function adaptation(agent, dir) {
   const asks = requests(readFileSync(file, "utf8"));
   const table = SPELLINGS[agent] ?? {};
   const steps = [];
+  // Wording for one model family never reaches an agent's folder: every one
+  // of them is a folder Cursor also reads, and Cursor runs any model.
+  if (existsSync(join(dir, "overlays"))) steps.push(["base-only", (copy) => rmSync(join(copy, "overlays"), { recursive: true, force: true })]);
   if (asks.explicit && table.explicit) steps.push(["explicit", table.explicit]);
   if (asks.paths && table.paths) steps.push(["paths", table.paths(asks.paths)]);
   return steps.length > 0 ? { id: steps.map(([name]) => name).join("+"), steps: steps.map(([, run]) => run) } : undefined;
@@ -68,7 +82,7 @@ export function materialize({ from, dir, change, digest, skill, agent }) {
   const staged = `${dir}.tmp-${process.pid}`;
   rmSync(staged, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
-  cpSync(from, staged, { recursive: true, dereference: true, filter: (path) => !/[\\/](\.git|node_modules)$/.test(path) });
+  cpSync(from, staged, { recursive: true, dereference: true, filter: (path) => !/[\\/]\.git$/.test(path) });
   for (const step of change.steps) step(staged);
   writeFileSync(join(staged, ".sk-adapted.json"), `${JSON.stringify({ skill, agent, change: change.id, digest })}\n`);
   rmSync(dir, { recursive: true, force: true });

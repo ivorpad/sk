@@ -142,15 +142,15 @@ sk claude                       # or: sk codex, sk opencode, sk cursor
 The first source is the team's. Later ones, a personal repository or a plain folder, only add.
 
 - A source can carry `sk.json` at its root, `{ "skills": { "deploy": { "tier": "always-on" } } }`: the skills everyone using that source gets, without listing them. Your manifest adds to those and can't remove them.
-- A name two sources both have is never picked for you. sync stops and asks for `sk add <name> --from <source>`. A skill the team lists can't be replaced by one of yours with the same name.
+- A name two sources both have is never picked for you. sync stops and asks for `sk add <name> --from <source>`. A skill the team lists can't be replaced by one of yours with the same name, and sync says when yours is being left out for that reason.
 - sk only ever reads a source. It has no command that pushes, so a personal skill can't end up in the team's repository through it.
 - With no sources, the one layer is the folder `SKILLS_HOME` points at, as it stands.
 
 ### Versions
 
-`ref` is a branch or a tag. A branch moves, so `"ref": "stable"` is a channel: every sync follows it. A tag doesn't, so `"ref": "v1.4.0"` stays put. `"commit": "<sha>"` pins harder still. `"path": "~/my/checkout"` makes sk use a checkout of yours, which it will only ever fast-forward.
+`ref` is a branch or a tag. A branch moves, so `"ref": "stable"` is a channel: every sync follows it. A tag doesn't, so `"ref": "v1.4.0"` stays put. A name that is both a branch and a tag is refused, so a tag pin can't quietly become a channel. `"commit": "<sha>"` pins harder still. `"path": "~/my/checkout"` makes sk use a checkout of yours, which it will only ever fast-forward.
 
-Beside the manifest, `manifest.lock.json` records what each source resolved to (repo, ref, branch or tag, commit) and what each skill is: its source, path, `version` (the last commit that touched it), `dirty` and `digest` (a hash of its files). Your manifest is never rewritten. `sk sync --frozen` installs exactly the commits in the lock file, which is how a second machine reproduces the first. The usage log records the same version for every load.
+Beside the manifest, `manifest.lock.json` records what each source resolved to (repo, ref, branch or tag, commit) and what each skill is: its source, path, `version` (the last commit that touched it), `dirty` and `digest` (a hash of its files). Your manifest is never rewritten. `sk sync --frozen` installs exactly what the lock file says, which is how a second machine reproduces the first: any difference stops it, and it never writes the lock file. The usage log records the same version for every load.
 
 - A checkout with uncommitted changes is left exactly as it is, and sync stops and says so. It never resets, cleans or forces.
 - The checkout moves only after the whole manifest has been checked against the new commit. A manifest skill the new commit lacks stops sync, naming every one, and the agents stay on the commit they had.
@@ -173,7 +173,7 @@ metadata:
 | `sk-invocation: explicit` | `disable-model-invocation: true` | `disable-model-invocation: true` | `agents/openai.yaml` with `policy.allow_implicit_invocation: false` |
 | `sk-paths` | not mapped | `paths` | not mapped |
 
-A skill that asks for nothing is a symlink in each agent's folder. One that asks gets a copy per harness, in sk's data folder, with that one change and the rest byte for byte. Each row was checked against that harness's own skills docs on 26 Nov 2026. Tool names are not mapped. A skill that carries an `overlays/` folder of per-model wording is installed as its base only, and sync says so: every agent's folder is one Cursor also reads, and Cursor runs any model.
+A skill that asks for nothing is a symlink in each agent's folder. One that asks gets a copy per harness, in sk's data folder, with that one change and the rest byte for byte. Each row was checked against that harness's own skills docs on 26 Nov 2026. Tool names are not mapped. A skill that carries an `overlays/` folder of per-model wording is installed as a copy without that folder, and sync says so: every agent's folder is one Cursor also reads, and Cursor runs any model. A copy nothing asks for any more is removed.
 
 ### What it touches
 
@@ -209,12 +209,12 @@ Installed skills put their descriptions in every session again, which is the cos
 | `frontmatter`, `name` | error | A frontmatter block, and a lowercase hyphenated name |
 | `name-folder`, `harness-fields` | warning | Name equal to the folder, and no harness-only fields in the base (use `metadata`) |
 | `length` | error | SKILL.md under 500 lines, a router to reference files |
-| `reference-depth`, `reference-eager` | error | Reference files don't link to other reference files, and are read on a condition, never all up front |
-| `shouting` | error | No MUST, NEVER, ALWAYS, CRITICAL, IMPORTANT, and no phrase in capitals |
+| `reference-depth`, `reference-eager` | error | Reference files sit one folder down, don't link to other reference files, and are read on a condition, never all up front |
+| `shouting` | error | No MUST, NEVER, ALWAYS, CRITICAL, IMPORTANT, REQUIRED, WARNING, URGENT, STOP and the like in capitals, and no phrase in capitals |
 | `bare-never` | warning | "never" comes with a reason or a scope |
 | `reasoning-scaffold` | error | No "think step by step", "show your reasoning", "double-check everything" |
-| `done` | error | Says what done is |
-| `steps` | error | Numbered steps, and a step that says how to check it worked |
+| `done` | error | Says what done is: "Done when ...", or a Done heading |
+| `steps` | error | Numbered steps, one of which says how to check it worked |
 | `recovery-table` | error | A table of what can fail and what to do then |
 | `mcp-json`, `overlays` | error | No `.mcp.json`, and no folder of per-model wording |
 | `portable` | warning | No path from one machine |
@@ -237,7 +237,7 @@ Wording inside code fences and code spans isn't read as wording. In a skills rep
 ] }
 ```
 
-A golden case runs one of the skill's own scripts and compares the output exactly, so no model is involved. A trajectory case checks what an agent did with a prompt: that the skill loaded, what it ran or read, what it must not have run, and its final answer. `--replay <folder>` grades saved transcripts (`<id>.<agent>.jsonl`) and starts nothing. Without it, sk starts the installed agent (`--agent claude` or `codex`) on this machine with your settings and sign-in, so the skill has to be installed, the run costs what a prompt costs, and it is not a clean room. `--record <folder>` keeps the transcripts, which hold the prompt and the output. Judged cases are listed for the author and never graded. A case ends as pass, fail, pending or unknown, and only a fail exits 1. Codex doesn't report that a skill loaded, so that check is unknown there.
+A golden case runs one of the skill's own scripts and compares the output exactly, so no model is involved. A trajectory case checks what an agent did with a prompt: that the skill loaded, what it ran or read, what it must not have run, and its final answer. `--replay <folder>` grades saved transcripts (`<id>.<agent>.jsonl`) and starts nothing. Without it, sk starts the installed agent (`--agent claude` or `codex`) on this machine with your settings and sign-in, so the skill has to be installed, the run costs what a prompt costs, and it is not a clean room. `--record <folder>` keeps the transcripts, which hold the prompt and the output. Judged cases are listed for the author and never graded. A case ends as pass, fail, pending or unknown, and only a fail exits 1. An empty transcript is unknown, never a pass. A cases file with a misspelt key or a case without an id stops the run with exit 2. Codex doesn't report that a skill loaded, so that check is unknown there.
 
 ## Which skills get used: `sk hook`
 

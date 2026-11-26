@@ -34,11 +34,21 @@ const RUNNERS = {
     argv: (prompt, name) => ["claude", "-p", `/${name} ${prompt}`, "--output-format", "stream-json", "--verbose"],
     read(lines, name) {
       const seen = { loaded: false, did: [], final: "" };
+      // This skill, under its own name or the <session>-<name> an sk link gives it.
+      const mine = (text) => new RegExp(`(^|[\\\\/])(?:[0-9a-f]{8}-)?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).test(String(text).trim());
+      const asked = new Set();
       for (const event of lines) {
-        const parts = Array.isArray(event.message?.content) ? event.message.content : [];
+        const parts = Array.isArray(event?.message?.content) ? event.message.content : [];
         for (const part of parts) {
-          if (part.type === "tool_use" && part.name === "Skill" && String(part.input?.skill ?? "").endsWith(name)) seen.loaded = true;
-          if (part.type === "text" && typeof part.text === "string" && part.text.startsWith("Base directory for this skill:")) seen.loaded = true;
+          if (!part || typeof part !== "object") continue;
+          // A Skill call counts once its result comes back without an error.
+          if (part.type === "tool_use" && part.name === "Skill" && mine(part.input?.skill)) asked.add(part.id);
+          if (part.type === "tool_result" && asked.has(part.tool_use_id)) {
+            const text = typeof part.content === "string" ? part.content : JSON.stringify(part.content ?? "");
+            if (!part.is_error && !/unknown skill|not found|cannot be used/i.test(text)) seen.loaded = true;
+          }
+          // What the agent is handed when a skill loads, typed or chosen.
+          if (part.type === "text" && typeof part.text === "string" && part.text.startsWith("Base directory for this skill:") && mine(part.text.split("\n")[0].slice(30))) seen.loaded = true;
           if (part.type === "tool_use" && part.name !== "Skill") seen.did.push(`${part.name} ${part.input?.command ?? part.input?.file_path ?? part.input?.pattern ?? ""}`.trim());
         }
         if (event.type === "result" && typeof event.result === "string") seen.final = event.result;
@@ -52,7 +62,7 @@ const RUNNERS = {
       // Codex reports the commands and the answer, not that a skill was loaded.
       const seen = { loaded: null, did: [], final: "" };
       for (const event of lines) {
-        const item = event.item ?? {};
+        const item = event?.item ?? {};
         if (event.type === "item.completed" && item.type === "command_execution") seen.did.push(String(item.command ?? ""));
         if (event.type === "item.completed" && item.type === "agent_message") seen.final = String(item.text ?? "");
       }
@@ -61,10 +71,12 @@ const RUNNERS = {
   },
 };
 
+// The transcript's events: every line that is a JSON object. Anything else is skipped.
 const parse = (text) =>
   text.split(/\r?\n/).flatMap((line) => {
     try {
-      return line.trim() ? [JSON.parse(line)] : [];
+      const event = line.trim() ? JSON.parse(line) : null;
+      return event && typeof event === "object" && !Array.isArray(event) ? [event] : [];
     } catch {
       return [];
     }
@@ -74,6 +86,7 @@ function golden(dir, c) {
   const [program, ...args] = c.run ?? [];
   if (!program) return { state: "unknown", why: 'no "run"' };
   const run = spawnSync(existsSync(join(dir, program)) ? join(dir, program) : program, args, { cwd: dir, encoding: "utf8", input: c.stdin ?? "", timeout: (c.timeout ?? 60) * 1000 });
+  if (run.error?.code === "ETIMEDOUT") return { state: "fail", why: `${program} did not finish in ${c.timeout ?? 60} s` };
   if (run.error) return { state: "unknown", why: `could not run ${program}: ${run.error.code}` };
   const want = c.expect ?? {};
   const wrong = [];
@@ -101,7 +114,10 @@ function trajectory(dir, c, { agent, replay, record }) {
       writeFileSync(join(record, `${c.id}.${agent}.jsonl`), text);
     }
   }
-  const seen = runner.read(parse(text), name);
+  const events = parse(text);
+  // Nothing to grade is not a pass: "never" would hold for an agent that did not run.
+  if (events.length === 0) return { state: "unknown", why: "the transcript is empty" };
+  const seen = runner.read(events, name);
   const want = c.expect ?? {};
   const wrong = [];
   const unsure = [];
@@ -151,6 +167,21 @@ export function evaluate(args) {
     if (!Array.isArray(cases)) throw new Error('no "cases" list');
   } catch (e) {
     process.stderr.write(`sk: ${file}: ${e.message}\n`);
+    return 2;
+  }
+  // A case that is not well formed stops the run: a misspelt key would otherwise check nothing.
+  const KEYS = { golden: ["exit", "stdout", "matches"], trajectory: ["loaded", "ran", "never", "final"], judged: [] };
+  const bad = cases.flatMap((c, i) => {
+    if (!c || typeof c !== "object" || Array.isArray(c)) return [`case ${i + 1} is not an object`];
+    if (typeof c.id !== "string" || !c.id) return [`case ${i + 1} has no "id"`];
+    if (!(c.type in KEYS)) return [`${c.id}: type ${JSON.stringify(c.type)} is not golden, trajectory or judged`];
+    const odd = Object.keys(c.expect ?? {}).filter((k) => !KEYS[c.type].includes(k));
+    if (odd.length > 0) return [`${c.id}: expect has ${odd.join(", ")}; a ${c.type} case takes ${KEYS[c.type].join(", ")}`];
+    if (c.type !== "judged" && Object.keys(c.expect ?? {}).length === 0) return [`${c.id}: nothing in "expect"`];
+    return [];
+  });
+  if (bad.length > 0) {
+    process.stderr.write(`sk: ${file}: ${bad.join("; ")}\n`);
     return 2;
   }
   const results = cases.map((c) => {

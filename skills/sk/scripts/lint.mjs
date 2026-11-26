@@ -85,7 +85,7 @@ const RULES = [
     "error",
     ({ words }) => {
       const out = [];
-      const loud = [...new Set(words.match(/\b(MUST( NOT)?|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|DO NOT)\b/g) ?? [])];
+      const loud = [...new Set(words.match(/\b(MUST( NOT)?|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|REQUIRED|WARNING|URGENT|STOP|ATTENTION|FORBIDDEN|PROHIBITED|ABSOLUTELY|STRICTLY|ESSENTIAL|DO NOT)\b/g) ?? [])];
       if (loud.length > 0) out.push(`emphasis in capitals (${loud.join(", ")}); say it plainly and give the reason`);
       // Three or more words in capitals in a row with only spaces between,
       // at least two of them four letters or longer: a shouted phrase, not a
@@ -117,7 +117,7 @@ const RULES = [
     "done",
     "error",
     ({ words }) =>
-      /\b(done when|is done|are done|you're done|finished when|complete(d)? when|definition of done|success criteria|stop when|stops? once|## done|# done)\b/i.test(words) || /^#+\s*(done|finish|success|completion)/im.test(words)
+      /\b(done when|finished when|complete(d)? when|definition of done|success criteria|stop when|stops? once)\b/i.test(words) || /^#+\s*(done|definition of done|success criteria|completion)\b/im.test(words)
         ? []
         : ['no statement of what done is; add "Done when ..." with the check that proves it'],
   ],
@@ -126,8 +126,10 @@ const RULES = [
     "error",
     ({ body, words }) => {
       const out = [];
-      if ((body.match(/^\s*\d+[.)]\s+\S/gm) ?? []).length < 2) out.push("no numbered steps");
-      if (!/\b(check|verify|verifies|confirm|expect|make sure|ensure|should (print|show|return|exit|pass|list|be))\b/i.test(words)) out.push("no step says how to check it worked");
+      // A step is a numbered line and the lines under it, up to the next step or a blank line.
+      const steps = words.match(/^[ \t]*\d+[.)][ \t]+\S.*(?:\n(?![ \t]*\d+[.)][ \t])(?![ \t]*$).*)*/gm) ?? [];
+      if (steps.length < 2) out.push("no numbered steps");
+      else if (!steps.some((s) => /\b(check|verify|verifies|confirm|expect|make sure|ensure|should (print|show|return|exit|pass|list|be))\b/i.test(s))) out.push("no numbered step says how to check it worked");
       return out;
     },
   ],
@@ -136,7 +138,7 @@ const RULES = [
     "error",
     ({ body }) => {
       const headers = body.split(/\r?\n/).filter((line, i, all) => /^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{2,}/.test(all[i + 1] ?? ""));
-      const ok = headers.some((h) => /(error|fail|problem|symptom|goes wrong|issue|if |when )/i.test(h) && /(recover|fix|do|action|then|response|next|try)/i.test(h));
+      const ok = headers.some((h) => /\b(errors?|fails?|failure|problems?|symptoms?|goes wrong|issues?|if this|if it|when it|when this)\b/i.test(h) && /\b(recover|recovery|fix|do|do this|action|then|response|next|try)\b/i.test(h));
       return ok ? [] : ["no error recovery table (a table of what fails and what to do then)"];
     },
   ],
@@ -163,7 +165,11 @@ const RULES = [
           const links = [...text.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename(l) !== "SKILL.md" && !human(l));
           return links.length > 0 ? [`${f} links to ${links[0]}`] : [];
         });
-      return deep.length > 0 ? [`${deep.length} reference file(s) link to another, first: ${deep[0]}; reference files are one level deep`] : [];
+      const out = deep.length > 0 ? [`${deep.length} reference file(s) link to another, first: ${deep[0]}; reference files are one level deep`] : [];
+      // SKILL.md pointing at a file more than one folder down.
+      const far = [...readFileSync(join(dir, "SKILL.md"), "utf8").matchAll(/(?<![\w./-])((?:[\w.-]+\/){2,}[\w.-]+\.md)\b/g)].map((m) => m[1]).filter((path) => all.includes(path));
+      if (far.length > 0) out.push(`SKILL.md points at ${far[0]}, more than one folder down; keep reference files one level deep`);
+      return out;
     },
   ],
   [

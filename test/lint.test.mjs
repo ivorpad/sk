@@ -72,6 +72,10 @@ const BREAKS = [
   ["steps", (s) => s.replace("3. Check the result: run", "3. Then run").replace(' and expect "ok"', "").replace(/Done when .*\n/, "Done when the file is saved.\n")],
   ["recovery-table", (s) => s.replace(/\| If this fails[\s\S]*$/, "")],
   ["reference-eager", (s) => s.replace("Read references/style.md when a pull request has no clear area.", "Read all reference files first.")],
+  ["shouting", (s) => s.replace("Group them by area", "You are REQUIRED to STOP here. WARNING: this is URGENT. Group them by area")],
+  ["recovery-table", (s) => s.replace("| If this fails | Do this |", "| When to read | Document |")],
+  ["done", (s) => s.replace(/Done when .*\n/, "The download is done, check the docs.\n")],
+  ["steps", (s) => s.replace(/3\. Check the result.*\n/, "3. Save the file.\n\nLater you might check the docs.\n")],
 ];
 
 for (const [rule, change] of BREAKS) {
@@ -88,6 +92,7 @@ test("files that break a rule: .mcp.json, overlays, and a reference file that li
     ["mcp-json", { ".mcp.json": "{}" }],
     ["overlays", { "overlays/claude.md": "Be brief." }],
     ["reference-depth", { "references/style.md": "See [the long guide](deep/guide.md) for more.\n" }],
+    ["reference-depth", { "references/deep/er/guide.md": "Deep.\n", "SKILL.md": GOOD.replace("Read references/style.md when", "Read references/deep/er/guide.md or references/style.md when") }],
   ]) {
     const w = world(GOOD, extra);
     const run = w.run(w.dir, "--json");

@@ -54,7 +54,9 @@ function git(dir, args, timeout = 60_000) {
     },
   });
   const ok = result.status === 0 && !result.error;
-  const why = result.error?.code === "ETIMEDOUT" ? `no answer in ${timeout / 1000} s` : plain((result.stderr || "").trim().split("\n").pop());
+  // git's own reason: its error line when it prints one, else the last thing it said.
+  const said = (result.stderr || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const why = result.error?.code === "ETIMEDOUT" ? `no answer in ${timeout / 1000} s` : plain(said.find((l) => /^(fatal|error)|rejected|clobber/i.test(l)) ?? said.pop() ?? `git exited ${result.status}`);
   return { ok, out: (result.stdout || "").trim(), why };
 }
 
@@ -78,9 +80,11 @@ export function prepare(source, { dry, unattended, timeout }) {
     const find = (name) => git(at, ["rev-parse", "--verify", "--quiet", name]).out;
     if (source.commit) return find(`${source.commit}^{commit}`);
     const tip = find(`refs/remotes/origin/${branch}`);
-    if (tip) return tip;
-    result.kind = "tag";
-    return find(`refs/tags/${branch}^{commit}`);
+    const tag = find(`refs/tags/${branch}^{commit}`);
+    // A pin that could mean two commits is not a pin.
+    if (tip && tag) throw new Refusal(`${plain(source.repo)} has both a branch and a tag named ${branch}; pin "commit", or rename one`);
+    result.kind = tag ? "tag" : "branch";
+    return tip || tag;
   };
   const missing = (at) => new Refusal(`${plain(source.repo)} has no ${source.commit ? `commit ${source.commit}` : `branch or tag ${branch}`} that ${at} knows of`);
 
@@ -129,7 +133,7 @@ export function prepare(source, { dry, unattended, timeout }) {
   } catch {}
   if (!(unattended && Date.now() - fetched < 600_000)) {
     const fetch = git(dir, ["fetch", "--quiet", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"], timeout);
-    if (!fetch.ok) notes.push(`could not reach ${plain(source.repo)} (${fetch.why}); using what is already here`);
+    if (!fetch.ok) notes.push(`could not fetch from ${plain(source.repo)} (${fetch.why}); using what is already here`);
   }
   const target = pick(dir);
   if (!target) throw missing(dir);

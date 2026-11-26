@@ -109,3 +109,44 @@ test("without --replay the installed agent is started with the skill and the pro
   assert.equal(readFileSync(join(w.root, "kept", "uses-probe.claude.jsonl"), "utf8"), CLAUDE_GOOD);
   assert.equal(existsSync(join(w.root, "home")), false);
 });
+
+test("what looks like a load but is not does not pass: a refused Skill call, another skill's folder, an empty transcript", () => {
+  const w = world([{ id: "loads", type: "trajectory", prompt: "x", expect: { loaded: true } }, { id: "quiet", type: "trajectory", prompt: "x", expect: { never: ["rm -rf"] } }]);
+  const refused = jsonl([
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "u1", name: "Skill", input: { skill: "sorter" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "u1", is_error: true, content: "Unknown skill: sorter" }] } },
+    { type: "result", result: "sorry" },
+  ]);
+  const other = jsonl([{ type: "user", message: { content: [{ type: "text", text: "Base directory for this skill: /somewhere/not-sorter" }] } }, { type: "result", result: "ok" }]);
+  const linked = jsonl([
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "u1", name: "Skill", input: { skill: "0831ddb9-sorter" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "u1", content: "Launching skill: 0831ddb9-sorter" }] } },
+    { type: "result", result: "ok" },
+  ]);
+  for (const [text, state] of [[refused, "fail"], [other, "fail"], [linked, "pass"], ["", "unknown"], ["null\n[]\n3\n", "unknown"]]) {
+    writeFileSync(join(w.replay, "loads.claude.jsonl"), text);
+    writeFileSync(join(w.replay, "quiet.claude.jsonl"), "");
+    const out = JSON.parse(w.sk(w.dir, "--replay", w.replay, "--json").stdout).results;
+    assert.deepEqual([out[0].state, out[1].state], [state, "unknown"], JSON.stringify(text.slice(0, 60)));
+  }
+});
+
+test("a case that is not well formed stops the run, and a script that never finishes fails", () => {
+  for (const cases of [
+    [{ id: "typo", type: "trajectory", prompt: "x", expect: { finall: "^OK" } }],
+    [null],
+    [{ type: "golden", run: ["true"], expect: { exit: 0 } }],
+    [{ id: "empty", type: "golden", run: ["true"] }],
+    [{ id: "odd", type: "vibes" }],
+  ]) {
+    const w = world(cases);
+    const run = w.sk(w.dir);
+    assert.equal(run.status, 2, JSON.stringify(cases));
+    assert.match(run.stderr, /cases\.json: /);
+    assert.equal(run.stdout, "");
+  }
+  const w = world([{ id: "hangs", type: "golden", run: ["sleep", "30"], timeout: 1, expect: { exit: 0 } }]);
+  const run = w.sk(w.dir);
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /fail\s+golden\s+hangs: sleep did not finish in 1 s/);
+});
