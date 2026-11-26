@@ -87,10 +87,11 @@ const RULES = [
       const out = [];
       const loud = [...new Set(words.match(/\b(MUST( NOT)?|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|DO NOT)\b/g) ?? [])];
       if (loud.length > 0) out.push(`emphasis in capitals (${loud.join(", ")}); say it plainly and give the reason`);
-      // Three or more words in capitals in a row, at least two of them long: a
-      // shouted phrase, not a list of acronyms such as "HTTP, SSE, RPC".
-      const run = (words.replace(/\b(MUST|NOT|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|DO)\b/g, "x").match(/\b[A-Z]{2,}(?:[ ,]+[A-Z]{2,}){2,}\b/g) ?? []).find(
-        (r) => r.split(/[ ,]+/).filter((w) => w.length >= 5).length >= 2,
+      // Three or more words in capitals in a row with only spaces between,
+      // at least two of them four letters or longer: a shouted phrase, not a
+      // comma-separated list of acronyms such as "HTTP, SSE, RPC".
+      const run = (words.replace(/\b(MUST|NOT|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|DO)\b/g, "x").match(/\b[A-Z]{2,}(?: +[A-Z]{2,}){2,}\b/g) ?? []).find(
+        (r) => r.split(/ +/).filter((w) => w.length >= 4).length >= 2,
       );
       if (run) out.push(`a run of words in capitals ("${run.slice(0, 40)}")`);
       return out;
