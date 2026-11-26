@@ -7,13 +7,15 @@
 //   node sk.mjs unlink <name>                   take it out of the listing, keeping its other files for the session
 //   node sk.mjs prune [--hours N] [--dry-run] [--hook]   delete temp folders and copies whose session has ended
 //   node sk.mjs index [--check]                 write INDEX.md and INDEX.json from the library's frontmatter
+//   node sk.mjs sync [--dry-run] [--manifest <file>] [--json]   link the manifest's skills into each agent's skill folder
 //   node sk.mjs mcp [--resources]               MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's / menu
 //
 // Library: $SKILLS_HOME, else ~/.skills. One folder per skill, loose or in a
 // category folder: <library>/<name>/SKILL.md or <library>/<category>/<name>/SKILL.md.
 // A bare name finds the skill in any category.
-// Runner: --runner npx|pnpm|bun, else $SK_RUNNER, else npx.
+// Runner: --runner npx|pnpm|bun, else $SK_RUNNER, else npx. It is stopped after
+// $SK_RUNNER_TIMEOUT milliseconds, else 90 seconds.
 // --out writes the output to a temp file and prints the path instead.
 
 import { spawnSync } from "node:child_process";
@@ -33,6 +35,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { library, localSkills } from "./library.mjs";
 import { mcp } from "./mcp.mjs";
+import { sync } from "./sync.mjs";
 
 const args = process.argv.slice(2);
 let runner = process.env.SK_RUNNER || "npx";
@@ -55,9 +58,22 @@ function fail(message) {
   process.exit(2);
 }
 
+// The skills CLI release sk was checked against. Unpinned, the runner asks the
+// registry for the latest on every call.
+const SKILLS_CLI = "skills@1.9.0";
+// A runner with no network or no writable cache waits forever otherwise.
+const RUNNER_TIMEOUT = Number(process.env.SK_RUNNER_TIMEOUT) || 90_000;
+
 // `skills` through the chosen runner. Windows needs a shell to find npx.cmd.
 function skills(...cliArgs) {
   return run(cliArgs, {});
+}
+
+function finished(bin, result) {
+  if (result.error || result.signal) {
+    fail(`${bin} ${SKILLS_CLI} did not finish (${result.error?.code ?? result.signal}); no network or npm cache?`);
+  }
+  return result.status ?? 1;
 }
 
 function run(cliArgs, { cwd, quiet }) {
@@ -68,27 +84,30 @@ function run(cliArgs, { cwd, quiet }) {
   }[runner] ?? fail(`unknown runner ${runner}; use npx, pnpm or bun`);
   const windows = process.platform === "win32";
   // With a shell, Windows splits unquoted arguments at spaces ("C:\Users\Jane Doe\...").
-  const argv = [...pre, "skills", ...cliArgs].map((a) =>
+  const argv = [...pre, SKILLS_CLI, ...cliArgs].map((a) =>
     windows && /\s/.test(a) ? `"${a}"` : a,
   );
   if (quiet) {
-    return spawnSync(bin, argv, { stdio: "ignore", shell: windows, cwd }).status ?? 1;
+    return finished(bin, spawnSync(bin, argv, { stdio: "ignore", shell: windows, cwd, timeout: RUNNER_TIMEOUT }));
   }
   if (!out) {
-    const result = spawnSync(bin, argv, { stdio: "inherit", shell: windows });
-    return result.status ?? 1;
+    return finished(bin, spawnSync(bin, argv, { stdio: "inherit", shell: windows, timeout: RUNNER_TIMEOUT }));
   }
   const result = spawnSync(bin, argv, {
     stdio: ["ignore", "pipe", "inherit"],
     shell: windows,
     maxBuffer: 64 * 1024 * 1024,
+    timeout: RUNNER_TIMEOUT,
   });
-  const text = result.stdout?.toString() ?? "";
+  const status = finished(bin, result);
+  save(result.stdout?.toString() ?? "");
+  return status;
+}
+
+function save(text) {
   const file = join(mkdtempSync(join(tmpdir(), "sk-")), "skill.txt");
   writeFileSync(file, text);
-  const lines = text.split("\n").length;
-  console.log(`Saved ${lines} lines to ${file}. Read all of it before acting.`);
-  return result.status ?? 1;
+  console.log(`Saved ${text.split("\n").length} lines to ${file}. Read all of it before acting.`);
 }
 
 function find(words) {
@@ -125,11 +144,32 @@ function find(words) {
 function use(target, extra) {
   target = alias(target);
   if (!target) fail("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const local = named(target);
+  const local = named(target) ?? (existsSync(join(resolve(target), "SKILL.md")) ? resolve(target) : undefined);
+  if (local && extra.length === 0) return useLocal(local);
   if (local) return skills("use", local, ...extra);
-  if (existsSync(join(resolve(target), "SKILL.md"))) return skills("use", resolve(target), ...extra);
   if (target.includes("/")) return skills("use", target, ...extra);
   fail(`no skill named ${target} in ${library} or .claude/skills; run: node sk.mjs find ${target}`);
+}
+
+// A skill already on disk needs no runner or registry. This is the prompt
+// `skills use <dir>` prints (skills@1.9.0 src/use.ts), built in-process.
+function useLocal(dir) {
+  const skillDir = join(mkdtempSync(join(tmpdir(), "skills-use-")), dir.split(sep).filter(Boolean).at(-1));
+  cpSync(dir, skillDir, { recursive: true, dereference: true });
+  const parts = [
+    "You are being given a Skill to execute for the user's next request.",
+    "Use the following SKILL.md as your instructions:",
+    `<SKILL.md>\n${readFileSync(join(skillDir, "SKILL.md"), "utf8")}\n</SKILL.md>`,
+  ];
+  if (readdirSync(skillDir).some((n) => n !== "SKILL.md")) {
+    parts.push(
+      `Supporting files for this skill were downloaded to:\n${skillDir}\n\nWhen the SKILL.md references relative paths, read them from that directory.`,
+    );
+  }
+  const text = `${parts.join("\n\n")}\n`;
+  if (out) save(text);
+  else process.stdout.write(text);
+  return 0;
 }
 
 // What Claude Code inserts when the user picks a skill from the @ menu (mcp --resources):
@@ -450,11 +490,13 @@ switch (command) {
     process.exit(prune(rest));
   case "index":
     process.exit(index(rest));
+  case "sync":
+    process.exit(sync(rest));
   case "mcp":
     mcp(rest);
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | mcp [--resources]",
+      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | sync [--dry-run] [--manifest <file>] [--json] | mcp [--resources]",
     );
 }

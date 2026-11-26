@@ -1,0 +1,219 @@
+// Run: node --test test/
+// Every test gets its own home folder and library, so nothing real is read or written.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.mjs");
+
+function world(skills = { "security/vault": "Vault", "git/commit": "Commit" }) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-test-")));
+  const home = join(root, "home");
+  const lib = join(root, "library");
+  for (const [path, title] of Object.entries(skills)) {
+    mkdirSync(join(lib, path, "references"), { recursive: true });
+    writeFileSync(join(lib, path, "SKILL.md"), `---\nname: ${path.split("/")[1]}\ndescription: ${title} skill\n---\n\n# ${title}\n`);
+    writeFileSync(join(lib, path, "references", "note.txt"), `${title}\n`);
+  }
+  const git = (...a) => execFileSync("git", ["-C", lib, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "first");
+  mkdirSync(home, { recursive: true });
+  const w = {
+    home,
+    lib,
+    manifest: join(home, ".config", "sk", "manifest.json"),
+    receipts: join(home, ".local", "state", "sk", "receipts.jsonl"),
+    head: git("rev-parse", "HEAD").toString().trim(),
+    sk: (...args) =>
+      spawnSync(process.execPath, [SK, ...args], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib },
+      }),
+    write: (names) => {
+      mkdirSync(dirname(w.manifest), { recursive: true });
+      writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: Object.fromEntries(names.map((n) => [n, { tier: "always-on" }])) }));
+    },
+  };
+  return w;
+}
+
+// Every path under dir with what it is, so two runs can be compared exactly.
+function tree(dir) {
+  const hash = createHash("sha256");
+  const walk = (at) => {
+    for (const name of readdirSync(at).sort()) {
+      const path = join(at, name);
+      const st = lstatSync(path);
+      if (st.isSymbolicLink()) hash.update(`L ${path} ${readlinkSync(path)}\n`);
+      else if (st.isDirectory()) (hash.update(`D ${path}\n`), walk(path));
+      else hash.update(`F ${path} `).update(readFileSync(path)).update("\n");
+    }
+  };
+  walk(dir);
+  return hash.digest("hex");
+}
+
+test("a dry run writes nothing", () => {
+  const w = world();
+  w.write(["vault", "commit"]);
+  const before = tree(w.home);
+  const run = w.sk("sync", "--dry-run");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /would link .*\.claude\/skills\/vault/);
+  assert.match(run.stdout, /dry run, nothing written/);
+  assert.equal(tree(w.home), before);
+});
+
+test("one link in the Claude folder serves the agents that read it, and Codex keeps its library link", () => {
+  const w = world();
+  w.write(["vault", "commit"]);
+  mkdirSync(join(w.home, ".codex", "skills"), { recursive: true });
+  symlinkSync(w.lib, join(w.home, ".codex", "skills", "library"));
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(realpathSync(join(w.home, ".claude", "skills", "vault")), join(w.lib, "security", "vault"));
+  assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["library"]);
+  assert.equal(existsSync(join(w.home, ".cursor", "skills")), false);
+  assert.equal(existsSync(join(w.home, ".config", "opencode", "skills")), false);
+  assert.match(run.stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2/);
+});
+
+test("a second sync changes nothing", () => {
+  const w = world();
+  w.write(["vault", "commit"]);
+  assert.equal(w.sk("sync").status, 0);
+  const after = tree(w.home);
+  const again = w.sk("sync");
+  assert.match(again.stdout, /: 0 change\(s\), 0 skipped, 0 receipt\(s\)/);
+  assert.equal(tree(w.home), after);
+});
+
+test("the manifest and the receipts carry the commit, and a changed file shows as dirty", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const clean = JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault;
+  assert.deepEqual(
+    { tier: clean.tier, path: clean.path, version: clean.version, dirty: clean.dirty },
+    { tier: "always-on", path: "security/vault", version: w.head, dirty: false },
+  );
+  const receipts = () => readFileSync(w.receipts, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(receipts().map((r) => [r.skill, r.agent, r.version]), [
+    ["vault", "claude", w.head],
+    ["vault", "codex", w.head],
+    ["vault", "opencode", w.head],
+    ["vault", "cursor", w.head],
+  ]);
+  // No library link in this home, so Codex got a link of its own.
+  assert.equal(realpathSync(join(w.home, ".codex", "skills", "vault")), join(w.lib, "security", "vault"));
+
+  writeFileSync(join(w.lib, "security", "vault", "references", "note.txt"), "edited\n");
+  w.sk("sync");
+  const edited = JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault;
+  assert.equal(edited.dirty, true);
+  assert.equal(edited.version, w.head);
+  assert.notEqual(edited.digest, clean.digest);
+  assert.equal(receipts().length, 8);
+});
+
+test("dangling links go, and a skill folder sync did not make stays", () => {
+  const w = world();
+  w.write(["vault", "commit"]);
+  const cursor = join(w.home, ".cursor", "skills");
+  const claude = join(w.home, ".claude", "skills");
+  mkdirSync(cursor, { recursive: true });
+  symlinkSync("../../.agents/skills/local/gone", join(cursor, "gone"));
+  mkdirSync(join(claude, "vault"), { recursive: true });
+  writeFileSync(join(claude, "vault", "SKILL.md"), "mine\n");
+
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /did remove .*\.cursor\/skills\/gone \(dangling\)/);
+  assert.equal(existsSync(join(cursor, "gone")), false);
+  assert.equal(readFileSync(join(claude, "vault", "SKILL.md"), "utf8"), "mine\n");
+  assert.match(run.stdout, /skipped vault for claude: .*\.claude\/skills\/vault/);
+  // Cursor and OpenCode read the Claude folder too, so the name is taken for them as well.
+  assert.equal(existsSync(join(cursor, "vault")), false);
+  assert.equal(realpathSync(join(claude, "commit")), join(w.lib, "git", "commit"));
+});
+
+test("a skill dropped from the manifest loses the link sync made, and a hand-made link stays", () => {
+  const w = world();
+  w.write(["vault"]);
+  const claude = join(w.home, ".claude", "skills");
+  mkdirSync(claude, { recursive: true });
+  symlinkSync(join(w.lib, "git", "commit"), join(claude, "commit"));
+  w.sk("sync");
+  w.write([]);
+  const run = w.sk("sync");
+  assert.match(run.stdout, /did remove .*\.claude\/skills\/vault \(not in the manifest\)/);
+  assert.deepEqual(readdirSync(claude), ["commit"]);
+});
+
+test("a name the library does not have fails before anything is written", () => {
+  const w = world();
+  w.write(["vault", "nope"]);
+  const before = tree(w.home);
+  const run = w.sk("sync");
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /nope: 0 skills match/);
+  assert.equal(tree(w.home), before);
+});
+
+test("use prints a library skill without starting a runner", () => {
+  const w = world();
+  const run = w.sk("use", "vault", "--runner", "no-such-runner");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /<SKILL\.md>\n---\nname: vault/);
+  const dir = /downloaded to:\n(.+)\n/.exec(run.stdout)[1];
+  assert.equal(readFileSync(join(dir, "references", "note.txt"), "utf8"), "Vault\n");
+});
+
+test("a runner that never answers is stopped, and the pinned skills release is what it was asked for", () => {
+  const w = world();
+  const bin = join(w.home, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "npx"), `#!/bin/sh\necho "$@" > "${w.home}/npx-args"\nexec sleep 30\n`);
+  chmodSync(join(bin, "npx"), 0o755);
+  const run = spawnSync(process.execPath, [SK, "use", "owner/repo@skill", "--out"], {
+    encoding: "utf8",
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: w.home, SKILLS_HOME: w.lib, SK_RUNNER_TIMEOUT: "2000" },
+  });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /npx skills@1\.9\.0 did not finish/);
+  assert.equal(readFileSync(join(w.home, "npx-args"), "utf8"), "--yes skills@1.9.0 use owner/repo@skill\n");
+});
+
+test("a library skill that is itself a link to another checkout still counts as inside Codex's library link", () => {
+  const w = world();
+  const elsewhere = join(w.home, "..", "checkout", "pyokka");
+  mkdirSync(elsewhere, { recursive: true });
+  writeFileSync(join(elsewhere, "SKILL.md"), "---\nname: pyokka\ndescription: Linked in\n---\n");
+  symlinkSync(elsewhere, join(w.lib, "git", "pyokka"));
+  w.write(["pyokka"]);
+  mkdirSync(join(w.home, ".codex", "skills"), { recursive: true });
+  symlinkSync(w.lib, join(w.home, ".codex", "skills", "library"));
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["library"]);
+  assert.equal(realpathSync(join(w.home, ".claude", "skills", "pyokka")), realpathSync(elsewhere));
+});

@@ -50,7 +50,7 @@ Under the hood the agent runs `scripts/sk.mjs`, a dependency-free Node script, s
 | You ask for | `node sk.mjs ...` does |
 | --- | --- |
 | `find <words>` | scores each local skill's name and description against the words, then runs `npx skills find <words>` |
-| `use <name>` | `npx skills use <library>/<name>` or `<library>/<category>/<name>`, or the skill in `.claude/skills` when the library has none. Two categories with the same name: pass `<category>/<name>` |
+| `use <name>` | the prompt `npx skills use <folder>` would print, built by `sk` itself from `<library>/<name>` or `<library>/<category>/<name>`, or the skill in `.claude/skills` when the library has none. No runner or network involved. Two categories with the same name: pass `<category>/<name>` |
 | `use owner/repo@skill` | `npx skills use owner/repo@skill` |
 | `link <target>` | Claude Code only: the library folder, or the registry skill fetched with `skills add --copy`, copied into `~/.claude/skills/<session>-<name>` (the first 8 characters of the session id) without `disable-model-invocation`, so sessions loading the same skill don't share a folder. Refuses to replace a skill it didn't make |
 | `unlink <name>` | deletes the copy's `SKILL.md`, so it leaves the listing. Its other files stay at the paths the Skill tool gave it until the session ends |
@@ -99,9 +99,32 @@ Turning off the catalog also hides sk's description from the model. The [Codex i
 
 The pickers were checked on macOS with CLI 0.163.0 and desktop backend 0.163.0-alpha.11.1. Codex scans deeper than sk's library search, so nested examples and duplicate names may also appear. Check the path when choosing between them.
 
+## A few skills installed everywhere: `sk sync`
+
+Loading on demand suits the long tail. For the handful you use every week, list them in one manifest and `sk sync` links them into each agent's own skill folder:
+
+```json
+{ "version": 1, "skills": { "vault": { "tier": "always-on" }, "finish-task": { "tier": "core" } } }
+```
+
+The manifest is `~/.config/sk/manifest.json`, or `$SK_MANIFEST`, or `--manifest <file>`. A tier is `always-on`, `core` or `domain`. It is a label for you; every listed skill gets installed.
+
+```
+node <sk folder>/scripts/sk.mjs sync --dry-run   # print what would change
+node <sk folder>/scripts/sk.mjs sync             # do it
+```
+
+Each skill becomes a symlink to its library folder, written once and only where an agent can't already see it. Claude Code reads `~/.claude/skills`. OpenCode and Cursor read that folder too, so one link there serves all three, and their own folders stay empty. Codex needs nothing when `~/.codex/skills/library` already links the whole library. Without that link it gets its own under `~/.codex/skills`.
+
+sync also removes dangling symlinks from the four agent folders, and the links it made for skills you later take out of the manifest (it keeps the list in `~/.local/state/sk/sync.json`). It never replaces a folder or a live link it didn't make: a name that is already taken is reported and skipped. A second run with nothing changed writes nothing.
+
+After a sync the manifest also records, per skill, its library `path`, `version` (the last commit that touched the skill), `dirty` (it has uncommitted changes, or no commit) and `digest` (a hash of its files). The links point at the working tree, so `version` describes the skill at the last sync, and `digest` is what tells two uncommitted states apart. Each time a skill arrives at an agent or its version changes, a line goes to `~/.local/state/sk/receipts.jsonl` with the skill, version, digest and agent. `$SK_STATE` moves that folder.
+
+Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short.
+
 ## Why not just `npx skills use`
 
-`sk` calls `npx skills use` for every load, so the skill still isn't installed. What it adds:
+`sk` calls `npx skills@1.9.0 use` for a registry skill and builds the same prompt itself for a library one, so the skill still isn't installed. The release is pinned, and a runner that hasn't answered in 90 seconds (`$SK_RUNNER_TIMEOUT`, in milliseconds) is stopped with an error instead of hanging the agent. What it adds:
 
 - Finding. `skills use` needs the exact `owner/repo@skill` or path. `/sk find` searches your library and skills.sh and you answer with a number, and "use the pdf skill" works because `sk` is the one description the agent always sees.
 - Short names. `/sk use pdf` means `$SKILLS_HOME/pdf`.
