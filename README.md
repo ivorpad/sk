@@ -99,9 +99,9 @@ Turning off the catalog also hides sk's description from the model. The [Codex i
 
 The pickers were checked on macOS with CLI 0.163.0 and desktop backend 0.163.0-alpha.11.1. Codex scans deeper than sk's library search, so nested examples and duplicate names may also appear. Check the path when choosing between them.
 
-## A few skills installed everywhere: `sk sync`
+## A few skills installed everywhere: the `sk` CLI
 
-Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk sync` put the same skills in every agent, on every machine.
+Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk` put the same skills in every agent, on every machine.
 
 Install the CLI (Node 18 or later, no dependencies):
 
@@ -112,62 +112,132 @@ npm install -g github:ivorpad/sk
 Then, with your skills in a git repository:
 
 ```
-sk init --repo https://github.com/you/skills.git --branch main --hooks
-sk add vault finish-task
-sk sync --dry-run     # print what would change
-sk sync               # do it
+sk init --repo https://github.com/you/skills.git --hooks
+sk add vault finish-task        # installs in every agent's folder at once
+sk claude                       # or: sk codex, sk opencode, sk cursor
 ```
 
-`init` writes the manifest. `add` and `remove` edit its skill list (`--tier always-on|core|domain`, a label for you; every listed skill is installed). `sync` links each one into Claude Code's, Codex's, OpenCode's and Cursor's own skill folder. `"agents": ["claude", "codex"]` in the manifest limits it to those, and takes sync's links back out of the others.
+`sk claude [args]` brings the skills up to date and starts Claude Code with your arguments passed through, and likewise for the others. It never holds a start up: the network gets five seconds, a problem is one line on stderr and the agent starts anyway, and when the manifest and lock file haven't changed since a start in the last ten minutes it skips the check. `"launch": {"cursor": "cursor-agent"}` in the manifest names the program when it isn't the usual one. If you start an agent directly, the `SessionStart` hook that `init --hooks` adds does the same refresh.
+
+`sk sync` is the same install by hand, with `--dry-run` to see what would change.
+
+### The manifest
 
 ```json
 {
   "version": 1,
-  "source": { "repo": "https://github.com/you/skills.git", "branch": "main" },
-  "skills": { "vault": { "tier": "always-on" }, "finish-task": { "tier": "core" } }
+  "sources": [
+    { "name": "team", "repo": "https://github.com/acme/skills.git", "ref": "stable" },
+    { "name": "mine", "repo": "https://github.com/you/skills.git" },
+    { "name": "local", "dir": "~/skills" }
+  ],
+  "skills": { "vault": { "tier": "core" }, "journal": { "tier": "domain", "from": "mine" } }
 }
 ```
 
-### From git, the same on every machine
+`init --repo <url>` or `--dir <folder>` adds a source (`--name`, `--ref`). `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others.
 
-With a `source`, sync keeps its own checkout of that repository, brings it to the tip of the branch (or to `"commit": "<sha>"` if you pin one) and links from there. Push a skill from one machine and the next `sk sync` anywhere else has it. The repository can hold skills at `<name>/SKILL.md` or `<category>/<name>/SKILL.md`. `"path": "~/my/checkout"` makes sync use a checkout of yours, which it will only ever fast-forward.
+### Sources are layers
+
+The first source is the team's. Later ones, a personal repository or a plain folder, only add.
+
+- A source can carry `sk.json` at its root, `{ "skills": { "deploy": { "tier": "always-on" } } }`: the skills everyone using that source gets, without listing them. Your manifest adds to those and can't remove them.
+- A name two sources both have is never picked for you. sync stops and asks for `sk add <name> --from <source>`. A skill the team lists can't be replaced by one of yours with the same name.
+- sk only ever reads a source. It has no command that pushes, so a personal skill can't end up in the team's repository through it.
+- With no sources, the one layer is the folder `SKILLS_HOME` points at, as it stands.
+
+### Versions
+
+`ref` is a branch or a tag. A branch moves, so `"ref": "stable"` is a channel: every sync follows it. A tag doesn't, so `"ref": "v1.4.0"` stays put. `"commit": "<sha>"` pins harder still. `"path": "~/my/checkout"` makes sk use a checkout of yours, which it will only ever fast-forward.
+
+Beside the manifest, `manifest.lock.json` records what each source resolved to (repo, ref, branch or tag, commit) and what each skill is: its source, path, `version` (the last commit that touched it), `dirty` and `digest` (a hash of its files). Your manifest is never rewritten. `sk sync --frozen` installs exactly the commits in the lock file, which is how a second machine reproduces the first. The usage log records the same version for every load.
 
 - A checkout with uncommitted changes is left exactly as it is, and sync stops and says so. It never resets, cleans or forces.
-- A manifest skill the new commit doesn't have stops sync before the checkout moves, naming every missing one. The agents stay on the commit they had.
-- When the remote can't be reached, sync says so and goes on with the commit it already has. `$SK_FETCH_TIMEOUT` (milliseconds, 30 seconds by default) bounds the wait.
-- A dry run doesn't move the checkout or create one. It opens the new commit in a throwaway worktree (a throwaway clone, the first time) to show what would change.
-- A user name or token in the remote's URL is never printed or logged.
+- The checkout moves only after the whole manifest has been checked against the new commit. A manifest skill the new commit lacks stops sync, naming every one, and the agents stay on the commit they had.
+- When the remote can't be reached, sync says so and goes on with the commit it has. `$SK_FETCH_TIMEOUT` (milliseconds, 30 seconds by default) bounds the wait.
+- A dry run moves nothing and creates no checkout. It opens the new commit in a throwaway worktree (a throwaway clone, the first time).
+- A user name or token in a remote's URL is never printed or logged.
 
-Without a `source`, the library is the folder `SKILLS_HOME` points at, as it stands.
+### One skill, every harness
 
-`--hooks` on `init` adds a `SessionStart` hook to Claude Code and Codex that runs `sk sync --hook`: the same sync, silent, always exit 0, five seconds for the network, skipped when it fetched in the last ten minutes or another sync is running. A problem goes to `hook-errors.log`.
+A skill is written once, with no wording for a particular model. What differs between harnesses is spelling, and sk handles that. A skill says what it needs under `metadata`:
+
+```yaml
+metadata:
+  sk-invocation: explicit      # load only when asked for by name
+  sk-paths: "src/**/*.sql"     # offer only when working on matching files
+```
+
+| Request | Claude Code, OpenCode | Cursor | Codex |
+|---|---|---|---|
+| `sk-invocation: explicit` | `disable-model-invocation: true` | `disable-model-invocation: true` | `agents/openai.yaml` with `policy.allow_implicit_invocation: false` |
+| `sk-paths` | not mapped | `paths` | not mapped |
+
+A skill that asks for nothing is a symlink in each agent's folder. One that asks gets a copy per harness, in sk's data folder, with that one change and the rest byte for byte. Each row was checked against that harness's own skills docs on 26 Nov 2026. Tool names are not mapped. A skill that carries an `overlays/` folder of per-model wording is installed as its base only, and sync says so: every agent's folder is one Cursor also reads, and Cursor runs any model.
 
 ### What it touches
 
-Each skill becomes a symlink in each agent's own folder. sync also removes dangling symlinks from those folders, printing where each pointed, and the links it made for skills you later take out of the manifest. It keeps its links and their targets in `sync.json`, and a link that no longer points where sync pointed it is yours. To keep a dangling link, such as one whose target sits on a disk that isn't always mounted, name it: `"keep": ["terminal-browser"]`.
+sk writes only its own symlinks, in each agent's own skill folder, and keeps the list in `sync.json`.
 
-It never replaces a folder or a live link it didn't make:
+- It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
+- A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
+- A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
+- Dangling links that aren't sk's stay unless you run `sk sync --prune`, which prints where each pointed. `"keep": ["name"]` protects one even then.
+- A link of sk's that you repointed is yours from then on.
 
-- A folder already there under a skill's name **with the same files** is that skill, and counts.
-- One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor, for instance), since the agent would list both.
-- A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it, so the agent sees the manifest's skills only.
-
-The last line says whether every agent ends up with the same skills: no skips, no different copies, no link to the whole library. A second run with nothing changed writes nothing, and any flag sync doesn't know stops it before it writes, so a mistyped `--dry-run` can't become a real run.
-
-### Versions and receipts
-
-After a sync the manifest records, per skill, its `path` in the library, `version` (the last commit that touched the skill), `dirty` (uncommitted changes, or no commit) and `digest` (a hash of the files git tracks or would track, read through links). From a git source every skill is clean, so `version` says exactly what is installed. Each time a skill arrives at an agent or its version changes, a line goes to `receipts.jsonl` with the skill, version, digest and agent.
+The last line of a sync says whether every agent ends up with the same skills: no skips, no different copies, no link to the whole library. A second run with nothing changed writes nothing. Any flag sync doesn't know stops it before it writes, so a mistyped `--dry-run` can't become a real run. Each time a skill arrives at an agent or its version changes, a line goes to `receipts.jsonl`.
 
 ### Where sk keeps things
 
 | File | Location |
 |---|---|
-| Manifest | `$SK_MANIFEST`, else `$XDG_CONFIG_HOME/sk/manifest.json`, else `~/.config/sk/manifest.json` (`%APPDATA%\sk` on Windows) |
-| `sync.json`, `receipts.jsonl`, `usage.jsonl` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.local/state/sk` (`%LOCALAPPDATA%\sk\state`) |
-| Checkouts of git sources | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.local/share/sk` (`%LOCALAPPDATA%\sk\data`) |
+| Manifest and lock file | `$SK_MANIFEST`, else `$XDG_CONFIG_HOME/sk/manifest.json`, else `~/.config/sk/manifest.json` (`%APPDATA%\\sk` on Windows) |
+| `sync.json`, `receipts.jsonl`, `usage.jsonl` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.local/state/sk` (`%LOCALAPPDATA%\\sk\\state`) |
+| Checkouts of git sources, per-harness copies | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.local/share/sk` (`%LOCALAPPDATA%\\sk\\data`) |
 | Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor` |
 
-Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short. A skill with `disable-model-invocation: true` keeps it: the link is the library folder itself, so on Claude Code it shows up as a `/` command and stays out of the model's list.
+Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short.
+
+## Checking skills: `sk lint` and `sk eval`
+
+`sk lint` checks skills against rules that hold for every model: `sk lint` for the manifest's skills, `sk lint --all` for the library, `sk lint <folder>` for one skill or a folder of them. Errors exit 1. Warnings do with `--strict`. `--json` gives the findings as data.
+
+| Rule | Level | What it wants |
+|---|---|---|
+| `description` | error | Says when to use the skill ("Does X. Use when Y."), at most 1024 characters |
+| `description-length` | warning | Under 300 characters |
+| `frontmatter`, `name` | error | A frontmatter block, and a lowercase hyphenated name |
+| `name-folder`, `harness-fields` | warning | Name equal to the folder, and no harness-only fields in the base (use `metadata`) |
+| `length` | error | SKILL.md under 500 lines, a router to reference files |
+| `reference-depth`, `reference-eager` | error | Reference files don't link to other reference files, and are read on a condition, never all up front |
+| `shouting` | error | No MUST, NEVER, ALWAYS, CRITICAL, IMPORTANT, and no phrase in capitals |
+| `bare-never` | warning | "never" comes with a reason or a scope |
+| `reasoning-scaffold` | error | No "think step by step", "show your reasoning", "double-check everything" |
+| `done` | error | Says what done is |
+| `steps` | error | Numbered steps, and a step that says how to check it worked |
+| `recovery-table` | error | A table of what can fail and what to do then |
+| `mcp-json`, `overlays` | error | No `.mcp.json`, and no folder of per-model wording |
+| `portable` | warning | No path from one machine |
+
+Wording inside code fences and code spans isn't read as wording. In a skills repository's CI:
+
+```yaml
+- uses: actions/setup-node@v4
+- run: npx --yes github:ivorpad/sk lint .
+```
+
+`sk eval <skill>` runs the cases in the skill's `evals/cases.json`:
+
+```json
+{ "cases": [
+  { "id": "sorts", "type": "golden", "run": ["scripts/sort.sh", "b", "a"], "expect": { "exit": 0, "stdout": "a b\n" } },
+  { "id": "uses-probe", "type": "trajectory", "prompt": "Input: zebra apple",
+    "expect": { "loaded": true, "ran": ["probe\\.txt"], "never": ["rm -rf"], "final": "^OK:" } },
+  { "id": "tone", "type": "judged", "prompt": "...", "rubric": "..." }
+] }
+```
+
+A golden case runs one of the skill's own scripts and compares the output exactly, so no model is involved. A trajectory case checks what an agent did with a prompt: that the skill loaded, what it ran or read, what it must not have run, and its final answer. `--replay <folder>` grades saved transcripts (`<id>.<agent>.jsonl`) and starts nothing. Without it, sk starts the installed agent (`--agent claude` or `codex`) on this machine with your settings and sign-in, so the skill has to be installed, the run costs what a prompt costs, and it is not a clean room. `--record <folder>` keeps the transcripts, which hold the prompt and the output. Judged cases are listed for the author and never graded. A case ends as pass, fail, pending or unknown, and only a fail exits 1. Codex doesn't report that a skill loaded, so that check is unknown there.
 
 ## Which skills get used: `sk hook`
 
