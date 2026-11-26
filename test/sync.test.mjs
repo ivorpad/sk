@@ -13,6 +13,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -147,7 +148,7 @@ test("dangling links go, and a skill folder sync did not make stays", () => {
 
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /did remove .*\.cursor\/skills\/gone \(dangling\)/);
+  assert.match(run.stdout, /did remove .*\.cursor\/skills\/gone -> \.\.\/\.\.\/\.agents\/skills\/local\/gone \(dangling\)/);
   assert.equal(existsSync(join(cursor, "gone")), false);
   assert.equal(readFileSync(join(claude, "vault", "SKILL.md"), "utf8"), "mine\n");
   assert.match(run.stdout, /skipped vault for claude: .*\.claude\/skills\/vault/);
@@ -165,7 +166,7 @@ test("a skill dropped from the manifest loses the link sync made, and a hand-mad
   w.sk("sync");
   w.write([]);
   const run = w.sk("sync");
-  assert.match(run.stdout, /did remove .*\.claude\/skills\/vault \(not in the manifest\)/);
+  assert.match(run.stdout, /did remove .*\.claude\/skills\/vault -> .*security\/vault \(not in the manifest\)/);
   assert.deepEqual(readdirSync(claude), ["commit"]);
 });
 
@@ -216,4 +217,100 @@ test("a library skill that is itself a link to another checkout still counts as 
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["library"]);
   assert.equal(realpathSync(join(w.home, ".claude", "skills", "pyokka")), realpathSync(elsewhere));
+});
+
+test("a mistyped flag stops sync before it writes", () => {
+  const w = world();
+  w.write(["vault"]);
+  const before = tree(w.home);
+  for (const flags of [["--dryrun"], ["--manifest"], ["--manifest", "--dry-run"]]) {
+    const run = w.sk("sync", ...flags);
+    assert.equal(run.status, 2, flags.join(" "));
+    assert.match(run.stderr, /usage: sync \[--dry-run\]/);
+  }
+  assert.equal(tree(w.home), before);
+});
+
+test("a link the user put where sync's link was is theirs, even after the skill leaves the manifest", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const mine = join(w.home, "mine");
+  mkdirSync(mine);
+  writeFileSync(join(mine, "SKILL.md"), "mine\n");
+  const path = join(w.home, ".claude", "skills", "vault");
+  rmSync(path);
+  symlinkSync(mine, path);
+  w.write([]);
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readlinkSync(path), mine);
+  assert.doesNotMatch(run.stdout, /remove .*\.claude/);
+  assert.match(run.stdout, /did remove .*\.codex\/skills\/vault/);
+});
+
+test("a file git ignores does not make a new version, and a linked file's content does", () => {
+  const w = world();
+  const vault = join(w.lib, "security", "vault");
+  writeFileSync(join(w.lib, ".gitignore"), "__pycache__/\n");
+  const outside = join(w.home, "..", "shared.md");
+  writeFileSync(outside, "one\n");
+  symlinkSync(outside, join(vault, "shared.md"));
+  execFileSync("git", ["-C", w.lib, "add", "-A"]);
+  execFileSync("git", ["-C", w.lib, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "link"]);
+  w.write(["vault"]);
+  w.sk("sync");
+  const digest = () => JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault.digest;
+  const first = digest();
+
+  mkdirSync(join(vault, "__pycache__"));
+  writeFileSync(join(vault, "__pycache__", "a.pyc"), "x");
+  assert.match(w.sk("sync").stdout, /: 0 change\(s\), 0 skipped, 0 receipt\(s\)/);
+  assert.equal(digest(), first);
+
+  writeFileSync(outside, "two\n");
+  assert.match(w.sk("sync").stdout, /did stamp vault/);
+  assert.notEqual(digest(), first);
+});
+
+test("a manifest that is a link stays a link", () => {
+  const w = world();
+  const kept = join(w.home, "dotfiles-manifest.json");
+  writeFileSync(kept, JSON.stringify({ version: 1, skills: { vault: { tier: "core", owner: "me" } } }));
+  mkdirSync(dirname(w.manifest), { recursive: true });
+  symlinkSync(kept, w.manifest);
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(readlinkSync(w.manifest), kept);
+  const entry = JSON.parse(readFileSync(kept, "utf8")).skills.vault;
+  assert.deepEqual([entry.tier, entry.owner, entry.version], ["core", "me", w.head]);
+});
+
+test("--json lists the plan, and --manifest picks the file", () => {
+  const w = world();
+  const file = join(w.home, "other.json");
+  writeFileSync(file, JSON.stringify({ version: 1, skills: { commit: { tier: "domain" } } }));
+  const run = w.sk("sync", "--dry-run", "--json", "--manifest", file);
+  assert.equal(run.status, 0, run.stderr);
+  const plan = JSON.parse(run.stdout);
+  assert.equal(plan.dryRun, true);
+  assert.deepEqual(plan.links.map((l) => l.skill), ["commit", "commit"]);
+  assert.equal(plan.stamps[0].to, w.head);
+});
+
+test("a folder sync cannot write to stops it with a message, and the next run finishes the job", () => {
+  const w = world();
+  w.write(["vault"]);
+  const codex = join(w.home, ".codex");
+  mkdirSync(codex);
+  chmodSync(codex, 0o555);
+  const stopped = w.sk("sync");
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /sync stopped part way: EACCES/);
+  chmodSync(codex, 0o755);
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  w.write([]);
+  w.sk("sync");
+  assert.deepEqual(readdirSync(join(w.home, ".claude", "skills")), []);
+  assert.deepEqual(readdirSync(join(codex, "skills")), []);
 });

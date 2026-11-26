@@ -7,7 +7,8 @@
 // dirty (uncommitted changes, or no commit at all) and digest (its files).
 // State: $SK_STATE, else ~/.local/state/sk: receipts.jsonl gets one line per
 // skill and agent whenever a skill arrives or its version changes, and
-// sync.json lists the links sync made, the only live links it ever removes.
+// sync.json lists the links sync made and where each pointed, the only live
+// links it ever removes.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -17,9 +18,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -57,11 +60,12 @@ function real(path) {
   }
 }
 
-function isLink(path) {
+// Where a symlink points, as written. Undefined for anything that is not one.
+function linkText(path) {
   try {
-    return lstatSync(path).isSymbolicLink();
+    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -78,23 +82,40 @@ function writeJson(file, value) {
 
 // The last commit that touched the skill, whether its files differ from that
 // commit, and a hash of the files themselves, which is what identifies a skill
-// with uncommitted changes.
+// with uncommitted changes. For a skill folder that links into another
+// checkout, the commit is that checkout's. The hash covers what git tracks or
+// would track, so a __pycache__ git ignores does not make a new version, and
+// it reads through links, so a linked file's content counts.
 function stamp(dir) {
   const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8" });
   const version = git("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
   const dirty = version === null || git("status", "--porcelain", "--", ".").stdout.trim() !== "";
+  const listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".");
+  const files = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean) : walk(dir, "");
   const hash = createHash("sha256");
-  const walk = (at, rel) => {
-    for (const e of readdirSync(at, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if ([".git", "node_modules", ".DS_Store"].includes(e.name)) continue;
-      const path = join(at, e.name);
-      const name = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(path, name);
-      else if (e.isFile()) hash.update(`${name}\0`).update(readFileSync(path)).update("\0");
-    }
-  };
-  walk(dir, "");
+  for (const name of files.flatMap((f) => expand(dir, f)).sort()) {
+    hash.update(`${name}\0`).update(readFileSync(join(dir, name))).update("\0");
+  }
   return { version, dirty, digest: hash.digest("hex").slice(0, 16) };
+}
+
+// Every file under dir/rel, for a library that is not a git checkout.
+function walk(dir, rel) {
+  return readdirSync(join(dir, rel))
+    .filter((n) => ![".git", "node_modules", ".DS_Store"].includes(n))
+    .flatMap((n) => expand(dir, rel ? `${rel}/${n}` : n));
+}
+
+// A listed path as the files it holds: itself, the files of a folder (git
+// lists a link to a folder as one entry), or nothing when it is gone.
+function expand(dir, rel) {
+  let st;
+  try {
+    st = statSync(join(dir, rel));
+  } catch {
+    return [];
+  }
+  return st.isDirectory() ? walk(dir, rel) : st.isFile() ? [rel] : [];
 }
 
 // Everything sync would do, as data: nothing here writes.
@@ -128,15 +149,19 @@ function plan(manifestFile, stateFile) {
     return folders.get(root);
   };
 
+  // A link goes when it leads nowhere, or when sync made it, it still points
+  // where sync pointed it, and its skill has left the manifest.
   const removals = [];
   const wanted = new Set(skills.map((s) => s.real));
+  const made = new Map(state.links.map((l) => [l.path, l.target]));
   for (const root of table.map((a) => a.write)) {
     for (const [name, target] of listing(root)) {
       const path = join(root, name);
-      if (!isLink(path)) continue;
-      const dropped = state.links.includes(path) && !wanted.has(target);
+      const text = linkText(path);
+      if (text === undefined) continue;
+      const dropped = made.get(path) === text && !wanted.has(target);
       if (target !== undefined && !dropped) continue;
-      removals.push({ path, reason: target === undefined ? "dangling" : "not in the manifest" });
+      removals.push({ path, target: text, reason: target === undefined ? "dangling" : "not in the manifest" });
       listing(root).delete(name);
     }
   }
@@ -175,22 +200,31 @@ function plan(manifestFile, stateFile) {
 }
 
 function apply(p, manifestFile, stateFile, stateDir) {
-  for (const r of p.removals) {
-    if (isLink(r.path)) rmSync(r.path);
-  }
-  for (const l of p.links) {
-    mkdirSync(dirname(l.path), { recursive: true });
-    symlinkSync(l.target, l.path, "dir");
+  // The state file is written even when a step fails, so a link made before
+  // the failure is still known to be sync's.
+  const gone = new Set();
+  const added = [];
+  try {
+    for (const r of p.removals) {
+      if (linkText(r.path) === r.target) rmSync(r.path);
+      gone.add(r.path);
+    }
+    for (const l of p.links) {
+      mkdirSync(dirname(l.path), { recursive: true });
+      symlinkSync(l.target, l.path, "dir");
+      added.push({ path: l.path, target: l.target });
+    }
+  } finally {
+    const links = [...p.state.links.filter((l) => !gone.has(l.path)), ...added];
+    if (added.length > 0 || links.length !== p.state.links.length) writeJson(stateFile, { links });
   }
   if (p.stamps.length > 0) {
     for (const s of p.skills) {
       p.manifest.skills[s.name] = { ...s.entry, path: s.path, version: s.version, dirty: s.dirty, digest: s.digest };
     }
-    writeJson(manifestFile, p.manifest);
+    // Through a linked manifest, so the link stays a link.
+    writeJson(real(manifestFile), p.manifest);
   }
-  const gone = new Set(p.removals.map((r) => r.path));
-  const made = [...p.state.links.filter((l) => !gone.has(l)), ...p.links.map((l) => l.path)];
-  if (p.links.length > 0 || made.length !== p.state.links.length) writeJson(stateFile, { links: made });
 
   const restamped = new Set(p.stamps.map((s) => s.skill));
   const ts = new Date().toISOString();
@@ -209,10 +243,17 @@ function apply(p, manifestFile, stateFile, stateDir) {
 
 // sync [--dry-run] [--manifest <file>] [--json]
 export function sync(flags) {
-  const dry = flags.includes("--dry-run");
+  // A mistyped --dry-run must not turn into a real run.
+  const usage = (message) => {
+    process.stderr.write(`sk: ${message}; usage: sync [--dry-run] [--manifest <file>] [--json]\n`);
+    return 2;
+  };
   const mi = flags.indexOf("--manifest");
-  const manifestFile =
-    (mi !== -1 && flags[mi + 1]) || process.env.SK_MANIFEST || join(homedir(), ".config", "sk", "manifest.json");
+  if (mi !== -1 && (flags[mi + 1] === undefined || flags[mi + 1].startsWith("--"))) return usage("--manifest needs a file");
+  const unknown = flags.filter((f, i) => !["--dry-run", "--json", "--manifest"].includes(f) && !(mi !== -1 && i === mi + 1));
+  if (unknown.length > 0) return usage(`sync does not take ${unknown.join(" ")}`);
+  const dry = flags.includes("--dry-run");
+  const manifestFile = (mi !== -1 && flags[mi + 1]) || process.env.SK_MANIFEST || join(homedir(), ".config", "sk", "manifest.json");
   const stateDir = process.env.SK_STATE || join(homedir(), ".local", "state", "sk");
   const stateFile = join(stateDir, "sync.json");
   let p;
@@ -222,14 +263,20 @@ export function sync(flags) {
     process.stderr.write(`sk: ${e.message}\n`);
     return 2;
   }
-  const receipts = dry ? 0 : apply(p, manifestFile, stateFile, stateDir);
+  let receipts = 0;
+  try {
+    if (!dry) receipts = apply(p, manifestFile, stateFile, stateDir);
+  } catch (e) {
+    process.stderr.write(`sk: sync stopped part way: ${e.message}. Fix that and run it again; it picks up where it stopped\n`);
+    return 1;
+  }
   if (flags.includes("--json")) {
     const { removals, links, skips, reach, stamps } = p;
     console.log(JSON.stringify({ dryRun: dry, removals, links, skips, reach, stamps }, null, 1));
     return 0;
   }
   const verb = dry ? "would" : "did";
-  for (const r of p.removals) console.log(`${verb} remove ${r.path} (${r.reason})`);
+  for (const r of p.removals) console.log(`${verb} remove ${r.path} -> ${r.target} (${r.reason})`);
   for (const l of p.links) console.log(`${verb} link ${l.path} -> ${l.target}`);
   for (const s of p.skips) console.log(`skipped ${s.skill} for ${s.agent}: ${s.path} (${s.reason})`);
   for (const s of p.stamps) {
