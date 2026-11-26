@@ -66,8 +66,13 @@ function hooks(file, wanted, sk) {
   for (const { event, matcher, args } of wanted) {
     if (config.hooks[event] !== undefined && !Array.isArray(config.hooks[event])) return { problem: `${file}: hooks.${event} is not a list` };
     const groups = (config.hooks[event] ??= []);
-    // An entry sk wrote before, under any path, with whatever VAR=value the user put in front.
-    const mine = new RegExp(`^((?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*)(?:.*[\\\\/"' ])?sk(?:\\.mjs|\\.cmd)?["']? ${args}$`);
+    // An entry sk wrote before: optional VAR=value words, optionally a node,
+    // then sk under any path, then exactly these arguments. A command that
+    // wraps sk in anything else (timeout, cd, env) is the user's and is left alone.
+    const word = `(?:"[^"]*"|'[^']*'|\\S+)`;
+    const mine = new RegExp(
+      `^((?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*)(?:(?=${word}\\s)["']?[^"'\\s]*node(?:\\.exe)?["']?\\s+)?["']?(?:[^"'\\s]*[\\\\/])?sk(?:\\.mjs|\\.cmd)?["']? ${args}$`,
+    );
     const old = groups.flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks : [])).find((h) => typeof h?.command === "string" && mine.test(h.command));
     if (old) old.command = `${mine.exec(old.command)[1]}${sk} ${args}`;
     else groups.push({ ...(matcher && { matcher }), hooks: [{ type: "command", command: `${sk} ${args}`, timeout: 10 }] });

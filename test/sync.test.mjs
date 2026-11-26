@@ -425,4 +425,12 @@ test("init --hooks changes no file when one of them cannot be read, and keeps wh
   assert.doesNotMatch(after.PostToolUse[0].hooks[0].command, /\/old\//);
   assert.equal(after.UserPromptExpansion.length, 1);
   assert.match(w.sk("init", "--hooks").stdout, /sk's hooks are already in .*settings\.json/);
+
+  // A command that wraps sk is the user's: init adds its own entry beside it and leaves that one alone.
+  for (const wrapped of ["timeout 5 sk hook codex", "cd /x && sk hook codex", "env SK_STATE=/x sk hook codex", "mytool --flag sk hook codex"]) {
+    writeFileSync(codex, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: wrapped }] }] } }));
+    assert.equal(w.sk("init", "--hooks").status, 0);
+    const groups = JSON.parse(readFileSync(codex, "utf8")).hooks.UserPromptSubmit;
+    assert.deepEqual([groups.length, groups[0].hooks[0].command], [2, wrapped], wrapped);
+  }
 });

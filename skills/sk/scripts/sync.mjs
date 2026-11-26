@@ -98,7 +98,7 @@ function writeJson(file, value) {
 // would track, so a __pycache__ git ignores does not make a new version, and
 // it reads through links, so a linked file's content counts.
 export function stamp(dir) {
-  const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8" });
+  const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 30_000 });
   const version = git("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
   const dirty = version === null || git("status", "--porcelain", "--", ".").stdout.trim() !== "";
   const listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".");

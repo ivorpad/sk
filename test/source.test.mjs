@@ -312,3 +312,36 @@ test("a token in the remote's URL is never printed or logged", () => {
   const log = readFileSync(join(w.state, "hook-errors.log"), "utf8");
   for (const text of [run.stderr, run.stdout, unreachable.stdout, unreachable.stderr, log]) assert.equal(text.includes("SECRETTOKEN"), false);
 });
+
+test("the same repository written as https, scp-style ssh or ssh:// is one repository", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  w.env = { SK_FETCH_TIMEOUT: "2000" };
+  for (const [origin, repo] of [
+    ["ssh://git@example.invalid/you/skills.git", "git@example.invalid:you/skills.git"],
+    ["https://example.invalid/you/skills", "ssh://git@example.invalid/you/skills.git"],
+    ["https://someone:token@example.invalid/You/Skills.git/", "https://example.invalid/you/skills"],
+  ]) {
+    sh(w.checkout, "remote", "set-url", "origin", origin);
+    w.write(["vault"], { repo, path: w.checkout });
+    const run = w.sk("sync");
+    assert.equal(run.status, 0, `${origin} vs ${repo}: ${run.stderr}`);
+    assert.match(run.stdout, /could not reach/);
+  }
+});
+
+test("a preview a killed run left behind is cleared by the next sync", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const stale = mkdtempSync(join(tmpdir(), "sk-preview-"));
+  sh(w.checkout, "worktree", "add", "-q", "--detach", join(stale, "tree"), w.first);
+  execFileSync("rm", ["-r", join(stale, "tree")]);
+  execFileSync("touch", ["-t", "202001010000", stale]);
+  assert.equal(sh(w.checkout, "worktree", "list").split("\n").length, 2);
+  w.env = { TMPDIR: tmpdir() };
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(sh(w.checkout, "worktree", "list").split("\n").length, 1);
+  assert.equal(existsSync(stale), false);
+});

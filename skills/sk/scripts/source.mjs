@@ -18,12 +18,13 @@ import { dataDir } from "./paths.mjs";
 // Thrown when sync must not go on. The message is for the person, and nothing was changed.
 export class Refusal extends Error {}
 
-// https://github.com/You/Skills.git, git@github.com:you/skills and a trailing slash are one repository.
+// https://github.com/You/Skills.git, git@github.com:you/skills, ssh://git@github.com/you/skills,
+// a user name or token before the host and a trailing slash are all one repository.
 function canonical(repo) {
   return String(repo)
     .trim()
-    .replace(/^git@([^:]+):/, "https://$1/")
-    .replace(/^ssh:\/\/git@/, "https://")
+    .replace(/^[^@/\s]+@([^:/]+):/, "https://$1/")
+    .replace(/^[a-z+]+:\/\/(?:[^/@\s]+@)?/i, "https://")
     .replace(/\/+$/, "")
     .replace(/\.git$/, "")
     .toLowerCase();
@@ -92,8 +93,16 @@ export function prepare(source, { dry, unattended, timeout }) {
     }
     notes.push(`cloned ${plain(source.repo)} to ${dir}`);
   }
+  // A run that was killed leaves its preview behind: clear what is over an hour old.
+  git(dir, ["worktree", "prune"]);
+  for (const name of readdirSync(tmpdir())) {
+    const old = join(tmpdir(), name);
+    try {
+      if (name.startsWith("sk-preview-") && Date.now() - statSync(old).mtimeMs > 3_600_000) rmSync(old, { recursive: true, force: true });
+    } catch {}
+  }
   const origin = git(dir, ["remote", "get-url", "origin"]).out;
-  if (canonical(plain(origin)) !== canonical(plain(source.repo))) {
+  if (canonical(origin) !== canonical(source.repo)) {
     throw new Refusal(`${dir} is a checkout of ${plain(origin)}, not ${plain(source.repo)}`);
   }
   const changed = git(dir, ["status", "--porcelain"]).out.split("\n").filter(Boolean);
