@@ -117,6 +117,7 @@ test("a link to the whole library is not an install: it is pointed out, and remo
   symlinkSync(w.lib, join(codex, "library"));
   const kept = w.sk("sync");
   assert.match(kept.stdout, /\.codex\/skills\/library hands that agent the whole library/);
+  assert.match(kept.stdout, /Not the same in every agent: 0 skipped, 0 other copies under a manifest name, 1 link\(s\) to the whole library/);
   assert.deepEqual(readdirSync(codex), ["library", "vault"]);
   const manifest = JSON.parse(readFileSync(w.manifest, "utf8"));
   writeFileSync(w.manifest, JSON.stringify({ ...manifest, exposeLibrary: false }));
@@ -383,4 +384,45 @@ test("a different skill under a manifest name in a folder an agent also reads is
   assert.equal(readFileSync(join(shared, "SKILL.md"), "utf8"), "an older copy\n");
   execFileSync("rm", ["-r", shared]);
   assert.match(w.sk("sync").stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);
+});
+
+test("an agent taken out of the manifest's \"agents\" loses sync's links and keeps everything else", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  const cursor = join(w.home, ".cursor", "skills");
+  mkdirSync(join(cursor, "mine"));
+  mkdirSync(dirname(w.manifest), { recursive: true });
+  writeFileSync(w.manifest, JSON.stringify({ version: 1, agents: ["claude"], skills: { vault: { tier: "core" } } }));
+  const run = w.sk("sync");
+  assert.match(run.stdout, /did remove .*\.cursor\/skills\/vault -> .* \(that agent is not in the manifest\)/);
+  assert.deepEqual(readdirSync(cursor), ["mine"]);
+  assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), []);
+  assert.deepEqual(readdirSync(join(w.home, ".claude", "skills")), ["vault"]);
+  assert.match(w.sk("sync").stdout, /: 0 change\(s\)/);
+});
+
+test("init --hooks changes no file when one of them cannot be read, and keeps what the user put before sk", () => {
+  const w = world();
+  const claude = join(w.home, ".claude", "settings.json");
+  const codex = join(w.home, ".codex", "hooks.json");
+  mkdirSync(dirname(claude), { recursive: true });
+  mkdirSync(dirname(codex), { recursive: true });
+  const mine = { hooks: { PostToolUse: [{ matcher: "Skill", hooks: [{ type: "command", command: "SK_STATE=/custom/state /old/node /old/place/sk.mjs hook claude" }] }] } };
+  writeFileSync(claude, JSON.stringify(mine));
+  writeFileSync(codex, '{ // my note\n "hooks": {} }');
+  const stopped = w.sk("init", "--hooks");
+  assert.equal(stopped.status, 2);
+  assert.match(stopped.stderr, /hooks\.json is not plain JSON .*No hooks file was changed/);
+  assert.equal(readFileSync(claude, "utf8"), JSON.stringify(mine));
+  assert.equal(readFileSync(codex, "utf8"), '{ // my note\n "hooks": {} }');
+
+  writeFileSync(codex, JSON.stringify({ hooks: {} }));
+  assert.equal(w.sk("init", "--hooks").status, 0);
+  const after = JSON.parse(readFileSync(claude, "utf8")).hooks;
+  assert.equal(after.PostToolUse.length, 1);
+  assert.match(after.PostToolUse[0].hooks[0].command, /^SK_STATE=\/custom\/state \S+ \S+sk\.mjs hook claude$/);
+  assert.doesNotMatch(after.PostToolUse[0].hooks[0].command, /\/old\//);
+  assert.equal(after.UserPromptExpansion.length, 1);
+  assert.match(w.sk("init", "--hooks").stdout, /sk's hooks are already in .*settings\.json/);
 });

@@ -27,40 +27,52 @@ function take(args, flag) {
   return value === undefined || value.startsWith("--") ? null : value;
 }
 
-// How a hook should start sk: `sk` when that name on PATH is this install,
-// else this node and this script by their full paths.
+// How a hook should start sk: this node and the installed `sk` by their full
+// paths, because an agent started from a dock or a launcher often has neither
+// on its PATH. The `sk` is the one on PATH when that is this install, a path
+// that stays put across upgrades; otherwise this script, with `lasting` false.
 function command() {
   const self = realpathSync(process.argv[1]);
   const names = process.platform === "win32" ? ["sk.cmd", "sk.exe", "sk"] : ["sk"];
+  const quote = (s) => (/[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
   for (const dir of (process.env.PATH || "").split(delimiter).filter(Boolean)) {
     for (const name of names) {
+      const bin = join(dir, name);
       try {
-        if (process.platform === "win32" ? existsSync(join(dir, name)) : realpathSync(join(dir, name)) === self) return "sk";
+        if (process.platform === "win32") {
+          if (existsSync(bin)) return { text: quote(bin), lasting: true };
+        } else if (realpathSync(bin) === self) return { text: `${quote(process.execPath)} ${quote(bin)}`, lasting: true };
       } catch {}
     }
   }
-  const quote = (s) => (/[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
-  return `${quote(process.execPath)} ${quote(self)}`;
+  return { text: `${quote(process.execPath)} ${quote(self)}`, lasting: false };
 }
 
-// Adds sk's entries to one agent's hooks file, keeping everything already
-// there. An entry sk wrote earlier, under any path, is updated in place.
+// One agent's hooks file with sk's entries added, or the reason it cannot be
+// done. Nothing is written here, so every file is checked before any changes.
 function hooks(file, wanted, sk) {
-  const config = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  let config = {};
+  if (existsSync(file)) {
+    try {
+      config = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return { problem: `${file} is not plain JSON (a comment, or a syntax error); add the hooks from the README by hand` };
+    }
+  }
+  const odd = (v) => v !== undefined && (typeof v !== "object" || v === null);
+  if (odd(config) || Array.isArray(config) || odd(config.hooks) || Array.isArray(config.hooks)) return { problem: `${file} does not hold a hooks object` };
   const before = JSON.stringify(config);
   config.hooks ??= {};
   for (const { event, matcher, args } of wanted) {
+    if (config.hooks[event] !== undefined && !Array.isArray(config.hooks[event])) return { problem: `${file}: hooks.${event} is not a list` };
     const groups = (config.hooks[event] ??= []);
-    const mine = new RegExp(`(^|[\\\\/"' ])sk(\\.mjs)?["']? ${args}$`);
-    const text = `${sk} ${args}`;
-    const old = groups.flatMap((g) => g.hooks ?? []).find((h) => typeof h.command === "string" && mine.test(h.command));
-    if (old) old.command = text;
-    else groups.push({ ...(matcher && { matcher }), hooks: [{ type: "command", command: text, timeout: 10 }] });
+    // An entry sk wrote before, under any path, with whatever VAR=value the user put in front.
+    const mine = new RegExp(`^((?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*)(?:.*[\\\\/"' ])?sk(?:\\.mjs|\\.cmd)?["']? ${args}$`);
+    const old = groups.flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks : [])).find((h) => typeof h?.command === "string" && mine.test(h.command));
+    if (old) old.command = `${mine.exec(old.command)[1]}${sk} ${args}`;
+    else groups.push({ ...(matcher && { matcher }), hooks: [{ type: "command", command: `${sk} ${args}`, timeout: 10 }] });
   }
-  if (JSON.stringify(config) === before) return false;
-  if (existsSync(file) && !existsSync(`${file}.bak-sk`)) copyFileSync(file, `${file}.bak-sk`);
-  writeJson(file, config);
-  return true;
+  return { config, changed: JSON.stringify(config) !== before };
 }
 
 // init [--repo <git url>] [--branch <name>] [--hooks]
@@ -85,19 +97,23 @@ export function init(args) {
     const sk = command();
     const homes = agentHomes();
     const refresh = { event: "SessionStart", args: "sync --hook" };
-    const plans = [
+    const files = [
       [homes.claude, "settings.json", [{ event: "PostToolUse", matcher: "Skill", args: "hook claude" }, { event: "UserPromptExpansion", args: "hook claude" }, refresh]],
       [homes.codex, "hooks.json", [{ event: "UserPromptSubmit", args: "hook codex" }, refresh]],
     ];
-    for (const [home, name, wanted] of plans) {
-      if (!existsSync(home)) {
-        console.log(`No ${home}: skipped its hooks`);
-        continue;
+    const plans = files.filter(([home]) => existsSync(home)).map(([home, name, wanted]) => ({ file: join(home, name), ...hooks(join(home, name), wanted, sk.text) }));
+    const problems = plans.filter((p) => p.problem);
+    if (problems.length > 0) return fail(`${problems.map((p) => p.problem).join("; ")}. No hooks file was changed`);
+    for (const [home] of files.filter(([home]) => !existsSync(home))) console.log(`No ${home}: skipped its hooks`);
+    for (const plan of plans) {
+      if (plan.changed) {
+        if (existsSync(plan.file) && !existsSync(`${plan.file}.bak-sk`)) copyFileSync(plan.file, `${plan.file}.bak-sk`);
+        writeJson(plan.file, plan.config);
       }
-      const changed = hooks(join(home, name), wanted, sk);
-      console.log(`${changed ? "Added sk's hooks to" : "sk's hooks are already in"} ${join(home, name)}`);
+      console.log(`${plan.changed ? "Added sk's hooks to" : "sk's hooks are already in"} ${plan.file}`);
     }
-    if (existsSync(homes.codex)) console.log("Codex runs a new hook only after you open /hooks in Codex and trust it");
+    if (!sk.lasting) console.log(`sk is not on your PATH, so the hooks run ${sk.text}, which may not last; install it with npm install -g and run init --hooks again`);
+    if (existsSync(homes.codex)) console.log("Codex runs a new or changed hook only after you open /hooks in Codex and trust it");
   }
   console.log("Next: sk add <skill name>..., then sk sync");
   return 0;

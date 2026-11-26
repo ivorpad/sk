@@ -149,6 +149,7 @@ function plan(manifest, state, { root, home, unattended }) {
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
 
   const table = agents(manifest.agents);
+  const active = new Set(table.map((a) => a.write));
   // What each folder holds once the removals below are done: name -> where it leads.
   const folders = new Map();
   const listing = (folder) => {
@@ -168,14 +169,16 @@ function plan(manifest, state, { root, home, unattended }) {
   const made = new Map(state.links.map((l) => [l.path, l.target]));
   const whole = new Set([real(library), real(home)].filter(Boolean));
   const exposed = [];
-  for (const folder of table.map((a) => a.write)) {
+  for (const folder of agents().map((a) => a.write)) {
     for (const [name, target] of listing(folder)) {
       const path = join(folder, name);
       const text = linkText(path);
       if (text === undefined || (manifest.keep ?? []).includes(name)) continue;
       const mine = made.get(path) === text;
       let reason;
-      if (target === undefined) reason = mine || !unattended ? "dangling" : undefined;
+      // An agent the manifest no longer lists keeps everything but sync's own links.
+      if (!active.has(folder)) reason = mine ? "that agent is not in the manifest" : undefined;
+      else if (target === undefined) reason = mine || !unattended ? "dangling" : undefined;
       else if (mine && !wanted.has(target)) reason = skills.some((s) => s.name === name) ? "the skill moved" : "not in the manifest";
       else if (whole.has(target)) {
         if (manifest.exposeLibrary === false && !unattended) reason = "it exposes the whole library";
@@ -335,7 +338,15 @@ function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) =>
     fail(e.message);
     return e instanceof Refusal ? 1 : 2;
   }
+  // The plan holds for the wanted commit, so the checkout may move to it now.
   let receipts = 0;
+  try {
+    if (!dry) checkout?.move();
+  } catch (e) {
+    checkout?.done();
+    fail(e.message);
+    return 1;
+  }
   try {
     if (!dry) receipts = apply(p, manifestFile, stateFile, stateDir);
   } catch (e) {
@@ -344,10 +355,10 @@ function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) =>
   } finally {
     checkout?.done();
   }
-  const moved = checkout && checkout.head !== checkout.target;
+  const moved = checkout && checkout.head !== null && checkout.head !== checkout.target;
   if (json) {
     const { removals, links, skips, reach, stamps, exposed, clashes } = p;
-    const identical = skips.length === 0 && clashes.length === 0;
+    const identical = skips.length === 0 && clashes.length === 0 && exposed.length === 0;
     const source = checkout && { checkout: checkout.dir, from: checkout.head, to: checkout.target, notes: checkout.notes };
     say(JSON.stringify({ dryRun: Boolean(dry), source, identical, removals, links, skips, clashes, reach, stamps, exposed }, null, 1));
     return 0;
@@ -369,9 +380,10 @@ function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) =>
   say(
     `${p.skills.length} skills in ${manifestFile}${at}: ${changes} change(s)${dry ? " pending (dry run, nothing written)" : ""}, ` +
       `${p.skips.length} skipped, ${receipts} receipt(s). Reachable: ${p.agents.map((a) => `${a} ${reached(a)}`).join(", ")}. ` +
-      (p.skips.length + p.clashes.length === 0
+      (p.skips.length + p.clashes.length + p.exposed.length === 0
         ? "Every agent gets the same skills"
-        : `Not the same in every agent: ${p.skips.length} skipped, ${p.clashes.length} other cop${p.clashes.length === 1 ? "y" : "ies"} under a manifest name`),
+        : `Not the same in every agent: ${p.skips.length} skipped, ${p.clashes.length} other cop${p.clashes.length === 1 ? "y" : "ies"} under a manifest name, ` +
+          `${p.exposed.length} link(s) to the whole library`),
   );
   return 0;
 }

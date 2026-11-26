@@ -246,3 +246,69 @@ test("the usage hook names a skill linked from the checkout by its path in the s
   assert.equal(codex.status, 0);
   assert.equal(readFileSync(join(w.state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))[1].path, "git/commit");
 });
+
+test("a commit the manifest cannot be satisfied from leaves the checkout, the links and the manifest where they were", () => {
+  const w = world();
+  w.write(["vault", "commit"]);
+  w.sk("sync");
+  const before = readFileSync(w.manifest, "utf8");
+  w.push("drop commit, edit vault", (dir) => {
+    execFileSync("rm", ["-r", join(dir, "git", "commit")]);
+    skill(dir, "security/vault", "edited elsewhere");
+  });
+  for (const flags of [[], ["--hook"]]) {
+    execFileSync("touch", ["-t", "202001010000", join(w.checkout, ".git", "FETCH_HEAD")]);
+    const run = w.sk("sync", ...flags);
+    if (flags.length === 0) {
+      assert.equal(run.status, 2);
+      assert.match(run.stderr, /commit: 0 skills match/);
+    }
+    assert.equal(sh(w.checkout, "rev-parse", "HEAD"), w.first);
+    assert.equal(existsSync(join(w.home, ".claude", "skills", "commit", "SKILL.md")), true);
+    assert.doesNotMatch(readFileSync(join(w.home, ".codex", "skills", "vault", "SKILL.md"), "utf8"), /edited elsewhere/);
+    assert.equal(readFileSync(w.manifest, "utf8"), before);
+    assert.equal(sh(w.checkout, "worktree", "list").split("\n").length, 1);
+  }
+});
+
+test("a first dry run clones nowhere that stays", () => {
+  const w = world();
+  w.write(["vault"]);
+  const run = w.sk("sync", "--dry-run");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /would clone .* to .*checkouts/);
+  assert.match(run.stdout, /would link .*\.claude\/skills\/vault -> .*checkouts.*security\/vault/);
+  assert.deepEqual(readdirSync(w.home), [".config"]);
+});
+
+test("your own checkout with a commit you have not pushed is linked as it stands, and a second sync changes nothing", () => {
+  const w = world();
+  const mine = join(w.root, "my-library");
+  execFileSync("git", ["clone", "-q", w.remote, mine], { stdio: "ignore" });
+  skill(mine, "git/local-only");
+  sh(mine, "add", "-A");
+  sh(mine, "commit", "-qm", "not pushed");
+  w.write(["vault", "local-only"], { path: mine });
+  const first = w.sk("sync");
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /has commits origin\/main lacks; linking what is checked out/);
+  assert.doesNotMatch(first.stdout, /did move/);
+  assert.equal(realpathSync(join(w.home, ".claude", "skills", "local-only")), join(mine, "git", "local-only"));
+  assert.match(w.sk("sync").stdout, /: 0 change\(s\)/);
+});
+
+test("a token in the remote's URL is never printed or logged", () => {
+  const w = world();
+  w.write(["vault"]);
+  w.sk("sync");
+  sh(w.checkout, "remote", "set-url", "origin", "https://someone:SECRETTOKEN@example.invalid/x/y.git");
+  const run = w.sk("sync");
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /is a checkout of https:\/\/example\.invalid\/x\/y\.git/);
+  w.sk("sync", "--hook");
+  w.write(["vault"], { repo: "https://someone:SECRETTOKEN@example.invalid/x/y.git", path: w.checkout });
+  w.env = { SK_FETCH_TIMEOUT: "3000" };
+  const unreachable = w.sk("sync");
+  const log = readFileSync(join(w.state, "hook-errors.log"), "utf8");
+  for (const text of [run.stderr, run.stdout, unreachable.stdout, unreachable.stderr, log]) assert.equal(text.includes("SECRETTOKEN"), false);
+});

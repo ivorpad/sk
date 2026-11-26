@@ -76,19 +76,22 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   assert.deepEqual([manifest.skills.tone.version, manifest.skills.tone.dirty, manifest.skills.deploy.path], [head, false, "ops/deploy"]);
   assert.match(ok(sk("sync")), /: 0 change\(s\)/);
 
-  // The hooks: what init wrote names `sk`, not a path, keeps what was there, and runs.
+  // The hooks: what init wrote names this node and the installed `sk` in npm's bin
+  // folder (not a file inside a versioned package folder), keeps what was there, and runs.
+  const installed = `${process.execPath} ${join(bin, "sk")}`;
   const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
   assert.equal(settings.model, "x");
   assert.equal(settings.hooks.Stop[0].hooks[0].command, "true");
   const command = (file, event, i = 0) => JSON.parse(readFileSync(join(home, file), "utf8")).hooks[event].at(-1 - i).hooks[0].command;
-  assert.equal(command(".claude/settings.json", "PostToolUse"), "sk hook claude");
-  assert.equal(command(".claude/settings.json", "UserPromptExpansion"), "sk hook claude");
-  assert.equal(command(".claude/settings.json", "SessionStart"), "sk sync --hook");
-  assert.equal(command(".codex/hooks.json", "UserPromptSubmit"), "sk hook codex");
+  assert.equal(command(".claude/settings.json", "PostToolUse"), `${installed} hook claude`);
+  assert.equal(command(".claude/settings.json", "UserPromptExpansion"), `${installed} hook claude`);
+  assert.equal(command(".claude/settings.json", "SessionStart"), `${installed} sync --hook`);
+  assert.equal(command(".codex/hooks.json", "UserPromptSubmit"), `${installed} hook codex`);
   assert.equal(existsSync(join(home, ".claude", "settings.json.bak-sk")), true);
   assert.match(ok(sk("init", "--hooks")), /sk's hooks are already in .*settings\.json/);
 
-  const fire = (cmd, event) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env, input: JSON.stringify(event) });
+  // An agent started from a dock has almost nothing on its PATH: no sk, no node.
+  const fire = (cmd, event) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" }, input: JSON.stringify(event) });
   const chosen = fire(command(".claude/settings.json", "PostToolUse"), { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "tone" }, tool_response: { success: true }, session_id: "s1", prompt_id: "p1" });
   const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$deploy the thing" });
   for (const run of [chosen, typed]) assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);

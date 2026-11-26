@@ -118,7 +118,7 @@ sk sync --dry-run     # print what would change
 sk sync               # do it
 ```
 
-`init` writes the manifest. `add` and `remove` edit its skill list (`--tier always-on|core|domain`, a label for you; every listed skill is installed). `sync` links each one into Claude Code's, Codex's, OpenCode's and Cursor's own skill folder. `"agents": ["claude", "codex"]` in the manifest limits it to those.
+`init` writes the manifest. `add` and `remove` edit its skill list (`--tier always-on|core|domain`, a label for you; every listed skill is installed). `sync` links each one into Claude Code's, Codex's, OpenCode's and Cursor's own skill folder. `"agents": ["claude", "codex"]` in the manifest limits it to those, and takes sync's links back out of the others.
 
 ```json
 {
@@ -133,9 +133,10 @@ sk sync               # do it
 With a `source`, sync keeps its own checkout of that repository, brings it to the tip of the branch (or to `"commit": "<sha>"` if you pin one) and links from there. Push a skill from one machine and the next `sk sync` anywhere else has it. The repository can hold skills at `<name>/SKILL.md` or `<category>/<name>/SKILL.md`. `"path": "~/my/checkout"` makes sync use a checkout of yours, which it will only ever fast-forward.
 
 - A checkout with uncommitted changes is left exactly as it is, and sync stops and says so. It never resets, cleans or forces.
-- A manifest skill the repository doesn't have stops sync before it changes anything, naming every missing one.
+- A manifest skill the new commit doesn't have stops sync before the checkout moves, naming every missing one. The agents stay on the commit they had.
 - When the remote can't be reached, sync says so and goes on with the commit it already has. `$SK_FETCH_TIMEOUT` (milliseconds, 30 seconds by default) bounds the wait.
-- A dry run doesn't move the checkout. It opens the new commit in a throwaway worktree to show what would change.
+- A dry run doesn't move the checkout or create one. It opens the new commit in a throwaway worktree (a throwaway clone, the first time) to show what would change.
+- A user name or token in the remote's URL is never printed or logged.
 
 Without a `source`, the library is the folder `SKILLS_HOME` points at, as it stands.
 
@@ -151,7 +152,7 @@ It never replaces a folder or a live link it didn't make:
 - One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor, for instance), since the agent would list both.
 - A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it, so the agent sees the manifest's skills only.
 
-The last line says whether every agent ends up with the same skills. A second run with nothing changed writes nothing, and any flag sync doesn't know stops it before it writes, so a mistyped `--dry-run` can't become a real run.
+The last line says whether every agent ends up with the same skills: no skips, no different copies, no link to the whole library. A second run with nothing changed writes nothing, and any flag sync doesn't know stops it before it writes, so a mistyped `--dry-run` can't become a real run.
 
 ### Versions and receipts
 
@@ -191,7 +192,7 @@ Claude Code, in `~/.claude/settings.json` (merge into the `hooks` you have):
 }
 ```
 
-`sk` here is the installed CLI on your `PATH`. `init --hooks` writes that when it finds it there, and this node and script by full path otherwise.
+`init --hooks` writes the same entries with full paths, `/path/to/node /path/to/bin/sk hook claude`, because an agent started from a dock often has neither on its `PATH`. The `sk` it names is the one in your package manager's bin folder, which stays put across upgrades. It keeps any `VAR=value` you put in front of an older sk entry, and changes no file if one of them isn't plain JSON.
 
 Codex, in `~/.codex/hooks.json`, then open `/hooks` in Codex and trust it, since Codex skips a hook it hasn't seen you approve:
 
