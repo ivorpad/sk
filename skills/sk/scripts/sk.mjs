@@ -7,6 +7,8 @@
 //   node sk.mjs unlink <name>                   take it out of the listing, keeping its other files for the session
 //   node sk.mjs prune [--hours N] [--dry-run] [--hook]   delete temp folders and copies whose session has ended
 //   node sk.mjs index [--check]                 write INDEX.md and INDEX.json from the library's frontmatter
+//   node sk.mjs init [--repo <git url>] [--branch <name>] [--hooks]   start a manifest, and add sk's hooks to the agents
+//   node sk.mjs add <name>... [--tier T] | remove <name>...          put skills in the manifest, or take them out
 //   node sk.mjs sync [--dry-run] [--manifest <file>] [--json] [--hook]   link the manifest's skills into each agent's skill folder
 //   node sk.mjs hook claude|codex               from an agent's hook: log a skill load to usage.jsonl
 //   node sk.mjs mcp [--resources]               MCP server over stdio: one prompt per library skill, so
@@ -38,6 +40,8 @@ import { library, localSkills } from "./library.mjs";
 import { mcp } from "./mcp.mjs";
 import { sync } from "./sync.mjs";
 import { hook } from "./hook.mjs";
+import { add, init, remove } from "./manifest.mjs";
+import { agentHomes } from "./paths.mjs";
 
 const args = process.argv.slice(2);
 let runner = process.env.SK_RUNNER || "npx";
@@ -53,7 +57,7 @@ const out = oi !== -1;
 if (out) args.splice(oi, 1);
 const [command, ...rest] = args;
 // Claude Code watches this folder and picks up a new skill mid-session.
-const claudeSkills = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills");
+const claudeSkills = join(agentHomes().claude, "skills");
 
 function fail(message) {
   process.stderr.write(`sk: ${message}\n`);
@@ -492,6 +496,12 @@ switch (command) {
     process.exit(prune(rest));
   case "index":
     process.exit(index(rest));
+  case "init":
+    process.exit(init(rest));
+  case "add":
+    process.exit(add(rest));
+  case "remove":
+    process.exit(remove(rest));
   case "sync":
     process.exit(sync(rest));
   case "hook":
@@ -501,6 +511,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | sync [--dry-run] [--manifest <file>] [--json] [--hook] | hook claude|codex | mcp [--resources]",
+      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | init [--repo <git url>] [--branch <name>] [--hooks] | add <name>... [--tier T] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--hook] | hook claude|codex | mcp [--resources]",
     );
 }

@@ -211,7 +211,7 @@ test("--hook brings in a new commit without a word, and leaves links it did not 
   const run = w.sk("sync", "--hook");
   assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
   assert.equal(existsSync(join(w.home, ".claude", "skills", "canary", "SKILL.md")), true);
-  assert.deepEqual(readdirSync(cursor), ["thing"]);
+  assert.deepEqual(readdirSync(cursor), ["canary", "thing", "vault"]);
   assert.equal(existsSync(join(w.state, "sync.lock")), false);
 });
 

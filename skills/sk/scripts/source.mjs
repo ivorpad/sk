@@ -4,7 +4,7 @@
 //   "source": { "repo": "https://github.com/you/skills.git", "branch": "main",
 //               "commit": "<sha, to pin>", "path": "<your own checkout, to use it>" }
 //
-// Without `path` the checkout is sync's own, under $SK_DATA or ~/.local/share/sk,
+// Without `path` the checkout is sync's own, in sk's data folder (paths.mjs),
 // and sync moves it freely. With `path` it is yours: sync only fast-forwards the
 // branch. Either way a checkout with uncommitted changes is left exactly as it
 // is and sync stops, and nothing here ever resets, cleans or forces.
@@ -12,11 +12,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { dataDir } from "./paths.mjs";
 
 // Thrown when sync must not go on. The message is for the person, and nothing was changed.
 export class Refusal extends Error {}
-
-const dataDir = () => process.env.SK_DATA || join(homedir(), ".local", "share", "sk");
 
 // https://github.com/You/Skills.git, git@github.com:you/skills and a trailing slash are one repository.
 function canonical(repo) {

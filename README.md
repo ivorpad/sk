@@ -101,30 +101,76 @@ The pickers were checked on macOS with CLI 0.163.0 and desktop backend 0.163.0-a
 
 ## A few skills installed everywhere: `sk sync`
 
-Loading on demand suits the long tail. For the handful you use every week, list them in one manifest and `sk sync` links them into each agent's own skill folder:
+Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk sync` put the same skills in every agent, on every machine.
+
+Install the CLI (Node 18 or later, no dependencies):
+
+```
+npm install -g github:ivorpad/sk
+```
+
+Then, with your skills in a git repository:
+
+```
+sk init --repo https://github.com/you/skills.git --branch main --hooks
+sk add vault finish-task
+sk sync --dry-run     # print what would change
+sk sync               # do it
+```
+
+`init` writes the manifest. `add` and `remove` edit its skill list (`--tier always-on|core|domain`, a label for you; every listed skill is installed). `sync` links each one into Claude Code's, Codex's, OpenCode's and Cursor's own skill folder. `"agents": ["claude", "codex"]` in the manifest limits it to those.
 
 ```json
-{ "version": 1, "skills": { "vault": { "tier": "always-on" }, "finish-task": { "tier": "core" } } }
+{
+  "version": 1,
+  "source": { "repo": "https://github.com/you/skills.git", "branch": "main" },
+  "skills": { "vault": { "tier": "always-on" }, "finish-task": { "tier": "core" } }
+}
 ```
 
-The manifest is `~/.config/sk/manifest.json`, or `$SK_MANIFEST`, or `--manifest <file>`. A tier is `always-on`, `core` or `domain`. It is a label for you; every listed skill gets installed.
+### From git, the same on every machine
 
-```
-node <sk folder>/scripts/sk.mjs sync --dry-run   # print what would change
-node <sk folder>/scripts/sk.mjs sync             # do it
-```
+With a `source`, sync keeps its own checkout of that repository, brings it to the tip of the branch (or to `"commit": "<sha>"` if you pin one) and links from there. Push a skill from one machine and the next `sk sync` anywhere else has it. The repository can hold skills at `<name>/SKILL.md` or `<category>/<name>/SKILL.md`. `"path": "~/my/checkout"` makes sync use a checkout of yours, which it will only ever fast-forward.
 
-Each skill becomes a symlink to its library folder, written once and only where an agent can't already see it. Claude Code reads `~/.claude/skills`. OpenCode and Cursor read that folder too, so one link there serves all three, and their own folders stay empty. Codex needs nothing when `~/.codex/skills/library` already links the whole library. Without that link it gets its own under `~/.codex/skills`, and Cursor, which reads that folder as well as Claude's, then finds the skill in both.
+- A checkout with uncommitted changes is left exactly as it is, and sync stops and says so. It never resets, cleans or forces.
+- A manifest skill the repository doesn't have stops sync before it changes anything, naming every missing one.
+- When the remote can't be reached, sync says so and goes on with the commit it already has. `$SK_FETCH_TIMEOUT` (milliseconds, 30 seconds by default) bounds the wait.
+- A dry run doesn't move the checkout. It opens the new commit in a throwaway worktree to show what would change.
 
-sync also removes dangling symlinks from the four agent folders, printing where each pointed, and the links it made for skills you later take out of the manifest. It keeps those links and their targets in `~/.local/state/sk/sync.json`, and a link that no longer points where sync pointed it is yours. It never replaces a folder or a live link it didn't make: a name that is already taken is reported and skipped. To keep a dangling link, such as one whose target sits on a disk that isn't always mounted, name it in the manifest: `"keep": ["terminal-browser"]`. A second run with nothing changed writes nothing. Any flag it doesn't know stops it before it writes, so a mistyped `--dry-run` can't become a real run.
+Without a `source`, the library is the folder `SKILLS_HOME` points at, as it stands.
 
-After a sync the manifest also records, per skill, its library `path`, `version` (the last commit that touched the skill), `dirty` (it has uncommitted changes, or no commit) and `digest` (a hash of the files git tracks or would track, read through links, so an ignored `__pycache__` changes nothing). A skill folder that links into another checkout gets that checkout's commit. The links point at the working tree, so `version` describes the skill at the last sync, and `digest` is what tells two uncommitted states apart. Each time a skill arrives at an agent or its version changes, a line goes to `~/.local/state/sk/receipts.jsonl` with the skill, version, digest and agent. `$SK_STATE` moves that folder.
+`--hooks` on `init` adds a `SessionStart` hook to Claude Code and Codex that runs `sk sync --hook`: the same sync, silent, always exit 0, five seconds for the network, skipped when it fetched in the last ten minutes or another sync is running. A problem goes to `hook-errors.log`.
+
+### What it touches
+
+Each skill becomes a symlink in each agent's own folder. sync also removes dangling symlinks from those folders, printing where each pointed, and the links it made for skills you later take out of the manifest. It keeps its links and their targets in `sync.json`, and a link that no longer points where sync pointed it is yours. To keep a dangling link, such as one whose target sits on a disk that isn't always mounted, name it: `"keep": ["terminal-browser"]`.
+
+It never replaces a folder or a live link it didn't make:
+
+- A folder already there under a skill's name **with the same files** is that skill, and counts.
+- One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor, for instance), since the agent would list both.
+- A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it, so the agent sees the manifest's skills only.
+
+The last line says whether every agent ends up with the same skills. A second run with nothing changed writes nothing, and any flag sync doesn't know stops it before it writes, so a mistyped `--dry-run` can't become a real run.
+
+### Versions and receipts
+
+After a sync the manifest records, per skill, its `path` in the library, `version` (the last commit that touched the skill), `dirty` (uncommitted changes, or no commit) and `digest` (a hash of the files git tracks or would track, read through links). From a git source every skill is clean, so `version` says exactly what is installed. Each time a skill arrives at an agent or its version changes, a line goes to `receipts.jsonl` with the skill, version, digest and agent.
+
+### Where sk keeps things
+
+| File | Location |
+|---|---|
+| Manifest | `$SK_MANIFEST`, else `$XDG_CONFIG_HOME/sk/manifest.json`, else `~/.config/sk/manifest.json` (`%APPDATA%\sk` on Windows) |
+| `sync.json`, `receipts.jsonl`, `usage.jsonl` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.local/state/sk` (`%LOCALAPPDATA%\sk\state`) |
+| Checkouts of git sources | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.local/share/sk` (`%LOCALAPPDATA%\sk\data`) |
+| Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor` |
 
 Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short. A skill with `disable-model-invocation: true` keeps it: the link is the library folder itself, so on Claude Code it shows up as a `/` command and stays out of the model's list.
 
 ## Which skills get used: `sk hook`
 
-Off unless you add it. `sk hook` is what an agent's hook runs to log a skill load: one line in `~/.local/state/sk/usage.jsonl` (`$SK_STATE` moves it) with the skill, its version and whether you typed it or the agent chose it.
+Off unless you add it: `sk init --hooks` does, or use the snippets below. `sk hook` is what an agent's hook runs to log a skill load: one line in `usage.jsonl` in sk's state folder with the skill, its version and whether you typed it or the agent chose it.
 
 ```json
 {"ts":"2026-11-26T18:58:07.412Z","agent":"claude","skill":"uncomplect","path":"review/uncomplect","source":"library","version":"e4e6dcef…","dirty":false,"digest":"a75f58f08580d94d","trigger":"agent","via":"skill-tool","session":"…","prompt":"…"}
@@ -139,16 +185,18 @@ Claude Code, in `~/.claude/settings.json` (merge into the `hooks` you have):
 ```json
 {
   "hooks": {
-    "PostToolUse": [{ "matcher": "Skill", "hooks": [{ "type": "command", "command": "node /absolute/path/to/skills/sk/scripts/sk.mjs hook claude" }] }],
-    "UserPromptExpansion": [{ "hooks": [{ "type": "command", "command": "node /absolute/path/to/skills/sk/scripts/sk.mjs hook claude" }] }]
+    "PostToolUse": [{ "matcher": "Skill", "hooks": [{ "type": "command", "command": "sk hook claude" }] }],
+    "UserPromptExpansion": [{ "hooks": [{ "type": "command", "command": "sk hook claude" }] }]
   }
 }
 ```
 
+`sk` here is the installed CLI on your `PATH`. `init --hooks` writes that when it finds it there, and this node and script by full path otherwise.
+
 Codex, in `~/.codex/hooks.json`, then open `/hooks` in Codex and trust it, since Codex skips a hook it hasn't seen you approve:
 
 ```json
-{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node /absolute/path/to/skills/sk/scripts/sk.mjs hook codex" }] }] } }
+{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "sk hook codex" }] }] } }
 ```
 
 In Codex the prompt is all a hook gets, so every `$name` that is a skill's folder or frontmatter name counts as a load, including a `$commit` in pasted shell text when you have a skill called `commit`. What it can't see: a skill Codex's model picks without a `$name` (Codex has no event for it), a skill that arrives as text through `sk use --out`, a Skill call Claude Code refuses, and anything in Cursor or OpenCode. Checked with Claude Code 2.1.332 and Codex CLI 0.171.0.

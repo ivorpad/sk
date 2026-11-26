@@ -1,7 +1,7 @@
 // sk sync: install the skills a manifest lists into each agent's native skill
 // folder, as symlinks to the library, and stamp each with its version.
 //
-// Manifest: $SK_MANIFEST, else ~/.config/sk/manifest.json
+// Manifest: $SK_MANIFEST, else manifest.json in sk's config folder (paths.mjs)
 //   { "version": 1,
 //     "source": { "repo": "https://github.com/you/skills.git", "branch": "main" },
 //     "skills": { "vault": { "tier": "always-on" } },
@@ -14,7 +14,8 @@
 // hands an agent the whole library, so it sees the manifest's skills only.
 // sync fills in each skill's path, version (the last commit that touched it),
 // dirty (uncommitted changes, or no commit at all) and digest (its files).
-// State: $SK_STATE, else ~/.local/state/sk: receipts.jsonl gets one line per
+// "agents": ["claude", "codex"] limits sync to those agents; the default is all four.
+// State: $SK_STATE, else sk's state folder: receipts.jsonl gets one line per
 // skill and agent whenever a skill arrives or its version changes, and
 // sync.json lists the links sync made and where each pointed, the only live
 // links it ever removes.
@@ -35,32 +36,31 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { library, skillsIn } from "./library.mjs";
+import { agentHomes, manifestPath, stateDir as stateFolder } from "./paths.mjs";
 import { prepare, Refusal } from "./source.mjs";
 
 const TIERS = ["always-on", "core", "domain"];
 
-// Where each agent looks for skills, in the order sync fills them. `write` is
-// the agent's own folder. `reads` are all the folders it loads from, so a skill
-// one agent's folder already holds is not linked again for the next agent.
-// A link to the whole library is not an install: it hands the agent every
-// skill, so Codex gets a link per manifest skill like the others.
-// Read folders: Cursor and OpenCode skills docs, checked 26 Nov 2026.
-function agents() {
-  const home = homedir();
-  const claude = join(process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "skills");
-  const codex = join(process.env.CODEX_HOME || join(home, ".codex"), "skills");
-  const shared = join(home, ".agents", "skills");
-  const opencode = join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "opencode", "skills");
-  const cursor = join(home, ".cursor", "skills");
-  return [
-    { name: "claude", write: claude, reads: [claude] },
-    { name: "codex", write: codex, reads: [codex, shared] },
-    { name: "opencode", write: opencode, reads: [opencode, claude, shared] },
-    { name: "cursor", write: cursor, reads: [cursor, shared, claude, codex] },
+// Where each agent looks for skills. `write` is the agent's own folder, where
+// sync links every manifest skill. `reads` are the other folders the agent also
+// loads from: sync never writes there, and reports a different skill it finds
+// there under a manifest name, because the agent would list that one too.
+// Cursor and OpenCode list a skill once however many of their folders hold it.
+// Read folders: each agent's skills docs, checked 26 Nov 2026.
+function agents(only) {
+  const homes = agentHomes();
+  const at = (name) => join(homes[name], "skills");
+  const table = [
+    { name: "claude", write: at("claude"), reads: [] },
+    { name: "codex", write: at("codex"), reads: [at("shared")] },
+    { name: "opencode", write: at("opencode"), reads: [at("claude"), at("shared")] },
+    { name: "cursor", write: at("cursor"), reads: [at("shared"), at("claude"), at("codex")] },
   ];
+  const unknown = (only ?? []).filter((n) => !table.some((a) => a.name === n));
+  if (unknown.length > 0) throw new Error(`"agents" names ${unknown.join(", ")}; sync knows ${table.map((a) => a.name).join(", ")}`);
+  return only ? table.filter((a) => only.includes(a.name)) : table;
 }
 
 function real(path) {
@@ -148,7 +148,7 @@ function plan(manifest, state, { root, home, unattended }) {
   });
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
 
-  const table = agents();
+  const table = agents(manifest.agents);
   // What each folder holds once the removals below are done: name -> where it leads.
   const folders = new Map();
   const listing = (folder) => {
@@ -202,27 +202,28 @@ function plan(manifest, state, { root, home, unattended }) {
   const clashes = [];
   for (const agent of table) {
     for (const skill of skills) {
-      // Everything this agent finds under the skill's name, plus sync's own
-      // link under any name. Whatever is not this skill is a different one the
-      // agent would also list: sync leaves it alone and reports it.
-      const named = agent.reads.map((folder) => join(folder, skill.name)).filter((p) => listing(dirname(p)).has(skill.name));
-      const other = named.filter((p) => !same(listing(dirname(p)).get(skill.name), skill));
-      const via =
-        agent.reads.flatMap((folder) => [...listing(folder)].filter(([, t]) => t === skill.real).map(([n]) => join(folder, n)))[0] ??
-        named.find((p) => !other.includes(p));
-      if (via) {
-        const copy = listing(dirname(via)).get(skill.name) !== skill.real && real(via) !== skill.real;
-        reach.push({ agent: agent.name, skill: skill.name, via, ...(copy && { copy }) });
-        for (const path of other) clashes.push({ agent: agent.name, skill: skill.name, path });
-        continue;
+      // A different skill under this name in another folder the agent reads:
+      // the agent would list it too. sync leaves it alone and reports it.
+      for (const folder of agent.reads) {
+        if (listing(folder).has(skill.name) && !same(listing(folder).get(skill.name), skill)) {
+          clashes.push({ agent: agent.name, skill: skill.name, path: join(folder, skill.name) });
+        }
       }
-      if (other.length > 0) {
-        skips.push({ agent: agent.name, skill: skill.name, path: other[0], reason: "name taken by a different skill sync did not make" });
+      // In the agent's own folder: sync's link under any name, or the skill's
+      // name already holding the same files.
+      const own = listing(agent.write);
+      const linked = [...own].find(([, t]) => t === skill.real)?.[0];
+      if (linked ?? (own.has(skill.name) && same(own.get(skill.name), skill))) {
+        reach.push({ agent: agent.name, skill: skill.name, via: join(agent.write, linked ?? skill.name), ...(!linked && { copy: true }) });
         continue;
       }
       const path = join(agent.write, skill.name);
+      if (own.has(skill.name)) {
+        skips.push({ agent: agent.name, skill: skill.name, path, reason: "name taken by a different skill sync did not make" });
+        continue;
+      }
       links.push({ path, target: skill.dir, skill: skill.name });
-      listing(agent.write).set(skill.name, skill.real);
+      own.set(skill.name, skill.real);
       reach.push({ agent: agent.name, skill: skill.name, via: path, fresh: true });
     }
   }
@@ -230,7 +231,7 @@ function plan(manifest, state, { root, home, unattended }) {
   const stamps = skills
     .filter((s) => ["path", "version", "dirty", "digest"].some((k) => s.entry[k] !== s[k]))
     .map((s) => ({ skill: s.name, from: s.entry.version ?? null, to: s.version, dirty: s.dirty, digest: s.digest }));
-  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes };
+  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, agents: table.map((a) => a.name) };
 }
 
 function apply(p, manifestFile, stateFile, stateDir) {
@@ -291,8 +292,8 @@ export function sync(flags) {
   const dry = flags.includes("--dry-run");
   const unattended = flags.includes("--hook");
   if (dry && unattended) return usage("--hook does not go with --dry-run");
-  const manifestFile = (mi !== -1 && flags[mi + 1]) || process.env.SK_MANIFEST || join(homedir(), ".config", "sk", "manifest.json");
-  const stateDir = process.env.SK_STATE || join(homedir(), ".local", "state", "sk");
+  const manifestFile = (mi !== -1 && flags[mi + 1]) || manifestPath();
+  const stateDir = stateFolder();
   if (!unattended) return run({ dry, manifestFile, stateDir, json: flags.includes("--json"), say: (line) => console.log(line) });
 
   // One sync at a time. A lock left by a run that died is taken over after two minutes.
@@ -320,7 +321,7 @@ function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) =>
   let p;
   try {
     if (!existsSync(manifestFile)) {
-      throw new Error(`no manifest at ${manifestFile}; write {"version":1,"skills":{"<name>":{"tier":"always-on"}}} there or pass --manifest <file>`);
+      throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
     }
     const manifest = readJson(manifestFile);
     const state = readJson(stateFile, { links: [] });
@@ -367,7 +368,7 @@ function run({ dry, unattended, manifestFile, stateDir, json, say, fail = (m) =>
   const at = checkout ? ` from ${checkout.dir} at ${checkout.target.slice(0, 12)}` : "";
   say(
     `${p.skills.length} skills in ${manifestFile}${at}: ${changes} change(s)${dry ? " pending (dry run, nothing written)" : ""}, ` +
-      `${p.skips.length} skipped, ${receipts} receipt(s). Reachable: ${agents().map((a) => `${a.name} ${reached(a.name)}`).join(", ")}. ` +
+      `${p.skips.length} skipped, ${receipts} receipt(s). Reachable: ${p.agents.map((a) => `${a} ${reached(a)}`).join(", ")}. ` +
       (p.skips.length + p.clashes.length === 0
         ? "Every agent gets the same skills"
         : `Not the same in every agent: ${p.skips.length} skipped, ${p.clashes.length} other cop${p.clashes.length === 1 ? "y" : "ies"} under a manifest name`),

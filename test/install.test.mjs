@@ -1,0 +1,111 @@
+// Run: node --test test/
+// A new user on a clean machine: install the package, sk init, sk add, sk sync
+// from a git repository, and the hooks. Nothing here uses the repo checkout
+// after `npm pack`: sk runs from where npm installed it, with its own HOME.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+test("install, init, add, sync from a git repository, and the hooks, in a clean home", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-install-")));
+  const home = join(root, "home");
+  const prefix = join(root, "npm-global");
+  mkdirSync(home);
+  const npmEnv = { ...process.env, HOME: home, npm_config_cache: join(root, "npm-cache"), npm_config_update_notifier: "false" };
+  const tarball = execFileSync("npm", ["pack", "--silent", "--pack-destination", root], { cwd: REPO, env: npmEnv, encoding: "utf8" }).trim().split("\n").pop();
+  execFileSync("npm", ["install", "--global", "--silent", "--prefix", prefix, join(root, tarball)], { env: npmEnv, stdio: "ignore" });
+  const bin = join(prefix, "bin");
+  assert.equal(existsSync(join(bin, "sk")), true);
+  // The installed files are a copy: the checkout this test was packed from is not on any path below.
+  assert.equal(realpathSync(join(bin, "sk")).startsWith(prefix), true);
+
+  // A sample skills repository, as it would sit on a git host.
+  const remote = join(root, "skills.git");
+  const author = join(root, "author");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+  execFileSync("git", ["clone", "-q", remote, author], { stdio: "ignore" });
+  for (const [path, text] of [["writing/tone", "Tone"], ["ops/deploy", "Deploy"], ["ops/rollback", "Rollback"]]) {
+    mkdirSync(join(author, path, "references"), { recursive: true });
+    writeFileSync(join(author, path, "SKILL.md"), `---\nname: ${path.split("/")[1]}\ndescription: ${text}\n---\n\n# ${text}\n`);
+    writeFileSync(join(author, path, "references", "notes.md"), `${text} notes\n`);
+  }
+  const git = (...a) => execFileSync("git", ["-C", author, "-c", "user.name=a", "-c", "user.email=a@example.com", ...a], { encoding: "utf8" }).trim();
+  git("add", "-A");
+  git("commit", "-qm", "skills");
+  git("push", "-q", "origin", "HEAD:main");
+  const head = git("rev-parse", "HEAD");
+
+  // Only the install's bin folder, node and the system tools: no variable of the developer's leaks in.
+  const env = { HOME: home, PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter) };
+  const sk = (...args) => spawnSync("sk", args, { encoding: "utf8", env, cwd: home });
+  const ok = (run) => (assert.equal(run.status, 0, run.stderr + run.stdout), run.stdout);
+
+  // The two agents this user has installed keep their config here.
+  mkdirSync(join(home, ".claude"));
+  mkdirSync(join(home, ".codex"));
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ model: "x", hooks: { Stop: [{ hooks: [{ type: "command", command: "true" }] }] } }));
+
+  assert.match(ok(sk("init", "--repo", remote, "--branch", "main", "--hooks")), /Wrote .*\.config\/sk\/manifest\.json/);
+  ok(sk("add", "tone", "deploy"));
+  ok(sk("add", "rollback", "--tier", "domain"));
+  ok(sk("remove", "rollback"));
+  const first = ok(sk("sync"));
+  assert.match(first, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);
+
+  // All four agent folders hold the same skills with the same files.
+  const fingerprint = (folder) => {
+    const hash = createHash("sha256");
+    const names = readdirSync(folder).sort();
+    for (const name of names) {
+      for (const file of ["SKILL.md", "references/notes.md"]) hash.update(`${name}/${file}\0`).update(readFileSync(join(folder, name, file)));
+    }
+    return `${names.join(",")} ${hash.digest("hex")}`;
+  };
+  const folders = [".claude/skills", ".codex/skills", ".config/opencode/skills", ".cursor/skills"].map((f) => join(home, f));
+  const prints = folders.map(fingerprint);
+  assert.match(prints[0], /^deploy,tone /);
+  assert.deepEqual(prints, [prints[0], prints[0], prints[0], prints[0]]);
+  const manifest = JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.json"), "utf8"));
+  assert.deepEqual([manifest.skills.tone.version, manifest.skills.tone.dirty, manifest.skills.deploy.path], [head, false, "ops/deploy"]);
+  assert.match(ok(sk("sync")), /: 0 change\(s\)/);
+
+  // The hooks: what init wrote names `sk`, not a path, keeps what was there, and runs.
+  const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
+  assert.equal(settings.model, "x");
+  assert.equal(settings.hooks.Stop[0].hooks[0].command, "true");
+  const command = (file, event, i = 0) => JSON.parse(readFileSync(join(home, file), "utf8")).hooks[event].at(-1 - i).hooks[0].command;
+  assert.equal(command(".claude/settings.json", "PostToolUse"), "sk hook claude");
+  assert.equal(command(".claude/settings.json", "UserPromptExpansion"), "sk hook claude");
+  assert.equal(command(".claude/settings.json", "SessionStart"), "sk sync --hook");
+  assert.equal(command(".codex/hooks.json", "UserPromptSubmit"), "sk hook codex");
+  assert.equal(existsSync(join(home, ".claude", "settings.json.bak-sk")), true);
+  assert.match(ok(sk("init", "--hooks")), /sk's hooks are already in .*settings\.json/);
+
+  const fire = (cmd, event) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env, input: JSON.stringify(event) });
+  const chosen = fire(command(".claude/settings.json", "PostToolUse"), { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "tone" }, tool_response: { success: true }, session_id: "s1", prompt_id: "p1" });
+  const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$deploy the thing" });
+  for (const run of [chosen, typed]) assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
+  const usage = readFileSync(join(home, ".local", "state", "sk", "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(usage.map((r) => [r.agent, r.skill, r.path, r.version, r.trigger]), [
+    ["claude", "tone", "writing/tone", head, "agent"],
+    ["codex", "deploy", "ops/deploy", head, "user"],
+  ]);
+
+  // A push from the author's machine arrives through the SessionStart hook, without a word.
+  mkdirSync(join(author, "ops", "rollback", "extra"), { recursive: true });
+  writeFileSync(join(author, "writing", "tone", "SKILL.md"), "---\nname: tone\ndescription: Tone, revised\n---\n");
+  git("add", "-A");
+  git("commit", "-qm", "revise tone");
+  git("push", "-q", "origin", "HEAD:main");
+  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "checkouts", readdirSync(join(home, ".local", "share", "sk", "checkouts"))[0], ".git", "FETCH_HEAD")]);
+  const start = fire(command(".claude/settings.json", "SessionStart"), { hook_event_name: "SessionStart", session_id: "s3" });
+  assert.deepEqual([start.status, start.stdout, start.stderr], [0, "", ""]);
+  for (const folder of folders) assert.match(readFileSync(join(folder, "tone", "SKILL.md"), "utf8"), /Tone, revised/);
+});

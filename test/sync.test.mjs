@@ -84,16 +84,29 @@ test("a dry run writes nothing", () => {
   assert.equal(tree(w.home), before);
 });
 
-test("one link in the Claude folder serves the agents that read it, and Codex gets its own", () => {
+test("every agent's own folder gets a link to each manifest skill", () => {
   const w = world();
   w.write(["vault", "commit"]);
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(realpathSync(join(w.home, ".claude", "skills", "vault")), join(w.lib, "security", "vault"));
-  assert.equal(realpathSync(join(w.home, ".codex", "skills", "vault")), join(w.lib, "security", "vault"));
-  assert.equal(existsSync(join(w.home, ".cursor", "skills")), false);
-  assert.equal(existsSync(join(w.home, ".config", "opencode", "skills")), false);
-  assert.match(run.stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2/);
+  for (const folder of [".claude/skills", ".codex/skills", ".config/opencode/skills", ".cursor/skills"]) {
+    assert.deepEqual(readdirSync(join(w.home, folder)), ["commit", "vault"], folder);
+    assert.equal(realpathSync(join(w.home, folder, "vault")), join(w.lib, "security", "vault"), folder);
+  }
+  assert.match(run.stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);
+});
+
+test("\"agents\" in the manifest limits sync to those agents, and an unknown one is an error", () => {
+  const w = world();
+  mkdirSync(dirname(w.manifest), { recursive: true });
+  writeFileSync(w.manifest, JSON.stringify({ version: 1, agents: ["claude", "codex"], skills: { vault: { tier: "core" } } }));
+  const run = w.sk("sync");
+  assert.match(run.stdout, /Reachable: claude 1, codex 1\. Every agent/);
+  assert.equal(existsSync(join(w.home, ".cursor")), false);
+  writeFileSync(w.manifest, JSON.stringify({ version: 1, agents: ["claude", "emacs"], skills: {} }));
+  const bad = w.sk("sync");
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /"agents" names emacs/);
 });
 
 test("a link to the whole library is not an install: it is pointed out, and removed only when the manifest says so", () => {
@@ -164,7 +177,7 @@ test("the manifest and the receipts carry the commit, and a changed file shows a
   assert.equal(receipts().length, 8);
 });
 
-test("dangling links go, and a skill folder sync did not make stays", () => {
+test("dangling links go, and a different skill folder sync did not make stays and is reported", () => {
   const w = world();
   w.write(["vault", "commit"]);
   const cursor = join(w.home, ".cursor", "skills");
@@ -180,8 +193,10 @@ test("dangling links go, and a skill folder sync did not make stays", () => {
   assert.equal(existsSync(join(cursor, "gone")), false);
   assert.equal(readFileSync(join(claude, "vault", "SKILL.md"), "utf8"), "mine\n");
   assert.match(run.stdout, /skipped vault for claude: .*\.claude\/skills\/vault/);
-  // Cursor and OpenCode read the Claude folder too, so the name is taken for them as well.
-  assert.equal(existsSync(join(cursor, "vault")), false);
+  // Cursor gets its own link, and is told about the other vault in the Claude folder it also reads.
+  assert.equal(realpathSync(join(cursor, "vault")), join(w.lib, "security", "vault"));
+  assert.match(run.stdout, /cursor also finds a different vault at .*\.claude\/skills\/vault/);
+  assert.match(run.stdout, /Not the same in every agent: 1 skipped, 2 other copies/);
   assert.equal(realpathSync(join(claude, "commit")), join(w.lib, "git", "commit"));
 });
 
@@ -320,7 +335,8 @@ test("--json lists the plan, and --manifest picks the file", () => {
   assert.equal(run.status, 0, run.stderr);
   const plan = JSON.parse(run.stdout);
   assert.equal(plan.dryRun, true);
-  assert.deepEqual(plan.links.map((l) => l.skill), ["commit", "commit"]);
+  assert.deepEqual(plan.links.map((l) => l.skill), ["commit", "commit", "commit", "commit"]);
+  assert.equal(plan.identical, true);
   assert.equal(plan.stamps[0].to, w.head);
 });
 
@@ -362,9 +378,8 @@ test("a different skill under a manifest name in a folder an agent also reads is
   writeFileSync(join(shared, "SKILL.md"), "an older copy\n");
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /skipped vault for codex: .*\.agents\/skills\/vault/);
-  assert.match(run.stdout, /cursor also finds a different vault at .*\.agents\/skills\/vault/);
-  assert.match(run.stdout, /Not the same in every agent: 1 skipped, 2 other copies under a manifest name/);
+  for (const agent of ["codex", "opencode", "cursor"]) assert.match(run.stdout, new RegExp(`${agent} also finds a different vault at .*\\.agents/skills/vault`));
+  assert.match(run.stdout, /Not the same in every agent: 0 skipped, 3 other copies under a manifest name/);
   assert.equal(readFileSync(join(shared, "SKILL.md"), "utf8"), "an older copy\n");
   execFileSync("rm", ["-r", shared]);
   assert.match(w.sk("sync").stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);

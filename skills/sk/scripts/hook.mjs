@@ -12,13 +12,13 @@
 // A hook must never hold up or change the session: no output, exit code 0, and
 // a failure leaves one line in hook-errors.log.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { library, skillsIn } from "./library.mjs";
+import { agentHomes, manifestPath, stateDir as stateFolder } from "./paths.mjs";
 import { checkoutPath } from "./source.mjs";
 import { stamp } from "./sync.mjs";
 
-const stateDir = process.env.SK_STATE || join(homedir(), ".local", "state", "sk");
+const stateDir = stateFolder();
 
 function real(path) {
   try {
@@ -33,8 +33,7 @@ function real(path) {
 function libraries() {
   const roots = [library];
   try {
-    const file = process.env.SK_MANIFEST || join(homedir(), ".config", "sk", "manifest.json");
-    const source = JSON.parse(readFileSync(file, "utf8")).source;
+    const source = JSON.parse(readFileSync(manifestPath(), "utf8")).source;
     if (source) roots.unshift(checkoutPath(source));
   } catch {}
   return roots;
@@ -76,7 +75,7 @@ function unresolved(name, trigger, via) {
 // Claude Code: the folder behind a skill name, or undefined for a slash
 // command that is not a skill. A copy made by `sk link` names its origin.
 function claudeFolder(name, cwd) {
-  const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  const config = agentHomes().claude;
   // The user's folder, then the project's, from the working folder up.
   const roots = [config];
   for (let at = typeof cwd === "string" ? cwd : ""; at && dirname(at) !== at; at = dirname(at)) roots.push(join(at, ".claude"));
@@ -115,7 +114,7 @@ function claude(event) {
 
 function codex(event) {
   if (event.hook_event_name !== "UserPromptSubmit") return [];
-  const home = process.env.CODEX_HOME || join(homedir(), ".codex");
+  const homes = agentHomes();
   // $name at the start, after a space, or after an opening quote or bracket.
   // Pasted shell text with a $variable that is also a skill's name counts too:
   // the prompt is all Codex shows a hook, so it cannot be told apart from a pick.
@@ -124,7 +123,7 @@ function codex(event) {
   const records = [];
   for (const name of names) {
     const dir =
-      [join(home, "skills", name), join(homedir(), ".agents", "skills", name)].find((d) => existsSync(join(d, "SKILL.md"))) ??
+      [join(homes.codex, "skills", name), join(homes.shared, "skills", name)].find((d) => existsSync(join(d, "SKILL.md"))) ??
       inLibrary(name);
     if (dir) records.push({ ...identify(dir), trigger: "user", via: "dollar" });
   }
