@@ -13,9 +13,9 @@
 // a failure leaves one line in hook-errors.log.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { library, skillsIn } from "./library.mjs";
-import { agentHomes, manifestPath, stateDir as stateFolder } from "./paths.mjs";
-import { checkoutPath } from "./source.mjs";
+import { skillsIn } from "./library.mjs";
+import { agentHomes, stateDir as stateFolder } from "./paths.mjs";
+import { libraries } from "./sources.mjs";
 import { stamp } from "./sync.mjs";
 
 const stateDir = stateFolder();
@@ -26,17 +26,6 @@ function real(path) {
   } catch {
     return undefined;
   }
-}
-
-// The folders skills are installed from: the checkout of the manifest's git
-// source when it has one, which is where sync's links lead, then $SKILLS_HOME.
-function libraries() {
-  const roots = [library];
-  try {
-    const source = JSON.parse(readFileSync(manifestPath(), "utf8")).source;
-    if (source) roots.unshift(checkoutPath(source));
-  } catch {}
-  return roots;
 }
 
 // A skill folder as a record's identity: where it sits and which version it is.

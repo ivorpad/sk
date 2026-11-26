@@ -10,6 +10,7 @@
 //   node sk.mjs init [--repo <git url>] [--branch <name>] [--hooks]   start a manifest, and add sk's hooks to the agents
 //   node sk.mjs add <name>... [--tier T] | remove <name>...          put skills in the manifest, or take them out
 //   node sk.mjs sync [--dry-run] [--manifest <file>] [--json] [--hook]   link the manifest's skills into each agent's skill folder
+//   node sk.mjs lint [<folder or name>...] [--all] [--json] [--strict]   check skills against the authoring rules
 //   node sk.mjs hook claude|codex               from an agent's hook: log a skill load to usage.jsonl
 //   node sk.mjs mcp [--resources]               MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's / menu
@@ -40,6 +41,7 @@ import { library, localSkills } from "./library.mjs";
 import { mcp } from "./mcp.mjs";
 import { sync } from "./sync.mjs";
 import { hook } from "./hook.mjs";
+import { lint } from "./lint.mjs";
 import { add, init, remove } from "./manifest.mjs";
 import { agentHomes } from "./paths.mjs";
 
@@ -502,6 +504,8 @@ switch (command) {
     process.exit(add(rest));
   case "remove":
     process.exit(remove(rest));
+  case "lint":
+    process.exit(lint(rest));
   case "sync":
     process.exit(sync(rest));
   case "hook":
@@ -511,6 +515,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | init [--repo <git url>] [--branch <name>] [--hooks] | add <name>... [--tier T] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--hook] | hook claude|codex | mcp [--resources]",
+      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | init [--repo <git url>] [--branch <name>] [--hooks] | add <name>... [--tier T] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | hook claude|codex | mcp [--resources]",
     );
 }
