@@ -115,3 +115,50 @@ test("bad input, an unknown agent and an unrelated event all end quietly with ex
   assert.equal(w.usage().length, 0);
   assert.match(readFileSync(join(w.state, "hook-errors.log"), "utf8"), /claude unread SyntaxError\n$/);
 });
+
+test("Codex: a skill is found by its frontmatter name too, and inside quotes or brackets", () => {
+  const w = world();
+  mkdirSync(join(w.lib, "qa", "web-qa-explain"), { recursive: true });
+  writeFileSync(join(w.lib, "qa", "web-qa-explain", "SKILL.md"), "---\nname: web-qa\ndescription: x\n---\n");
+  quiet(w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, prompt: 'use $web-qa, then ($vault) and "$commit".' }));
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.path]), [
+    ["web-qa-explain", "qa/web-qa-explain"],
+    ["vault", "security/vault"],
+    ["commit", "git/commit"],
+  ]);
+});
+
+test("a project skill is found from a subfolder of the project, with the project's commit as its version", () => {
+  const w = world();
+  const repo = join(w.home, "repo");
+  mkdirSync(join(repo, ".claude", "skills", "deploy"), { recursive: true });
+  mkdirSync(join(repo, "sub", "deeper"), { recursive: true });
+  writeFileSync(join(repo, ".claude", "skills", "deploy", "SKILL.md"), "---\nname: deploy\n---\n");
+  const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "first");
+  const cwd = join(repo, "sub", "deeper");
+  quiet(w.hook("claude", { hook_event_name: "UserPromptExpansion", expansion_type: "slash_command", command_name: "deploy", command_source: "projectSettings", cwd }));
+  quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "deploy" }, tool_response: { success: true }, prompt_id: "p2", cwd }));
+  const head = git("rev-parse", "HEAD").toString().trim();
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.source, r.path, r.version, r.trigger]), [
+    ["deploy", "user", null, head, "user"],
+    ["deploy", "user", null, head, "agent"],
+  ]);
+});
+
+test("a skill sk cannot find is labelled unknown, and values that are not names are not written", () => {
+  const w = world();
+  const call = (skill, extra = {}) => w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill }, tool_response: { success: true }, ...extra });
+  quiet(call("code-review", { prompt_id: "p2" }));
+  quiet(call(`../../${CANARY}`, { prompt_id: "p3" }));
+  quiet(call({ a: CANARY }, { prompt_id: "p4" }));
+  quiet(call("", { prompt_id: "p5" }));
+  quiet(call("vault", { session_id: { x: CANARY }, prompt_id: `two words ${CANARY}` }));
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.source, r.session, r.prompt]), [
+    ["code-review", "unknown", "s1", "p2"],
+    ["vault", "library", null, null],
+  ]);
+  assert.equal(readFileSync(join(w.state, "usage.jsonl"), "utf8").includes(CANARY), false);
+});

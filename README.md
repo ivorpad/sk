@@ -130,7 +130,7 @@ Off unless you add it. `sk hook` is what an agent's hook runs to log a skill loa
 {"ts":"2026-11-26T18:58:07.412Z","agent":"claude","skill":"uncomplect","path":"review/uncomplect","source":"library","version":"e4e6dcef…","dirty":false,"digest":"a75f58f08580d94d","trigger":"agent","via":"skill-tool","session":"…","prompt":"…"}
 ```
 
-`trigger` is `user` or `agent`. `via` says how it arrived: `slash` (you typed `/name`), `lib` (you picked it from the `lib` menu), `sk` (`/sk use name` linked it), `skill-tool` (the model called the Skill tool) or `dollar` (`$name` in Codex). `version`, `dirty` and `digest` are read from the skill's folder at that moment, the same way `sync` stamps them. A plugin's skill is logged by name with no version. `session` and `prompt` are the agent's own ids, and a skill is logged once per prompt.
+`trigger` is `user` or `agent`. `via` says how it arrived: `slash` (you typed `/name`), `lib` (you picked it from the `lib` menu), `sk` (`/sk use name` linked it), `skill-tool` (the model called the Skill tool) or `dollar` (`$name` in Codex). `version`, `dirty` and `digest` are read from the skill's folder at that moment, the same way `sync` stamps them. `source` is `library`, `user` (a skill folder outside the library, such as a project's `.claude/skills`, whose version is that project's commit), `plugin` or `unknown` (built into the agent). The last two are logged by name with no version. `session` and `prompt` are the agent's own ids, and a skill is logged once per prompt, unless two hooks for the same prompt run at the same instant.
 
 The hook reads the prompt to find `$name` in Codex and reads the working folder to find a project skill. Neither is written anywhere, nor are the arguments you typed after the name. It prints nothing and always exits 0, so it can't block or change a session. A failure adds a line with the time, agent, event and error code to `hook-errors.log` beside the usage file.
 
@@ -151,7 +151,7 @@ Codex, in `~/.codex/hooks.json`, then open `/hooks` in Codex and trust it, since
 { "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node /absolute/path/to/skills/sk/scripts/sk.mjs hook codex" }] }] } }
 ```
 
-What it can't see: a skill Codex's model picks without a `$name` (Codex has no event for it), a skill that arrives as text through `sk use --out`, a Skill call Claude Code refuses, and anything in Cursor or OpenCode. Checked with Claude Code 2.1.332 and Codex CLI 0.171.0.
+In Codex the prompt is all a hook gets, so every `$name` that is a skill's folder or frontmatter name counts as a load, including a `$commit` in pasted shell text when you have a skill called `commit`. What it can't see: a skill Codex's model picks without a `$name` (Codex has no event for it), a skill that arrives as text through `sk use --out`, a Skill call Claude Code refuses, and anything in Cursor or OpenCode. Checked with Claude Code 2.1.332 and Codex CLI 0.171.0.
 
 ## Why not just `npx skills use`
 

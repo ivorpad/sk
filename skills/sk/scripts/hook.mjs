@@ -13,7 +13,7 @@
 // a failure leaves one line in hook-errors.log.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { library, localSkills } from "./library.mjs";
 import { stamp } from "./sync.mjs";
 
@@ -38,16 +38,33 @@ function identify(dir) {
   return { skill: basename(known?.dir ?? at), path, source: path ? "library" : "user", ...stamp(at) };
 }
 
+// A library skill by its folder name, else by the name in its frontmatter,
+// which is what an agent lists when the two differ.
 function inLibrary(name) {
-  const hits = localSkills().filter((s) => s.name === name);
+  const all = localSkills();
+  let hits = all.filter((s) => s.name === name);
+  if (hits.length === 0) hits = all.filter((s) => s.title === name);
   return hits.length === 1 ? hits[0].dir : undefined;
+}
+
+// What an agent can call a skill or an id. Anything else in a hook event is
+// not a name, and is not written down.
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const named = (value) => (typeof value === "string" && NAME.test(value) ? value : undefined);
+
+// A skill sk cannot find on disk: a plugin's (plugin:skill) or one built into the agent.
+function unresolved(name, trigger, via) {
+  return { skill: name, path: null, source: name.includes(":") ? "plugin" : "unknown", version: null, dirty: null, digest: null, trigger, via };
 }
 
 // Claude Code: the folder behind a skill name, or undefined for a slash
 // command that is not a skill. A copy made by `sk link` names its origin.
 function claudeFolder(name, cwd) {
   const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-  for (const dir of [join(config, "skills", name), join(cwd ?? "", ".claude", "skills", name)]) {
+  // The user's folder, then the project's, from the working folder up.
+  const roots = [config];
+  for (let at = typeof cwd === "string" ? cwd : ""; at && dirname(at) !== at; at = dirname(at)) roots.push(join(at, ".claude"));
+  for (const dir of roots.map((r) => join(r, "skills", name))) {
     const mark = join(dir, ".sk-link");
     if (existsSync(mark)) return { dir: JSON.parse(readFileSync(mark, "utf8")).source, linked: true };
     if (existsSync(join(dir, "SKILL.md"))) return { dir };
@@ -58,22 +75,22 @@ function claudeFolder(name, cwd) {
 function claude(event) {
   if (event.hook_event_name === "PostToolUse" && event.tool_name === "Skill") {
     if (event.tool_response?.success !== true) return [];
-    const name = String(event.tool_input?.skill ?? "");
+    const name = named(event.tool_input?.skill);
+    if (!name) return [];
     const found = claudeFolder(name, event.cwd);
     if (found) return [{ ...identify(found.dir), trigger: found.linked ? "user" : "agent", via: found.linked ? "sk" : "skill-tool" }];
-    return [{ skill: name, path: null, source: "plugin", version: null, dirty: null, digest: null, trigger: "agent", via: "skill-tool" }];
+    return [unresolved(name, "agent", "skill-tool")];
   }
   if (event.hook_event_name === "UserPromptExpansion") {
-    const name = String(event.command_name ?? "");
+    const name = named(event.command_name);
+    if (!name) return [];
     if (event.expansion_type === "mcp_prompt") {
       // The lib server's menu: mcp__lib__vault, or mcp__plugin_sk_lib__vault from the plugin.
       const picked = /^mcp__(?:plugin_[^_]+_)?lib__(.+)$/.exec(name)?.[1];
       const dir = picked && inLibrary(picked);
       return dir ? [{ ...identify(dir), trigger: "user", via: "lib" }] : [];
     }
-    if (event.command_source === "plugin") {
-      return [{ skill: name, path: null, source: "plugin", version: null, dirty: null, digest: null, trigger: "user", via: "slash" }];
-    }
+    if (event.command_source === "plugin") return [unresolved(name, "user", "slash")];
     const found = claudeFolder(name, event.cwd);
     return found ? [{ ...identify(found.dir), trigger: "user", via: "slash" }] : [];
   }
@@ -83,7 +100,11 @@ function claude(event) {
 function codex(event) {
   if (event.hook_event_name !== "UserPromptSubmit") return [];
   const home = process.env.CODEX_HOME || join(homedir(), ".codex");
-  const names = new Set([...String(event.prompt ?? "").matchAll(/(?:^|\s)\$([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]));
+  // $name at the start, after a space, or after an opening quote or bracket.
+  // Pasted shell text with a $variable that is also a skill's name counts too:
+  // the prompt is all Codex shows a hook, so it cannot be told apart from a pick.
+  const prompt = typeof event.prompt === "string" ? event.prompt : "";
+  const names = new Set([...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]));
   const records = [];
   for (const name of names) {
     const dir =
@@ -103,10 +124,11 @@ export function hook(agent) {
     if (records.length === 0) return 0;
     mkdirSync(stateDir, { recursive: true });
     const file = join(stateDir, "usage.jsonl");
-    const session = event.session_id ?? null;
-    const prompt = event.prompt_id ?? event.turn_id ?? null;
+    const session = named(event.session_id) ?? null;
+    const prompt = named(event.prompt_id) ?? named(event.turn_id) ?? null;
     // One line per skill and prompt: picking a skill from the lib menu and sk
-    // then linking it are the same load.
+    // then linking it are the same load. Two hooks for one prompt that run at
+    // the same instant can still both write.
     const seen = existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(-200) : [];
     const ts = new Date().toISOString();
     for (const r of records) {
