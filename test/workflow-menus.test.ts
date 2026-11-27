@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
 
-test("one manifest produces scoped workflow pickers, updates them, and removes only owned entries", (t) => {
+test("one manifest produces scoped workflow pickers, updates them, and removes only owned entries", async (t) => {
   const temp = mkdtempSync(join(tmpdir(), "sk-workflow-menus-"));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const root = join(temp, "project"),
@@ -45,7 +46,10 @@ test("one manifest produces scoped workflow pickers, updates them, and removes o
   write(config, { tickets: { workflows: { owner: "./owner.ts" } } });
   assert.match(run(["--dry-run"]), /would update/);
   assert.ok(!existsSync(paths("owner")[0]));
-  run([]);
+  const syncFromProfile = (profile: string) => promisify(execFile)(process.execPath, [cli, "sync"], {
+    cwd: root, env: { ...env, SK_STATE: profile },
+  });
+  await Promise.all([state, state + "-2", state + "-3", state + "-4"].map(syncFromProfile));
   for (const file of paths("owner")) assert.ok(existsSync(file), file);
   assert.match(readFileSync(paths("owner")[2], "utf8"), /allow_implicit_invocation: false/);
   assert.match(readFileSync(paths("owner")[0], "utf8"), /disable-model-invocation: true/);

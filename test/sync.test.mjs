@@ -47,6 +47,7 @@ function world(skills = { "security/vault": "Vault", "git/commit": "Commit" }) {
     head: git("rev-parse", "HEAD").toString().trim(),
     sk: (...args) =>
       spawnSync(process.execPath, [SK, ...args], {
+        cwd: root,
         encoding: "utf8",
         env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib },
       }),
@@ -81,7 +82,7 @@ test("a profile whose skills folder links to another's finds the links sync made
   mkdirSync(join(w.home, ".claude-work"));
   symlinkSync(join(w.home, ".claude", "skills"), join(w.home, ".claude-work", "skills"));
   w.write(["vault"]);
-  const other = spawnSync(process.execPath, [SK, "sync"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib, CLAUDE_CONFIG_DIR: join(w.home, ".claude-work") } });
+  const other = spawnSync(process.execPath, [SK, "sync"], { cwd: w.home, encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib, CLAUDE_CONFIG_DIR: join(w.home, ".claude-work") } });
   assert.equal(other.status, 0, other.stdout + other.stderr);
   assert.deepEqual(readdirSync(join(w.home, ".claude", "skills")), ["vault"]);
 });

@@ -1368,6 +1368,7 @@ import {
   readFileSync as readFileSync9,
   realpathSync as realpathSync6,
   renameSync as renameSync3,
+  rmSync as rmSync4,
   rmdirSync as rmdirSync2,
   unlinkSync,
   writeFileSync as writeFileSync4
@@ -1415,6 +1416,8 @@ function replace(file, value, existing) {
     writeFileSync4(tmp, value, { mode: 384, flag: "wx" });
     if (existing) renameSync3(tmp, file);
     else linkSync(tmp, file);
+  } catch (error) {
+    if (error.code !== "EEXIST" || current(file) !== value) throw error;
   } finally {
     if (existsSync9(tmp)) unlinkSync(tmp);
   }
@@ -1520,10 +1523,12 @@ function applyWorkflowMenus(plans, dry) {
     if (JSON.stringify(combined) !== JSON.stringify(before))
       replace(receipt3, JSON.stringify(combined) + "\n", existsSync9(receipt3));
     for (const { file, before: old, after: next } of actions) {
-      if (current(file) !== old) throw Error(`workflow picker changed during sync: ${file}`);
+      const observed = current(file);
+      if (observed === next) continue;
+      if (observed !== old) throw Error(`workflow picker changed during sync: ${file}`);
       if (next !== void 0) replace(file, next, old !== void 0);
       else {
-        unlinkSync(file);
+        rmSync4(file, { force: true });
         if (file.endsWith("openai.yaml") || file.endsWith("SKILL.md")) {
           for (const parent of file.endsWith("openai.yaml") ? [dirname6(file), dirname6(dirname6(file))] : [dirname6(file)]) {
             try {
@@ -1534,7 +1539,7 @@ function applyWorkflowMenus(plans, dry) {
         }
       }
     }
-    if (!after.length && existsSync9(receipt3)) unlinkSync(receipt3);
+    if (!after.length) rmSync4(receipt3, { force: true });
     else if (combined.length !== after.length) replace(receipt3, JSON.stringify(after) + "\n", true);
   }
   return notes;
@@ -1566,7 +1571,7 @@ import {
   realpathSync as realpathSync7,
   renameSync as renameSync4,
   rmdirSync as rmdirSync3,
-  rmSync as rmSync4,
+  rmSync as rmSync5,
   statSync as statSync6,
   symlinkSync,
   writeFileSync as writeFileSync5
@@ -1804,8 +1809,8 @@ function expose(manifest, sources, { dry }) {
     if (led === target2) return;
     if (led === void 0 && existsSync10(path) && readdirSync5(path).some((n) => linkText(join11(path, n)) === void 0)) throw new Error(`${path} holds files sync did not put there; move it away`);
     if (!dry) {
-      if (led !== void 0) rmSync4(path);
-      else if (existsSync10(path)) rmSync4(path, { recursive: true });
+      if (led !== void 0) rmSync5(path);
+      else if (existsSync10(path)) rmSync5(path, { recursive: true });
       mkdirSync6(dirname7(path), { recursive: true });
       symlinkSync(target2, path, "dir");
     }
@@ -1814,14 +1819,14 @@ function expose(manifest, sources, { dry }) {
   if (sources.length === 1) point(lib, sources[0].home);
   else {
     if (linkText(lib) !== void 0) {
-      if (!dry) rmSync4(lib);
+      if (!dry) rmSync5(lib);
     } else if (existsSync10(lib) && readdirSync5(lib).some((n) => linkText(join11(lib, n)) === void 0)) throw new Error(`${lib} holds files sync did not put there; move it away`);
     if (!dry) mkdirSync6(lib, { recursive: true });
     const names = new Set(sources.map((l) => l.name));
     for (const layer of sources) point(join11(lib, layer.name), layer.home);
     for (const name of existsSync10(lib) && linkText(lib) === void 0 ? readdirSync5(lib) : []) {
       if (names.has(name)) continue;
-      if (!dry) rmSync4(join11(lib, name));
+      if (!dry) rmSync5(join11(lib, name));
       said.push(`${verb} remove ${join11(lib, name)} (no source of that name now)`);
     }
   }
@@ -1850,9 +1855,9 @@ function apply(p, manifestFile, stateFile, stateDir2) {
   const added = [];
   try {
     for (const c of p.copies) materialize(c);
-    for (const dir of p.stale) rmSync4(dir, { recursive: true, force: true });
+    for (const dir of p.stale) rmSync5(dir, { recursive: true, force: true });
     for (const r of p.removals) {
-      if (linkText(r.path) === r.target) rmSync4(r.path);
+      if (linkText(r.path) === r.target) rmSync5(r.path);
       gone.add(r.path);
     }
     for (const l of p.links) {
@@ -1919,7 +1924,7 @@ function locked(dry, work, held = () => (process.stderr.write("sk: another sync 
   try {
     return work();
   } finally {
-    rmSync4(lock, { recursive: true, force: true });
+    rmSync5(lock, { recursive: true, force: true });
     if (created) {
       for (let dir = stateDir(); ; dir = dirname7(dir)) {
         try {
@@ -2345,7 +2350,7 @@ import {
   readFileSync as readFileSync12,
   realpathSync as realpathSync8,
   renameSync as renameSync5,
-  rmSync as rmSync5,
+  rmSync as rmSync6,
   statSync as statSync7,
   writeFileSync as writeFileSync7
 } from "node:fs";
@@ -2359,7 +2364,7 @@ function put2(file, text, mode = 384) {
     chmodSync2(tmp, mode);
     renameSync5(tmp, target2);
   } finally {
-    rmSync5(tmp, { force: true });
+    rmSync6(tmp, { force: true });
   }
 }
 function executable() {
@@ -2498,7 +2503,7 @@ function installHooks(remove2 = false, only) {
         }
       }
       if (running) throw Error("another hook setup is running");
-      rmSync5(lock);
+      rmSync6(lock);
       writeFileSync7(lock, String(process.pid), { flag: "wx", mode: 384 });
     }
     acquired = true;
@@ -2564,12 +2569,12 @@ function installHooks(remove2 = false, only) {
           );
         }
         if (before === after) continue;
-        if (after === null) rmSync5(file);
+        if (after === null) rmSync6(file);
         else put2(file, after, existsSync12(file) ? statSync7(file).mode & 511 : 384);
       }
       if (remove2) {
-        if (saved.backup) rmSync5(saved.backup);
-        rmSync5(receipt3);
+        if (saved.backup) rmSync6(saved.backup);
+        rmSync6(receipt3);
       }
       console.log((remove2 ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
     }
@@ -2579,7 +2584,7 @@ function installHooks(remove2 = false, only) {
     process.stderr.write("sk: " + error.message + "\n");
     return 2;
   } finally {
-    if (acquired) rmSync5(lock, { force: true });
+    if (acquired) rmSync6(lock, { force: true });
   }
 }
 var hash2, read3, fingerprint, quote2, object, same, generated, envKeys, word, prefixPattern;
@@ -3254,7 +3259,7 @@ import {
   openSync as openSync3,
   readFileSync as readFileSync14,
   renameSync as renameSync6,
-  rmSync as rmSync6,
+  rmSync as rmSync7,
   statSync as statSync10,
   writeFileSync as writeFileSync8
 } from "node:fs";
@@ -3310,7 +3315,7 @@ function withSession(agent, session, fn) {
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
       if (Date.now() - (statSync10(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 3e4) {
-        rmSync6(lock, { force: true });
+        rmSync7(lock, { force: true });
         continue;
       }
       if (Date.now() > deadline) throw Error("session busy");
@@ -3327,7 +3332,7 @@ function withSession(agent, session, fn) {
     writeFileSync8(tmp, JSON.stringify(state2), { mode: 384 });
     renameSync6(tmp, file);
   } finally {
-    rmSync6(lock, { force: true });
+    rmSync7(lock, { force: true });
   }
 }
 function usage(e) {
@@ -3370,7 +3375,7 @@ function sweep() {
     const st = statSync10(file, { throwIfNoEntry: false });
     if (st && now2 - st.mtimeMs > day && !existsSync14(file + ".lock")) {
       const old = JSON.parse(readFileSync14(file, "utf8"));
-      if (old.endedAt) rmSync6(file, { force: true });
+      if (old.endedAt) rmSync7(file, { force: true });
     }
   }
 }
@@ -6485,7 +6490,7 @@ var init_main = __esm({
 // src/codemode-config.mjs
 import { spawnSync as spawnSync6 } from "node:child_process";
 import { createHash as createHash11, randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync21, mkdirSync as mkdirSync14, readFileSync as readFileSync21, realpathSync as realpathSync12, renameSync as renameSync9, rmSync as rmSync7, statSync as statSync12, writeFileSync as writeFileSync12 } from "node:fs";
+import { existsSync as existsSync21, mkdirSync as mkdirSync14, readFileSync as readFileSync21, realpathSync as realpathSync12, renameSync as renameSync9, rmSync as rmSync8, statSync as statSync12, writeFileSync as writeFileSync12 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
 import { dirname as dirname11, join as join23, resolve as resolve10 } from "node:path";
 function porter(args2) {
@@ -6502,7 +6507,7 @@ function atomic(file, text, mode = 384) {
     writeFileSync12(tmp, text, { mode, flag: "wx" });
     renameSync9(tmp, target2);
   } finally {
-    rmSync7(tmp, { force: true });
+    rmSync8(tmp, { force: true });
   }
 }
 function profiles() {
@@ -6600,7 +6605,7 @@ async function applyMode(args2, policies) {
         atomic(file, original, statSync12(file).mode);
         console.log(`restored ${file}`);
       }
-      rmSync7(ledger(), { force: true });
+      rmSync8(ledger(), { force: true });
       return 0;
     }
     const { servers, imports } = discover(), edits = await changes(imports, policies);
@@ -6617,7 +6622,7 @@ async function applyMode(args2, policies) {
     }
     return 0;
   } finally {
-    if (!dry) rmSync7(lock, { recursive: true });
+    if (!dry) rmSync8(lock, { recursive: true });
   }
 }
 var read5, digest2, ledger, receipt;
@@ -6708,7 +6713,7 @@ import {
   openSync as openSync4,
   readFileSync as readFileSync22,
   readSync as readSync3,
-  rmSync as rmSync8,
+  rmSync as rmSync9,
   statSync as statSync13,
   writeFileSync as writeFileSync13
 } from "node:fs";
@@ -6774,7 +6779,7 @@ function callTool({ dir, server, entry: entry3, policy, tools, confirmed, multi 
       );
     } finally {
       closeSync4(fd);
-      rmSync8(config, { force: true });
+      rmSync9(config, { force: true });
     }
     bytes = statSync13(file).size;
     exit = r.status ?? 1;
@@ -6983,7 +6988,7 @@ async function codeMode(command2, args2) {
         bytes: 0,
         durationMs: Date.now() - start
       });
-    if (dir) rmSync8(dir, { recursive: true, force: true });
+    if (dir) rmSync9(dir, { recursive: true, force: true });
   }
 }
 var allowed, resultDir;
@@ -7007,7 +7012,7 @@ __export(service_exports, {
   serviceUnit: () => serviceUnit
 });
 import { spawnSync as spawnSync8 } from "node:child_process";
-import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync9 } from "node:fs";
+import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync10 } from "node:fs";
 import { homedir as homedir6 } from "node:os";
 import { join as join25 } from "node:path";
 function serviceUnit(platform, port) {
@@ -7070,8 +7075,8 @@ function service(args2) {
       if (process.platform === "darwin") manage("launchctl", ["bootout", domain + "/dev.sk.library"]);
       else manage("systemctl", ["--user", "disable", "--now", "sk-library.service"]);
     }
-    rmSync9(file, { force: true });
-    rmSync9(receipt3);
+    rmSync10(file, { force: true });
+    rmSync10(receipt3);
   }
   return 0;
 }
@@ -7112,7 +7117,7 @@ import {
   readlinkSync as readlinkSync2,
   realpathSync as realpathSync13,
   renameSync as renameSync10,
-  rmSync as rmSync10,
+  rmSync as rmSync11,
   rmdirSync as rmdirSync4,
   statSync as statSync14,
   symlinkSync as symlinkSync2,
@@ -7122,7 +7127,7 @@ import { homedir as homedir7 } from "node:os";
 import { delimiter as delimiter2, dirname as dirname12, join as join26, resolve as resolve12, relative as relative5, isAbsolute as isAbsolute3 } from "node:path";
 function put3(file, data) {
   if (data === null) {
-    rmSync10(file, { force: true });
+    rmSync11(file, { force: true });
     return;
   }
   const target2 = existsSync24(file) ? realpathSync13(file) : file;
@@ -7135,7 +7140,7 @@ function put3(file, data) {
     });
     renameSync10(tmp, target2);
   } finally {
-    rmSync10(tmp, { force: true });
+    rmSync11(tmp, { force: true });
   }
 }
 function detected(versions = true) {
@@ -7242,7 +7247,7 @@ function moveSkill(m) {
       if (treeDigest(stage) !== m.digest) throw Error("Copy verification failed: " + m.src);
       renameSync10(stage, m.dest);
     } finally {
-      rmSync10(stage, { recursive: true, force: true });
+      rmSync11(stage, { recursive: true, force: true });
     }
   }
   if (treeDigest(m.dest) !== m.digest) throw Error("Library copy changed: " + m.dest);
@@ -7370,7 +7375,7 @@ async function setup(command2, args2) {
         manifestPath()
       );
       for (const link2 of r.addedLinks ?? []) {
-        if (entry2(link2.path)?.isSymbolicLink() && readlinkSync2(link2.path) === link2.target) rmSync10(link2.path);
+        if (entry2(link2.path)?.isSymbolicLink() && readlinkSync2(link2.path) === link2.target) rmSync11(link2.path);
       }
       if (r.syncLock && read6(r.syncLock.file) === r.syncLock.after) put3(r.syncLock.file, r.syncLock.before);
       const syncState = join26(stateDir(), "sync.json");
@@ -7393,13 +7398,13 @@ async function setup(command2, args2) {
         else if (c.before === null && now2 === "") put3(c.file, null);
         if (c.before !== null && now2 === c.before + "\n") put3(c.file, c.before);
         if (!c.hadBackup && read6(c.file + ".bak-sk-menu") === c.before && c.before !== null)
-          rmSync10(c.file + ".bak-sk-menu");
+          rmSync11(c.file + ".bak-sk-menu");
       }
-      for (const l of r.links) if (entry2(l)?.isSymbolicLink() && readlinkSync2(l) === r.skillDir) rmSync10(l);
+      for (const l of r.links) if (entry2(l)?.isSymbolicLink() && readlinkSync2(l) === r.skillDir) rmSync11(l);
       for (const m of r.moves) undoMove(m);
       for (const { dest, digest: digest3, keep } of r.moves)
-        if (!keep && entry2(dest) && treeDigest(dest) === digest3) rmSync10(dest, { recursive: true });
-      rmSync10(receipt2());
+        if (!keep && entry2(dest) && treeDigest(dest) === digest3) rmSync11(dest, { recursive: true });
+      rmSync11(receipt2());
       console.log("Restored setup-managed files. Restart open agent sessions.");
       return 0;
     }
@@ -7487,7 +7492,7 @@ async function setup(command2, args2) {
           put3(f.file, edit2(current2, p.path, p.value));
         }
       }
-      for (const path of r.links) if (entry2(path)?.isSymbolicLink() && readlinkSync2(path) === r.skillDir) rmSync10(path);
+      for (const path of r.links) if (entry2(path)?.isSymbolicLink() && readlinkSync2(path) === r.skillDir) rmSync11(path);
       r.skillDir = skillDir;
       save(r);
     }
@@ -7511,7 +7516,7 @@ async function setup(command2, args2) {
     console.log("Restart open agent sessions. Run sk doctor after using a library skill.");
     return 0;
   } finally {
-    if (!dry) rmSync10(lock, { force: true });
+    if (!dry) rmSync11(lock, { force: true });
   }
 }
 var cli, skillDir, receipt2, read6, entry2, same2, save, tested, get, edit2;
@@ -7779,7 +7784,7 @@ import { spawnSync as spawnSync10 } from "node:child_process";
 import {
   cpSync as cpSync3,
   existsSync as existsSync26,
-  rmSync as rmSync11,
+  rmSync as rmSync12,
   statSync as statSync15,
   mkdirSync as mkdirSync17,
   mkdtempSync as mkdtempSync3,
@@ -7934,10 +7939,10 @@ function link(target2, extra) {
   const text = readFileSync26(skillFile, "utf8");
   const invocable = modelInvocable(text);
   if (invocable !== text) writeFileSync15(skillFile, invocable);
-  rmSync11(path, { recursive: true, force: true });
+  rmSync12(path, { recursive: true, force: true });
   renameSync11(staged, path);
   const fetched = fetchedRoot(dir);
-  if (fetched) rmSync11(fetched, { recursive: true, force: true });
+  if (fetched) rmSync12(fetched, { recursive: true, force: true });
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2e3);
   console.log(`Linked ${name} from ${dir}`);
   if (invocable !== text) console.log("Removed disable-model-invocation from the copy, so the Skill tool takes it");
@@ -7986,9 +7991,9 @@ function unlink(given) {
   const name = isOurs(join28(claudeSkills, given)) ? given : folderName(given);
   const path = join28(claudeSkills, name);
   if (!isOurs(path)) fail3(`${path} was not made by sk link; leaving it alone`);
-  rmSync11(join28(path, "SKILL.md"), { force: true });
+  rmSync12(join28(path, "SKILL.md"), { force: true });
   const rest2 = readdirSync10(path).filter((n) => n !== MARK3);
-  if (rest2.length === 0) rmSync11(path, { recursive: true, force: true });
+  if (rest2.length === 0) rmSync12(path, { recursive: true, force: true });
   console.log(`Unlinked ${name}`);
   if (rest2.length > 0) console.log(`Kept ${rest2.join(", ")} in ${path} for this session`);
   return 0;
@@ -8023,7 +8028,7 @@ function prune(flags) {
         say(`kept ${path}${pid ? ` (session ${pid} running)` : ""}`);
         continue;
       }
-      if (!dry) rmSync11(path, { recursive: true, force: true });
+      if (!dry) rmSync12(path, { recursive: true, force: true });
       say(`${verb} ${path}`);
       links++;
     }
@@ -8039,7 +8044,7 @@ function prune(flags) {
       continue;
     }
     if (!st.isDirectory() || st.mtimeMs > cutoff) continue;
-    if (!dry) rmSync11(path, { recursive: true, force: true });
+    if (!dry) rmSync12(path, { recursive: true, force: true });
     dirs++;
   }
   say(`${verb} ${dirs} temp folder(s) older than ${hours}h from ${tmp} and ${links} linked skill folder(s)`);

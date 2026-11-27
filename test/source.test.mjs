@@ -43,6 +43,7 @@ function world() {
     env: {},
     sk: (...args) =>
       spawnSync(process.execPath, [SK, ...args], {
+        cwd: root,
         encoding: "utf8",
         env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: join(root, "no-library"), ...w.env },
       }),

@@ -43,7 +43,7 @@ function world() {
     home,
     manifest: join(home, ".config", "sk", "manifest.json"),
     env: {},
-    sk: (...args) => spawnSync(process.execPath, [SK, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: join(root, "no-library"), ...w.env } }),
+    sk: (...args) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: join(root, "no-library"), ...w.env } }),
     write: (manifest) => writeFileSync(w.manifest, JSON.stringify({ version: 1, ...manifest })),
     read: () => JSON.parse(readFileSync(w.manifest, "utf8")),
     lock: () => JSON.parse(readFileSync(w.manifest.replace(".json", ".lock.json"), "utf8")),

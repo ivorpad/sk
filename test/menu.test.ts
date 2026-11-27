@@ -39,7 +39,7 @@ function world() {
     codex: join(home, ".codex", "plugins", "cache", "sk", "lib", "local"),
     cursor: join(home, ".cursor", "skills", "sk-library"),
     write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
-    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib } }),
+    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib } }),
   };
   return w;
 }
@@ -146,7 +146,7 @@ test("a library that reads as empty leaves the menu as it is, and a damaged mark
   w.write({ menu: ["cursor"] });
   assert.equal(w.sk("sync").status, 0);
   const before = readdirSync(w.cursor).sort();
-  const empty = spawnSync(process.execPath, [SK, "sync"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "unmounted") } });
+  const empty = spawnSync(process.execPath, [SK, "sync"], { cwd: w.home, encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "unmounted") } });
   assert.match(empty.stdout, /the library reads as empty, so cursor's menu of 5 entries is left as it is/);
   assert.deepEqual(readdirSync(w.cursor).sort(), before);
 
