@@ -1,9 +1,10 @@
-// Summarize the local spool. A missing counter, session or turn boundary
+// Summarize the usage records, from Phoenix when a sink is set, else the local log. A missing counter, session or turn boundary
 // cannot establish a zero cost, a successful tool call or a wall time.
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { stateDir } from "./paths.ts";
+import { remoteUsage } from "./ship.ts";
 
 const finite = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const dayOf = (d) =>
@@ -17,7 +18,13 @@ function counts(values) {
 const sum = (values) => values.reduce((a, b) => a + b, 0);
 const mean = (values) => (values.length ? sum(values) / values.length : null);
 
-export async function readUsage(file = join(stateDir(), "usage.jsonl")) {
+// `since` bounds what is fetched from Phoenix. The local log is read whole.
+export async function readUsage(file, since) {
+  if (!file) {
+    const remote = await remoteUsage(since);
+    if (remote) return remote;
+    file = join(stateDir(), "usage.jsonl");
+  }
   const rows = [];
   let skipped = 0;
   try {
@@ -398,7 +405,9 @@ export async function stats(args) {
       else if (args[i].startsWith("-") || skill) throw Error("usage: sk stats [skill] [--day YYYY-MM-DD] [--json]");
       else skill = args[i];
     }
-    const { rows, skipped } = await readUsage();
+    // The 28-day window ending on --day, with a day of margin for time zones.
+    const since = new Date((day ? Date.parse(localWindow(day)) : Date.now() - 27 * 86400000) - 2 * 86400000);
+    const { rows, skipped } = await readUsage(undefined, since);
     const report = skillStats(rows, { day, skill });
     if (skipped) console.error("sk: skipped " + skipped + " unreadable telemetry records");
     console.log(json ? JSON.stringify(report, null, 2) : formatStats(report));

@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { opentelemetry } = require("@opentelemetry/otlp-transformer/build/src/generated/root.js");
+const Request = opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
+const hex = (b?: Uint8Array) => Buffer.from(b ?? []).toString("hex");
+type AnyValue = { stringValue?: string; boolValue?: boolean; intValue?: number | { toString(): string }; doubleValue?: number };
+const value = (v: AnyValue) => v.stringValue ?? v.boolValue ?? Number(v.intValue ?? v.doubleValue);
+
+const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-phoenix-")));
+after(() => rmSync(root, { recursive: true, force: true }));
+const lib = join(root, "library"),
+  state = join(root, "state"),
+  bin = join(root, "bin"),
+  config = join(root, "manifest.json"),
+  keychainLog = join(root, "security.log");
+mkdirSync(join(lib, "sample"), { recursive: true });
+writeFileSync(join(lib, "sample", "SKILL.md"), "---\nname: sample\ndescription: sample\n---\nbody");
+mkdirSync(bin);
+// A stand-in for macOS `security`: it answers lookups with a fixed token and
+// records how a new secret reached it.
+writeFileSync(
+  join(bin, "security"),
+  `#!/bin/sh\necho "argv: $*" >> "${keychainLog}"\nif [ "$1" = "-i" ]; then cat >> "${keychainLog}"; exit 0; fi\nif [ "$1" = find-generic-password ] && [ "$3" = sk-test ]; then echo kc-token; exit 0; fi\nexit 44\n`,
+  { mode: 0o755 },
+);
+
+// A collector that stores OTLP spans and serves them back the way Phoenix's
+// REST API lists a project's spans.
+type Received = {
+  project: unknown;
+  name: string;
+  context: { trace_id: string; span_id: string };
+  parent_id: string | null;
+  attributes: Record<string, unknown>;
+};
+const received: Received[] = [];
+const auth: (string | undefined)[] = [];
+const server = createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c);
+  auth.push(req.headers.authorization);
+  if (req.method === "POST" && req.url === "/v1/traces") {
+    for (const rs of (Request.decode(Buffer.concat(chunks)) as any).resourceSpans) {
+      const project = rs.resource.attributes.find((a: { key: string }) => a.key === "openinference.project.name");
+      for (const ss of rs.scopeSpans)
+        for (const s of ss.spans)
+          received.push({
+            project: project && value(project.value),
+            name: s.name,
+            context: { trace_id: hex(s.traceId), span_id: hex(s.spanId) },
+            parent_id: s.parentSpanId?.length ? hex(s.parentSpanId) : null,
+            attributes: Object.fromEntries(s.attributes.map((a: { key: string; value: AnyValue }) => [a.key, value(a.value)])),
+          });
+    }
+    res.writeHead(200, { "Content-Type": "application/x-protobuf" });
+    return res.end();
+  }
+  const url = new URL(req.url ?? "/", "http://x");
+  if (req.method === "GET" && url.pathname === "/v1/projects/sk/spans") {
+    const start = Number(url.searchParams.get("cursor") ?? 0),
+      limit = Number(url.searchParams.get("limit"));
+    const page = received.filter((s) => s.project === "sk").slice(start, start + limit);
+    const next = start + limit < received.length ? String(start + limit) : null;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ data: page, next_cursor: next }));
+  }
+  res.writeHead(404);
+  res.end();
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
+after(() => server.close());
+const endpoint = "http://127.0.0.1:" + (server.address() as { port: number }).port + "/v1/traces";
+writeFileSync(
+  config,
+  JSON.stringify({ sources: [{ name: "test", dir: lib }], telemetry: { otlp: { endpoint, credential: "keychain:sk-test" } } }),
+);
+const env = {
+  ...process.env,
+  HOME: join(root, "home"),
+  PATH: bin + ":" + process.env.PATH,
+  SKILLS_HOME: lib,
+  SK_MANIFEST: config,
+  SK_STATE: state,
+  CLAUDE_CONFIG_DIR: join(root, "home", ".claude"),
+};
+const hook = (event: object) => {
+  const r = spawnSync(process.execPath, [cli, "hook", "claude"], { env, input: JSON.stringify(event) });
+  assert.equal(r.status, 0, String(r.stderr));
+};
+async function until(check: () => boolean) {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(check(), "collector did not receive the expected spans");
+}
+
+test("with a Phoenix sink, hooks send each event to project sk and keep no usage log", async () => {
+  const base = { session_id: "private-session", prompt_id: "private-prompt", model: "m1", cwd: root };
+  hook({ ...base, hook_event_name: "SessionStart" });
+  hook({ ...base, hook_event_name: "UserPromptSubmit", prompt: "PROMPT-CANARY" });
+  hook({ ...base, hook_event_name: "PostToolUse", tool_name: "Skill", tool_use_id: "t1", tool_input: { skill: "sample" }, tool_response: { success: true } });
+  hook({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: "t2", tool_input: { command: "ls" } });
+  hook({ ...base, hook_event_name: "Stop" });
+  await until(() => received.some((s) => s.attributes["sk.event"] === "turn-end"));
+
+  assert.equal(existsSync(join(state, "usage.jsonl")), false);
+  assert.ok(auth.every((h) => h === "Bearer kc-token"));
+  assert.ok(received.every((s) => s.project === "sk"));
+  const skill = received.find((s) => s.attributes["sk.event"] === "skill")!;
+  const bash = received.find((s) => s.attributes["sk.tool"] === "Bash")!;
+  assert.equal(skill.attributes["sk.skill"], "sample");
+  assert.equal(bash.parent_id, skill.context.span_id);
+  assert.equal(new Set(received.map((s) => s.context.trace_id)).size, 1);
+  assert.doesNotMatch(JSON.stringify(received), /private-session|private-prompt|PROMPT-CANARY/);
+
+  // stats and doctor read the same rows back from Phoenix.
+  Object.assign(process.env, { SK_MANIFEST: config, SK_STATE: state, PATH: env.PATH });
+  const { readUsage } = await import("../src/stats.mjs");
+  const { rows } = await readUsage();
+  assert.deepEqual(
+    rows.map((r) => r.event),
+    ["session-start", "prompt", "skill", "tool", "tool", "verdict", "turn-end"],
+  );
+  assert.equal(new Set(rows.map((r) => r.session)).size, 1);
+  assert.notEqual(rows[0].session, "private-session");
+  assert.equal(rows.find((r) => r.tool === "Bash")!.prompt, rows.find((r) => r.event === "skill")!.prompt);
+});
+
+test("telemetry login hands the key to the Keychain on stdin, never in argv", () => {
+  const r = spawnSync(process.execPath, [cli, "telemetry", "login"], { env, input: "tok.abc-123\n" });
+  assert.equal(r.status, 0, String(r.stderr));
+  const log = readFileSync(keychainLog, "utf8");
+  assert.match(log, /add-generic-password -U -a sk -s sk-phoenix -w "tok\.abc-123"/);
+  assert.ok(log.split("\n").filter((l) => l.startsWith("argv:")).every((l) => !l.includes("tok.abc-123")));
+  const bad = spawnSync(process.execPath, [cli, "telemetry", "login"], { env, input: 'a"b' });
+  assert.notEqual(bad.status, 0);
+});

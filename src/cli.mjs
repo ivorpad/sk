@@ -13,7 +13,7 @@
 //   node sk.mjs lint [<folder or name>...] [--all] [--json] [--strict]   check skills against the authoring rules
 //   node sk.mjs eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]   run the skill's eval cases
 //   node sk.mjs stats [skill] [--day YYYY-MM-DD] [--json]   local skill measurements
-//   node sk.mjs hook claude|codex|cursor|opencode               from an agent's hook: log a skill load to usage.jsonl
+//   node sk.mjs hook claude|codex|cursor|opencode               from an agent's hook: record usage (Phoenix when telemetry.otlp is set, else usage.jsonl)
 //   node sk.mjs skill write <folder>            sk's own skill as a generated entry that runs the installed sk
 //   node sk.mjs mcp [--resources] [--text]      MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's and OpenCode's / menu
@@ -452,7 +452,7 @@ switch (command) {
     try {
       if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true));
       if (command === "doctor") process.exitCode = await (await import("./doctor.mjs")).doctor(rest);
-      else if (command === "telemetry") process.exitCode = await (await import("./ship.mjs")).telemetry(rest);
+      else if (command === "telemetry") process.exitCode = await (await import("./ship.ts")).telemetry(rest);
       else if (command === "service") process.exitCode = await (await import("./service.mjs")).service(rest);
       else process.exitCode = await (await import("./setup.mjs")).setup(command,rest);
     } catch (error) { fail(error.message); }
@@ -472,6 +472,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry flush | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | codemode gen|run|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
+      "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | codemode gen|run|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
     );
 }

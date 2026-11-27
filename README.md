@@ -279,7 +279,7 @@ A golden case runs one of the skill's own scripts and compares the output exactl
 
 Run `sk init --hooks` to instrument the Claude Code, Codex, Cursor and OpenCode profiles on this machine. It merges entries into each existing hooks file and writes an event subscriber into OpenCode's `plugins` folder. Open `/hooks` in Codex to review the commands. Cursor also needs a trusted workspace. Restart existing sessions to pick up the configuration.
 
-The four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` (see the paths table above). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
+The four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` (see the paths table above), or send them to Phoenix instead when the manifest names a sink ([Local installation and QA](docs/local-qa.md#send-usage-to-phoenix-instead-of-a-local-log)). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
 
 | Event | Recorded fields |
 |---|---|
@@ -292,7 +292,7 @@ The four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` (see the 
 
 The hook examines tool input locally. It matches filenames against the skill and its session copy, compares the digest of a newly made file against shipped files, and checks for multiline commands, heredocs or quoted arguments longer than 200 characters. A program invoked indirectly through a task runner can escape detection. A shell command that names a file gives weaker evidence than a process trace. A `session-file` observation means the command named a file created during the session. An unfamiliar utility that takes that file as input can look identical to a runner, so this evidence alone cannot establish that the agent executed its own code. File creation time depends on the filesystem. Windows shell quoting has not been measured.
 
-The log excludes prompts, commands, tool output, file contents and paths outside the skill. OpenCode marks idle as the end of a turn and reports a session end on deletion or when its plugin disconnects. Private session files under `$SK_STATE/sessions` hold hashed path identities and numeric readings for correlating events across hook processes. The hook sends no network requests. Bare Codex `$name` delivery still runs synchronously when it needs to supply the skill text to that turn.
+The log excludes prompts, commands, tool output, file contents and paths outside the skill. OpenCode marks idle as the end of a turn and reports a session end on deletion or when its plugin disconnects. Private session files under `$SK_STATE/sessions` hold hashed path identities and numeric readings for correlating events across hook processes. Without a sink the hook sends no network requests. Bare Codex `$name` delivery still runs synchronously when it needs to supply the skill text to that turn.
 
 Run `sk uninstall --hooks` to restore the files from setup. An untouched config returns byte for byte. After an ordinary settings edit, sk removes its own hooks and keeps the new settings. The local usage history remains available.
 

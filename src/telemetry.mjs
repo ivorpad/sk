@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { canonical, classify, inputs, inventory, key, verdict } from "./classify.mjs";
 import { reconcile } from "./transcript.mjs";
 import { stateDir } from "./paths.ts";
+import { dispatch, place, sink } from "./ship.ts";
 
 const id = (value) => (typeof value === "string" && /^[a-z\d][a-z\d_.:-]{0,180}$/i.test(value) ? value : null);
 const modelName = (s) => (typeof s === "string" && /^[\w.:-]+(?:\/[\w.:-]+)?(?:\[\d+[km]\])?$/i.test(s) ? s : null);
@@ -33,7 +34,26 @@ const phases = {
   end: ["SessionEnd", "sessionEnd", "session.deleted"],
 };
 const kinds = new Map(Object.entries(phases).flatMap(([kind, events]) => events.map((e) => [e, kind])));
-function append(record) {
+// With a Phoenix sink, records leave once this tick or this process ends and
+// nothing is written here. Without one, they go to the local log.
+let outbox = null;
+function append(record, parents = {}) {
+  if (sink()) {
+    const placed = place(record, parents);
+    if (!placed) return;
+    if (!outbox) {
+      outbox = [];
+      const send = () => {
+        const batch = outbox;
+        outbox = null;
+        if (batch?.length) dispatch(batch);
+      };
+      process.once("exit", send);
+      setImmediate(send);
+    }
+    outbox.push(placed);
+    return;
+  }
   const dir = stateDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const fd = openSync(join(dir, "usage.jsonl"), "a", 0o600);
@@ -156,7 +176,7 @@ export function record(agent, e, loads) {
     }
     state.model = modelName(e.model) ?? state.model;
     const flush = () => {
-      for (const row of state.awaitingModel ?? []) append({ ...row, model: state.model ?? null });
+      for (const row of state.awaitingModel ?? []) append({ ...row, model: state.model ?? null }, (state.parents ??= {}));
       delete state.awaitingModel;
     };
     const emit = (event, fields = {}) => {
@@ -166,7 +186,7 @@ export function record(agent, e, loads) {
       if (!state.model && session && state.start && !["end", "stop"].includes(kind)) (state.awaitingModel ??= []).push(row);
       else {
         flush();
-        append(row);
+        append(row, (state.parents ??= {}));
       }
     };
     if (agent === "claude") reconcile(agent, e, session, state, emit, modelName, key);

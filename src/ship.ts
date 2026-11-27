@@ -1,0 +1,246 @@
+// Phoenix sink. With telemetry.otlp set in the manifest, each hook sends its
+// records as OTLP spans from a detached process and keeps no local copy, so a
+// failed send never holds up the session. stats and doctor read the records
+// back through Phoenix's REST API.
+import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { cliPath } from "./distribution.ts";
+import { manifestPath } from "./paths.ts";
+
+const PROJECT = "sk";
+const EVENTS = new Set([
+  "skill",
+  "tool",
+  "reading",
+  "prompt",
+  "session-start",
+  "session-end",
+  "turn-end",
+  "install",
+  "verdict",
+  "gateway",
+]);
+const AGENTS = new Set(["claude", "codex", "cursor", "opencode", "sk"]);
+const NAMES = ["tool", "skill", "version", "trigger", "via", "outcome", "verdict", "basis", "action", "model", "server", "method"];
+const COUNTERS = ["durationMs", "exitCode", "input", "output", "cached", "cacheWrite", "reasoning", "total", "cost", "bytes"];
+
+/** A usage record as the hook writes it. Fields beyond these depend on the event. */
+export type UsageRow = {
+  ts: string;
+  agent: string;
+  event?: string;
+  session?: string | null;
+  prompt?: string | null;
+  call?: string | null;
+  [field: string]: unknown;
+};
+/** The last skill load in each trace, so later tool calls in its turn can name it as their parent. */
+export type Parents = Record<string, { turn: string | null; id: string }>;
+/** A record with its place in a trace, ready to become a span in another process. */
+export type Placed = { row: UsageRow; traceId: string; spanId: string; parentId: string | null };
+type Sink = { endpoint: string; credential?: string };
+
+const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const pseudonym = (v: string | null | undefined) => (v == null ? null : hash("id", v).slice(0, 32));
+const safeName = (s: unknown): s is string => typeof s === "string" && /^[\w.:-]{1,200}$/.test(s);
+const clock = (ms: number): [number, number] => [Math.floor(ms / 1000), Math.round((ms % 1000) * 1e6)];
+const resource = { attributes: { "service.name": "sk", "openinference.project.name": PROJECT } };
+
+let cached: Sink | null | undefined;
+export function sink(): Sink | null {
+  if (cached === undefined)
+    cached = existsSync(manifestPath()) ? (JSON.parse(readFileSync(manifestPath(), "utf8")).telemetry?.otlp ?? null) : null;
+  return cached?.endpoint ? cached : null;
+}
+function target(config: Sink) {
+  const url = new URL(config.endpoint);
+  const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.username || url.password || url.search || url.hash || !(url.protocol === "https:" || loopback))
+    throw Error("OTLP requires HTTPS or loopback HTTP");
+  return url;
+}
+function auth(reference: string | undefined) {
+  if (!reference) return;
+  let p: SpawnSyncReturns<string> | undefined;
+  if (/^env:[A-Z_][A-Z0-9_]*$/.test(reference)) {
+    const v = process.env[reference.slice(4)];
+    if (v) return v;
+  } else if (/^keychain:[\w.-]+$/.test(reference))
+    p = spawnSync("security", ["find-generic-password", "-s", reference.slice(9), "-w"], {
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  else if (/^op:\/\/[^\r\n]+$/.test(reference))
+    p = spawnSync("op", ["read", reference], { encoding: "utf8", timeout: 8000, stdio: ["ignore", "pipe", "ignore"] });
+  else throw Error("Use env:NAME, keychain:SERVICE or an op:// credential reference");
+  if (p?.status === 0 && p.stdout.trim()) return p.stdout.trim();
+  throw Error("OTLP credential is unavailable");
+}
+
+// Give a record its place in the session's trace. A tool call in the same turn
+// as a skill load becomes that load's child. Session, turn and call ids leave
+// the machine only as pseudonyms, which still group a session's records.
+export function place(row: UsageRow, parents: Parents): Placed | undefined {
+  const event = row.event ?? (row.skill ? "skill" : "");
+  if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return;
+  const spanId = randomBytes(8).toString("hex");
+  const traceId = hash("session", row.agent, row.session ?? spanId).slice(0, 32);
+  const turn = pseudonym(row.prompt);
+  if (event === "session-start" || event === "session-end") delete parents[traceId];
+  const parent = parents[traceId];
+  if (event === "skill") parents[traceId] = { turn, id: spanId };
+  if (event === "turn-end") delete parents[traceId];
+  return {
+    row: { ...row, event, session: pseudonym(row.session), prompt: turn, call: pseudonym(row.call) },
+    traceId,
+    spanId,
+    parentId: event === "tool" && parent?.turn === turn ? parent.id : null,
+  };
+}
+
+export function spanFor({ row, traceId, spanId, parentId }: Placed, seq = 0) {
+  const event = row.event ?? "";
+  const attributes: Record<string, string | number> = {
+    "sk.agent": row.agent,
+    "sk.event": event,
+    "sk.seq": seq,
+    "sk.row": JSON.stringify(row),
+    "openinference.span.kind": event === "tool" ? "TOOL" : "CHAIN",
+  };
+  for (const k of NAMES) if (safeName(row[k])) attributes["sk." + k] = row[k];
+  for (const k of COUNTERS) {
+    const n = row[k];
+    if (typeof n === "number" && Number.isFinite(n)) attributes["sk." + k] = n;
+  }
+  const at = Date.parse(row.ts);
+  const duration = typeof row.durationMs === "number" && Number.isFinite(row.durationMs) ? Math.max(0, row.durationMs) : 0;
+  return {
+    name: String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
+    kind: 0,
+    spanContext: () => ({ traceId, spanId, traceFlags: 1 }),
+    ...(parentId && { parentSpanContext: { traceId, spanId: parentId, traceFlags: 1 } }),
+    resource,
+    instrumentationScope: { name: "sk" },
+    startTime: clock(Math.max(0, at - duration)),
+    endTime: clock(at),
+    status: { code: row.outcome === "failure" ? 2 : 0 },
+    attributes,
+    links: [],
+    events: [],
+  };
+}
+
+// Hand placed records to detached senders. Environment blocks are bounded, so
+// a large batch goes out in several processes.
+export function dispatch(placed: Placed[]) {
+  for (let i = 0; i < placed.length; ) {
+    const batch: Placed[] = [];
+    let size = 0;
+    while (i < placed.length) {
+      const next = JSON.stringify(placed[i]).length;
+      if (batch.length && size + next > 200_000) break;
+      size += next;
+      batch.push(placed[i++]!);
+    }
+    const proc = spawn(process.execPath, [cliPath, "telemetry", "send"], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env: { ...process.env, SK_SPANS: JSON.stringify(batch) },
+    });
+    proc.on("error", () => {});
+    proc.unref();
+  }
+}
+
+async function send() {
+  const config = sink();
+  if (!config) return 0;
+  const placed: Placed[] = JSON.parse(process.env.SK_SPANS ?? "[]");
+  if (!placed.length) return 0;
+  const { ProtobufTraceSerializer: codec } = await import("@opentelemetry/otlp-transformer");
+  const credential = auth(config.credential);
+  const spans = placed.map((p, i) => spanFor(p, i)) as unknown as Parameters<typeof codec.serializeRequest>[0];
+  const res = await fetch(target(config), {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+    headers: {
+      "Content-Type": "application/x-protobuf",
+      ...(credential && { Authorization: "Bearer " + credential }),
+    },
+    body: codec.serializeRequest(spans) as Uint8Array<ArrayBuffer>,
+  });
+  await res.body?.cancel();
+  return res.ok ? 0 : 1;
+}
+
+function login(args: string[]) {
+  if (args.length > 1) throw Error("usage: sk telemetry login [keychain service]");
+  const service = args[0] ?? "sk-phoenix";
+  if (!/^[\w.-]+$/.test(service)) throw Error("Keychain service names use letters, digits, dot, dash and underscore");
+  const key = readFileSync(0, "utf8").trim();
+  // `security -i` takes the command on stdin, which keeps the key out of argv.
+  if (!/^[\w.~+/=-]+$/.test(key)) throw Error("Pipe the API key on stdin: one token with no spaces or quotes");
+  const p = spawnSync("security", ["-i"], {
+    input: `add-generic-password -U -a sk -s ${service} -w "${key}"\n`,
+    encoding: "utf8",
+  });
+  if (p.status !== 0 || p.stderr?.trim()) throw Error("security could not store the key: " + (p.stderr?.trim() || p.status));
+  console.log(`Stored the key in the login Keychain as ${service}. Set telemetry.otlp.credential to "keychain:${service}".`);
+  return 0;
+}
+
+export async function telemetry(args: string[]) {
+  if (args[0] === "send" && args.length === 1) return send();
+  if (args[0] === "login") return login(args.slice(1));
+  throw Error("usage: sk telemetry login [keychain service]");
+}
+
+type PhoenixSpan = { attributes?: Record<string, unknown> };
+
+// The records Phoenix holds for this sink since a date, oldest first. Null when
+// no sink is set, so callers read the local log instead.
+export async function remoteUsage(since?: Date): Promise<{ rows: UsageRow[]; skipped: number } | null> {
+  const config = sink();
+  if (!config) return null;
+  const base = target(config).href.replace(/\/v1\/traces\/?$/, "");
+  const credential = auth(config.credential);
+  const found: { row: UsageRow; seq: number }[] = [];
+  let skipped = 0,
+    cursor: string | null = null;
+  do {
+    const page = new URL(base + "/v1/projects/" + PROJECT + "/spans");
+    page.searchParams.set("limit", "1000");
+    if (since) page.searchParams.set("start_time", since.toISOString());
+    if (cursor) page.searchParams.set("cursor", cursor);
+    const res = await fetch(page, {
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+      headers: { Accept: "application/json", ...(credential && { Authorization: "Bearer " + credential }) },
+    });
+    if (res.status === 404) {
+      await res.body?.cancel();
+      break; // no span has reached the project yet
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw Error("Phoenix returned HTTP " + res.status + " for " + page.pathname);
+    }
+    const body = (await res.json()) as { data?: PhoenixSpan[]; next_cursor?: string | null };
+    for (const span of body.data ?? []) {
+      let row: UsageRow | undefined;
+      try {
+        row = JSON.parse(String(span.attributes?.["sk.row"]));
+      } catch {}
+      if (row && typeof row.agent === "string" && Number.isFinite(Date.parse(row.ts)))
+        found.push({ row, seq: Number(span.attributes?.["sk.seq"]) || 0 });
+      else skipped++;
+    }
+    cursor = body.next_cursor ?? null;
+  } while (cursor);
+  found.sort((a, b) => Date.parse(a.row.ts) - Date.parse(b.row.ts) || a.seq - b.seq);
+  return { rows: found.map((f) => f.row), skipped };
+}

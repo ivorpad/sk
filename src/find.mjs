@@ -173,7 +173,7 @@ export async function search(args) {
       warning = "Jev requires TYPESAFE_API_KEY";
     else
       try {
-        const stats = skillStats((await readUsage()).rows, { rolling: true }),
+        const stats = skillStats((await readUsage(undefined, new Date(Date.now() - 29 * 86400000))).rows, { rolling: true }),
           evidence = new Map();
         for (const g of stats.skills) {
           const m = g.overall;

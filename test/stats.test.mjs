@@ -43,7 +43,7 @@ test("recorded loads in four real clients retain their distinct counters and out
 test("a mixed log through the CLI covers the daily measures, rolling boundary and incomplete records", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "stats-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const env = { ...process.env, SK_STATE: dir, TZ: "UTC" };
+  const env = { ...process.env, SK_STATE: dir, SK_MANIFEST: join(dir, "no-manifest.json"), TZ: "UTC" };
   const run = (...args) => execFileSync(process.execPath, [cli, "stats", ...args], { env, encoding: "utf8" });
   const base = { agent: "opencode", session: "s", prompt: "one", model: "m" };
   const rows = [];

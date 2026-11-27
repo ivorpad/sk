@@ -187,7 +187,7 @@ export async function doctor(args) {
   const all = catalog(),
     s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
-  const { rows } = await readUsage();
+  const { rows } = await readUsage(undefined, new Date(Date.now() - 86400000));
   const reports = await Promise.all(
     detected().map(async ({ agent, bin, version }) => {
       const events = rows.filter(
@@ -203,7 +203,7 @@ export async function doctor(args) {
       } catch {
         route = { ok: false, detail: "native menu query failed" };
       }
-      const hook = (await readUsage()).rows
+      const hook = rows
         .filter(
           (r) =>
             r.agent === agent &&
