@@ -119,6 +119,15 @@ test("steps written as \"Step N\" or \"N.\" headings count, with the check anywh
   assert.deepEqual(rules(unchecked.run(unchecked.dir, "--json")), ["steps"]);
   const one = world(headed.replace("## Step 2: Write", "## Write"));
   assert.deepEqual(rules(one.run(one.dir, "--json")), ["steps"]);
+  // Not steps: one numbered heading over a list, year headings, a check that is only in the table, a bare "used for".
+  const lone = world(headed.replace("## Step 2: Write", "## Write").replace("Group them by area.", "1. Group them by area."));
+  assert.deepEqual(rules(lone.run(lone.dir, "--json")), ["steps"]);
+  const years = world(headed.replace("## Step 1: List", "## 2025. A year").replace("## Step 2: Write", "## 2026. Another year"));
+  assert.deepEqual(rules(years.run(years.dir, "--json")), ["steps"]);
+  const tabled = world(headed.replace(/Check the result.*\n/, "Save it.\n").replace("\n## After\n", "").replace("| No tag found | Ask the user", "| No tag found | Check the tag and ask the user"));
+  assert.deepEqual(rules(tabled.run(tabled.dir, "--json")), ["steps"]);
+  const used = world(GOOD.replace("Use when the user asks for release notes or a changelog entry.", "A library commonly used for release notes."));
+  assert.deepEqual(rules(used.run(used.dir, "--json")), ["description"]);
   const plain = world(headed.replace("## Step 1: List", "### 1. List").replace("## Step 2: Write", "### 2. Write"));
   assert.deepEqual(rules(plain.run(plain.dir, "--json")), []);
 });
