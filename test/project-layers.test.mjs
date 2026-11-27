@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
 test("a package is one choice; other layers add native project skills without installing them globally", (t) => {
   const root = mkdtempSync(join(tmpdir(), "sk-layers-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

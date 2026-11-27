@@ -1,0 +1,244 @@
+import { randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { detected, tested } from "./setup.mjs";
+import { stateDir, agentHomes } from "./paths.ts";
+import { catalog } from "./sources.mjs";
+import { folder } from "./menu.mjs";
+import { readUsage } from "./stats.mjs";
+
+async function native(bin, args, conversation, env = process.env) {
+  const child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "ignore"] });
+  const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
+  const messages = [];
+  const send = (message) => child.stdin.write(JSON.stringify(message) + "\n");
+  child.stdin.on("error", () => {});
+  const lines = createInterface({ input: child.stdout });
+  const done = new Promise((res, rej) => {
+    child.on("error", rej);
+    child.on("close", res);
+  });
+  try {
+    conversation?.(send);
+    if (!conversation) child.stdin.end();
+    for await (const line of lines) {
+      messages.push(line);
+      if (conversation) {
+        let m;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (conversation(send, m)) {
+          child.kill();
+          break;
+        }
+      }
+    }
+    await done;
+    return messages.join("\n");
+  } finally {
+    clearTimeout(timer);
+    child.kill();
+  }
+}
+// A standalone command-list request can arrive before OpenCode has loaded a
+// location's plugins. Create a probe session and query the same private server.
+async function openCodeCommands(bin, expected) {
+  const env = { ...process.env, OPENCODE_PASSWORD: randomBytes(32).toString("hex") };
+  const child = spawn(bin, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+    env,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
+  const lines = createInterface({ input: child.stdout });
+  let session, remote;
+  const api = (...args) => native(bin, ["api", "--server", remote, ...args], undefined, env);
+  try {
+    for await (const line of lines) {
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!message.url) continue;
+      const url = new URL(message.url);
+      if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") throw Error("Expected local OpenCode server");
+      remote = url.origin;
+      session = JSON.parse(
+        await api(
+          "session.create",
+          "--data",
+          JSON.stringify({ title: "sk doctor", location: { directory: process.cwd() } }),
+        ),
+      ).data?.id;
+      if (!session) throw Error("OpenCode did not open the probe session");
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const list = await api("command.list");
+        if (list.includes(JSON.stringify(expected)) || attempt === 7) return list;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    throw Error("OpenCode did not start");
+  } finally {
+    if (session) await api("session.remove", "--param", "sessionID=" + session);
+    clearTimeout(timer);
+    child.stdin.end();
+    child.kill();
+  }
+}
+async function menu(agent, bin, s, rows) {
+  if (!s) return { ok: false, detail: "library is empty" };
+  if (agent === "claude") {
+    const log = await native(bin, [
+      "-p",
+      "--verbose",
+      "--no-session-persistence",
+      "--output-format",
+      "stream-json",
+      "--",
+      "/context",
+    ]);
+    const init = log
+      .split("\n")
+      .map((x) => {
+        try {
+          return JSON.parse(x);
+        } catch {
+          return {};
+        }
+      })
+      .find((x) => x.subtype === "init");
+    return {
+      ok: init?.slash_commands?.includes("mcp__lib__" + s.id) ?? false,
+      detail: "Claude session command list",
+    };
+  }
+  if (agent === "codex") {
+    const result = await native(bin, ["app-server", "--stdio"], (send, msg) => {
+      if (!msg)
+        send({
+          method: "initialize",
+          id: 1,
+          params: {
+            clientInfo: { name: "sk", version: "1" },
+            capabilities: { experimentalApi: true },
+          },
+        });
+      if (msg?.id === 1) {
+        send({ method: "initialized" });
+        send({
+          id: 2,
+          method: "skills/list",
+          params: { cwds: [process.cwd()], forceReload: true },
+        });
+      }
+      return msg?.id === 2;
+    });
+    const lists =
+      result
+        .split("\n")
+        .map((s) => {
+          try {
+            return JSON.parse(s);
+          } catch {
+            return {};
+          }
+        })
+        .find((m) => m.id === 2)?.result?.data ?? [];
+    return {
+      ok: lists.some((l) =>
+        l.skills?.some((k) => [s.id, "lib:" + s.id].includes(k.name) && k.path?.includes("/plugins/cache/sk/lib/")),
+      ),
+      detail: "Codex skills/list",
+    };
+  }
+  if (agent === "opencode") {
+    const list = await openCodeCommands(bin, "lib:" + s.id.replaceAll(":", "_"));
+    let found = false;
+    try {
+      const result = JSON.parse(list);
+      const commands = Array.isArray(result) ? result : result.data;
+      found = commands?.some((x) => x.name === "lib:" + s.id.replaceAll(":", "_")) ?? false;
+    } catch {}
+    return { ok: found, detail: "OpenCode command.list" };
+  }
+  const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
+  const observed = rows.some((r) => r.event === "skill" && r.skill === s.name && r.via === "slash");
+  return {
+    ok: installed && observed,
+    detail: observed
+      ? "Cursor slash invocation and installed picker entry"
+      : "open Cursor and select /" + folder(s.id) + " to verify its picker",
+  };
+}
+export async function doctor(args) {
+  const flags = [...args],
+    json = flags.includes("--json");
+  if (json) flags.splice(flags.indexOf("--json"), 1);
+  const name = flags.length === 2 && flags[0] === "--skill" ? flags[1] : undefined;
+  if (flags.length && !name) throw Error("usage: sk doctor [--skill name] [--json]");
+  const receipt = join(stateDir(), "setup.json");
+  const since = existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")).installedAt : null;
+  const all = catalog(),
+    s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
+  if (name && !s) throw Error("No local library skill named " + name);
+  const { rows } = await readUsage();
+  const reports = await Promise.all(
+    detected().map(async ({ agent, bin, version }) => {
+      const events = rows.filter(
+        (r) =>
+          r.agent === agent &&
+          (!since || Date.parse(r.ts) >= Date.parse(since)) &&
+          Date.now() - Date.parse(r.ts) < 86400000 &&
+          r.session,
+      );
+      let route;
+      try {
+        route = await menu(agent, bin, s, events);
+      } catch {
+        route = { ok: false, detail: "native menu query failed" };
+      }
+      const hook = (await readUsage()).rows
+        .filter(
+          (r) =>
+            r.agent === agent &&
+            r.session &&
+            (!since || Date.parse(r.ts) >= Date.parse(since)) &&
+            Date.now() - Date.parse(r.ts) < 86400000,
+        )
+        .filter((r) => r.event === "session-start" || r.event === "skill")
+        .at(-1);
+      return {
+        agent,
+        version,
+        tested: tested[agent] === version,
+        skill: s?.id ?? null,
+        menu: route,
+        hook: { ok: !!hook, lastEvent: hook?.ts ?? null },
+        ...(!route.ok && { fallback: "/sk use " + (s?.target ?? "<name>") }),
+      };
+    }),
+  );
+  if (json) console.log(JSON.stringify(reports, null, 2));
+  else
+    for (const r of reports)
+      console.log(
+        r.agent +
+          " " +
+          r.version +
+          (r.tested ? " (tested)" : " (unverified version)") +
+          " · " +
+          r.menu.detail +
+          " " +
+          (r.menu.ok ? "passed" : "unverified") +
+          " · hook " +
+          (r.hook.lastEvent ?? "awaiting a fresh session") +
+          (r.fallback ? " · " + r.fallback : ""),
+      );
+  return reports.length && reports.every((r) => r.menu.ok && r.hook.ok) ? 0 : 1;
+}

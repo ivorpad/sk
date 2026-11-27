@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
 const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-telemetry-")));
 const lib = join(root, "library");
 const canary = "ORANGE-PRIVATE-P7";
@@ -66,7 +66,7 @@ for (const [k, v] of Object.entries({
 after(() => rmSync(root, { recursive: true, force: true }));
 
 test("seven script formats and six execution routes through all four hook adapters", async () => {
-  const { hook } = await import("../skills/sk/scripts/hook.mjs");
+  const { hook } = await import("../src/hook.mjs");
   // Subprocess isolation from the other test files lets this fixture use a
   // single library while changing which script it ships.
   const loadDir = join(home, ".claude", "skills");
@@ -164,7 +164,7 @@ test("four hook installations survive a second run and restore exact bytes, incl
 });
 
 test("Codex takes a missing failure and real exit status from its own completed call", async () => {
-  const { hook } = await import("../skills/sk/scripts/hook.mjs");
+  const { hook } = await import("../src/hook.mjs");
   const session = "codex-exit",
     transcript = join(root, "transcript");
   const rows = [
@@ -201,7 +201,7 @@ test("Codex takes a missing failure and real exit status from its own completed 
 });
 
 test("a read, a copy operation and a reference printed by the shell do not mean the shipped program ran", async () => {
-  const { inputs, inventory, classify, verdict } = await import("../skills/sk/scripts/classify.mjs");
+  const { inputs, inventory, classify, verdict } = await import("../src/classify.mjs");
   const file = join(skill, "scripts", "with space");
   writeFileSync(file, "x");
   const files = inventory(skill);
@@ -220,7 +220,7 @@ test("a read, a copy operation and a reference printed by the shell do not mean 
 });
 
 test("a late tool completion after Stop supplies the verdict once", async () => {
-  const { record } = await import("../skills/sk/scripts/telemetry.mjs");
+  const { record } = await import("../src/telemetry.mjs");
   const sid = "out-of-order";
   const emit = (name, extra = {}, loads = []) =>
     record("claude", { session_id: sid, prompt_id: "p", model: "example[1m]", hook_event_name: name, ...extra }, loads);
@@ -281,7 +281,7 @@ test("uninstall after a settings edit and a launcher relocation keeps unrelated 
   assert.equal(existsSync(cursor), false);
 });
 test("native patch paths and ordinary data-file operands", async () => {
-  const { inputs, classify, verdict, inventory } = await import("../skills/sk/scripts/classify.mjs");
+  const { inputs, classify, verdict, inventory } = await import("../src/classify.mjs");
   const file = join(root, "notes");
   writeFileSync(file, canary);
   for (const tool of ["apply_patch", "patch"])

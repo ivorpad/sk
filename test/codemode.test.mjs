@@ -5,10 +5,10 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { codePolicies } from "../skills/sk/scripts/manifest-layers.mjs";
-import { runIsolate } from "../skills/sk/scripts/codemode-runtime.mjs";
+import { codePolicies } from "../src/manifest-layers.ts";
+import { runIsolate } from "../src/codemode-runtime.mjs";
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
 test("Cloudflare executes two tool calls and keeps intermediate data inside workerd", async () => {
   const tools = [
     { name: "read-one", inputSchema: { type: "object" } },

@@ -10,7 +10,7 @@ import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.mjs");
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
 const jsonl = (events) => events.map((e) => JSON.stringify(e)).join("\n") + "\n";
 
 const CLAUDE_GOOD = jsonl([

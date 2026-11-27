@@ -1,0 +1,272 @@
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, relative, sep, resolve } from "node:path";
+import { skillsIn } from "./library.ts";
+import { codexEntry, folder } from "./menu.mjs";
+import { agentHomes, stateDir as stateFolder } from "./paths.ts";
+import { record } from "./telemetry.mjs";
+import { inputs } from "./classify.mjs";
+import { catalog, libraries } from "./sources.mjs";
+import { scheduleFlush } from "./ship.mjs";
+import { stamp } from "./stamp.mjs";
+
+function real(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+// A skill folder as a record's identity: where it sits and which version it is.
+function identify(dir) {
+  const at = real(dir);
+  for (const root of libraries().map(real).filter(Boolean)) {
+    if (at && (at + sep).startsWith(root + sep)) {
+      return { dir: at, skill: basename(at), path: relative(root, at).split(sep).join("/"), source: "library", ...stamp(at) };
+    }
+    // A library skill that links to another checkout resolves outside the library.
+    const known = skillsIn(root).find((s) => real(s.dir) === at);
+    if (known) return { dir: at, skill: known.name, path: known.path, source: "library", ...stamp(at) };
+  }
+  return { dir: at, skill: basename(at), path: null, source: "user", ...stamp(at) };
+}
+
+// A library skill by its folder name, else by the name in its frontmatter,
+// which is what an agent lists when the two differ.
+function inLibrary(name) {
+  for (const root of libraries()) {
+    const all = skillsIn(root);
+    let hits = all.filter((s) => s.name === name);
+    if (hits.length === 0) hits = all.filter((s) => s.title === name);
+    if (hits.length === 1) return hits[0].dir;
+  }
+  return undefined;
+}
+
+// What an agent can call a skill or an id. Anything else in a hook event is
+// not a name, and is not written down.
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const named = (value) => (typeof value === "string" && NAME.test(value) ? value : undefined);
+
+// A skill sk cannot find on disk: a plugin's (plugin:skill) or one built into the agent.
+function unresolved(name, trigger, via) {
+  return {
+    skill: name,
+    path: null,
+    source: name.includes(":") ? "plugin" : "unknown",
+    version: null,
+    dirty: null,
+    digest: null,
+    trigger,
+    via,
+  };
+}
+
+// Claude Code: the folder behind a skill name, or undefined for a slash
+// command that is not a skill. A copy made by `sk link` names its origin.
+function claudeFolder(name, cwd) {
+  const config = agentHomes().claude;
+  // The user's folder, then the project's, from the working folder up.
+  const roots = [config];
+  for (let at = typeof cwd === "string" ? cwd : ""; at && dirname(at) !== at; at = dirname(at)) roots.push(join(at, ".claude"));
+  for (const dir of roots.map((r) => join(r, "skills", name))) {
+    const mark = join(dir, ".sk-link");
+    if (existsSync(mark)) return { dir: JSON.parse(readFileSync(mark, "utf8")).source, linked: true, aliases: [dir] };
+    if (existsSync(join(dir, "SKILL.md"))) return { dir };
+  }
+  return undefined;
+}
+
+function claude(event) {
+  if (event.hook_event_name === "PostToolUse" && event.tool_name === "Skill") {
+    if (event.tool_response?.success !== true) return [];
+    const name = named(event.tool_input?.skill);
+    if (!name) return [];
+    const found = claudeFolder(name, event.cwd);
+    if (found)
+      return [
+        {
+          ...identify(found.dir),
+          aliases: found.aliases,
+          trigger: found.linked ? "user" : "agent",
+          via: found.linked ? "sk" : "skill-tool",
+        },
+      ];
+    return [unresolved(name, "agent", "skill-tool")];
+  }
+  if (event.hook_event_name === "UserPromptExpansion") {
+    const name = named(event.command_name);
+    if (!name) return [];
+    if (event.expansion_type === "mcp_prompt") {
+      // The lib server's menu: mcp__lib__vault, or mcp__plugin_sk_lib__vault from the plugin.
+      const picked = /^mcp__(?:plugin_[^_]+_)?lib__(.+)$/.exec(name)?.[1];
+      const dir = picked && catalog().find((s) => s.id === picked)?.dir;
+      return dir ? [{ ...identify(dir), trigger: "user", via: "lib" }] : [];
+    }
+    if (event.command_source === "plugin") return [unresolved(name, "user", "slash")];
+    const found = claudeFolder(name, event.cwd);
+    return found ? [{ ...identify(found.dir), trigger: "user", via: "slash" }] : [];
+  }
+  return [];
+}
+
+// Is this skill folder one Codex loads by itself: an entry of one of its skill
+// folders that is the skill, or leads to a folder that holds it?
+function codexHolds(dir, roots) {
+  const at = real(dir);
+  return roots.some((root) => {
+    let names = [];
+    try {
+      names = readdirSync(root);
+    } catch {}
+    return names.some((n) => {
+      const entry = real(join(root, n));
+      return entry && at && (at === entry || (at + sep).startsWith(entry + sep));
+    });
+  });
+}
+
+// A skill as the context a hook hands Codex for one turn: what it is and where
+// it lives first, then its SKILL.md in full, so the model needs no file read
+// (a sandbox may not let it read outside the workspace). Codex keeps about
+// 2,500 tokens of a hook's output and saves the whole of a longer one to a
+// file it names at the end, which is where the rest of a long skill is read.
+function injected(name, dir) {
+  const at = real(dir) ?? dir;
+  const file = join(at, "SKILL.md");
+  return [
+    "<skill>",
+    `<name>${name}</name>`,
+    `<path>${file}</path>`,
+    `The user called the skill "${name}" with $${name}. It is not installed in Codex: sk hands it over for this request only.`,
+    `Follow it as your instructions for this request. Its other files are in ${at}; read relative paths from there.`,
+    `Its SKILL.md follows in full. If it is cut short below, read the rest from the file named after "Full hook output saved to", or from ${file}, before you act.`,
+    "",
+    readFileSync(file, "utf8").trimEnd(),
+    "</skill>",
+  ].join("\n");
+}
+
+function codex(event, inject) {
+  if (event.hook_event_name !== "UserPromptSubmit") return [];
+  const homes = agentHomes();
+  // $name at the start, after a space, or after an opening quote or bracket.
+  // Pasted shell text with a $variable that is also a skill's name counts too:
+  // the prompt is all Codex shows a hook, so it cannot be told apart from a pick.
+  const prompt = typeof event.prompt === "string" ? event.prompt : "";
+  // A bundle skill carries its prefix ($pstack:poteto-mode), and a pick from
+  // the lib plugin carries that one's too ($lib:vault, $lib:pstack:poteto-mode).
+  const names = new Set(
+    [...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*){0,2})/g)].map((m) => m[1]),
+  );
+  const roots = [join(homes.codex, "skills"), join(homes.shared, "skills")];
+  const records = [];
+  for (const name of names) {
+    const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
+    const dir = own ?? inLibrary(name);
+    // $lib:<name>, when sync wrote that entry of the plugin: Codex holds it.
+    const picked =
+      !dir && name.startsWith("lib:") && existsSync(codexEntry(homes.codex, name.slice(4)))
+        ? catalog().find((s) => s.id === name.slice(4))?.dir
+        : undefined;
+    if (picked) {
+      records.push({ ...identify(picked), trigger: "user", via: "lib" });
+      continue;
+    }
+    if (!dir) continue;
+    const held = Boolean(own) || codexHolds(dir, roots);
+    records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });
+    if (!held) inject.push(injected(name, dir));
+  }
+  return records;
+}
+
+function picked(name, via) {
+  if (!named(name)) return [];
+  const s = catalog().find((s) => [s.id, s.title, folder(s.id)].includes(name));
+  return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
+}
+
+function extraLoads(agent, event) {
+  if (agent === "opencode" && event.hook_event_name === "session.tool.success" && event.tool_name === "skill")
+    return picked(event.skill_name ?? event.tool_input?.id, "skill-tool").map((s) => ({ ...s, trigger: "agent" }));
+  if (agent === "opencode" && event.hook_event_name === "session.skill.activated") return picked(event.skill_name, "activation");
+  if (
+    (agent === "cursor" && event.hook_event_name === "beforeSubmitPrompt") ||
+    (agent === "opencode" && event.hook_event_name === "session.inbox.enqueued")
+  ) {
+    const match = /^\s*\/(?:lib:)?([\w.:-]+)(?:\s|$)/.exec(event.prompt ?? "");
+    // OpenCode expands an MCP command before enqueuing it. The sk mcp
+    // --text response starts with the library entry's catalog id.
+    const handedOver = agent === "opencode" && /^The user called the skill "([\w.:-]+)" from the sk library\./.exec(event.prompt ?? "");
+    const names = [...(Array.isArray(event.skill_names) ? event.skill_names : []), match?.[1], handedOver?.[1]].filter(Boolean);
+    const loads = names.flatMap((n) => picked(n, "slash"));
+    if (agent === "cursor" && Array.isArray(event.attachments))
+      for (const a of event.attachments)
+        if (typeof a?.file_path === "string" && basename(a.file_path) === "SKILL.md")
+          loads.push(...fromFiles(agent, [resolve(event.cwd ?? ".", a.file_path)], "user"));
+    return loads;
+  }
+  if (!["PostToolUse", "postToolUse", "session.tool.success"].includes(event.hook_event_name)) return [];
+  const paths = inputs(event.tool_name, event.tool_input, event.cwd ?? event.workspace_roots?.[0] ?? process.cwd()).readPaths ?? [];
+  return fromFiles(agent, paths, "agent");
+}
+
+function fromFiles(agent, paths, trigger) {
+  const files = paths.filter((p) => basename(p) === "SKILL.md" && existsSync(p)).map(real).filter(Boolean);
+  if (!files.length) return [];
+  const homes = agentHomes();
+  return catalog().flatMap((s) => {
+    const entries = [s.file];
+    if (agent === "codex") entries.push(codexEntry(homes.codex, s.id));
+    if (agent === "cursor") entries.push(join(homes.cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
+    return entries.some((p) => files.includes(real(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];
+  });
+}
+
+export function hook(agent, line) {
+  let name = "unread";
+  if (!["claude", "codex", "cursor", "opencode"].includes(agent)) return 0;
+  try {
+    const event = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readFileSync(0, "utf8"));
+    name = named(event.hook_event_name) ?? "unknown";
+    const inject = [];
+    const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
+    if (inject.length) process.stdout.write(inject.join("\n\n") + "\n");
+    record(agent, event, [...loads, ...extraLoads(agent, event)]);
+    if (["SessionStart", "SessionEnd", "sessionStart", "sessionEnd", "session.created", "session.deleted", "session.idle"].includes(name)) scheduleFlush();
+  } catch (e) {
+    try {
+      const stateDir = stateFolder();
+      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+      appendFileSync(
+        join(stateDir, "hook-errors.log"),
+        new Date().toISOString() + " " + agent + " " + name + " " + (named(e.code) ?? named(e.name) ?? "error") + "\n",
+        { mode: 0o600 },
+      );
+    } catch {}
+  }
+  return 0;
+}
+
+// A standalone OpenCode server may exit immediately after its last model
+// response. EOF on its private pipe is then our final lifecycle observation.
+export async function openCodeStream(lines) {
+  const active = new Map();
+  for await (const line of lines) {
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      hook("opencode", line);
+      continue;
+    }
+    if (!e || !named(e.session_id)) continue;
+    if (e.hook_event_name === "session.deleted") active.delete(e.session_id);
+    else if (["session.created", "session.inbox.enqueued"].includes(e.hook_event_name) || active.has(e.session_id))
+      active.set(e.session_id, { session_id: e.session_id, turn_id: e.turn_id, model: e.model });
+    hook("opencode", e);
+  }
+  for (const session of active.values())
+    hook("opencode", { ...session, hook_event_name: "session.deleted", observedVia: "plugin-disconnect" });
+}

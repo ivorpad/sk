@@ -5,10 +5,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readUsage, skillStats, formatStats } from "../skills/sk/scripts/stats.mjs";
+import { readUsage, skillStats, formatStats } from "../src/stats.mjs";
 
 const fixture = fileURLToPath(new URL("./fixtures/stats-live.jsonl", import.meta.url));
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
 const day = "2026-11-27";
 test("recorded loads in four real clients retain their distinct counters and outcomes", async () => {
   const { rows } = await readUsage(fixture);

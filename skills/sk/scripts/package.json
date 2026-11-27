@@ -1,0 +1,6 @@
+{
+  "type": "module",
+  "imports": {
+    "#sk-cli": "./sk.js"
+  }
+}

@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.mjs");
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
 
 function world(skills = { "security/vault": "Vault", "git/commit": "Commit" }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-test-")));
@@ -454,7 +454,7 @@ test("init --hooks changes no file when one of them cannot be read, and keeps wh
   assert.equal(w.sk("init", "--hooks").status, 0);
   const after = JSON.parse(readFileSync(claude, "utf8")).hooks;
   assert.equal(after.PostToolUse.length, 1);
-  assert.match(after.PostToolUse[0].hooks[0].command, /^SK_STATE=\/custom\/state \S+ \S+sk\.mjs hook claude$/);
+  assert.match(after.PostToolUse[0].hooks[0].command, /^SK_STATE=\/custom\/state \S+ \S+sk\.js hook claude$/);
   assert.doesNotMatch(after.PostToolUse[0].hooks[0].command, /\/old\//);
   assert.equal(after.UserPromptExpansion.length, 1);
   assert.match(w.sk("init", "--hooks").stdout, /sk's hooks are already in .*settings\.json/);
