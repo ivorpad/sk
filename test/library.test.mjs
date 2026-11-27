@@ -1,0 +1,57 @@
+// Run: npm test
+// What counts as a skill in a library folder: loose, in a category, or inside a plugin bundle.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts");
+const { skillsIn } = await import(join(SCRIPTS, "library.mjs"));
+
+function library(files) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-library-")));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
+const skill = (name, description = `${name} skill. Use when asked.`) => `---\nname: ${JSON.stringify(name)}\ndescription: ${description}\n---\n\n# ${name}\n`;
+
+test("a plugin bundle in a category is walked, and its skills go by their prefixed names", () => {
+  const root = library({
+    "vault/SKILL.md": skill("vault"),
+    "git/commit/SKILL.md": skill("commit"),
+    // Not skills: a category's loose folder, and a SKILL.md deeper inside a skill.
+    "git/commit/examples/demo/SKILL.md": skill("demo"),
+    "git/notes/deeper/hidden/SKILL.md": skill("hidden"),
+    "engineering/pack/.claude-plugin/plugin.json": "{}",
+    "engineering/pack/skills/mode/SKILL.md": skill("pack:mode"),
+    "engineering/pack/skills/group/plain/SKILL.md": skill("plain"),
+    "engineering/pack/skills/mode/references/inner/SKILL.md": skill("inner"),
+    "engineering/other/.cursor-plugin/plugin.json": "{}",
+    "engineering/other/skills/mode/SKILL.md": skill("other:mode"),
+  });
+  symlinkSync(join(root, "nowhere"), join(root, "git", "dangling"));
+  const found = skillsIn(root);
+  assert.deepEqual(
+    found.map((s) => `${s.name} @ ${s.path}`).sort(),
+    ["commit @ git/commit", "other:mode @ engineering/other/skills/mode", "pack:mode @ engineering/pack/skills/mode", "plain @ engineering/pack/skills/group/plain", "vault @ vault"],
+  );
+  assert.equal(found.find((s) => s.name === "pack:mode").category, "engineering");
+});
+
+test("a command that takes a skill name finds a bundle skill by its prefixed name, and not by its folder name", () => {
+  const root = library({
+    "engineering/pack/.claude-plugin/plugin.json": "{}",
+    "engineering/pack/skills/mode/SKILL.md": skill("pack:mode", "Sets the mode. Use when asked for the mode."),
+  });
+  // lint resolves a name the way use and link do, and needs no network.
+  const sk = (...args) => spawnSync(process.execPath, [join(SCRIPTS, "sk.mjs"), ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home"), SKILLS_HOME: root } });
+  const run = sk("lint", "pack:mode", "--json");
+  assert.equal(JSON.parse(run.stdout).results[0].dir, join(root, "engineering", "pack", "skills", "mode"));
+  assert.equal(sk("lint", "mode").status, 2);
+});

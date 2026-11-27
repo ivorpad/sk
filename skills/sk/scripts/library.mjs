@@ -1,6 +1,7 @@
 // The skill library: $SKILLS_HOME, else ~/.skills. One folder per skill, loose
-// (<library>/<name>/SKILL.md) or in a category folder (<library>/<category>/<name>/SKILL.md).
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+// (<library>/<name>/SKILL.md), in a category folder (<library>/<category>/<name>/SKILL.md),
+// or inside a plugin bundle that sits in a category.
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -33,30 +34,60 @@ export function localSkills() {
 }
 
 // The same for any library folder, such as the checkout `sync` keeps of a git source.
+// A category may also hold a plugin bundle (a folder with .claude-plugin/plugin.json or
+// .cursor-plugin/plugin.json): its skills sit deeper, in the bundle's own layout, and are
+// found by walking it. Ordinary categories keep the one-level scan, so examples and
+// reference material inside a skill never show up as skills. A skill whose frontmatter
+// name carries a prefix (pstack:poteto-mode) goes by that name, since the folder name
+// alone would clash across bundles.
 export function skillsIn(library) {
   if (!existsSync(library)) return [];
   const found = [];
+  const visited = new Set();
+  const walk = (dir, path, category) => {
+    const real = realpathSync(dir);
+    if (visited.has(real)) return;
+    visited.add(real);
+    if (existsSync(join(dir, "SKILL.md"))) {
+      found.push({ name: path.split("/").at(-1), category, dir, path });
+      return;
+    }
+    for (const sub of folders(dir)) walk(join(dir, sub), `${path}/${sub}`, category);
+  };
   for (const top of folders(library)) {
     const dir = join(library, top);
     if (existsSync(join(dir, "SKILL.md"))) {
-      found.push({ name: top, category: "", dir });
+      found.push({ name: top, category: "", dir, path: top });
       continue;
     }
     for (const sub of folders(dir)) {
       const inner = join(dir, sub);
-      if (existsSync(join(inner, "SKILL.md"))) found.push({ name: sub, category: top, dir: inner });
+      if (existsSync(join(inner, "SKILL.md"))) found.push({ name: sub, category: top, dir: inner, path: `${top}/${sub}` });
+      else if (BUNDLE.some((marker) => existsSync(join(inner, marker, "plugin.json")))) walk(inner, `${top}/${sub}`, top);
     }
   }
   return found.map((s) => {
     const file = join(s.dir, "SKILL.md");
-    const path = s.category ? `${s.category}/${s.name}` : s.name;
-    return { ...s, path, file, title: field(file, "name"), description: field(file, "description") };
+    const title = field(file, "name");
+    return { ...s, name: title.includes(":") ? title : s.name, file, title, description: field(file, "description") };
   });
 }
 
+const BUNDLE = [".claude-plugin", ".cursor-plugin"];
+
+// Folders and links to folders. A link that leads nowhere is not one.
 export function folders(dir) {
   return readdirSync(dir, { withFileTypes: true })
-    .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith(".") && e.name !== "node_modules")
+    .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules")
+    .filter((e) => e.isDirectory() || (e.isSymbolicLink() && isFolder(join(dir, e.name))))
     .map((e) => e.name)
     .sort();
+}
+
+function isFolder(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
