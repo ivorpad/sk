@@ -45,7 +45,7 @@ The copy-paste prompts on skills.sh work too. Paste `Run npx skills use "https:/
 
 `find` shows a numbered list. Answer with a number and the skill loads without another prompt. Saying "use the X skill" or "is there a skill for X" works too. In Codex, use `$sk find pdf` or `$sk use pdf` to invoke sk explicitly.
 
-Under the hood the agent runs `scripts/sk.mjs`, a dependency-free Node script, so the same commands work in bash, zsh, PowerShell and cmd:
+Under the hood the agent runs `scripts/sk.mjs`, a Node script, so the same commands work in bash, zsh, PowerShell and cmd:
 
 | You ask for | `node sk.mjs ...` does |
 | --- | --- |
@@ -126,7 +126,7 @@ Measured on 27 Nov 2026 with 651 library skills, in fresh sessions from an empty
 
 Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk` put the same skills in every agent, on every machine.
 
-Install the CLI (Node 18 or later, no dependencies):
+Install the CLI (Node 18 or later for the core CLI):
 
 ```
 npm install -g github:ivorpad/sk
@@ -332,3 +332,18 @@ The temp folder a registry skill is fetched into is deleted as soon as `link` ha
 ## License
 
 MIT
+
+### Code Mode
+
+Install mcporter on PATH. With Node 22.12 or later and the optional Code Mode packages installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
+
+```sh
+sk tool --list context7
+sk codemode gen context7
+sk tool context7.resolve-library-id --args '{"libraryName":"SQLite","query":"SQLite transaction syntax"}'
+sk codemode run context7 lookup.ts
+```
+
+Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write a TypeScript or JavaScript async arrow function. sk strips TypeScript annotations before isolated execution. It can pass results between typed methods such as `codemode.resolve_library_id` and `codemode.query_docs` and return selected fields. Cloudflare’s DynamicWorkerExecutor runs it in a local workerd isolate. The host invokes mcporter and holds the MCP credentials. Each call writes its full result to a private file and prints the path, byte count and up to 20 lines. The usage log records the server, method, exit status, size and elapsed time. For tools with unconfirmed side effects, obtain approval and pass `--confirm <tool>` for each approved method. [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/)
+
+For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Apply saves a timestamped backup alongside each config and retains the transport privately in sk state. `sk codemode apply --undo` restores the original bytes and reports conflicts if a file changed after apply.

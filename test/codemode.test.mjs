@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { codePolicies } from "../skills/sk/scripts/manifest-layers.mjs";
+import { runIsolate } from "../skills/sk/scripts/codemode-runtime.mjs";
+
+const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.mjs", import.meta.url));
+test("Cloudflare executes two tool calls and keeps intermediate data inside workerd", async () => {
+  const tools = [
+    { name: "read-one", inputSchema: { type: "object" } },
+    { name: "count", inputSchema: { type: "object" } },
+  ];
+  const calls = [];
+  const { result } = await runIsolate("async () => codemode.count({text:await codemode.read_one({})})", tools, (tool, args) => {
+    calls.push(tool);
+    return tool === "read-one" ? "intermediate" : args.text.length;
+  });
+  assert.deepEqual(calls, ["read-one", "count"]);
+  assert.equal(result, 12);
+  const { result: access } = await runIsolate("async () => [Object.keys(process.env),typeof require,typeof env]", [], () => {
+    throw Error("unexpected tool call");
+  });
+  assert.deepEqual(access, [[], "undefined", "undefined"]);
+});
+
+test("Code Mode intersects permissions across all manifest layers", () => {
+  const layers = [
+    { s: { mode: "code", allow: ["a", "b"], deny: ["a"] } },
+    { s: { allow: ["b", "c"], deny: ["d"] }, newServer: { mode: "mcp" } },
+  ];
+  const p = codePolicies(layers.map((codeMode) => ({ value: { codeMode } })));
+  assert.deepEqual(p.get("s"), { mode: "code", output: "file", allow: ["b"], deny: ["a", "d"] });
+  assert.equal(p.get("newServer").mode, "mcp");
+  assert.throws(() => codePolicies([{ value: { codeMode: { s: { allow: "foo" } } } }]), /list/);
+});
+
+test("native discovery, filtered generation, bounded result files, apply and byte-exact undo", (t) => {
+  const h = mkdtempSync(join(tmpdir(), "sk-cm-"));
+  t.after(() => rmSync(h, { recursive: true, force: true }));
+  const write = (f, s) => {
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, s);
+  };
+  const state = join(h, "state"),
+    manifest = join(h, "manifest.json");
+  const env = {
+    ...process.env,
+    HOME: h,
+    USERPROFILE: h,
+    SK_STATE: state,
+    SK_MANIFEST: manifest,
+    SKILLS_HOME: join(h, "library"),
+    CLAUDE_CONFIG_DIR: join(h, "claude"),
+    CODEX_HOME: join(h, "codex"),
+    XDG_CONFIG_HOME: join(h, "xdg"),
+    MCPORTER_CONFIG: join(h, "mcporter.json"),
+    PATH: h + ":" + process.env.PATH,
+  };
+  delete env.OPENCODE_CONFIG;
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: h, env, encoding: "utf8" });
+  const ok = (...args) => {
+    const r = run(...args);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const native = [
+    ["claude/.claude.json", "claude"],
+    ["codex/config.toml", "codex"],
+    [".cursor/mcp.json", "cursor"],
+    ["xdg/opencode/opencode.jsonc", "opencode"],
+    ["mcporter.json", "own"],
+  ];
+  const original = new Map();
+  for (const [path, name] of native) {
+    const txt =
+      name === "codex"
+        ? '[mcp_servers.codex]\ncommand="test"\n[mcp_servers.codex.env]\nDUMMY="ok"\n[profile.other]\nx=3\n'
+        : (name === "opencode" ? "// retained comment\n" : "") +
+          JSON.stringify({ [name === "opencode" ? "mcp" : "mcpServers"]: { [name]: { command: "test" } } }, null, 2) +
+          "\n";
+    write(join(h, path), txt);
+    original.set(path, txt);
+  }
+  const mock = join(h, "mcporter");
+  write(
+    mock,
+    `#!/usr/bin/env node
+const fs=require("node:fs"), a=process.argv.slice(2), config=a.includes("--config")?a[a.indexOf("--config")+1]:null;
+const emit=value=>console.log(JSON.stringify(value));
+if(a.includes("import")){
+  const kind=a[a.indexOf("import")+1],txt=fs.readFileSync(a[a.indexOf("--path")+1],"utf8");
+  const present=kind==="codex"?txt.includes("[mcp_servers.codex]"):txt.includes('"'+kind+'":');
+  emit({entries:present?[{name:kind,entry:{command:"test"}}]:[]});
+}else if(a.includes("config"))emit({servers:[{name:"own",command:"test"}]});
+else if(a.includes("list"))emit({status:"ok",tools:["lookup","excluded","fail"].map(name=>({name,inputSchema:{type:"object",properties:{needle:{type:"string"}}},annotations:{readOnlyHint:true}}))});
+else {
+  fs.appendFileSync(process.env.HOME+"/calls","call\\n");
+  const s=a[a.indexOf("call")+1];
+  if(s.endsWith(".fail")){console.error("fixture error");process.exit(7)}
+  console.log(JSON.stringify({lines:Array(100).fill("RESULT-CANARY")},null,2));
+}`,
+  );
+  chmodSync(mock, 0o755);
+  for (const [, name] of native) assert.match(ok("tool", "--list"), new RegExp(name + ": lookup"));
+  write(
+    manifest,
+    JSON.stringify({
+      codeMode: {
+        claude: { mode: "code", allow: ["lookup", "excluded", "fail"], deny: ["excluded"] },
+        codex: { mode: "code" },
+        opencode: { mode: "code" },
+        cursor: { mode: "mcp" },
+      },
+    }),
+  );
+  assert.match(run("tool", "claude.excluded", "--args", "{}").stderr, /denied/);
+  assert.equal(existsSync(join(h, "calls")), false);
+  const dir = join(h, "library");
+  ok("codemode", "gen", "claude", dir);
+  const skill = readFileSync(join(dir, "cm-claude/SKILL.md"), "utf8");
+  assert.match(skill, /lookup/);
+  assert.doesNotMatch(skill, /excluded/);
+  assert.match(ok("lint", join(dir, "cm-claude")), /0 error/);
+  const out = ok("tool", "claude.lookup", "--args", '{"needle":"ARG-CANARY"}');
+  assert.ok(out.trimEnd().split("\n").length <= 21);
+  const file = out.split(" (")[0];
+  assert.ok(statSync(file).size > out.length);
+  assert.equal(statSync(file).mode & 0o077, 0);
+  assert.match(run("tool", "claude.fail").stderr, /fixture error/);
+  const log = readFileSync(join(state, "usage.jsonl"), "utf8");
+  assert.doesNotMatch(log, /CANARY/);
+  assert.deepEqual(
+    log
+      .trim()
+      .split("\n")
+      .map((s) => JSON.parse(s).exit),
+    [2, 0, 7],
+  );
+  const dry = ok("codemode", "apply", "--dry-run");
+  assert.match(dry, /config.toml codex/);
+  assert.doesNotMatch(dry, /mcp.json cursor/);
+  for (const [path, txt] of original) assert.equal(readFileSync(join(h, path), "utf8"), txt);
+  ok("codemode", "apply");
+  ok("codemode", "apply");
+  assert.match(ok("tool", "--list", "codex"), /lookup/);
+  assert.match(readFileSync(join(h, "codex/config.toml"), "utf8"), /profile.other/);
+  assert.match(readFileSync(join(h, "xdg/opencode/opencode.jsonc"), "utf8"), /retained comment/);
+  assert.equal(readdirSync(join(h, "codex")).filter((s) => s.endsWith(".bak")).length, 1);
+  ok("codemode", "apply", "--undo");
+  for (const [path, txt] of original) assert.equal(readFileSync(join(h, path), "utf8"), txt);
+});

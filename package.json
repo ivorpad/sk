@@ -5,10 +5,34 @@
   "license": "MIT",
   "author": "Ivor Padilla",
   "homepage": "https://github.com/ivorpad/sk",
-  "repository": { "type": "git", "url": "git+https://github.com/ivorpad/sk.git" },
-  "keywords": ["skills", "agent-skills", "claude-code", "codex", "cursor", "opencode"],
-  "bin": { "sk": "skills/sk/scripts/sk.mjs" },
-  "files": ["skills/sk"],
-  "engines": { "node": ">=18" },
-  "scripts": { "test": "node --test test/*.test.mjs" }
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivorpad/sk.git"
+  },
+  "keywords": [
+    "skills",
+    "agent-skills",
+    "claude-code",
+    "codex",
+    "cursor",
+    "opencode"
+  ],
+  "bin": {
+    "sk": "skills/sk/scripts/sk.mjs"
+  },
+  "files": [
+    "skills/sk"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "optionalDependencies": {
+    "@cloudflare/codemode": "0.5.6",
+    "esbuild": "0.28.2",
+    "jsonc-parser": "3.3.1",
+    "miniflare": "4.20260730.0"
+  }
 }

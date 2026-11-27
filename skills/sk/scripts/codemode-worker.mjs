@@ -1,0 +1,31 @@
+import { DynamicWorkerExecutor, generateTypesFromJsonSchema, sanitizeToolName } from "@cloudflare/codemode";
+
+export default {
+  async fetch(request, env) {
+    if (request.headers.get("Authorization") !== env.ACCESS) return new Response(null, { status: 403 });
+    const { code, tools } = await request.json();
+    const methods = new Set(tools.map((t) => sanitizeToolName(t.name)));
+    if (methods.size !== tools.length) return Response.json({ error: "two tool names map to the same JavaScript method" });
+    if (code === null) return Response.json({ types: generateTypesFromJsonSchema(Object.fromEntries(tools.map((t) => [t.name, t]))) });
+    const fns = Object.fromEntries(
+      tools.map((tool) => [
+        tool.name,
+        async (args = {}) => {
+          const response = await env.GATEWAY.fetch("https://gateway.invalid/tool", {
+            method: "POST",
+            body: JSON.stringify({ tool: tool.name, args }),
+          });
+          if (!response.ok) throw Error(await response.text());
+          return response.json();
+        },
+      ]),
+    );
+    const executor = new DynamicWorkerExecutor({ loader: env.LOADER, timeout: 30_000, globalOutbound: null });
+    try {
+      const { result, error } = await executor.execute(code.trimEnd().replace(/;$/, ""), [{ name: "codemode", fns }]);
+      return Response.json(error ? { error } : { result: result ?? null });
+    } catch (e) {
+      return Response.json({error: e.message});
+    }
+  },
+};

@@ -44,6 +44,7 @@ function append(record) {
     closeSync(fd);
   }
 }
+export { append as appendUsage };
 export function installRecord(skill, action) {
   try {
     append({ ts: new Date().toISOString(), agent: "sk", session: null, model: null, event: "install", action, skill });
