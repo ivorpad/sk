@@ -8,7 +8,8 @@
 //       { "name": "mine", "repo": "https://example.com/me/skills.git" },
 //       { "name": "local", "dir": "~/skills" } ],
 //     "skills": { "vault": { "tier": "core" }, "notes": { "tier": "domain", "from": "mine" } },
-//     "agents": ["claude", "codex"], "keep": ["terminal-browser"], "exposeLibrary": false,
+//     "agents": ["claude", "codex"], "keep": ["terminal-browser"],
+//     "exposeLibrary": { "codex": "/etc/codex/skills/library" },
 //     "launch": { "cursor": "cursor-agent" } }
 //
 // Sources are layers, in order. A git source (source.mjs) is kept as a checkout
@@ -24,6 +25,12 @@
 // for something a harness spells its own way (adapt.mjs) gets a copy with that
 // harness's spelling instead. What was installed, from which commit, goes to
 // manifest.lock.json beside the manifest, and `--frozen` installs exactly that.
+//
+// "exposeLibrary" hands an agent the whole library through one link instead of
+// one link per skill, for an agent whose picker can list skills its model is
+// not shown (Codex with `[skills] include_instructions = false`). sync keeps
+// <data>/library pointing at the sources and checks that the named path leads
+// there. `false` removes a whole-library link from the agents' own folders.
 // State (paths.mjs): receipts.jsonl gets a line per skill and agent whenever a
 // skill arrives or its version changes, and sync.json lists the links sync
 // made, the only links it ever removes unless `--prune` is given.
@@ -37,6 +44,7 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -47,8 +55,9 @@ import { adaptation, materialize } from "./adapt.mjs";
 import { stamp } from "./stamp.mjs";
 import { library, skillsIn } from "./library.mjs";
 import { agentHomes, dataDir, manifestPath, stateDir as stateFolder } from "./paths.mjs";
+import { refresh } from "./skill.mjs";
 import { Refusal } from "./source.mjs";
-import { layers } from "./sources.mjs";
+import { layers, tilde } from "./sources.mjs";
 
 const TIERS = ["always-on", "core", "domain"];
 const STAMP = ["source", "path", "version", "dirty", "digest"];
@@ -200,7 +209,7 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
   // dangling link sync did not make goes only with --prune.
   const removals = [];
   const made = new Map(state.links.map((l) => [l.path, l.target]));
-  const whole = new Set([real(library), ...sources.map((l) => real(l.home))].filter(Boolean));
+  const whole = new Set([real(library), real(join(dataDir(), "library")), ...sources.map((l) => real(l.home))].filter(Boolean));
   const exposed = [];
   for (const folder of agents().map((a) => a.write)) {
     const agent = active.get(folder);
@@ -279,6 +288,57 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
     .filter((s) => STAMP.some((k) => before(s)[k] !== s[k]))
     .map((s) => ({ skill: s.name, from: before(s).version ?? null, to: s.version, dirty: s.dirty, digest: s.digest }));
   return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, stale, refused, hidden, locked, agents: table.map((a) => a.name) };
+}
+
+// The one path that is the whole library: a link to the only source's folder,
+// or a folder holding one link per source. Then each path "exposeLibrary"
+// names for an agent is made a link to it, or reported when it cannot be.
+function expose(manifest, sources, { dry }) {
+  const wanted = manifest.exposeLibrary;
+  if (!wanted || typeof wanted !== "object") return [];
+  const said = [];
+  const lib = join(dataDir(), "library");
+  const verb = dry ? "would" : "did";
+  const point = (path, target) => {
+    if (linkText(path) === target) return false;
+    if (!dry) {
+      rmSync(path, { recursive: true, force: true });
+      mkdirSync(dirname(path), { recursive: true });
+      symlinkSync(target, path, "dir");
+    }
+    said.push(`${verb} point ${path} at ${target}`);
+    return true;
+  };
+  if (sources.length === 1) point(lib, sources[0].home);
+  else {
+    // A folder sync made itself (it holds only links), or nothing yet.
+    if (linkText(lib) !== undefined && !dry) rmSync(lib);
+    if (!dry) mkdirSync(lib, { recursive: true });
+    const names = new Set(sources.map((l) => l.name));
+    for (const layer of sources) point(join(lib, layer.name), layer.home);
+    for (const name of existsSync(lib) ? readdirSync(lib) : []) {
+      if (names.has(name) || linkText(join(lib, name)) === undefined) continue;
+      if (!dry) rmSync(join(lib, name));
+      said.push(`${verb} remove ${join(lib, name)} (no source of that name now)`);
+    }
+  }
+  const known = agents().map((a) => a.name);
+  for (const [agent, where] of Object.entries(wanted)) {
+    if (!known.includes(agent)) throw new Error(`"exposeLibrary" names ${agent}; sync knows ${known.join(", ")}`);
+    const path = tilde(String(where));
+    if (linkText(path) === lib) continue;
+    if (existsSync(path) && linkText(path) === undefined) {
+      said.push(`${path} is a real folder, so ${agent} does not get the library through it; move it away`);
+      continue;
+    }
+    try {
+      point(path, lib);
+    } catch (e) {
+      if (!["EACCES", "EPERM", "EROFS"].includes(e.code)) throw e;
+      said.push(`${agent} needs ${path} to lead to ${lib}, and that folder needs admin rights. Once: sudo mkdir -p "${dirname(path)}" && sudo ln -sfn "${lib}" "${path}"`);
+    }
+  }
+  return said;
 }
 
 function apply(p, manifestFile, stateFile, stateDir) {
@@ -371,7 +431,17 @@ function locked(dry, work, held = () => (process.stderr.write("sk: another sync 
     return work();
   } finally {
     rmSync(lock, { recursive: true, force: true });
-    if (created && readdirSync(stateFolder()).length === 0) rmSync(created, { recursive: true, force: true });
+    // A run that wrote nothing takes away the folders it made for the lock: each one only if it is empty.
+    if (created) {
+      for (let dir = stateFolder(); ; dir = dirname(dir)) {
+        try {
+          rmdirSync(dir);
+        } catch {
+          break;
+        }
+        if (dir === created) break;
+      }
+    }
   }
 }
 
@@ -451,6 +521,15 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   }
   try {
     if (!dry) receipts = apply(p, manifestFile, stateFile, stateDir);
+    p.notes = expose(p.manifest, sources, { dry });
+    // A generated sk entry in a plain-folder source follows the installed sk.
+    for (const layer of sources.filter((l) => !l.repo)) {
+      for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {
+        const was = refresh(s.dir, { dry });
+        if (was === "stale") p.notes.push(`${dry ? "would" : "did"} write ${s.dir} again: it was generated by another sk`);
+        if (was === "edited") p.notes.push(`${s.dir} was edited after sk generated it; sk skill write --force replaces it`);
+      }
+    }
   } catch (e) {
     fail(`sync stopped part way: ${e.message}. Fix that and run it again; it picks up where it stopped`);
     return 1;
@@ -463,7 +542,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   if (json) {
     const { removals, links, skips, reach, stamps, exposed, clashes, copies } = p;
     const from = git.map((l) => ({ name: l.name, checkout: l.home, ref: l.ref, kind: l.kind, from: l.head, to: l.target, notes: l.notes }));
-    say(JSON.stringify({ dryRun: Boolean(dry), sources: from, identical, removals, links, copies: copies.map(({ agent, skill, change }) => ({ agent, skill, change: change.id })), skips, clashes, reach, stamps, exposed }, null, 1));
+    say(JSON.stringify({ dryRun: Boolean(dry), sources: from, identical, removals, links, copies: copies.map(({ agent, skill, change }) => ({ agent, skill, change: change.id })), skips, clashes, reach, stamps, exposed, notes: p.notes }, null, 1));
     return 0;
   }
   const verb = dry ? "would" : "did";
@@ -478,10 +557,11 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   for (const note of p.hidden) say(note);
   for (const dir of p.stale) say(`${verb} remove ${dir} (a copy nothing uses now)`);
   for (const e of p.exposed) say(`${e} hands that agent the whole library; "exposeLibrary": false in the manifest removes it`);
+  for (const note of p.notes) say(note);
   for (const s of p.stamps) {
     say(`${verb} stamp ${s.skill} ${s.to?.slice(0, 12) ?? "no commit"}${s.dirty ? " dirty" : ""} ${s.digest}`);
   }
-  const changes = moved.length + p.copies.length + p.removals.length + p.links.length + p.stamps.length;
+  const changes = moved.length + p.copies.length + p.removals.length + p.links.length + p.stamps.length + p.notes.filter((n) => /^(did|would) /.test(n)).length;
   const reached = (a) => p.reach.filter((r) => r.agent === a).length;
   const at = git.length > 0 ? ` from ${git.map((l) => `${l.name} ${l.ref}@${l.target.slice(0, 12)}`).join(", ")}` : "";
   say(

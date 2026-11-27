@@ -85,7 +85,10 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const command = (file, event, i = 0) => JSON.parse(readFileSync(join(home, file), "utf8")).hooks[event].at(-1 - i).hooks[0].command;
   assert.equal(command(".claude/settings.json", "PostToolUse"), `${installed} hook claude`);
   assert.equal(command(".claude/settings.json", "UserPromptExpansion"), `${installed} hook claude`);
-  assert.equal(command(".claude/settings.json", "SessionStart"), `${installed} sync --hook`);
+  assert.equal(command(".claude/settings.json", "SessionStart", 1), `${installed} sync --hook`);
+  // The copies `sk link` makes are cleared when a session starts and when it ends.
+  assert.equal(command(".claude/settings.json", "SessionStart"), `${installed} prune --hook`);
+  assert.equal(command(".claude/settings.json", "SessionEnd"), `${installed} prune --hook`);
   assert.equal(command(".codex/hooks.json", "UserPromptSubmit"), `${installed} hook codex`);
   assert.equal(existsSync(join(home, ".claude", "settings.json.bak-sk")), true);
   assert.match(ok(sk("init", "--hooks")), /sk's hooks are already in .*settings\.json/);
@@ -107,8 +110,8 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   git("add", "-A");
   git("commit", "-qm", "revise tone");
   git("push", "-q", "origin", "HEAD:main");
-  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "checkouts", readdirSync(join(home, ".local", "share", "sk", "checkouts"))[0], ".git", "FETCH_HEAD")]);
-  const start = fire(command(".claude/settings.json", "SessionStart"), { hook_event_name: "SessionStart", session_id: "s3" });
+  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "sources", readdirSync(join(home, ".local", "share", "sk", "sources"))[0], ".git", "FETCH_HEAD")]);
+  const start = fire(command(".claude/settings.json", "SessionStart", 1), { hook_event_name: "SessionStart", session_id: "s3" });
   assert.deepEqual([start.status, start.stdout, start.stderr], [0, "", ""]);
   for (const folder of folders) assert.match(readFileSync(join(folder, "tone", "SKILL.md"), "utf8"), /Tone, revised/);
 
@@ -127,7 +130,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   git("commit", "-qm", "more rollback");
   git("push", "-q", "origin", "HEAD:main");
   const pushed = git("rev-parse", "HEAD");
-  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "checkouts", readdirSync(join(home, ".local", "share", "sk", "checkouts"))[0], ".git", "FETCH_HEAD")]);
+  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "sources", readdirSync(join(home, ".local", "share", "sk", "sources"))[0], ".git", "FETCH_HEAD")]);
   const claude = spawnSync("sk", ["claude", "--resume", "two words"], { encoding: "utf8", env: launchEnv, cwd: home });
   assert.deepEqual([claude.status, claude.stdout, claude.stderr], [3, "", ""]);
   assert.equal(readFileSync(join(root, "claude.args"), "utf8"), "--resume\ntwo words\n");

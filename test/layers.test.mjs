@@ -227,7 +227,7 @@ test("sk claude brings the skills up to date, then starts the agent with its arg
     skill(dir, "ops/rollback");
     writeFileSync(join(dir, "sk.json"), JSON.stringify({ skills: { rollback: {} } }));
   });
-  execFileSync("touch", ["-t", "202001010000", join(w.home, ".local", "share", "sk", "checkouts", readdirSync(join(w.home, ".local", "share", "sk", "checkouts"))[0], ".git", "FETCH_HEAD")]);
+  execFileSync("touch", ["-t", "202001010000", join(w.home, ".local", "share", "sk", "sources", readdirSync(join(w.home, ".local", "share", "sk", "sources"))[0], ".git", "FETCH_HEAD")]);
   fakeAgent(w, "claude");
   w.env.FAKE_EXIT = "7";
   const run = w.sk("claude", "-p", "hello there", "--out", "--runner", "x");
@@ -263,7 +263,7 @@ test("the agent still starts, after one line, when the skills cannot be refreshe
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } } });
   w.sk("sync");
   fakeAgent(w, "codex");
-  const checkout = join(w.home, ".local", "share", "sk", "checkouts", readdirSync(join(w.home, ".local", "share", "sk", "checkouts"))[0]);
+  const checkout = join(w.home, ".local", "share", "sk", "sources", readdirSync(join(w.home, ".local", "share", "sk", "sources"))[0]);
   const old = () => execFileSync("touch", ["-t", "202001010000", join(checkout, ".git", "FETCH_HEAD")]);
 
   const server = createServer(() => {});

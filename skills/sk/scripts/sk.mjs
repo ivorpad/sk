@@ -14,6 +14,7 @@
 //   node sk.mjs lint [<folder or name>...] [--all] [--json] [--strict]   check skills against the authoring rules
 //   node sk.mjs eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]   run the skill's eval cases
 //   node sk.mjs hook claude|codex               from an agent's hook: log a skill load to usage.jsonl
+//   node sk.mjs skill write <folder>            sk's own skill as a generated entry that runs the installed sk
 //   node sk.mjs mcp [--resources]               MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's / menu
 //
@@ -40,6 +41,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { library, localSkills } from "./library.mjs";
+import { skill } from "./skill.mjs";
 import { mcp } from "./mcp.mjs";
 import { sync } from "./sync.mjs";
 import { evaluate } from "./eval.mjs";
@@ -450,11 +452,13 @@ switch (command) {
     process.exit(sync(rest));
   case "hook":
     process.exit(hook(rest[0]));
+  case "skill":
+    process.exit(skill(rest));
   case "mcp":
     mcp(rest);
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | hook claude|codex | mcp [--resources] [--http [host:]port]",
+      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | hook claude|codex | mcp [--resources] [--http [host:]port] | skill write <folder> [--force]",
     );
 }

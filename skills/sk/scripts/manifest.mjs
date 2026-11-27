@@ -121,7 +121,8 @@ export function init(args) {
     const homes = agentHomes();
     const refresh = { event: "SessionStart", args: "sync --hook" };
     const files = [
-      [homes.claude, "settings.json", [{ event: "PostToolUse", matcher: "Skill", args: "hook claude" }, { event: "UserPromptExpansion", args: "hook claude" }, refresh]],
+      // prune: the copies `sk link` made go when their session ends, and at the next start if it ended badly.
+      [homes.claude, "settings.json", [{ event: "PostToolUse", matcher: "Skill", args: "hook claude" }, { event: "UserPromptExpansion", args: "hook claude" }, refresh, { event: "SessionStart", args: "prune --hook" }, { event: "SessionEnd", args: "prune --hook" }]],
       [homes.codex, "hooks.json", [{ event: "UserPromptSubmit", args: "hook codex" }, refresh]],
     ];
     const plans = files.filter(([home]) => existsSync(home)).map(([home, name, wanted]) => ({ file: join(home, name), ...hooks(join(home, name), wanted, sk.text) }));

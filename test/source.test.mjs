@@ -38,7 +38,7 @@ function world() {
     home,
     first: sh(other, "rev-parse", "HEAD"),
     manifest: join(home, ".config", "sk", "manifest.json"),
-    checkout: join(home, ".local", "share", "sk", "checkouts", `${root.split("/").pop().toLowerCase()}-remote`),
+    checkout: join(home, ".local", "share", "sk", "sources", `${root.split("/").pop().toLowerCase()}-remote`),
     state: join(home, ".local", "state", "sk"),
     env: {},
     sk: (...args) =>
@@ -102,7 +102,7 @@ test("a dry run shows what the new commit brings without moving the checkout", (
   const run = w.sk("sync", "--dry-run");
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, new RegExp(`would move .* to ${second.slice(0, 12)}`));
-  assert.match(run.stdout, /would link .*\.claude\/skills\/canary -> .*checkouts.*testing\/canary/);
+  assert.match(run.stdout, /would link .*\.claude\/skills\/canary -> .*sources.*testing\/canary/);
   assert.equal(sh(w.checkout, "rev-parse", "HEAD"), w.first);
   assert.equal(existsSync(join(w.home, ".claude", "skills", "canary")), false);
   assert.equal(sh(w.checkout, "worktree", "list").split("\n").length, 1);
@@ -276,8 +276,8 @@ test("a first dry run clones nowhere that stays", () => {
   w.write(["vault"]);
   const run = w.sk("sync", "--dry-run");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /would clone .* to .*checkouts/);
-  assert.match(run.stdout, /would link .*\.claude\/skills\/vault -> .*checkouts.*security\/vault/);
+  assert.match(run.stdout, /would clone .* to .*sources/);
+  assert.match(run.stdout, /would link .*\.claude\/skills\/vault -> .*sources.*security\/vault/);
   assert.deepEqual(readdirSync(w.home), [".config"]);
 });
 
