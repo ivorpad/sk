@@ -67,7 +67,7 @@ import { layerFiles } from "./manifest-layers.ts";
 import { refresh } from "./skill.mjs";
 import { Refusal } from "./source.mjs";
 import { catalog, layers, tilde, unique } from "./sources.mjs";
-import { menus, wanted as menuWanted } from "./menu.mjs";
+import { menus, wanted as menuWanted } from "./menu.ts";
 
 import { tiers, isTier } from "./manifest-data.ts";
 const STAMP = ["source", "path", "version", "dirty", "digest"];

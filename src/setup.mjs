@@ -27,7 +27,7 @@ import { agentHomes, stateDir, manifestPath } from "./paths.ts";
 import { library } from "./library.ts";
 import { installHooks, hookReceipt } from "./hook-install.mjs";
 import { sync, lockPath } from "./sync.mjs";
-import { menus } from "./menu.mjs";
+import { menus } from "./menu.ts";
 import { catalog } from "./sources.mjs";
 
 const cli = cliPath;

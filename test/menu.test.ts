@@ -14,7 +14,7 @@ function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-menu-")));
   const home = join(root, "home");
   const lib = join(root, "library");
-  const add = (path, text) => {
+  const add = (path: string, text: string) => {
     mkdirSync(join(lib, path), { recursive: true });
     writeFileSync(join(lib, path, "SKILL.md"), text);
   };
@@ -38,8 +38,8 @@ function world() {
     lib,
     codex: join(home, ".codex", "plugins", "cache", "sk", "lib", "local"),
     cursor: join(home, ".cursor", "skills", "sk-library"),
-    write: (manifest) => writeFileSync(join(home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
-    sk: (...args) => spawnSync(process.execPath, [SK, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib } }),
+    write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
+    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib } }),
   };
   return w;
 }
@@ -82,7 +82,7 @@ test("menu writes one entry per library skill where Codex and Cursor alone look,
   assert.match(readFileSync(join(w.cursor, "pack-mode", "SKILL.md"), "utf8"), /^---\nname: "pack-mode"\ndescription: "A mode\. Use when asked\."\ndisable-model-invocation: true\n---\n/);
   // The skill's own frontmatter is not copied: what it set itself, and a description no YAML reader takes, cannot undo the flag.
   const deploy = readFileSync(join(w.cursor, "deploy", "SKILL.md"), "utf8");
-  assert.equal(deploy.match(/disable-model-invocation/g).length, 1);
+  assert.equal(deploy.match(/disable-model-invocation/g)?.length, 1);
   assert.match(deploy, /disable-model-invocation: true\n---\n/);
   assert.match(readFileSync(join(w.cursor, "odd", "SKILL.md"), "utf8"), /^---\nname: "odd"\ndescription: "Shows it\. Usage: odd \\"now\\"\."\ndisable-model-invocation: true\n---\n/);
 
@@ -260,7 +260,7 @@ test("Codex: the config line is added once, kept when the user switches the plug
 
 test("what menu asks for is checked before anything is written, and a folder sync did not make is left alone", () => {
   const w = world();
-  for (const [bad, said] of [[["emacs"], /"menu" names emacs; sync writes a menu for codex and cursor and claude/], [["opencode"], /"menu" names opencode, which lists the library from the lib MCP server/], ["codex", /"menu" is true, false, or a list of agents/], [{ codex: true }, /"menu" is true, false, or a list/]]) {
+  for (const [bad, said] of ([[["emacs"], /"menu" names emacs; sync writes a menu for codex and cursor and claude/], [["opencode"], /"menu" names opencode, which lists the library from the lib MCP server/], ["codex", /"menu" is true, false, or a list of agents/], [{ codex: true }, /"menu" is true, false, or a list/]] as const)) {
     w.write({ menu: bad });
     const run = w.sk("sync");
     assert.equal(run.status, 2);
@@ -346,7 +346,7 @@ test("Claude short commands keep foreign files and edited commands, including on
     env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib },
   });
   assert.equal(hooked.status, 0);
-  const usage = readFileSync(join(w.home, ".local/state/sk/usage.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  const usage = readFileSync(join(w.home, ".local/state/sk/usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));
   const own = join(commands, "deploy.md");
   const edited = readFileSync(own, "utf8") + "A personal edit.\n";

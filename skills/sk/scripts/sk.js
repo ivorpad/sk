@@ -1017,7 +1017,7 @@ var init_manifest_layers = __esm({
   }
 });
 
-// src/menu.mjs
+// src/menu.ts
 import { createHash as createHash3 } from "node:crypto";
 import { spawnSync as spawnSync3 } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync as existsSync8, lstatSync, mkdirSync as mkdirSync4, readdirSync as readdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5, renameSync as renameSync2, rmdirSync, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync3 } from "node:fs";
@@ -1072,7 +1072,7 @@ function fold(dir, stop) {
     try {
       rmdirSync(at);
     } catch (e) {
-      if (e.code !== "ENOENT") return;
+      if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) return;
     }
     if (at === stop) return;
   }
@@ -1103,7 +1103,7 @@ function build(agent, target, skills2, { dry, unattended, sourceRoot }) {
   const { root } = target;
   const mark = readMark(root);
   if (!mark && existsSync8(root) && readdirSync4(root).length > 0) return [`${root} holds files sync did not put there, so ${agent} gets no library menu; move it away`];
-  if (skills2.length === 0 && mark?.entries.length > 0) return [`the library reads as empty, so ${agent}'s menu of ${mark.entries.length} entries is left as it is`];
+  if (skills2.length === 0 && mark && mark.entries.length > 0) return [`the library reads as empty, so ${agent}'s menu of ${mark.entries.length} entries is left as it is`];
   const names = /* @__PURE__ */ new Map();
   const taken = /* @__PURE__ */ new Map();
   for (const s of skills2) {
@@ -1190,7 +1190,7 @@ function claudeCommandName(id2) {
 }
 function ownedCommand(text) {
   const mark = claudeMarker.exec(text ?? "");
-  return !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
+  return !!text && !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
 }
 function claudeCommands(home, skills2, enabled, { dry, unattended }) {
   if (!enabled && unattended || enabled && !skills2.length) return [];
@@ -1244,7 +1244,7 @@ function claudeCommandId(home, name) {
   const file = join9(home, "commands", name + ".md");
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
   const text = read(file);
-  if (!ownedCommand(text)) return;
+  if (!text || !ownedCommand(text)) return;
   const id2 = /^sk-library-id: (".*")$/m.exec(text)?.[1];
   if (id2) return JSON.parse(id2);
 }
@@ -1259,7 +1259,7 @@ function menus(manifest, skills2, { dry, unattended, sourceRoot }) {
 }
 var MARK2, CODEX_FOLDERS, shard, codexEntry, real, TARGETS, SERVED, menuAgents, folder, wellFormed, quote, plain2, read, claudeReserved, commandHash, claudeMarker;
 var init_menu = __esm({
-  "src/menu.mjs"() {
+  "src/menu.ts"() {
     "use strict";
     init_distribution();
     init_paths();
@@ -1279,7 +1279,7 @@ var init_menu = __esm({
         root: join9(homes.codex, "plugins", "cache", "sk", "lib", "local"),
         place: (name) => join9("skills", shard(name), name),
         extra: (names, sourceRoot) => {
-          const commit = sourceRoot && spawnSync3("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3e3 });
+          const commit = sourceRoot ? spawnSync3("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3e3 }) : void 0;
           const manifest = {
             name: "lib",
             version: commit?.status === 0 ? commit.stdout.trim() : "unversioned",
@@ -2082,6 +2082,39 @@ var init_eval = __esm({
   }
 });
 
+// src/hook-events.ts
+function desiredHooks(agent) {
+  const result = events[agent].map((event) => ({
+    event,
+    args: "hook " + agent,
+    // A short Claude turn can exit before a background slash expansion runs.
+    async: event !== "SessionEnd" && event !== "UserPromptExpansion" && !(agent === "codex" && event === "UserPromptSubmit")
+  }));
+  if (agent !== "cursor") result.push({ event: "SessionStart", args: "sync --hook" });
+  if (agent === "claude") for (const event of ["SessionStart", "SessionEnd"]) result.push({ event, args: "prune --hook" });
+  return result;
+}
+var events;
+var init_hook_events = __esm({
+  "src/hook-events.ts"() {
+    "use strict";
+    events = {
+      claude: [
+        "SessionStart",
+        "UserPromptSubmit",
+        "UserPromptExpansion",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+        "SessionEnd"
+      ],
+      codex: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostModelRequest", "Stop", "SessionEnd"],
+      cursor: ["sessionStart", "beforeSubmitPrompt", "postToolUse", "postToolUseFailure", "afterAgentResponse", "stop", "sessionEnd"]
+    };
+  }
+});
+
 // src/hook-install.mjs
 import { createHash as createHash5, randomUUID } from "node:crypto";
 import {
@@ -2130,16 +2163,6 @@ function owned(command2, args2) {
   if (words.length === 2 && !/^node(?:\.exe)?$/.test(base2(words[0]))) return;
   if (/^sk(?:\.m?js|\.cmd)?$/.test(base2(words.at(-1)))) return { prefix };
 }
-function desired(agent) {
-  const result = events[agent].map((event) => ({
-    event,
-    args: "hook " + agent,
-    async: event !== "SessionEnd" && !(agent === "codex" && event === "UserPromptSubmit")
-  }));
-  if (agent !== "cursor") result.push({ event: "SessionStart", args: "sync --hook" });
-  if (agent === "claude") for (const event of ["SessionStart", "SessionEnd"]) result.push({ event, args: "prune --hook" });
-  return result;
-}
 function configJSON(text, file) {
   let config;
   try {
@@ -2158,7 +2181,7 @@ function rewrite2(agent, before, argv, file, remove2 = false, original = null) {
   const was = structuredClone(config);
   if (!remove2 && agent === "cursor") config.version ??= 1;
   config.hooks ??= {};
-  for (const { event, args: args2, async } of desired(agent)) {
+  for (const { event, args: args2, async } of desiredHooks(agent)) {
     const groups = config.hooks[event] ?? [];
     if (!Array.isArray(groups)) throw Error(file + " needs a hook list for " + event);
     const command2 = argv.map(quote2).join(" ") + " " + args2;
@@ -2279,7 +2302,7 @@ function installHooks(remove2 = false, only) {
       if (!saved && before !== null && agent !== "opencode") {
         original = before;
         const config = configJSON(before, file);
-        const legacy = agent !== "cursor" && desired(agent).some(
+        const legacy = agent !== "cursor" && desiredHooks(agent).some(
           ({ event, args: args2 }) => Array.isArray(config.hooks?.[event]) && config.hooks[event].some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => owned(h?.command, args2)))
         );
         if (legacy) {
@@ -2339,30 +2362,17 @@ function installHooks(remove2 = false, only) {
     if (acquired) rmSync5(lock, { force: true });
   }
 }
-var hash, read2, fingerprint, quote2, events, object, same, generated, envKeys, word, prefixPattern;
+var hash, read2, fingerprint, quote2, object, same, generated, envKeys, word, prefixPattern;
 var init_hook_install = __esm({
   "src/hook-install.mjs"() {
     "use strict";
+    init_hook_events();
     init_distribution();
     init_paths();
     hash = (s) => createHash5("sha256").update(s).digest("hex");
     read2 = (f) => existsSync11(f) ? readFileSync11(f, "utf8") : null;
     fingerprint = (s) => s === null ? null : hash(s);
     quote2 = (s) => /^[\w./:-]+$/.test(s) ? s : process.platform === "win32" ? '"' + s.replaceAll('"', '""') + '"' : "'" + s.replaceAll("'", "'\\''") + "'";
-    events = {
-      claude: [
-        "SessionStart",
-        "UserPromptSubmit",
-        "UserPromptExpansion",
-        "PreToolUse",
-        "PostToolUse",
-        "PostToolUseFailure",
-        "Stop",
-        "SessionEnd"
-      ],
-      codex: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostModelRequest", "Stop", "SessionEnd"],
-      cursor: ["sessionStart", "beforeSubmitPrompt", "postToolUse", "postToolUseFailure", "afterAgentResponse", "stop", "sessionEnd"]
-    };
     object = (value) => value && typeof value === "object" && !Array.isArray(value);
     same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     generated = "// Generated by sk init --hooks\n";
@@ -6874,7 +6884,7 @@ function undoMove(m) {
   renameSync10(m.backup, m.src);
   rmdirSync3(dirname11(m.backup));
 }
-function prepareFiles(names, manifest, desired2) {
+function prepareFiles(names, manifest, desired) {
   const files3 = [];
   function json(file, patches, owned2 = false) {
     const before = read5(file), original = object2(before, file);
@@ -6890,7 +6900,7 @@ function prepareFiles(names, manifest, desired2) {
   const mFile = manifestPath();
   json(
     mFile,
-    Object.entries(desired2).filter(([k, v]) => !same2(manifest[k], v)).map(([k, value]) => ({ path: [k], value })),
+    Object.entries(desired).filter(([k, v]) => !same2(manifest[k], v)).map(([k, value]) => ({ path: [k], value })),
     true
   );
   const h = agentHomes(), configs = configFiles();
@@ -7049,7 +7059,7 @@ async function setup(command2, args2) {
         }
       }
       if (o.dir && !statSync15(resolve11(o.dir)).isDirectory()) throw Error("Source is not a directory");
-      const desired2 = {
+      const desired = {
         ...manifest,
         version: manifest.version ?? 1,
         skills: manifest.skills ?? {},
@@ -7059,7 +7069,7 @@ async function setup(command2, args2) {
       if (o.dir || o.repo) {
         if (manifest.source || manifest.sources)
           throw Error("This manifest already has sources. Use sk init to edit them.");
-        desired2.sources = [
+        desired.sources = [
           {
             name: "team",
             ...o.dir ? { dir: resolve11(o.dir) } : { repo: o.repo, ...o.ref && { ref: o.ref } }
@@ -7075,7 +7085,7 @@ async function setup(command2, args2) {
         hadSyncState: existsSync23(join25(stateDir(), "sync.json")),
         previousLinks: JSON.parse(read5(join25(stateDir(), "sync.json")) ?? '{"links":[]}').links,
         syncLock: { file: lockPath(manifestPath()), before: read5(lockPath(manifestPath())) },
-        files: prepareFiles(names, manifest, desired2),
+        files: prepareFiles(names, manifest, desired),
         skillDir,
         links: ownedLinks(names),
         moves: o.adopt ? adoptions(names) : [],

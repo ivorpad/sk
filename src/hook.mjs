@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve } from "node:path";
 import { skillsIn } from "./library.ts";
-import { claudeCommandId, codexEntry, folder } from "./menu.mjs";
+import { claudeCommandId, codexEntry, folder } from "./menu.ts";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.mjs";
 import { inputs } from "./classify.mjs";

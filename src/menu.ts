@@ -33,15 +33,33 @@ import { dirname, join, sep } from "node:path";
 import { version } from "./distribution.ts";
 import { agentHomes } from "./paths.ts";
 
+import type { LibrarySkill } from "./library.ts";
+
+type MenuSkill = LibrarySkill & { id: string };
+type MenuOptions = { dry: boolean; unattended: boolean; sourceRoot?: string };
+type MenuManifest = { menu?: unknown; agents?: string[] };
+type FileMenu = {
+  root: string;
+  top: string;
+  place: (name: string) => string;
+  extra: (names: string[], sourceRoot?: string) => Record<string, string>;
+  entry: (skill: MenuSkill) => Record<string, string>;
+  files: string[];
+  own: string[];
+  config?: { file: string; table: string; block: string; named: RegExp; header: RegExp; written: RegExp };
+  limit?: (names: string[]) => string | undefined;
+};
+type MenuMark = { entries: string[] };
+
 const MARK = ".sk-menu.json";
 // Codex stops listing a skills root after this many folders, two per entry here.
 const CODEX_FOLDERS = 2000;
 // The skills root an entry of Codex's plugin sits in.
-const shard = (name) => (/^[a-z0-9]/i.test(name) ? name[0].toLowerCase() : "_");
+const shard = (name: string) => (/^[a-z0-9]/i.test(name) ? name[0].toLowerCase() : "_");
 // Where sync puts Codex's entry for a library skill, for the hook to look.
-export const codexEntry = (codexHome, id) => join(codexHome, "plugins", "cache", "sk", "lib", "local", "skills", shard(folder(id)), folder(id), "SKILL.md");
+export const codexEntry = (codexHome: string, id: string) => join(codexHome, "plugins", "cache", "sk", "lib", "local", "skills", shard(folder(id)), folder(id), "SKILL.md");
 
-const real = (path) => {
+const real = (path: string) => {
   try {
     return realpathSync(path);
   } catch {
@@ -50,12 +68,12 @@ const real = (path) => {
 };
 
 // The agents sync writes a menu for, and where.
-const TARGETS = {
+const TARGETS: Record<string, (homes: ReturnType<typeof agentHomes>) => FileMenu> = {
   codex: (homes) => ({
     root: join(homes.codex, "plugins", "cache", "sk", "lib", "local"),
     place: (name) => join("skills", shard(name), name),
     extra: (names, sourceRoot) => {
-      const commit = sourceRoot && spawnSync("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3000 });
+      const commit = sourceRoot ? spawnSync("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3000 }) : undefined;
       const manifest = {
         name: "lib",
         version: commit?.status === 0 ? commit.stdout.trim() : "unversioned",
@@ -105,7 +123,7 @@ const SERVED = ["opencode"];
 export const menuAgents = () => [...Object.keys(TARGETS), "claude"];
 
 // What "menu" asks for, checked before anything is written.
-export function wanted(manifest) {
+export function wanted(manifest: MenuManifest) {
   const menu = manifest.menu;
   if (menu === undefined || menu === false) return { agents: [], problems: [] };
   const allowed = manifest.agents ?? [...menuAgents(), ...SERVED];
@@ -120,14 +138,14 @@ export function wanted(manifest) {
 }
 
 // A menu entry's folder name: the skill's id, with what a file name cannot hold swapped out.
-export const folder = (id) => id.replace(/[^A-Za-z0-9._-]/g, "-");
+export const folder = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "-");
 
 // Half of a surrogate pair on its own is no character: a YAML reader refuses its escape.
-const wellFormed = (value) => String(value).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
+const wellFormed = (value: string) => String(value).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
 
 // A value as a quoted YAML string. JSON's quoting is YAML's, except for a few
 // characters JSON leaves raw and a YAML reader may refuse.
-const quote = (value) => JSON.stringify(wellFormed(value)).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const quote = (value: string) => JSON.stringify(wellFormed(value)).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 // The skill's SKILL.md as a menu entry: a frontmatter sync writes itself, one
 // line saying where the skill's folder is, then the skill's text unchanged.
@@ -135,7 +153,7 @@ const quote = (value) => JSON.stringify(wellFormed(value)).replace(/[\u007f-\u00
 // `set` adds, each value quoted. A skill's own frontmatter is not copied: one
 // an agent cannot parse (an unquoted "word: word" in a description) would lose
 // the line that keeps the entry away from the model.
-export function entry(s, set) {
+export function entry(s: MenuSkill, set: Record<string, string>) {
   const text = readFileSync(join(s.dir, "SKILL.md"), "utf8");
   const found = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(text);
   const body = found ? text.slice(found[0].length) : text;
@@ -148,9 +166,9 @@ export function entry(s, set) {
 
 // An entry the mark may name: a path of plain folder names below the menu's
 // root. Anything else in a damaged or edited mark is ignored, never removed.
-const plain = (path) => typeof path === "string" && path.length > 0 && path.split(/[\\/]/).every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== "." && part !== "..");
+const plain = (path: unknown) => typeof path === "string" && path.length > 0 && path.split(/[\\/]/).every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== "." && part !== "..");
 
-function readMark(root) {
+function readMark(root: string): MenuMark | undefined {
   try {
     const mark = JSON.parse(readFileSync(join(root, MARK), "utf8"));
     return mark !== null && typeof mark === "object" && Array.isArray(mark.entries) ? { ...mark, entries: mark.entries.filter(plain) } : undefined;
@@ -159,7 +177,7 @@ function readMark(root) {
   }
 }
 
-const read = (file) => {
+const read = (file: string) => {
   try {
     return readFileSync(file, "utf8");
   } catch {
@@ -167,7 +185,7 @@ const read = (file) => {
   }
 };
 
-function put(file, text, dry) {
+function put(file: string, text: string, dry: boolean) {
   if (read(file) === text) return false;
   if (!dry) {
     mkdirSync(dirname(file), { recursive: true });
@@ -177,13 +195,13 @@ function put(file, text, dry) {
 }
 
 // A folder that is empty goes, and then its parents up to `stop`, each only if empty.
-function fold(dir, stop) {
+function fold(dir: string, stop: string) {
   for (let at = dir; at.startsWith(stop) && at.length >= stop.length; at = dirname(at)) {
     try {
       rmdirSync(at);
     } catch (e) {
       // Already gone is fine; holding something is where it stops.
-      if (e.code !== "ENOENT") return;
+      if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) return;
     }
     if (at === stop) return;
   }
@@ -191,7 +209,7 @@ function fold(dir, stop) {
 
 // One entry taken out: the files sync writes in it and nothing else. A file
 // someone put beside them stays, and so does its folder.
-function drop(root, path, files) {
+function drop(root: string, path: string, files: string[]) {
   for (const file of files) {
     rmSync(join(root, path, file), { force: true });
     fold(dirname(join(root, path, file)), join(root, path));
@@ -201,7 +219,7 @@ function drop(root, path, files) {
 
 // The agent's config file with one change, written beside it and swapped in
 // with the mode it had, so a secret in it is never left readable by others.
-function rewrite(link, text) {
+function rewrite(link: string, text: string) {
   // A config kept elsewhere and linked in (a dotfiles folder) stays a link: the file it leads to is the one replaced.
   const file = existsSync(link) ? real(link) : link;
   let mode = 0o600;
@@ -216,22 +234,22 @@ function rewrite(link, text) {
 }
 
 // One agent's menu brought in line with the catalog. Returns what it did, as lines.
-function build(agent, target, skills, { dry, unattended, sourceRoot }) {
+function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unattended, sourceRoot }: MenuOptions) {
   const said = [];
   const verb = dry ? "would" : "did";
   const { root } = target;
   const mark = readMark(root);
   if (!mark && existsSync(root) && readdirSync(root).length > 0) return [`${root} holds files sync did not put there, so ${agent} gets no library menu; move it away`];
   // A source that is unmounted or mid-checkout reads as no skills at all. That is not a reason to empty the menu.
-  if (skills.length === 0 && mark?.entries.length > 0) return [`the library reads as empty, so ${agent}'s menu of ${mark.entries.length} entries is left as it is`];
+  if (skills.length === 0 && mark && mark.entries.length > 0) return [`the library reads as empty, so ${agent}'s menu of ${mark.entries.length} entries is left as it is`];
 
   // One entry per name, whatever its case: most disks hold Foo and foo in one folder.
-  const names = new Map();
-  const taken = new Map();
+  const names = new Map<string, MenuSkill>();
+  const taken = new Map<string, MenuSkill>();
   for (const s of skills) {
     const name = folder(s.id);
     const key = name.toLowerCase();
-    if (taken.has(key)) said.push(`${s.id} and ${taken.get(key).id} would share the menu entry ${name}; ${s.id} is left out of ${agent}'s menu`);
+    if (taken.has(key)) said.push(`${s.id} and ${taken.get(key)!.id} would share the menu entry ${name}; ${s.id} is left out of ${agent}'s menu`);
     else {
       taken.set(key, s);
       names.set(name, s);
@@ -290,7 +308,7 @@ function build(agent, target, skills, { dry, unattended, sourceRoot }) {
 // A menu sync wrote earlier for an agent "menu" no longer names: its entries,
 // its own files and its config table go, and anything else found there stays.
 // Only a run someone is watching does this.
-function clear(agent, target, { dry, unattended }) {
+function clear(agent: string, target: FileMenu, { dry, unattended }: MenuOptions) {
   const mark = readMark(target.root);
   if (!mark || unattended) return [];
   const said = [];
@@ -321,25 +339,25 @@ function clear(agent, target, { dry, unattended }) {
 const claudeReserved = new Set(
   ("skill help exit quit __remote-workflow agents auto-mode-setup autocompact batch claude-api clear code-review color compact config context dataviz debug deep-research design design-consent design-revoke design-sync doctor effort fast fewer-permission-prompts focus goal heapdump init insights list-agents loop mcp model output-style plugin-authoring recap reload-plugins reload-skills rename run run-skill-generator security-review simplify team-onboarding update-config usage verify workflow-authoring workflow-launch-exec").split(" "),
 );
-export function claudeCommandName(id) {
+export function claudeCommandName(id: string) {
   const short = folder(id);
   return claudeReserved.has(short.toLowerCase()) ? "sk-" + short : short;
 }
-const commandHash = (text) => createHash("sha256").update(text).digest("hex");
+const commandHash = (text: string) => createHash("sha256").update(text).digest("hex");
 const claudeMarker = /^---\nsk-menu-sha256: ([a-f0-9]{64})\n/;
-function ownedCommand(text) {
+function ownedCommand(text: string | undefined) {
   const mark = claudeMarker.exec(text ?? "");
-  return !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
+  return !!text && !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
 }
 
 // The commands folder is shared with the user. A checksum distinguishes an
 // untouched generated file from an independently created or edited command.
-function claudeCommands(home, skills, enabled, { dry, unattended }) {
+function claudeCommands(home: string, skills: MenuSkill[], enabled: boolean, { dry, unattended }: MenuOptions) {
   if ((!enabled && unattended) || (enabled && !skills.length)) return [];
   const root = join(home, "commands");
   const directory = existsSync(root) ? readdirSync(root, { withFileTypes: true }) : [];
   const existing = new Map(directory.filter((f) => /\.md$/i.test(f.name)).map((f) => [f.name.toLowerCase(), f]));
-  const own = new Map();
+  const own = new Map<string, string>();
   for (const [key, f] of existing) {
     if (!f.isFile()) continue;
     const text = readFileSync(join(root, f.name), "utf8");
@@ -373,7 +391,7 @@ function claudeCommands(home, skills, enabled, { dry, unattended }) {
   }
   for (const [key, before] of own) {
     if (used.has(key)) continue;
-    const file = join(root, existing.get(key).name);
+    const file = join(root, existing.get(key)!.name);
     if (read(file) !== before) continue;
     if (!dry) rmSync(file);
     removed++;
@@ -382,18 +400,18 @@ function claudeCommands(home, skills, enabled, { dry, unattended }) {
   return notes;
 }
 
-export function claudeCommandId(home, name) {
+export function claudeCommandId(home: string, name: string): string | undefined {
   if (!/^[a-z0-9_-][a-z0-9._-]*$/i.test(name)) return;
   const file = join(home, "commands", name + ".md");
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
   const text = read(file);
-  if (!ownedCommand(text)) return;
+  if (!text || !ownedCommand(text)) return;
   const id = /^sk-library-id: (".*")$/m.exec(text)?.[1];
   if (id) return JSON.parse(id);
 }
 
 // Called by sync once the sources are in place. `skills` is the catalog.
-export function menus(manifest, skills, { dry, unattended, sourceRoot }) {
+export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unattended, sourceRoot }: MenuOptions) {
   const { agents } = wanted(manifest);
   const homes = agentHomes();
   return menuAgents().flatMap((agent) => {

@@ -20,6 +20,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   mkdirSync(home);
   const npmEnv = { ...process.env, HOME: home, npm_config_cache: join(root, "npm-cache"), npm_config_update_notifier: "false" };
   const tarball = execFileSync("npm", ["pack", "--silent", "--pack-destination", root], { cwd: REPO, env: npmEnv, encoding: "utf8" }).trim().split("\n").pop();
+  assert.ok(tarball);
   execFileSync("npm", ["install", "--global", "--silent", "--prefix", prefix, join(root, tarball)], { env: npmEnv, stdio: "ignore" });
   const bin = join(prefix, "bin");
   assert.equal(existsSync(join(bin, "sk")), true);
@@ -36,7 +37,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
     writeFileSync(join(author, path, "SKILL.md"), `---\nname: ${path.split("/")[1]}\ndescription: ${text}\n---\n\n# ${text}\n`);
     writeFileSync(join(author, path, "references", "notes.md"), `${text} notes\n`);
   }
-  const git = (...a) => execFileSync("git", ["-C", author, "-c", "user.name=a", "-c", "user.email=a@example.com", ...a], { encoding: "utf8" }).trim();
+  const git = (...a: string[]) => execFileSync("git", ["-C", author, "-c", "user.name=a", "-c", "user.email=a@example.com", ...a], { encoding: "utf8" }).trim();
   git("add", "-A");
   git("commit", "-qm", "skills");
   git("push", "-q", "origin", "HEAD:main");
@@ -44,8 +45,8 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
 
   // Only the install's bin folder, node and the system tools: no variable of the developer's leaks in.
   const env = { HOME: home, PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter) };
-  const sk = (...args) => spawnSync("sk", args, { encoding: "utf8", env, cwd: home });
-  const ok = (run) => (assert.equal(run.status, 0, run.stderr + run.stdout), run.stdout);
+  const sk = (...args: string[]) => spawnSync("sk", args, { encoding: "utf8", env, cwd: home });
+  const ok = (run: ReturnType<typeof sk>) => (assert.equal(run.status, 0, run.stderr + run.stdout), run.stdout);
 
   // The two agents this user has installed keep their config here.
   mkdirSync(join(home, ".claude"));
@@ -60,7 +61,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   assert.match(first, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);
 
   // All four agent folders hold the same skills with the same files.
-  const fingerprint = (folder) => {
+  const fingerprint = (folder: string) => {
     const hash = createHash("sha256");
     const names = readdirSync(folder).sort();
     for (const name of names) {
@@ -82,9 +83,13 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
   assert.equal(settings.model, "x");
   assert.equal(settings.hooks.Stop[0].hooks[0].command, "true");
-  const command = (file, event, i = 0) => JSON.parse(readFileSync(join(home, file), "utf8")).hooks[event].at(-1 - i).hooks[0].command;
+  const command = (file: string, event: string, i = 0) => JSON.parse(readFileSync(join(home, file), "utf8")).hooks[event].at(-1 - i).hooks[0].command;
   assert.equal(command(".claude/settings.json", "PostToolUse"), `${installed} hook claude`);
   assert.equal(command(".claude/settings.json", "UserPromptExpansion"), `${installed} hook claude`);
+  const claudeHooks: Record<string, { hooks: { async?: boolean }[] }[]> = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8")).hooks;
+  assert.ok(claudeHooks.UserPromptExpansion.every((group) => group.hooks.every((h) => !h.async)));
+  assert.ok(claudeHooks.PostToolUse.some((group) => group.hooks.some((h) => h.async)));
+
   assert.equal(command(".claude/settings.json", "SessionStart", 1), `${installed} sync --hook`);
   // The copies `sk link` makes are cleared when a session starts and when it ends.
   assert.equal(command(".claude/settings.json", "SessionStart"), `${installed} prune --hook`);
@@ -94,7 +99,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   assert.match(ok(sk("init", "--hooks")), /sk's hooks are already in .*settings\.json/);
 
   // An agent started from a dock has almost nothing on its PATH: no sk, no node.
-  const fire = (cmd, event) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" }, input: JSON.stringify(event) });
+  const fire = (cmd: string, event: Record<string, unknown>) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" }, input: JSON.stringify(event) });
   const chosen = fire(command(".claude/settings.json", "PostToolUse"), { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "tone" }, tool_response: { success: true }, session_id: "s1", prompt_id: "p1" });
   const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$deploy the thing" });
   for (const run of [chosen, typed]) assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);

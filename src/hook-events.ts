@@ -1,0 +1,28 @@
+type HookSpec = { event: string; args: string; async?: boolean };
+
+const events = {
+  claude: [
+    "SessionStart",
+    "UserPromptSubmit",
+    "UserPromptExpansion",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "Stop",
+    "SessionEnd",
+  ],
+  codex: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostModelRequest", "Stop", "SessionEnd"],
+  cursor: ["sessionStart", "beforeSubmitPrompt", "postToolUse", "postToolUseFailure", "afterAgentResponse", "stop", "sessionEnd"],
+};
+
+export function desiredHooks(agent: keyof typeof events): HookSpec[] {
+  const result: HookSpec[] = events[agent].map((event) => ({
+    event,
+    args: "hook " + agent,
+    // A short Claude turn can exit before a background slash expansion runs.
+    async: event !== "SessionEnd" && event !== "UserPromptExpansion" && !(agent === "codex" && event === "UserPromptSubmit"),
+  }));
+  if (agent !== "cursor") result.push({ event: "SessionStart", args: "sync --hook" });
+  if (agent === "claude") for (const event of ["SessionStart", "SessionEnd"]) result.push({ event, args: "prune --hook" });
+  return result;
+}

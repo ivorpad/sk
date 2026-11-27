@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.mjs";
 import { stateDir, agentHomes } from "./paths.ts";
 import { catalog } from "./sources.mjs";
-import { claudeCommandId, claudeCommandName, folder } from "./menu.mjs";
+import { claudeCommandId, claudeCommandName, folder } from "./menu.ts";
 import { readUsage } from "./stats.mjs";
 
 async function native(bin, args, conversation, env = process.env) {
