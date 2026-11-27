@@ -822,15 +822,15 @@ function adaptation(agent, dir) {
   return steps.length > 0 ? { id: steps.map(([name]) => name).join("+"), steps: steps.map(([, run3]) => run3) } : void 0;
 }
 function materialize({ from, dir, change, digest: digest3, skill: skill2, agent }) {
-  const staged = `${dir}.tmp-${process.pid}`;
-  rmSync2(staged, { recursive: true, force: true });
+  const staged2 = `${dir}.tmp-${process.pid}`;
+  rmSync2(staged2, { recursive: true, force: true });
   mkdirSync3(dirname3(dir), { recursive: true });
-  cpSync(from, staged, { recursive: true, dereference: true, filter: (path) => !/[\\/]\.git$/.test(path) });
-  for (const step of change.steps) step(staged);
-  writeFileSync2(join6(staged, ".sk-adapted.json"), `${JSON.stringify({ skill: skill2, agent, change: change.id, digest: digest3 })}
+  cpSync(from, staged2, { recursive: true, dereference: true, filter: (path) => !/[\\/]\.git$/.test(path) });
+  for (const step of change.steps) step(staged2);
+  writeFileSync2(join6(staged2, ".sk-adapted.json"), `${JSON.stringify({ skill: skill2, agent, change: change.id, digest: digest3 })}
 `);
   rmSync2(dir, { recursive: true, force: true });
-  renameSync(staged, dir);
+  renameSync(staged2, dir);
 }
 var frontmatter, field2, codexPolicy, noModel, SPELLINGS;
 var init_adapt = __esm({
@@ -1027,10 +1027,10 @@ function rewrite(link2, text) {
   } catch {
   }
   mkdirSync4(dirname4(file), { recursive: true });
-  const staged = `${file}.sk-${process.pid}`;
-  writeFileSync3(staged, text, { mode });
-  chmodSync(staged, mode);
-  renameSync2(staged, file);
+  const staged2 = `${file}.sk-${process.pid}`;
+  writeFileSync3(staged2, text, { mode });
+  chmodSync(staged2, mode);
+  renameSync2(staged2, file);
 }
 function build(agent, target2, skills2, { dry, unattended, sourceRoot }) {
   const said = [];
@@ -1214,10 +1214,10 @@ var init_menu = __esm({
         root: join8(homes.codex, "plugins", "cache", "sk", "lib", "local"),
         place: (name) => join8("skills", shard(name), name),
         extra: (names, sourceRoot) => {
-          const commit = sourceRoot ? spawnSync3("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3e3 }) : void 0;
+          const commit2 = sourceRoot ? spawnSync3("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3e3 }) : void 0;
           const manifest = {
             name: "lib",
-            version: commit?.status === 0 ? commit.stdout.trim() : "unversioned",
+            version: commit2?.status === 0 ? commit2.stdout.trim() : "unversioned",
             description: "The sk skill library: one entry per skill, loaded when called by name.",
             skills: [...new Set(names.map(shard))].sort().map((c) => `./skills/${c}`)
           };
@@ -3047,7 +3047,7 @@ function place(row, memory) {
   const close = () => {
     const open2 = memory.turn;
     if (!open2) return;
-    const { traceId, id: id2, start, skills: skills2, tools, failures, verdicts, ...fields } = open2;
+    const { traceId, id: id2, start, skills: skills2 = [], tools = {}, failures = 0, verdicts = [], ...fields } = open2;
     const summary2 = [
       skills2.length ? "skills: " + [...new Set(skills2)].join(", ") : "",
       Object.keys(tools).length ? "tools: " + Object.entries(tools).map(([n, c]) => `${n}\xD7${c}`).join(", ") : "",
@@ -3088,12 +3088,13 @@ function place(row, memory) {
   if (event === "skill" && open) memory.skill = { traceId: open.traceId, id: spanId };
   if (open) {
     const name = (v) => typeof v === "string" ? v : "unknown";
-    if (event === "skill") open.skills.push(name(row.skill));
+    if (event === "skill") (open.skills ??= []).push(name(row.skill));
     if (event === "tool") {
-      open.tools[name(row.tool)] = (open.tools[name(row.tool)] ?? 0) + 1;
-      if (row.outcome === "failure") open.failures++;
+      const tools = open.tools ??= {};
+      tools[name(row.tool)] = (tools[name(row.tool)] ?? 0) + 1;
+      if (row.outcome === "failure") open.failures = (open.failures ?? 0) + 1;
     }
-    if (event === "verdict") open.verdicts.push(`${name(row.skill)}: ${name(row.verdict)}`);
+    if (event === "verdict") (open.verdicts ??= []).push(`${name(row.skill)}: ${name(row.verdict)}`);
   }
   placed.push({
     row: { ...row, event, session: pseudonym(row.session), prompt: pseudonym(row.prompt), call: pseudonym(row.call) },
@@ -3345,32 +3346,38 @@ import {
 } from "node:fs";
 import { spawnSync as spawnSync6 } from "node:child_process";
 import { basename as basename4, join as join16 } from "node:path";
-function append(record2, memory = {}) {
-  if (sink()) {
-    const placed = place(record2, memory);
-    if (!placed.length) return;
-    if (!outbox) {
-      outbox = [];
-      const send2 = () => {
-        const batch = outbox;
-        outbox = null;
-        if (batch?.length) dispatch(batch);
-      };
-      process.once("exit", send2);
-      setImmediate(send2);
-    }
-    outbox.push(...placed);
-    return;
-  }
+function writeLocal(rows2) {
   const dir = stateDir();
   mkdirSync10(dir, { recursive: true, mode: 448 });
   const fd = openSync3(join16(dir, "usage.jsonl"), "a", 384);
   try {
     if (fstatSync2(fd).mode & 63) fchmodSync(fd, 384);
-    appendFileSync3(fd, JSON.stringify(record2) + "\n");
+    appendFileSync3(fd, rows2.map((r) => JSON.stringify(r) + "\n").join(""));
   } finally {
     closeSync3(fd);
   }
+}
+function commit(entries) {
+  const local = entries.filter((x) => x.local).map((x) => x.local);
+  const placed = entries.filter((x) => !x.local);
+  if (local.length) writeLocal(local);
+  if (!placed.length) return;
+  if (!outbox) {
+    outbox = [];
+    const send2 = () => {
+      const batch = outbox;
+      outbox = null;
+      if (batch?.length) dispatch(batch);
+    };
+    process.once("exit", send2);
+    setImmediate(send2);
+  }
+  outbox.push(...placed);
+}
+function append(record2, memory = {}) {
+  const entries = sink() ? place(record2, memory) : [{ local: record2 }];
+  if (staged) staged.push(...entries);
+  else commit(entries);
 }
 function installRecord(skill2, action) {
   try {
@@ -3471,6 +3478,15 @@ function record(agent, e, loads) {
   const session = id(e.session_id ?? e.conversation_id);
   const prompt = id(e.prompt_id ?? e.turn_id ?? e.generation_id);
   const ts = new Date(number(e.timestamp) ?? Date.now()).toISOString();
+  staged = [];
+  try {
+    recordIn(agent, e, loads, name, kind, session, prompt, ts);
+    commit(staged);
+  } finally {
+    staged = null;
+  }
+}
+function recordIn(agent, e, loads, name, kind, session, prompt, ts) {
   withSession(agent, session, (state2) => {
     if (state2.endedAt && kind !== "start") return;
     if (kind === "start" && state2.endedAt) {
@@ -3587,7 +3603,7 @@ function record(agent, e, loads) {
     }
   });
 }
-var id, modelName, number, phases, kinds, outbox;
+var id, modelName, number, phases, kinds, outbox, staged;
 var init_telemetry = __esm({
   "src/telemetry.mjs"() {
     "use strict";
@@ -3611,6 +3627,7 @@ var init_telemetry = __esm({
     };
     kinds = new Map(Object.entries(phases).flatMap(([kind, events2]) => events2.map((e) => [e, kind])));
     outbox = null;
+    staged = null;
   }
 });
 
@@ -8024,15 +8041,15 @@ function link(target2, extra) {
     fail3(`${path} already exists; not replacing it. Load that one, or use: node sk.mjs use ${target2} --out`);
   }
   mkdirSync17(claudeSkills, { recursive: true });
-  const staged = mkdtempSync3(join28(claudeSkills, `.${name}.sk-`));
-  writeFileSync15(join28(staged, MARK3), JSON.stringify(owner(dir)));
-  cpSync3(dir, staged, { recursive: true, dereference: true });
-  const skillFile = join28(staged, "SKILL.md");
+  const staged2 = mkdtempSync3(join28(claudeSkills, `.${name}.sk-`));
+  writeFileSync15(join28(staged2, MARK3), JSON.stringify(owner(dir)));
+  cpSync3(dir, staged2, { recursive: true, dereference: true });
+  const skillFile = join28(staged2, "SKILL.md");
   const text = readFileSync26(skillFile, "utf8");
   const invocable = modelInvocable(text);
   if (invocable !== text) writeFileSync15(skillFile, invocable);
   rmSync12(path, { recursive: true, force: true });
-  renameSync11(staged, path);
+  renameSync11(staged2, path);
   const fetched = fetchedRoot(dir);
   if (fetched) rmSync12(fetched, { recursive: true, force: true });
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2e3);

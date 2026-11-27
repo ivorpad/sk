@@ -49,11 +49,12 @@ type OpenTurn = {
   model: unknown;
   dir: unknown;
   project: unknown;
-  // What the turn did, for the root's output summary.
-  skills: string[];
-  tools: Record<string, number>;
-  failures: number;
-  verdicts: string[];
+  // What the turn did, for the root's output summary. A turn opened by an
+  // older build has none of these yet.
+  skills?: string[];
+  tools?: Record<string, number>;
+  failures?: number;
+  verdicts?: string[];
 };
 /** What a session remembers between hook processes: its open turn, the turn's last skill load and running token totals. */
 export type Memory = { turn?: OpenTurn; skill?: { traceId: string; id: string }; totals?: Record<string, Tokens> };
@@ -146,7 +147,7 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
   const close = () => {
     const open = memory.turn;
     if (!open) return;
-    const { traceId, id, start, skills, tools, failures, verdicts, ...fields } = open;
+    const { traceId, id, start, skills = [], tools = {}, failures = 0, verdicts = [], ...fields } = open;
     const summary = [
       skills.length ? "skills: " + [...new Set(skills)].join(", ") : "",
       Object.keys(tools).length ? "tools: " + Object.entries(tools).map(([n, c]) => `${n}×${c}`).join(", ") : "",
@@ -187,12 +188,13 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
   if (event === "skill" && open) memory.skill = { traceId: open.traceId, id: spanId };
   if (open) {
     const name = (v: unknown) => (typeof v === "string" ? v : "unknown");
-    if (event === "skill") open.skills.push(name(row.skill));
+    if (event === "skill") (open.skills ??= []).push(name(row.skill));
     if (event === "tool") {
-      open.tools[name(row.tool)] = (open.tools[name(row.tool)] ?? 0) + 1;
-      if (row.outcome === "failure") open.failures++;
+      const tools = (open.tools ??= {});
+      tools[name(row.tool)] = (tools[name(row.tool)] ?? 0) + 1;
+      if (row.outcome === "failure") open.failures = (open.failures ?? 0) + 1;
     }
-    if (event === "verdict") open.verdicts.push(`${name(row.skill)}: ${name(row.verdict)}`);
+    if (event === "verdict") (open.verdicts ??= []).push(`${name(row.skill)}: ${name(row.verdict)}`);
   }
   placed.push({
     row: { ...row, event, session: pseudonym(row.session), prompt: pseudonym(row.prompt), call: pseudonym(row.call) },

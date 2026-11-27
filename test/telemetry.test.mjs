@@ -323,3 +323,17 @@ test("a resumed Claude session continues its token totals instead of counting th
   // One running total per new message; message c continues from a and b.
   assert.deepEqual(readings, [[10, 1], [30, 3], [70, 7]]);
 });
+
+test("a hook that fails part way writes nothing to the local log", async () => {
+  const { record } = await import("../src/telemetry.mjs");
+  const load = {
+    get skill() {
+      throw new Error("boom");
+    },
+  };
+  const sid = "local-fails-part-way";
+  record("claude", { session_id: sid, prompt_id: "p", model: "m1", hook_event_name: "SessionStart" }, []);
+  assert.throws(() => record("claude", { session_id: sid, prompt_id: "p", model: "m1", hook_event_name: "UserPromptSubmit" }, [load]), /boom/);
+  const rows = readFileSync(join(state, "usage.jsonl"), "utf8").trim().split("\n").map(JSON.parse).filter((r) => r.session === sid);
+  assert.deepEqual(rows.map((r) => r.event), ["session-start"]);
+});

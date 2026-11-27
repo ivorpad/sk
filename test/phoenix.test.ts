@@ -231,3 +231,31 @@ test("reading spans name the model and provider so Phoenix can price them", asyn
   // Cursor's Auto mode reports "default", which names no model to price.
   assert.deepEqual(llm("cursor", "default"), [undefined, undefined]);
 });
+
+test("a turn opened by an older build, without summary counters, still closes", async () => {
+  const { place } = await import("../src/ship.ts");
+  const ts = new Date().toISOString();
+  const memory = {
+    turn: { traceId: "a".repeat(32), id: "b".repeat(16), start: ts, agent: "claude", session: "x", prompt: "y", model: null, dir: null, project: null },
+  } as Parameters<typeof place>[1];
+  const tool = place({ ts, agent: "claude", session: "s", event: "tool", tool: "Bash", outcome: "failure" }, memory);
+  assert.equal(tool.length, 1);
+  const end = place({ ts, agent: "claude", session: "s", event: "turn-end" }, memory);
+  assert.equal(end.at(-1)!.row.summary, "tools: Bash×1 · 1 failed");
+});
+
+test("records from a hook that fails part way are not sent, so the next hook cannot send them twice", async () => {
+  const { record } = await import("../src/telemetry.mjs");
+  const before = received.length;
+  const load = {
+    get skill(): string {
+      throw new Error("boom");
+    },
+  };
+  Object.assign(process.env, { SK_MANIFEST: config, SK_STATE: state, PATH: env.PATH });
+  record("claude", { session_id: "fails-part-way", prompt_id: "p", model: "m1", hook_event_name: "SessionStart", cwd: root }, []);
+  assert.throws(() => record("claude", { session_id: "fails-part-way", prompt_id: "p", model: "m1", hook_event_name: "UserPromptSubmit", cwd: root }, [load as never]), /boom/);
+  await new Promise((r) => setTimeout(r, 1500));
+  const sent = received.slice(before).map((s) => s.attributes["sk.event"]);
+  assert.deepEqual(sent, ["session-start"]);
+});

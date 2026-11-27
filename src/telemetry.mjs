@@ -36,34 +36,44 @@ const phases = {
 };
 const kinds = new Map(Object.entries(phases).flatMap(([kind, events]) => events.map((e) => [e, kind])));
 // With a Phoenix sink, records leave once this tick or this process ends and
-// nothing is written here. Without one, they go to the local log.
+// nothing is written here. Without one, they go to the local log. Records a
+// hook makes are held until its session state is saved: a hook that fails
+// part way sends nothing, so the next one cannot send them a second time.
 let outbox = null;
-function append(record, memory = {}) {
-  if (sink()) {
-    const placed = place(record, memory);
-    if (!placed.length) return;
-    if (!outbox) {
-      outbox = [];
-      const send = () => {
-        const batch = outbox;
-        outbox = null;
-        if (batch?.length) dispatch(batch);
-      };
-      process.once("exit", send);
-      setImmediate(send);
-    }
-    outbox.push(...placed);
-    return;
-  }
+let staged = null;
+function writeLocal(rows) {
   const dir = stateDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const fd = openSync(join(dir, "usage.jsonl"), "a", 0o600);
   try {
     if (fstatSync(fd).mode & 0o077) fchmodSync(fd, 0o600);
-    appendFileSync(fd, JSON.stringify(record) + "\n");
+    appendFileSync(fd, rows.map((r) => JSON.stringify(r) + "\n").join(""));
   } finally {
     closeSync(fd);
   }
+}
+// An entry is a span placed for Phoenix, or { local: row } for the local log.
+function commit(entries) {
+  const local = entries.filter((x) => x.local).map((x) => x.local);
+  const placed = entries.filter((x) => !x.local);
+  if (local.length) writeLocal(local);
+  if (!placed.length) return;
+  if (!outbox) {
+    outbox = [];
+    const send = () => {
+      const batch = outbox;
+      outbox = null;
+      if (batch?.length) dispatch(batch);
+    };
+    process.once("exit", send);
+    setImmediate(send);
+  }
+  outbox.push(...placed);
+}
+function append(record, memory = {}) {
+  const entries = sink() ? place(record, memory) : [{ local: record }];
+  if (staged) staged.push(...entries);
+  else commit(entries);
 }
 export { append as appendUsage };
 export function installRecord(skill, action) {
@@ -177,6 +187,16 @@ export function record(agent, e, loads) {
   const session = id(e.session_id ?? e.conversation_id);
   const prompt = id(e.prompt_id ?? e.turn_id ?? e.generation_id);
   const ts = new Date(number(e.timestamp) ?? Date.now()).toISOString();
+  staged = [];
+  try {
+    recordIn(agent, e, loads, name, kind, session, prompt, ts);
+    commit(staged);
+  } finally {
+    staged = null;
+  }
+}
+
+function recordIn(agent, e, loads, name, kind, session, prompt, ts) {
   withSession(agent, session, (state) => {
     if (state.endedAt && kind !== "start") return;
     if (kind === "start" && state.endedAt) {
