@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { manifestPath, stateDir } from "./paths.ts";
 import { layerFiles } from "./manifest-layers.ts";
+import { hasWorkflowMenuReceipt } from "./workflow-menus.ts";
 import { lockPath, quietly } from "./sync.mjs";
 
 export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
@@ -22,7 +23,8 @@ const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 function refresh() {
   const manifest = manifestPath();
-  if (!layerFiles(manifest).some(([, file]) => existsSync(file))) return;
+  const configured = layerFiles(manifest).some(([, file]) => existsSync(file));
+  if (!configured && !hasWorkflowMenuReceipt(manifest)) return;
   const key = () => {
     const hash = createHash("sha256");
     for (const [,file] of layerFiles(manifest)) hash.update(file).update("\0").update(read(file)).update("\0");
@@ -33,7 +35,7 @@ function refresh() {
   try {
     last = JSON.parse(read(file) || "{}");
   } catch {}
-  if (last.key === key() && Date.now() - last.at < FRESH) return;
+  if (configured && last.key === key() && Date.now() - last.at < FRESH) return;
   const { problem } = quietly();
   if (problem) {
     process.stderr.write(`sk: skills not refreshed: ${problem.split("\n")[0]}\n`);

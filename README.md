@@ -392,6 +392,10 @@ sk codemode run context7 library-id --args '{"libraryName":"SQLite","query":"SQL
 
 Run `sk sync` to add each declared workflow to the native Claude Code, Codex, Cursor and OpenCode pickers. The workflow key supplies the command name. A string such as `"library-id": "./workflows/library-id.ts"` is enough. Open a fresh session to pick it. On your next sync, removing or renaming the declaration removes the old generated entries. A project manifest installs them in that project and a user manifest installs them in your profiles. Sync also runs when you launch a harness with sk.
 
+With all four clients enabled, a project workflow has one generated definition in `.agents/skills/<name>/SKILL.md`. Codex and Cursor discover it there. The Claude and OpenCode commands link to that same file. Codex reads a separate policy file to keep invocation explicit. Edit the manifest to change the picker description and the TypeScript file to change what runs. The next sync updates the definition and migrates copies from older versions.
+
+Set `"picker": false` alongside `file` to keep a workflow entirely in the manifest and its script. The next sync removes any previous picker entries. You can still list it with `sk codemode list` and run it with `sk codemode run <server> <workflow>`.
+
 For a different picker name, set `"picker": "sqlite-library"` alongside `file` in the workflow object. An optional `description` explains what inputs to supply. The underlying `sk codemode run` command still uses the workflow key. Existing personal commands are preserved and sync reports a naming conflict. `sk codemode gen context7` remains available for authors who want a separate server reference with tool signatures.
 
 #### Call several MCP servers in one workflow

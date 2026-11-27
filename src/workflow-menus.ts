@@ -7,13 +7,15 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
   rmdirSync,
-  unlinkSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { claudeCommandName } from "./menu.ts";
 import { agentHomes, stateDir } from "./paths.ts";
@@ -23,7 +25,8 @@ const clients = ["claude", "codex", "cursor", "opencode"] as const;
 type Client = (typeof clients)[number];
 type Homes = Record<Client, string>;
 type Workflow = { server: string; id: string; spec: CodeWorkflow };
-type Action = { file: string; before?: string; after?: string };
+type Entry = { kind: "file" | "link"; value: string };
+type Action = { file: string; before?: Entry; after?: Entry };
 type Scope = { receipt: string; before: string[]; after: string[]; actions: Action[] };
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -37,45 +40,53 @@ function owned(text: string) {
 }
 function files(home: Homes, name: string) {
   return [
-    { client: "claude", file: join(home.claude, "commands", claudeCommandName(name) + ".md") },
     { client: "codex", file: join(home.codex, "skills", name, "SKILL.md") },
     { client: "codex", file: join(home.codex, "skills", name, "agents", "openai.yaml") },
     { client: "cursor", file: join(home.cursor, "skills", name, "SKILL.md") },
+    { client: "claude", file: join(home.claude, "commands", claudeCommandName(name) + ".md") },
     { client: "opencode", file: join(home.opencode, "commands", name + ".md") },
   ] as const;
 }
-function content(name: string, workflow: Workflow, client: Client, yaml: boolean) {
-  if (yaml) return signed("policy:\n  allow_implicit_invocation: false\n", true);
+function content(name: string, workflow: Workflow) {
   const { server, id, spec } = workflow;
   const description = spec.description ?? `Run the ${id} workflow using ${spec.servers.join(", ")}.`;
-  const header = ["---", `name: ${JSON.stringify(name)}`, `description: ${JSON.stringify(description)}`];
-  if (client !== "opencode") header.push("disable-model-invocation: true");
   const body = [
-    ...header,
+    "---",
+    `name: ${JSON.stringify(name)}`,
+    `description: ${JSON.stringify(description)}`,
+    "disable-model-invocation: true",
     "---",
     "",
     description,
     "",
     `Run \`sk codemode run ${server} ${id}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.`,
     "If sk requires confirmation, ask before passing the exact tool named in the message with --confirm. Report the result of the workflow.",
-    ...(client === "opencode" ? ["", "User input: $ARGUMENTS"] : []),
     "",
   ].join("\n");
   return signed(body);
 }
 
-function replace(file: string, value: string, existing: boolean) {
+const asFile = (value: string): Entry => ({ kind: "file", value });
+const same = (a?: Entry, b?: Entry) => a?.kind === b?.kind && a?.value === b?.value;
+
+function replace(file: string, entry: Entry, existing: boolean) {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = file + "." + randomUUID() + ".tmp";
   try {
-    writeFileSync(tmp, value, { mode: 0o600, flag: "wx" });
+    if (entry.kind === "link") {
+      if (!existing) {
+        symlinkSync(entry.value, file, "file");
+        return;
+      }
+      symlinkSync(entry.value, tmp, "file");
+    } else writeFileSync(tmp, entry.value, { mode: 0o600, flag: "wx" });
     if (existing) renameSync(tmp, file);
     else linkSync(tmp, file);
   } catch (error) {
     // Another harness can finish installing the same file while ours is being written.
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || current(file) !== value) throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !same(current(file), entry)) throw error;
   } finally {
-    if (existsSync(tmp)) unlinkSync(tmp);
+    rmSync(tmp, { force: true });
   }
 }
 function inside(root: string, file: string) {
@@ -84,28 +95,47 @@ function inside(root: string, file: string) {
   const path = relative(realpathSync(root), realpathSync(parent));
   if (isAbsolute(path) || path.split(/[\\/]/)[0] === "..") throw Error(`workflow picker path leads outside ${root}: ${file}`);
 }
-function current(file: string) {
+function current(file: string): Entry | undefined {
   const info = lstatSync(file, { throwIfNoEntry: false });
+  if (info?.isSymbolicLink()) return { kind: "link", value: readlinkSync(file) };
   if (!info) return undefined;
   if (!info.isFile()) throw Error(`existing workflow picker path is not a regular file: ${file}`);
-  return read(file);
+  return asFile(read(file));
+}
+
+function workflowScopes(manifest: string) {
+  const roots = new Set<string | undefined>([undefined]);
+  for (const [level, file] of layerFiles(manifest)) {
+    if (level !== "user") roots.add(resolve(dirname(file)));
+  }
+  return [...roots].map((root) => {
+    const key = root ?? "user";
+    const h: Homes = root
+      ? { claude: join(root, ".claude"), codex: join(root, ".agents"), cursor: join(root, ".cursor"), opencode: join(root, ".opencode") }
+      : agentHomes();
+    const receipt = join(stateDir(), "workflow-menus", hash(JSON.stringify([key, ...clients.map((c) => h[c])])) + ".json");
+    return { key, root, h, receipt };
+  });
+}
+
+export function hasWorkflowMenuReceipt(manifest: string) {
+  return workflowScopes(manifest).some(({ receipt }) => existsSync(receipt));
 }
 
 export function planWorkflowMenus(manifest: string, allowed: readonly string[] = clients, remove = false) {
   const layers = remove ? [] : manifestLayers(manifest);
-  if (!remove) codePolicies(layers); // Validate merged policies before writing any scope.
+  const merged = codePolicies(layers);
   const byScope = new Map<string, Map<string, Workflow>>();
-  const scopes = new Map<string, string | undefined>([["user", undefined]]);
-  for (const [level, file] of layerFiles(manifest)) {
-    if (level !== "user") scopes.set(resolve(dirname(file)), resolve(dirname(file)));
-  }
   const names = new Map<string, Workflow>();
   for (const layer of layers) {
     const root = layer.name === "user" ? "user" : resolve(dirname(layer.file));
     const selected = byScope.get(root) ?? new Map<string, Workflow>();
     for (const [server, policy] of codePolicies([layer])) {
       for (const [id, spec] of policy.workflows ?? []) {
-        const name = (spec.picker ?? id).toLowerCase();
+        byScope.set(root, selected);
+        const picker = merged.get(server)?.workflows?.get(id)?.picker;
+        if (picker === false) continue;
+        const name = (picker ?? id).toLowerCase();
         const other = names.get(name.toLowerCase());
         if (other && (other.server !== server || other.id !== id || other.spec.file !== spec.file))
           throw Error(
@@ -116,26 +146,16 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
         names.set(name.toLowerCase(), workflow);
       }
     }
-    byScope.set(root, selected);
   }
   const plans: Scope[] = [];
-  for (const [key, root] of scopes) {
-    const h: Homes = root
-      ? {
-          claude: join(root, ".claude"),
-          codex: join(root, ".agents"),
-          cursor: join(root, ".cursor"),
-          opencode: join(root, ".opencode"),
-        }
-      : agentHomes();
-    const receipt = join(stateDir(), "workflow-menus", hash(JSON.stringify([key, ...clients.map((c) => h[c])])) + ".json");
+  for (const { key, root, h, receipt } of workflowScopes(manifest)) {
     const before: string[] = existsSync(receipt) ? JSON.parse(read(receipt)) : [];
     if (!Array.isArray(before) || !before.every((n) => typeof n === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n)))
       throw Error(`invalid workflow picker receipt: ${receipt}`);
     const selected = byScope.get(key) ?? new Map<string, Workflow>();
     const after = [...selected.keys()].sort(),
       actions: Action[] = [];
-    if (!before.length && !after.length) continue;
+    if (!before.length && !byScope.has(key)) continue;
     const destinations = new Map<string, string>();
     for (const name of after) {
       for (const { client, file } of files(h, name)) {
@@ -147,17 +167,31 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
     }
     for (const name of new Set([...before, ...after])) {
       const workflow = selected.get(name);
-      for (const { client, file } of files(h, name)) {
-        const install = workflow && allowed.includes(client);
+      const paths = files(h, name);
+      // The first enabled client owns the one body. Cursor already indexes both the
+      // project's .agents/skills and the default personal ~/.codex/skills.
+      const primary = paths.find(({ client }) => allowed.includes(client))?.file;
+      const cursorReadsCodex = allowed.includes("codex") && (root !== undefined || resolve(h.codex) === join(homedir(), ".codex"));
+      for (const { client, file } of paths) {
+        const install = workflow && allowed.includes(client) && primary !== undefined;
+        const redundant = client === "cursor" && cursorReadsCodex;
         if (root) inside(root, file);
         else if (existsSync(h[client])) inside(h[client], file);
         const info = lstatSync(file, { throwIfNoEntry: false });
-        if (!install && info && !info.isFile()) continue;
+        if (!install && info && !info.isFile() && !info.isSymbolicLink()) continue;
         if (!install && destinations.has(file)) continue;
         const old = current(file);
-        const next = install ? content(name, workflow, client, file.endsWith(".yaml")) : undefined;
-        if (old === next) continue;
-        if (old !== undefined && !owned(old)) {
+        let next: Entry | undefined;
+        if (install && !redundant) {
+          if (file === primary) next = asFile(content(name, workflow));
+          else if (file.endsWith("openai.yaml")) next = asFile(signed("policy:\n  allow_implicit_invocation: false\n", true));
+          else next = { kind: "link", value: relative(dirname(file), primary) };
+        }
+        if (same(old, next)) continue;
+        const managed = old?.kind === "link"
+          ? before.includes(name) && paths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative(dirname(file), p.file))
+          : old && owned(old.value);
+        if (old && !managed) {
           if (install)
             throw Error(
               `workflow picker "${name}" would overwrite ${file}; choose another picker name or move the existing file`,
@@ -183,11 +217,11 @@ export function applyWorkflowMenus(plans: Scope[], dry: boolean) {
     const combined = [...new Set([...before, ...after])].sort();
     // Record new names before touching files so interrupted installs and removals can be retried.
     if (JSON.stringify(combined) !== JSON.stringify(before))
-      replace(receipt, JSON.stringify(combined) + "\n", existsSync(receipt));
+      replace(receipt, asFile(JSON.stringify(combined) + "\n"), existsSync(receipt));
     for (const { file, before: old, after: next } of actions) {
       const observed = current(file);
-      if (observed === next) continue;
-      if (observed !== old) throw Error(`workflow picker changed during sync: ${file}`);
+      if (same(observed, next)) continue;
+      if (!same(observed, old)) throw Error(`workflow picker changed during sync: ${file}`);
       if (next !== undefined) replace(file, next, old !== undefined);
       else {
         rmSync(file, { force: true });
@@ -203,7 +237,7 @@ export function applyWorkflowMenus(plans: Scope[], dry: boolean) {
       }
     }
     if (!after.length) rmSync(receipt, { force: true });
-    else if (combined.length !== after.length) replace(receipt, JSON.stringify(after) + "\n", true);
+    else if (combined.length !== after.length) replace(receipt, asFile(JSON.stringify(after) + "\n"), true);
   }
   return notes;
 }
