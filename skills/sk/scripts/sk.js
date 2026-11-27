@@ -1314,6 +1314,65 @@ var init_menu = __esm({
   }
 });
 
+// src/context7-task.ts
+function libraryKey(libraries2, name) {
+  return Object.keys(libraries2 ?? {}).find((key2) => key2.trim().toLowerCase() === name.trim().toLowerCase());
+}
+function libraryMatches(result) {
+  const text = typeof result === "string" ? result : isObject(result) && Array.isArray(result.content) ? result.content.flatMap((block) => isObject(block) && typeof block.text === "string" ? [block.text] : []).join("\n") : "";
+  const unique2 = /* @__PURE__ */ new Map();
+  let title = "", id2 = "";
+  for (const line of text.split(/\r?\n/)) {
+    const field3 = /^- (Title|Context7-compatible library ID|Description):\s*(.+?)\s*$/i.exec(line);
+    if (!field3) continue;
+    switch (field3[1].toLowerCase()) {
+      case "title":
+        title = field3[2];
+        id2 = "";
+        break;
+      case "context7-compatible library id":
+        id2 = field3[2];
+        if (validLibraryId(id2) && !unique2.has(id2)) unique2.set(id2, { id: id2, title, description: "" });
+        break;
+      case "description": {
+        const match = unique2.get(id2);
+        if (match) match.description = field3[2];
+        break;
+      }
+    }
+  }
+  return [...unique2.values()];
+}
+async function documentation(task, input, refs, savedId, choice2, call) {
+  if (!isObject(input) || typeof input.libraryName !== "string" || typeof input.query !== "string" || !input.libraryName || !input.query)
+    throw Error("supply a library name followed by a question");
+  const resolver = refs.find((r) => r.endsWith(".resolve-library-id")), query = refs.find((r) => r.endsWith(".query-docs"));
+  if (!resolver || !query) throw Error("the docs route needs both resolve-library-id and query-docs");
+  if (savedId && (!choice2 || choice2 === savedId)) return call(query, { libraryId: savedId, query: input.query });
+  const found = await call(resolver, { libraryName: input.libraryName, query: input.query });
+  const ids = libraryMatches(found).map((match) => match.id);
+  if (!ids.length) throw Error("Context7 returned no recognizable library IDs for " + input.libraryName);
+  if (choice2) {
+    if (!ids.includes(choice2)) throw Error("library ID is absent from this resolver result: " + choice2);
+    return call(query, { libraryId: choice2, query: input.query });
+  }
+  if (ids.length === 1) {
+    const [onlyId] = ids;
+    return call(query, { libraryId: onlyId, query: input.query });
+  }
+  const name = input.libraryName;
+  const arg = /^[a-z0-9_@./-]+$/i.test(name) ? name : "'" + name.replaceAll("'", "'\\''") + "'";
+  throw Error(`Several Context7 libraries match ${name}. Choose once with sk codemode add ${task} --library ${arg}`);
+}
+var validLibraryId;
+var init_context7_task = __esm({
+  "src/context7-task.ts"() {
+    "use strict";
+    init_manifest_data();
+    validLibraryId = (id2) => typeof id2 === "string" && /^\/[^\s/]+\/[^\s]+$/.test(id2);
+  }
+});
+
 // src/manifest-layers.ts
 var manifest_layers_exports = {};
 __export(manifest_layers_exports, {
@@ -1525,6 +1584,14 @@ function compositions(layers2 = manifestLayers()) {
       if (spec.defaults !== void 0 && (!isObject(spec.defaults) || Object.values(spec.defaults).some((v) => typeof v !== "string")))
         throw Error("invalid saved arguments");
       if (spec.route !== void 0 && spec.route !== "context7-docs") throw Error("unknown task route");
+      const libraries2 = spec.libraries;
+      if (libraries2 !== void 0) {
+        if (spec.route !== "context7-docs" || !isObject(libraries2))
+          throw Error(`${file}: libraries on ${name} requires a Context7 docs task and a map of names to IDs`);
+        const keys = Object.keys(libraries2).map((key2) => key2.trim().toLowerCase());
+        if (keys.some((key2) => !key2) || new Set(keys).size !== keys.length || !Object.values(libraries2).every(validLibraryId))
+          throw Error(`${file}: invalid or duplicate library name or ID on ${name}`);
+      }
       const bindings = validateBindings(spec.bindings ?? {}, steps.length);
       result.set(name, {
         file,
@@ -1534,6 +1601,7 @@ function compositions(layers2 = manifestLayers()) {
         mode: spec.mode,
         defaults: spec.defaults,
         route: spec.route,
+        libraries: libraries2,
         inputKey: spec.inputKey,
         inputType: spec.inputType,
         bindings
@@ -1680,6 +1748,7 @@ value = await transformStep.default(${values}); }`);
 var init_composition = __esm({
   "src/composition.ts"() {
     "use strict";
+    init_context7_task();
     init_manifest_data();
     init_manifest_layers();
   }
@@ -8228,31 +8297,6 @@ var init_mcp_client = __esm({
   }
 });
 
-// src/context7-task.ts
-var context7_task_exports = {};
-__export(context7_task_exports, {
-  documentation: () => documentation
-});
-async function documentation(input, refs, choice2, call) {
-  if (!isObject(input) || typeof input.libraryName !== "string" || typeof input.query !== "string" || !input.libraryName || !input.query)
-    throw Error("supply a library name followed by a question");
-  const resolver = refs.find((r) => r.endsWith(".resolve-library-id")), query = refs.find((r) => r.endsWith(".query-docs"));
-  if (!resolver || !query) throw Error("the docs route needs both resolve-library-id and query-docs");
-  const found = await call(resolver, { libraryName: input.libraryName, query: input.query });
-  const text = typeof found === "string" ? found : isObject(found) && Array.isArray(found.content) ? found.content.flatMap((v) => isObject(v) && typeof v.text === "string" ? [v.text] : []).join("\n") : "";
-  const ids = Array.from(text.matchAll(/^- Context7-compatible library ID:[ \t]*(\/\S+)/gmi), (match) => match[1]);
-  if (!ids.length) throw Error("Context7 returned no recognizable library IDs");
-  const libraryId = choice2 ?? ids[0];
-  if (!ids.includes(libraryId)) throw Error("library ID is absent from this resolver result: " + libraryId);
-  return call(query, { libraryId, query: input.query });
-}
-var init_context7_task = __esm({
-  "src/context7-task.ts"() {
-    "use strict";
-    init_manifest_data();
-  }
-});
-
 // src/task-bindings.ts
 import { readFileSync as readFileSync23 } from "node:fs";
 import { dirname as dirname13, resolve as resolve13 } from "node:path";
@@ -8641,7 +8685,10 @@ async function update(args2, ui, inspect, policies) {
       for (const tool of names2) allowed2.add(tool);
       const spec = manifest.workflows[id2];
       spec.steps = names2.map((tool) => ({ tool: name + "." + tool }));
-      if (!names2.includes("resolve-library-id") || !names2.includes("query-docs")) delete spec.route;
+      if (!names2.includes("resolve-library-id") || !names2.includes("query-docs")) {
+        delete spec.route;
+        delete spec.libraries;
+      }
       for (const field3 of Object.keys(spec.defaults ?? {})) {
         if (!names2.every((n) => Object.hasOwn(to.find((t) => t.name === n)?.inputSchema?.properties ?? {}, field3)))
           throw Error("saved input " + field3 + " is unavailable in the chosen tools for " + id2);
@@ -8737,7 +8784,7 @@ async function selectSource(value, ui, task, policies, inspect) {
 }
 function flags(args2) {
   const steps = [], defaults = /* @__PURE__ */ Object.create(null);
-  let from, bindings, append2 = false, yes = false;
+  let from, bindings, library2, choice2, append2 = false, yes = false;
   for (let i = 0; i < args2.length; i++) {
     const k = args2[i];
     if (k === "--append") {
@@ -8748,7 +8795,13 @@ function flags(args2) {
       yes = true;
       continue;
     }
-    if (!["--from", "--set", "--bindings"].includes(k)) {
+    if (k === "--cli") {
+      steps.push(k);
+      while (i + 1 < args2.length && !["--tool", "--script", "--cli", "--from", "--set", "--bindings", "--yes", "--append"].includes(args2[i + 1]))
+        steps.push(args2[++i]);
+      continue;
+    }
+    if (!["--from", "--set", "--bindings", "--library", "--choice"].includes(k)) {
       steps.push(k);
       continue;
     }
@@ -8759,13 +8812,52 @@ function flags(args2) {
       from = v;
     }
     if (k === "--bindings") bindings = v;
+    if (k === "--library") {
+      if (library2 || !v.trim()) throw Error("supply one library name");
+      library2 = v.trim();
+    }
+    if (k === "--choice") choice2 = v;
     if (k === "--set") {
       const at = v.indexOf("=");
       if (at <= 0 || !validMcpName(v.slice(0, at))) throw Error("--set expects field=value");
       defaults[v.slice(0, at)] = v.slice(at + 1);
     }
   }
-  return { steps, from, bindings, defaults, yes, append: append2 };
+  if (choice2 && !library2) throw Error("--choice needs --library during setup");
+  return { steps, from, bindings, defaults, yes, append: append2, library: library2, choice: choice2 };
+}
+async function chooseLibrary(name, flow, library2, choice2, ui, trial, policies) {
+  const ref = referencedTools(flow).find((ref2) => ref2.endsWith(".resolve-library-id"));
+  if (flow.route !== "context7-docs" || !ref)
+    throw Error("--library requires a docs task with resolve-library-id and query-docs");
+  const resolver = { file: flow.file, mode: "tools", steps: [{ tool: ref }] };
+  const input = { libraryName: library2, query: library2 + " documentation" };
+  const approved = /* @__PURE__ */ new Set();
+  let result;
+  try {
+    result = await trial(name, resolver, input, approved, policies, false);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.endsWith("then pass --confirm " + ref)) throw error;
+    if (await ui.choose("Allow the library lookup using " + ref + "?", [{ value: "cancel" }, { value: "allow" }]) !== "allow")
+      throw Error("selection cancelled");
+    approved.add(ref);
+    result = await trial(name, resolver, input, approved, policies, false);
+  }
+  const matches = libraryMatches(result);
+  if (!matches.length) throw Error("Context7 returned no recognizable library IDs for " + library2);
+  if (choice2 && !matches.some((m) => m.id === choice2))
+    throw Error("library ID is absent from this resolver result: " + choice2);
+  const key2 = libraryKey(flow.libraries, library2) ?? library2;
+  const current2 = flow.libraries?.[key2];
+  if (current2) matches.sort((left, right) => Number(right.id === current2) - Number(left.id === current2));
+  const id2 = choice2 ?? (matches.length === 1 ? matches[0].id : await ui.choose(
+    "Save a library for " + library2,
+    matches.map((m) => ({
+      value: m.id,
+      label: [m.id === current2 ? "(saved)" : "", m.title, m.description].filter(Boolean).join("  ")
+    }))
+  ));
+  return { ...flow.libraries, [key2]: id2 };
 }
 async function author(args2, policies, inspect, trial) {
   const ui = taskPicker();
@@ -8779,6 +8871,16 @@ async function author(args2, policies, inspect, trial) {
     const options2 = flags(args2.slice(2)), file = destination(), previous = read6(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = compositions().get(name);
+    if (options2.library && existing && !options2.from && !options2.steps.length) {
+      if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
+      if (options2.bindings || Object.keys(options2.defaults).length)
+        throw Error("configure the library separately from step bindings or defaults");
+      const libraries2 = await chooseLibrary(name, existing, options2.library, options2.choice, ui, trial, policies);
+      manifest.workflows[name].libraries = libraries2;
+      commitManifest(file, previous, manifest);
+      console.log(`Saved ${options2.library} \u2192 ${libraries2[libraryKey(libraries2, options2.library)]} in ${file}`);
+      return 0;
+    }
     const base2 = options2.append ? existing : void 0;
     if (options2.append && (!base2 || base2.file !== file)) throw Error("append needs a task already saved in " + file);
     if (base2?.defaults) options2.defaults = { ...base2.defaults, ...options2.defaults };
@@ -8870,6 +8972,7 @@ async function author(args2, policies, inspect, trial) {
       steps,
       ...mode && { mode },
       ...(route ?? (mode && base2?.route)) && { route: route ?? base2?.route },
+      ...existing?.libraries && (route || base2?.route) && { libraries: existing.libraries },
       ...base2?.description && { description: base2.description },
       ...base2?.picker !== void 0 && { picker: base2.picker },
       ...key2 && { inputKey: key2 },
@@ -8939,6 +9042,16 @@ async function author(args2, policies, inspect, trial) {
         }
       if (unresolved2.length) throw Error(unresolved2.join("\n") + "; supply --bindings");
     }
+    let library2 = options2.library;
+    if (!library2 && flow.route === "context7-docs" && !existing && ui.tty && !options2.yes && options2.steps.length < 2)
+      library2 = await ui.ask("Library to remember (Enter to finish)");
+    if (library2) {
+      const draftPolicies = codePolicies([
+        ...manifestLayers().filter((layer) => layer.file !== file),
+        { file, value: manifest }
+      ]);
+      flow.libraries = await chooseLibrary(name, flow, library2, options2.choice, ui, trial, draftPolicies);
+    }
     const { file: unused, ...definition } = flow;
     if (!base2 && existing && (existing.file !== file || !isDeepStrictEqual2(manifest.workflows?.[name], definition)))
       throw Error(`task ${name} already exists; use --append or edit ${existing.file}`);
@@ -8957,6 +9070,7 @@ var init_codemode_author = __esm({
     "use strict";
     init_task_bindings();
     init_task_picker();
+    init_context7_task();
     init_npm_server();
     init_mcp_registrations();
     init_composition();
@@ -9155,7 +9269,7 @@ function showResult(result, inline) {
   writeFileSync14(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
   show(file, inline);
 }
-async function runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice2) {
+async function runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice2, displayResult = true) {
   const refs = [...new Set(referencedTools(flow))];
   const resolveTool = toolResolver(policies);
   const calls = /* @__PURE__ */ new Map();
@@ -9168,19 +9282,27 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     if (target2) words = words.slice(1);
     if (!target2 && refs.length === 1) target2 = refs[0];
   }
-  const activeRefs = target2 ? [target2] : refs;
+  const docs = flow.route === "context7-docs" && !target2;
+  if (docs && words?.length) {
+    if (input !== void 0) throw Error("use positional arguments or --args JSON");
+    input = { libraryName: words[0], query: words.slice(1).join(" ") };
+    words = [];
+  }
+  const key2 = docs && isObject(input) && typeof input.libraryName === "string" ? libraryKey(flow.libraries, input.libraryName) : void 0;
+  const savedId = key2 === void 0 ? void 0 : flow.libraries?.[key2];
+  const activeRefs = target2 ? [target2] : savedId && (!choice2 || choice2 === savedId) ? refs.filter((ref) => ref.endsWith(".query-docs")) : refs;
   const schemas = /* @__PURE__ */ new Map();
   for (const ref of activeRefs) {
-    const { source, server, tool } = toolReference(ref), key2 = source + ":" + server;
+    const { source, server, tool } = toolReference(ref), key3 = source + ":" + server;
     const policy = policies.get(server);
-    let ctx = gateways.get(key2);
+    let ctx = gateways.get(key3);
     if (!ctx) {
       const { entry: entry3, native: native2 } = resolveTool(ref);
       const selected = new Set(
         refs.map(toolReference).filter((t) => t.server === server && t.source === source).map((t) => t.tool)
       );
       ctx = await gateway(dir, server, entry3, policy, /* @__PURE__ */ new Set(), true, native2, selected);
-      gateways.set(key2, ctx);
+      gateways.set(key3, ctx);
     }
     const schema = ctx.tools.find((t) => t.name === tool);
     if (!schema) throw Error(`tool unavailable or denied: ${ref}`);
@@ -9210,23 +9332,19 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     );
     return;
   }
-  const docs = flow.route === "context7-docs" && !target2;
   if (words?.length) {
     if (input !== void 0) throw Error("use positional arguments or --args JSON");
-    if (docs) input = { libraryName: words[0], query: words.slice(1).join(" ") };
-    else {
-      const schema = target2 ? schemas.get(target2)?.inputSchema : void 0;
-      const free = schema?.required?.filter((k) => !Object.hasOwn(flow.defaults ?? {}, k));
-      if (free && free.length > 1) throw Error("supply --args with " + free.join(", "));
-      const key2 = free?.[0] ?? flow.inputKey;
-      if (schema && !key2) throw Error("this tool accepts named arguments via --args");
-      const property = key2 ? schema?.properties?.[key2] : void 0;
-      input = positional(
-        words.join(" "),
-        key2,
-        typeof property === "object" && typeof property?.type === "string" ? property.type : flow.inputType
-      );
-    }
+    const schema = target2 ? schemas.get(target2)?.inputSchema : void 0;
+    const free = schema?.required?.filter((k) => !Object.hasOwn(flow.defaults ?? {}, k));
+    if (free && free.length > 1) throw Error("supply --args with " + free.join(", "));
+    const key3 = free?.[0] ?? flow.inputKey;
+    if (schema && !key3) throw Error("this tool accepts named arguments via --args");
+    const property = key3 ? schema?.properties?.[key3] : void 0;
+    input = positional(
+      words.join(" "),
+      key3,
+      typeof property === "object" && typeof property?.type === "string" ? property.type : flow.inputType
+    );
   }
   if (flow.defaults) {
     if (input !== void 0 && (!input || typeof input !== "object" || Array.isArray(input)))
@@ -9239,10 +9357,11 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
       throw Error("required input: " + required.join(", "));
   }
   let result;
-  if (docs) result = await (await Promise.resolve().then(() => (init_context7_task(), context7_task_exports))).documentation(input, refs, choice2, invoke);
+  if (docs) result = await documentation(name, input, refs, savedId, choice2, invoke);
   else if (target2) result = await invoke(target2, input ?? {});
   else result = await executeComposition(name, flow, input ?? {}, confirmed, invoke);
-  showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
+  if (displayResult) showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
+  return result;
 }
 async function codeMode(command3, args2) {
   let dir;
@@ -9255,6 +9374,7 @@ async function codeMode(command3, args2) {
         [
           "sk add <name> --tool [source:]server.tool [--script file.ts] [--cli command args...]",
           "sk codemode add [task] [--append] [--from source] [--tool name]... [--set field=value]",
+          "sk codemode add <docs-task> --library <name> [--choice /owner/library]    Save a library choice",
           "sk run <task> [arguments...] [--args JSON]",
           "sk codemode update --check               Compare saved npm versions with latest",
           "sk codemode update [package|workflow]    Pick and verify a new version",
@@ -9281,12 +9401,12 @@ async function codeMode(command3, args2) {
             await g.native?.close();
           }
         },
-        async (name, flow, input2, confirmed2, trialPolicies) => {
+        async (name, flow, input2, confirmed2, trialPolicies, displayResult) => {
           mkdirSync17(stateDir(), { recursive: true, mode: 448 });
           dir ??= mkdtempSync3(join25(stateDir(), "cm-"));
           const connections = /* @__PURE__ */ new Map();
           try {
-            await runComposition(name, flow, input2, confirmed2, trialPolicies, connections, dir);
+            return await runComposition(name, flow, input2, confirmed2, trialPolicies, connections, dir, void 0, void 0, displayResult);
           } finally {
             await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
           }
@@ -9485,6 +9605,8 @@ var allowed, resultDir;
 var init_codemode = __esm({
   "src/codemode.ts"() {
     "use strict";
+    init_context7_task();
+    init_manifest_data();
     init_library();
     init_paths();
     init_telemetry();

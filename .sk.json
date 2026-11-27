@@ -30,7 +30,8 @@
         { "tool": "mcporter:context7.query-docs" }
       ],
       "mode": "tools",
-      "route": "context7-docs"
+      "route": "context7-docs",
+      "libraries": { "OpenSearch": "/opensearch-project/documentation-website" }
     },
     "opensearch-docs": {
       "steps": [{ "tool": "mcporter:context7.query-docs" }],

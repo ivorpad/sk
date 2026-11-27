@@ -377,7 +377,11 @@ sk run docs OpenSearch 'How do I create an index with an explicit field mapping?
 sk run opensearch-docs 'How do I create an index with an explicit field mapping?'
 ```
 
-The general task queries Context7’s first match for the library and question in the same run. To use a different match, pass its ID with `--choice /opensearch-project/documentation-website`. The dedicated task saves the library ID once and makes only the query call. To create it in another project, run
+This project maps `OpenSearch` to the official documentation. To choose a source once for another library, run `sk codemode add docs --library React`. Interactive setup also offers to remember a library when you select the two docs tools. The library picker shows each source ID alongside its title and description. The selection is saved under `workflows.docs.libraries` in `.sk.json`. Future runs query that exact ID directly, even if Context7 changes its ranking.
+
+For an unconfigured name with one match, the task queries it immediately. If several IDs match, it prints the setup command and exits. To change a saved source, repeat setup for that name. A one-off `--choice /owner/library` applies only to that run.
+
+The dedicated task saves the library ID once and makes only the query call. To create it in another project, run
 
 ```sh
 sk codemode add opensearch-docs --from mcporter:context7 --tool query-docs \

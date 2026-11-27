@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
+import { validLibraryId } from "./context7-task.ts";
 import { isObject } from "./manifest-data.ts";
 import { manifestLayers, validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
@@ -11,6 +12,7 @@ export type Composition = {
   mode?: "tools";
   defaults?: Record<string, string>;
   route?: "context7-docs";
+  libraries?: Record<string, string>;
   inputKey?: string;
   inputType?: string;
   bindings?: Record<string, Binding>;
@@ -73,6 +75,14 @@ export function compositions(layers = manifestLayers()) {
       )
         throw Error("invalid saved arguments");
       if (spec.route !== undefined && spec.route !== "context7-docs") throw Error("unknown task route");
+      const libraries = spec.libraries;
+      if (libraries !== undefined) {
+        if (spec.route !== "context7-docs" || !isObject(libraries))
+          throw Error(`${file}: libraries on ${name} requires a Context7 docs task and a map of names to IDs`);
+        const keys = Object.keys(libraries).map(key => key.trim().toLowerCase());
+        if (keys.some(key => !key) || new Set(keys).size !== keys.length || !Object.values(libraries).every(validLibraryId))
+          throw Error(`${file}: invalid or duplicate library name or ID on ${name}`);
+      }
       const bindings = validateBindings(spec.bindings ?? {}, steps.length);
       result.set(name, {
         file,
@@ -82,6 +92,7 @@ export function compositions(layers = manifestLayers()) {
         mode: spec.mode,
         defaults: spec.defaults as Record<string, string> | undefined,
         route: spec.route,
+        libraries: libraries as Record<string, string> | undefined,
         inputKey: spec.inputKey,
         inputType: spec.inputType,
         bindings,

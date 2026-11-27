@@ -13,6 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { documentation, libraryKey } from "./context7-task.ts";
+import { isObject } from "./manifest-data.ts";
 import { library } from "./library.ts";
 import { stateDir } from "./paths.ts";
 import { appendUsage } from "./telemetry.mjs";
@@ -258,6 +260,7 @@ async function runComposition(
   dir: string,
   words?: string[],
   choice?: string,
+  displayResult = true,
 ) {
   const refs = [...new Set(referencedTools(flow))];
   const resolveTool = toolResolver(policies);
@@ -271,7 +274,16 @@ async function runComposition(
     if (target) words = words!.slice(1);
     if (!target && refs.length === 1) target = refs[0];
   }
-  const activeRefs = target ? [target] : refs;
+  const docs = flow.route === "context7-docs" && !target;
+  if (docs && words?.length) {
+    if (input !== undefined) throw Error("use positional arguments or --args JSON");
+    input = { libraryName: words[0], query: words.slice(1).join(" ") };
+    words = [];
+  }
+  const key = docs && isObject(input) && typeof input.libraryName === "string" ? libraryKey(flow.libraries, input.libraryName) : undefined;
+  const savedId = key === undefined ? undefined : flow.libraries?.[key];
+  const activeRefs = target ? [target] : savedId && (!choice || choice === savedId)
+    ? refs.filter(ref => ref.endsWith(".query-docs")) : refs;
   const schemas = new Map<string, McpTool>();
   for (const ref of activeRefs) {
     const { source, server, tool } = toolReference(ref),
@@ -323,23 +335,19 @@ async function runComposition(
     );
     return;
   }
-  const docs = flow.route === "context7-docs" && !target;
   if (words?.length) {
     if (input !== undefined) throw Error("use positional arguments or --args JSON");
-    if (docs) input = { libraryName: words[0], query: words.slice(1).join(" ") };
-    else {
-      const schema = target ? schemas.get(target)?.inputSchema : undefined;
-      const free = schema?.required?.filter((k) => !Object.hasOwn(flow.defaults ?? {}, k));
-      if (free && free.length > 1) throw Error("supply --args with " + free.join(", "));
-      const key = free?.[0] ?? flow.inputKey;
-      if (schema && !key) throw Error("this tool accepts named arguments via --args");
-      const property = key ? schema?.properties?.[key] : undefined;
-      input = positional(
-        words.join(" "),
-        key,
-        typeof property === "object" && typeof property?.type === "string" ? property.type : flow.inputType,
-      );
-    }
+    const schema = target ? schemas.get(target)?.inputSchema : undefined;
+    const free = schema?.required?.filter((k) => !Object.hasOwn(flow.defaults ?? {}, k));
+    if (free && free.length > 1) throw Error("supply --args with " + free.join(", "));
+    const key = free?.[0] ?? flow.inputKey;
+    if (schema && !key) throw Error("this tool accepts named arguments via --args");
+    const property = key ? schema?.properties?.[key] : undefined;
+    input = positional(
+      words.join(" "),
+      key,
+      typeof property === "object" && typeof property?.type === "string" ? property.type : flow.inputType,
+    );
   }
   if (flow.defaults) {
     if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input)))
@@ -352,10 +360,11 @@ async function runComposition(
       throw Error("required input: " + required.join(", "));
   }
   let result: unknown;
-  if (docs) result = await (await import("./context7-task.ts")).documentation(input, refs, choice, invoke);
+  if (docs) result = await documentation(name, input, refs, savedId, choice, invoke);
   else if (target) result = await invoke(target, input ?? {});
   else result = await executeComposition(name, flow, input ?? {}, confirmed, invoke);
-  showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
+  if (displayResult) showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
+  return result;
 }
 
 export async function codeMode(command: string, args: string[]) {
@@ -369,6 +378,7 @@ export async function codeMode(command: string, args: string[]) {
         [
           "sk add <name> --tool [source:]server.tool [--script file.ts] [--cli command args...]",
           "sk codemode add [task] [--append] [--from source] [--tool name]... [--set field=value]",
+          "sk codemode add <docs-task> --library <name> [--choice /owner/library]    Save a library choice",
           "sk run <task> [arguments...] [--args JSON]",
           "sk codemode update --check               Compare saved npm versions with latest",
           "sk codemode update [package|workflow]    Pick and verify a new version",
@@ -395,12 +405,12 @@ export async function codeMode(command: string, args: string[]) {
             await g.native?.close();
           }
         },
-        async (name, flow, input, confirmed, trialPolicies) => {
+        async (name, flow, input, confirmed, trialPolicies, displayResult) => {
           mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
           dir ??= mkdtempSync(join(stateDir(), "cm-"));
           const connections = new Map<string, Gateway>();
           try {
-            await runComposition(name, flow, input, confirmed, trialPolicies, connections, dir);
+            return await runComposition(name, flow, input, confirmed, trialPolicies, connections, dir, undefined, undefined, displayResult);
           } finally {
             await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
           }

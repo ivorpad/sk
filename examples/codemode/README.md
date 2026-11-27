@@ -10,7 +10,7 @@ sk run docs OpenSearch 'How do I create an index with an explicit field mapping?
 sk run opensearch-docs 'How do I create an index with an explicit field mapping?'
 ```
 
-The ticket task uses local fixtures and returns `Ada owns this ticket (owner-42).` The docs examples use your registered `mcporter:context7` server. The general task uses the first library returned by Context7 and immediately queries its docs. The OpenSearch task has the official documentation ID saved. In a fresh session, use the same task name and arguments with `/` in Claude Code, Cursor or OpenCode and `$` in Codex.
+The ticket task uses local fixtures and returns `Ada owns this ticket (owner-42).` The docs examples use your registered `mcporter:context7` server. The general task remembers the official OpenSearch documentation selected for this project. For another library, choose its source once with `sk codemode add docs --library React`. The OpenSearch task has the official documentation ID saved. In a fresh session, use the same task name and arguments with `/` in Claude Code, Cursor or OpenCode and `$` in Codex.
 
 ## Run the ticket workflow through sk
 
