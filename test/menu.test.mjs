@@ -2,7 +2,7 @@
 // "menu": the whole library in Codex's and Cursor's own pickers, as entries the model is never shown.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -115,21 +115,80 @@ test("a changed, a new and a removed skill reach the menu on the next sync, and 
   assert.deepEqual([hook.status, hook.stdout, hook.stderr], [0, "", ""]);
   assert.match(readFileSync(join(w.cursor, "fresh", "SKILL.md"), "utf8"), /description: "y"\n/);
 
-  // Taken out of the manifest, the menu goes, and with it only what sync wrote.
+  // A file someone put inside one of sync's entries outlives the entry.
+  writeFileSync(join(w.cursor, "fresh", "NOTES.txt"), "mine");
+  rmSync(join(w.lib, "cloud", "fresh"), { recursive: true });
+  assert.equal(w.sk("sync").status, 0);
+  assert.deepEqual(readdirSync(join(w.cursor, "fresh")), ["NOTES.txt"]);
+
+  // Taken out of the manifest: a hook leaves the menu alone, a run by hand removes what sync wrote and nothing else.
   w.write({});
-  assert.match(w.sk("sync").stdout, /did remove cursor's library menu at /);
-  assert.equal(existsSync(w.cursor), false);
+  writeFileSync(join(w.cursor, "MY-NOTES.txt"), "mine");
+  assert.deepEqual([w.sk("sync", "--hook").stdout, existsSync(join(w.cursor, "vault", "SKILL.md"))], ["", true]);
+  const gone = w.sk("sync");
+  assert.match(gone.stdout, /did remove cursor's library menu at .*\n.*sk-library still holds files sync did not write; they are left there/);
+  assert.deepEqual(readdirSync(w.cursor).sort(), ["MY-NOTES.txt", "fresh", "theirs"]);
+  assert.equal(readFileSync(join(w.cursor, "theirs", "SKILL.md"), "utf8"), "x");
   assert.equal(existsSync(join(w.home, ".cursor", "skills", "mine")), true);
+
+  // With nothing of anyone else's in it, the folder goes too.
+  const clean = world();
+  clean.write({ menu: ["cursor"] });
+  assert.equal(clean.sk("sync").status, 0);
+  clean.write({});
+  assert.equal(clean.sk("sync").status, 0);
+  assert.equal(existsSync(clean.cursor), false);
+});
+
+test("a library that reads as empty leaves the menu as it is, and a damaged mark removes nothing", () => {
+  const w = world();
+  w.write({ menu: ["cursor"] });
+  assert.equal(w.sk("sync").status, 0);
+  const before = readdirSync(w.cursor).sort();
+  const empty = spawnSync(process.execPath, [SK, "sync"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "unmounted") } });
+  assert.match(empty.stdout, /the library reads as empty, so cursor's menu of 5 entries is left as it is/);
+  assert.deepEqual(readdirSync(w.cursor).sort(), before);
+
+  // Entries a mark must never be trusted with: the folder itself, a way out of it, something that is not a path.
+  writeFileSync(join(w.root, "outside.txt"), "keep");
+  writeFileSync(join(w.cursor, "handmade.txt"), "keep");
+  writeFileSync(join(w.cursor, ".sk-menu.json"), JSON.stringify({ entries: ["", ".", "/", "../../../outside.txt", "..\\..\\x", 7, null, "vault/../..", "handmade.txt/.."] }));
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(join(w.root, "outside.txt"), "utf8"), "keep");
+  assert.equal(readFileSync(join(w.cursor, "handmade.txt"), "utf8"), "keep");
+  assert.deepEqual(readdirSync(w.cursor).filter((n) => !n.includes(".")).sort(), NAMES);
+  assert.equal(JSON.parse(readFileSync(join(w.cursor, ".sk-menu.json"), "utf8")).entries.length, 5);
+});
+
+test("two skills whose names differ only in case share one entry, and a description with odd characters stays one quoted line", () => {
+  const w = world();
+  mkdirSync(join(w.lib, "a", "Foo"), { recursive: true });
+  writeFileSync(join(w.lib, "a", "Foo", "SKILL.md"), "---\nname: Foo\ndescription: upper\n---\n");
+  mkdirSync(join(w.lib, "b", "foo"), { recursive: true });
+  writeFileSync(join(w.lib, "b", "foo", "SKILL.md"), "---\nname: foo\ndescription: lower\n---\n");
+  mkdirSync(join(w.lib, "b", "ctl"), { recursive: true });
+  writeFileSync(join(w.lib, "b", "ctl", "SKILL.md"), '---\nname: ctl\ndescription: "a\x7fb\u0085c\u2028d # e: f"\n---\n');
+  w.write({ menu: ["cursor"] });
+  const run = w.sk("sync");
+  assert.match(run.stdout, /foo and Foo would share the menu entry foo; foo is left out of cursor's menu/);
+  assert.match(readFileSync(join(w.cursor, "Foo", "SKILL.md"), "utf8"), /description: "upper"/);
+  // It settles: the second run writes nothing.
+  assert.match(w.sk("sync").stdout, /: 0 change\(s\)/);
+  const line = readFileSync(join(w.cursor, "ctl", "SKILL.md"), "utf8").split("\n")[2];
+  assert.equal(line, 'description: "\\"a\\u007fb\\u0085c\\u2028d # e: f\\""');
 });
 
 test("Codex: the config line is added once, kept when the user switches the plugin off, and taken back with the menu", () => {
   const w = world();
   mkdirSync(join(w.home, ".codex"), { recursive: true });
   const config = join(w.home, ".codex", "config.toml");
-  writeFileSync(config, 'model = "x"\n\n[features]\nplugins = true');
+  writeFileSync(config, 'model = "x"\n\n[features]\nplugins = true', { mode: 0o600 });
   w.write({ menu: ["codex"] });
   assert.equal(w.sk("sync").status, 0);
   assert.equal(readFileSync(`${config}.bak-sk-menu`, "utf8"), 'model = "x"\n\n[features]\nplugins = true');
+  // The config holds keys and tokens: the copy and the rewritten file keep its mode.
+  if (process.platform !== "win32") assert.deepEqual([statSync(config).mode & 0o777, statSync(`${config}.bak-sk-menu`).mode & 0o777], [0o600, 0o600]);
   const text = readFileSync(config, "utf8");
   assert.match(text, /^model = "x"\n\n\[features\]\nplugins = true\n\n# The sk skill library.*\n\[plugins\."lib@sk"\]\nenabled = true\n$/);
   assert.equal(w.sk("sync").status, 0);
@@ -148,9 +207,37 @@ test("Codex: the config line is added once, kept when the user switches the plug
   assert.deepEqual(JSON.parse(readFileSync(join(w.codex, ".codex-plugin", "plugin.json"), "utf8")).skills, ["./skills/o", "./skills/p", "./skills/v"]);
 
   w.write({});
-  assert.equal(w.sk("sync").status, 0);
+  assert.match(w.sk("sync").stdout, /did take \[plugins\."lib@sk"\] out of .*config\.toml/);
   assert.equal(readFileSync(config, "utf8"), 'model = "x"\n\n[features]\nplugins = true\n');
-  assert.equal(existsSync(w.codex), false);
+  assert.equal(existsSync(join(w.home, ".codex", "plugins", "cache", "sk")), false);
+  assert.equal(existsSync(join(w.home, ".codex", "plugins", "cache")), true);
+
+  // The plugin named in another spelling TOML allows, or switched off that way: never a second definition.
+  for (const own of ["[plugins.'lib@sk']\nenabled = false\n", '[plugins]\n"lib@sk" = { enabled = false }\n', 'plugins."lib@sk".enabled = false\n', '[ plugins."lib@sk" ]\nenabled = false\n']) {
+    writeFileSync(config, own);
+    w.write({ menu: ["codex"] });
+    assert.equal(w.sk("sync").status, 0);
+    assert.equal(readFileSync(config, "utf8"), own);
+  }
+  // A comment that mentions it is not the table.
+  writeFileSync(config, '# [plugins."lib@sk"]\n');
+  assert.match(w.sk("sync").stdout, /did add \[plugins\."lib@sk"\]/);
+  // Changed since sync wrote it (the comment gone, a key added): taken out only when it is still sync's own two lines.
+  w.write({});
+  assert.match(w.sk("sync").stdout, /did take \[plugins\."lib@sk"\] out of/);
+  assert.equal(readFileSync(config, "utf8"), '# [plugins."lib@sk"]\n');
+  writeFileSync(config, 'a = 1\n\n[plugins."lib@sk"]\nenabled = true\n\n[other]\nb = 2\n');
+  w.write({ menu: ["codex"] });
+  assert.equal(w.sk("sync").status, 0);
+  w.write({});
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(readFileSync(config, "utf8"), "a = 1\n\n[other]\nb = 2\n");
+  writeFileSync(config, '[plugins."lib@sk"]\nenabled = true\nextra = 1\n');
+  w.write({ menu: ["codex"] });
+  assert.equal(w.sk("sync").status, 0);
+  w.write({});
+  assert.match(w.sk("sync").stdout, /\[plugins\."lib@sk"\] in .*config\.toml is not as sync wrote it, so it is left there; remove it by hand/);
+  assert.equal(readFileSync(config, "utf8"), '[plugins."lib@sk"]\nenabled = true\nextra = 1\n');
 });
 
 test("what menu asks for is checked before anything is written, and a folder sync did not make is left alone", () => {

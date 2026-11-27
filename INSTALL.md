@@ -26,7 +26,7 @@ Codex's `$` picker lists only skills Codex loaded from disk. Registering `sk mcp
 
 1. Install the CLI if `sk --version` fails: `npm install -g github:ivorpad/sk`. Run `sk init --dir <library>` if there is no manifest yet (`sk sync --dry-run` says so).
 2. Show the user what will change: add `"menu": ["codex"]` to the manifest (`"menu": true` also covers Cursor), run `sk sync --dry-run`, and show its output. It names the plugin folder, `<codex home>/plugins/cache/sk/lib/local`, and the table it adds to `<codex home>/config.toml`. Ask before the real run.
-3. Run `sk sync`. It keeps the config as it was in `config.toml.bak-sk-menu`. If `config.toml` has `[features]` with `plugins = false`, tell the user: Codex loads no plugin until that is true.
+3. Run `sk sync`. It keeps the config as it was in `config.toml.bak-sk-menu`, with the same file mode. If `config.toml` has `[features]` with `plugins = false`, tell the user: Codex loads no plugin until that is true.
 4. Verify in a fresh CLI session: type `$` plus part of a library skill's name and expect `<name> (lib)`. Pick it, add a request and expect the skill to be followed. Then ask the model how many skills it was given in a list: the library's must not be among them. Each entry carries `allow_implicit_invocation: false`, so this holds with or without `[skills] include_instructions = false`.
 5. If the user keeps `include_instructions = false`, sk's own description is hidden from the model too. Add one line to `<codex home>/AGENTS.md` with the absolute path to the installed sk skill, unless a pointer is already there, so worded requests ("use the pdf skill") still reach sk.
 

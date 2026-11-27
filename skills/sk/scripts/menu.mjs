@@ -23,9 +23,10 @@
 //
 // An entry is the skill's text under a frontmatter sync writes, with one line
 // added that names the folder its other files are in. It is a copy, so a changed skill reaches the menu on
-// the next sync, which the agents' SessionStart hooks run. .sk-menu.json in
-// each folder lists what sync wrote there, and sync touches nothing else.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+// the next sync, which Claude Code's and Codex's SessionStart hooks run.
+// .sk-menu.json in each folder lists the entries sync wrote there. It removes
+// only the files it writes in them, and a folder only once it is empty.
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentHomes } from "./paths.mjs";
@@ -63,7 +64,20 @@ const TARGETS = {
       ".codex-plugin/plugin.json": `${JSON.stringify({ name: "lib", version: version(), description: "The sk skill library: one entry per skill, loaded when called by name.", skills: [...new Set(names.map(shard))].sort().map((c) => `./skills/${c}`) }, null, 2)}\n`,
     }),
     entry: (s) => ({ "SKILL.md": entry(s, { name: s.id }), "agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n" }),
-    config: { file: join(homes.codex, "config.toml"), table: '[plugins."lib@sk"]', block: '\n# The sk skill library in the $ picker, written by `sk sync` ("menu" in sk\'s manifest).\n[plugins."lib@sk"]\nenabled = true\n' },
+    files: ["SKILL.md", "agents/openai.yaml"],
+    own: [".codex-plugin/plugin.json"],
+    // The folders sync made above the plugin's own, removed with it when empty: plugins/cache/sk.
+    top: join(homes.codex, "plugins", "cache", "sk"),
+    config: {
+      file: join(homes.codex, "config.toml"),
+      table: '[plugins."lib@sk"]',
+      block: '\n# The sk skill library in the $ picker, written by `sk sync` ("menu" in sk\'s manifest).\n[plugins."lib@sk"]\nenabled = true\n',
+      // The plugin named in any way TOML allows: its own table, a dotted key, or a key of [plugins].
+      named: /^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])lib@sk\1[ \t]*\]|^[ \t]*plugins[ \t]*\.[ \t]*(["'])lib@sk\2|^[ \t]*(["'])lib@sk\3[ \t]*[=.]/m,
+      header: /^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])lib@sk\1[ \t]*\][ \t]*$/m,
+      // The table as sync wrote it and nothing added to it, with or without the comment above it.
+      written: /(?:\n# The sk skill library in the \$ picker[^\n]*)?\n\[plugins\."lib@sk"\]\nenabled = true\n(?=\n*(?:\[|$))/,
+    },
     limit: (names) => {
       const count = new Map();
       for (const n of names) count.set(shard(n), (count.get(shard(n)) ?? 0) + 1);
@@ -75,6 +89,9 @@ const TARGETS = {
     root: join(homes.cursor, "skills", "sk-library"),
     place: (name) => name,
     extra: () => ({}),
+    files: ["SKILL.md"],
+    own: [],
+    top: join(homes.cursor, "skills", "sk-library"),
     entry: (s) => ({ "SKILL.md": entry(s, { name: folder(s.id), "disable-model-invocation": "true" }) }),
   }),
 };
@@ -102,6 +119,10 @@ export function wanted(manifest) {
 // A menu entry's folder name: the skill's id, with what a file name cannot hold swapped out.
 export const folder = (id) => id.replace(/[^A-Za-z0-9._-]/g, "-");
 
+// A value as a quoted YAML string. JSON's quoting is YAML's, except for a few
+// characters JSON leaves raw and a YAML reader may refuse.
+const quote = (value) => JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 // The skill's SKILL.md as a menu entry: a frontmatter sync writes itself, one
 // line saying where the skill's folder is, then the skill's text unchanged.
 // The frontmatter is only what a picker needs (name, description) and what
@@ -113,16 +134,20 @@ export function entry(s, set) {
   const found = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(text);
   const body = found ? text.slice(found[0].length) : text;
   const { name, ...rest } = set;
-  const lines = [`name: ${JSON.stringify(name)}`, `description: ${JSON.stringify(s.description || `Library skill ${s.id}`)}`, ...Object.entries(rest).map(([key, value]) => `${key}: ${value}`)];
+  const lines = [`name: ${quote(name)}`, `description: ${quote(s.description || `Library skill ${s.id}`)}`, ...Object.entries(rest).map(([key, value]) => `${key}: ${value}`)];
   const dir = real(s.dir);
   const note = `This is "${s.id}" from the sk skill library, loaded because the user called it. Its other files are in ${dir}: read relative paths from that folder.`;
   return `---\n${lines.join("\n")}\n---\n\n${note}\n\n${body.replace(/^\s*\n/, "")}`;
 }
 
+// An entry the mark may name: a path of plain folder names below the menu's
+// root. Anything else in a damaged or edited mark is ignored, never removed.
+const plain = (path) => typeof path === "string" && path.length > 0 && path.split(/[\\/]/).every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== "." && part !== "..");
+
 function readMark(root) {
   try {
     const mark = JSON.parse(readFileSync(join(root, MARK), "utf8"));
-    return mark !== null && typeof mark === "object" && Array.isArray(mark.entries) ? mark : undefined;
+    return mark !== null && typeof mark === "object" && Array.isArray(mark.entries) ? { ...mark, entries: mark.entries.filter(plain) } : undefined;
   } catch {
     return undefined;
   }
@@ -145,6 +170,43 @@ function put(file, text, dry) {
   return true;
 }
 
+// A folder that is empty goes, and then its parents up to `stop`, each only if empty.
+function fold(dir, stop) {
+  for (let at = dir; at.startsWith(stop) && at.length >= stop.length; at = dirname(at)) {
+    try {
+      rmdirSync(at);
+    } catch (e) {
+      // Already gone is fine; holding something is where it stops.
+      if (e.code !== "ENOENT") return;
+    }
+    if (at === stop) return;
+  }
+}
+
+// One entry taken out: the files sync writes in it and nothing else. A file
+// someone put beside them stays, and so does its folder.
+function drop(root, path, files) {
+  for (const file of files) {
+    rmSync(join(root, path, file), { force: true });
+    fold(dirname(join(root, path, file)), join(root, path));
+  }
+  fold(join(root, path), join(root, path.split(/[\\/]/)[0]));
+}
+
+// The agent's config file with one change, written beside it and swapped in
+// with the mode it had, so a secret in it is never left readable by others.
+function rewrite(file, text) {
+  let mode = 0o600;
+  try {
+    mode = statSync(file).mode & 0o777;
+  } catch {}
+  mkdirSync(dirname(file), { recursive: true });
+  const staged = `${file}.sk-${process.pid}`;
+  writeFileSync(staged, text, { mode });
+  chmodSync(staged, mode);
+  renameSync(staged, file);
+}
+
 // One agent's menu brought in line with the catalog. Returns what it did, as lines.
 function build(agent, target, skills, { dry, unattended }) {
   const said = [];
@@ -152,70 +214,97 @@ function build(agent, target, skills, { dry, unattended }) {
   const { root } = target;
   const mark = readMark(root);
   if (!mark && existsSync(root) && readdirSync(root).length > 0) return [`${root} holds files sync did not put there, so ${agent} gets no library menu; move it away`];
+  // A source that is unmounted or mid-checkout reads as no skills at all. That is not a reason to empty the menu.
+  if (skills.length === 0 && mark?.entries.length > 0) return [`the library reads as empty, so ${agent}'s menu of ${mark.entries.length} entries is left as it is`];
 
+  // One entry per name, whatever its case: most disks hold Foo and foo in one folder.
   const names = new Map();
+  const taken = new Map();
   for (const s of skills) {
     const name = folder(s.id);
-    if (names.has(name)) said.push(`${s.id} and ${names.get(name).id} would share the menu entry ${name}; ${s.id} is left out of ${agent}'s menu`);
-    else names.set(name, s);
+    const key = name.toLowerCase();
+    if (taken.has(key)) said.push(`${s.id} and ${taken.get(key).id} would share the menu entry ${name}; ${s.id} is left out of ${agent}'s menu`);
+    else {
+      taken.set(key, s);
+      names.set(name, s);
+    }
   }
   const over = target.limit?.([...names.keys()]);
   if (over) said.push(over);
 
   let written = 0;
+  const files = new Set();
   for (const [file, text] of Object.entries(target.extra([...names.keys()]))) if (put(join(root, file), text, dry)) written++;
   for (const [name, s] of names) {
     let changed = false;
-    for (const [file, text] of Object.entries(target.entry(s))) changed = put(join(root, target.place(name), file), text, dry) || changed;
+    for (const [file, text] of Object.entries(target.entry(s))) {
+      files.add(file);
+      changed = put(join(root, target.place(name), file), text, dry) || changed;
+    }
     if (changed) written++;
   }
   // Only what an earlier sync wrote here is ever removed: each entry is the folder it wrote, from the menu's root.
   const entries = [...names.keys()].map((name) => target.place(name).split(sep).join("/")).sort();
-  const gone = (mark?.entries ?? []).filter((path) => !entries.includes(path) && !path.split("/").includes(".."));
-  if (!dry) {
-    for (const path of gone) {
-      rmSync(join(root, path), { recursive: true, force: true });
-      // A folder of entries that is empty now goes too.
-      try {
-        if (dirname(path) !== ".") rmdirSync(join(root, dirname(path)));
-      } catch {}
-    }
-  }
+  const gone = (mark?.entries ?? []).filter((path) => !entries.includes(path));
+  if (!dry) for (const path of gone) drop(root, path, target.files);
   if (!dry && (written > 0 || gone.length > 0 || !mark || mark.entries.join("\n") !== entries.join("\n"))) put(join(root, MARK), `${JSON.stringify({ by: `sk ${version()}`, agent, entries })}\n`, dry);
   if (written > 0 || gone.length > 0) said.push(`${verb} bring ${agent}'s library menu up to date: ${written} written, ${gone.length} removed, ${names.size} skills in ${root}`);
 
-  // The one line of the agent's config that turns the menu on.
+  // The one table of the agent's config that turns the menu on. It is added
+  // by a run someone is watching, and only when the file does not name the
+  // plugin in any spelling: a second definition is a file the agent cannot read.
   if (target.config) {
-    const { file, table, block } = target.config;
+    const { file, table, named, header, block } = target.config;
     const text = read(file) ?? "";
-    const at = text.indexOf(table);
-    if (at === -1) {
+    if (!named.test(text)) {
       if (unattended) said.push(`${agent} lists the library once ${file} has ${table} with enabled = true; run sk sync by hand to add it`);
       else {
+        const backup = `${file}.bak-sk-menu`;
+        const kept = text && !existsSync(backup);
         if (!dry) {
-          mkdirSync(dirname(file), { recursive: true });
-          if (text) writeFileSync(`${file}.bak-sk-menu`, text);
-          writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${block}`);
+          if (kept) {
+            copyFileSync(file, backup);
+            chmodSync(backup, statSync(file).mode & 0o777);
+          }
+          rewrite(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${block}`);
         }
-        said.push(`${verb} add ${table} to ${file}${text ? ` (the file as it was: ${file}.bak-sk-menu)` : ""}`);
+        said.push(`${verb} add ${table} to ${file}${kept ? ` (the file as it was: ${backup})` : ""}`);
       }
-    } else if (/^enabled\s*=\s*false/m.test(text.slice(at + table.length).split(/^\[/m)[0])) said.push(`${table} is switched off in ${file}, so ${agent} does not list the library`);
+    } else {
+      const at = header.exec(text);
+      if (at && /^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0])) said.push(`${table} is switched off in ${file}, so ${agent} does not list the library`);
+    }
   }
   return said;
 }
 
-// A menu sync wrote earlier for an agent "menu" no longer names.
-function clear(agent, target, { dry }) {
-  if (!readMark(target.root)) return [];
+// A menu sync wrote earlier for an agent "menu" no longer names: its entries,
+// its own files and its config table go, and anything else found there stays.
+// Only a run someone is watching does this.
+function clear(agent, target, { dry, unattended }) {
+  const mark = readMark(target.root);
+  if (!mark || unattended) return [];
+  const said = [];
+  const verb = dry ? "would" : "did";
   if (!dry) {
-    rmSync(target.root, { recursive: true, force: true });
-    if (target.config) {
-      const { file, block } = target.config;
-      const text = read(file);
-      if (text?.includes(block)) writeFileSync(file, text.replace(block, ""));
+    for (const path of mark.entries) drop(target.root, path, target.files);
+    for (const file of [...target.own, MARK]) {
+      rmSync(join(target.root, file), { force: true });
+      fold(dirname(join(target.root, file)), target.root);
     }
+    fold(target.root, target.top);
   }
-  return [`${dry ? "would" : "did"} remove ${agent}'s library menu at ${target.root} ("menu" no longer asks for it)`];
+  said.push(`${verb} remove ${agent}'s library menu at ${target.root} ("menu" no longer asks for it)`);
+  if (!dry && existsSync(target.root)) said.push(`${target.root} still holds files sync did not write; they are left there`);
+  if (target.config) {
+    const { file, table, header, written } = target.config;
+    const text = read(file) ?? "";
+    if (written.test(text)) {
+      if (!dry) rewrite(file, text.replace(written, ""));
+      said.push(`${verb} take ${table} out of ${file}`);
+    } else if (header.test(text)) said.push(`${table} in ${file} is not as sync wrote it, so it is left there; remove it by hand`);
+  }
+  return said;
 }
 
 // Called by sync once the sources are in place. `skills` is the catalog.
@@ -224,6 +313,6 @@ export function menus(manifest, skills, { dry, unattended }) {
   const homes = agentHomes();
   return menuAgents().flatMap((agent) => {
     const target = TARGETS[agent](homes);
-    return agents.includes(agent) ? build(agent, target, skills, { dry, unattended }) : clear(agent, target, { dry });
+    return agents.includes(agent) ? build(agent, target, skills, { dry, unattended }) : clear(agent, target, { dry, unattended });
   });
 }

@@ -105,12 +105,14 @@ or, with no shared server running, `{ "type": "local", "command": ["sk", "mcp", 
 
 Codex and Cursor list only what is on disk. Put `"menu": true` in sk's manifest (or `"menu": ["codex"]`) and `sk sync` writes one small entry per library skill where that agent alone looks:
 
-- Codex: `<codex home>/plugins/cache/sk/lib/local`, and `[plugins."lib@sk"]` with `enabled = true` at the end of `config.toml` (the file as it was is kept as `config.toml.bak-sk-menu`). Each entry has `agents/openai.yaml` with `allow_implicit_invocation: false`, so Codex never offers it to the model, whatever `[skills] include_instructions` says.
+- Codex: `<codex home>/plugins/cache/sk/lib/local`, and `[plugins."lib@sk"]` with `enabled = true` at the end of `config.toml`. The file as it was is kept once as `config.toml.bak-sk-menu`, with the same mode, and the table is not added when the file already names the plugin in any spelling. Each entry has `agents/openai.yaml` with `allow_implicit_invocation: false`, so Codex never offers it to the model, whatever `[skills] include_instructions` says.
 - Cursor: `~/.cursor/skills/sk-library/<name>`, each with `disable-model-invocation: true`. A `:` in a name becomes `-` (`/pstack-poteto-mode`).
 
-An entry is the skill's text under a frontmatter sk writes (name, description, the flag), plus one line naming the folder the skill's other files are in. It is a copy, so an edited skill reaches these two menus on the next `sk sync`, which the `SessionStart` hooks from `init --hooks` run. `.sk-menu.json` in each folder lists what sync wrote, and it removes nothing else. Take `"menu"` out of the manifest and the next sync removes both folders and its own lines in `config.toml`.
+An entry is the skill's text under a frontmatter sk writes (name, description, the flag), plus one line naming the folder the skill's other files are in. It is a copy, so an edited skill reaches these two menus on the next `sk sync`. Claude Code's and Codex's `SessionStart` hooks from `init --hooks` run one. Cursor and OpenCode have no such hook, so on a machine with only those, run `sk sync` or start the agent with `sk cursor`.
 
-Typing `$vault` in full without the picker still works in Codex: the `UserPromptSubmit` hook hands the skill over (see `sk hook`).
+`.sk-menu.json` in each folder lists the entries sync wrote. It removes only the files it writes in them (`SKILL.md`, `agents/openai.yaml`), and a folder only once it is empty, so a file you put there stays. A library that reads as empty (a source not mounted) leaves the menu as it is. Take `"menu"` out of the manifest and the next `sk sync` you run by hand removes its entries and takes the table out of `config.toml` if it is still the two lines sync wrote. A hook never does either.
+
+Typing `$vault` in full without the picker still works in Codex: the `UserPromptSubmit` hook hands the skill over (see `sk hook`), and the model gets it once.
 
 Why these routes, from each agent's source or bundle:
 
@@ -118,7 +120,7 @@ Why these routes, from each agent's source or bundle:
 - Cursor's `/` menu does not list MCP prompts. It does list a skill marked `disable-model-invocation: true`, and leaves that skill out of the model's list.
 - OpenCode 2.2.5 lists skills under `@` and in `/skills`, and MCP prompts and commands under `/`.
 
-Measured on 27 Nov 2026 with 651 library skills, in fresh sessions from an empty folder, first turn, before and after: Codex CLI 0.172.0 18,521 input tokens both times and 0 skills listed to the model. cursor-agent 2026.11.22 18,041 tokens with the entries and with them moved away. OpenCode 2.2.5 26,519 with the server on and 26,521 with it off (its count moves by about 2,000 between runs in one folder, so compare pairs taken back to back). Claude Code 2.1.332 `/context` unchanged.
+Measured on 27 Nov 2026 with 651 library skills, in fresh sessions from an empty folder, first turn, runs taken back to back: Codex CLI 0.172.0 18,530 input tokens with the plugin on and with it off, 0 skills listed to the model, and 0 of the plugin's among 141 with `include_instructions = true`. cursor-agent 2026.11.22 18,049 tokens with the entries, with them moved away, and with them back. OpenCode 2.2.5 28,830 with the server on and 28,834 with it off (the 4 are the folder's name; its count also drops by about 2,300 on some runs, server or no server). Claude Code 2.1.332 `/context` unchanged.
 
 ## A few skills installed everywhere: the `sk` CLI
 
