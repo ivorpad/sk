@@ -35,7 +35,9 @@
 // skill arrives or its version changes, and sync.json lists the links sync
 // made, the only links it ever removes unless `--prune` is given.
 import {
+  accessSync,
   appendFileSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -50,7 +52,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { adaptation, materialize } from "./adapt.mjs";
 import { stamp } from "./stamp.mjs";
 import { library, skillsIn } from "./library.mjs";
@@ -161,6 +163,8 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
     const alone = sources.flatMap((l) => known.get(l.name).filter((k) => k.name === name)).length === 1;
     return [{ name, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, alone, ...stamp(s.dir) }];
   });
+  const exposes = exposure(manifest, sources);
+  problems.push(...exposes.problems);
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
 
   const table = agents(manifest.agents);
@@ -226,6 +230,7 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
       if (!agent) reason = mine ? "that agent is not in the manifest" : undefined;
       else if (leadsTo === undefined) reason = mine || (prune && !unattended) ? "dangling" : undefined;
       else if (mine && !wantedHere.has(leadsTo)) reason = skills.some((s) => s.name === name) ? "the skill moved" : "not in the manifest";
+      else if (exposes.paths.some((e) => e.path === path)) continue; // the link "exposeLibrary" asks for
       else if (whole.has(leadsTo)) {
         if (manifest.exposeLibrary === false && !unattended) reason = "it exposes the whole library";
         else exposed.push(path);
@@ -292,57 +297,89 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
   return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, stale, refused, hidden, locked, agents: table.map((a) => a.name) };
 }
 
+// What "exposeLibrary" asks for, checked before anything is written: an object
+// of agent name to an absolute path (or one under ~).
+function exposure(manifest, sources) {
+  const wanted = manifest.exposeLibrary;
+  if (wanted === undefined || wanted === false) return { paths: [], problems: [] };
+  const known = agents().map((a) => a.name);
+  if (wanted === null || typeof wanted !== "object" || Array.isArray(wanted)) return { paths: [], problems: ['"exposeLibrary" is false, or an object such as { "codex": "/etc/codex/skills/library" }'] };
+  const problems = [];
+  const paths = [];
+  for (const [agent, where] of Object.entries(wanted)) {
+    if (!known.includes(agent)) problems.push(`"exposeLibrary" names ${agent}; sync knows ${known.join(", ")}`);
+    else if (typeof where !== "string" || !isAbsolute(tilde(where))) problems.push(`"exposeLibrary".${agent} must be an absolute path, or one under ~`);
+    else paths.push({ agent, path: tilde(where) });
+  }
+  // Each source is one entry in the library folder, so its name has to be a plain one.
+  for (const layer of sources) if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(layer.name)) problems.push(`source name "${layer.name}" must be letters, digits, dot, dash or underscore to be part of the exposed library`);
+  return { paths, problems };
+}
+
 // The one path that is the whole library: a link to the only source's folder,
 // or a folder holding one link per source. Then each path "exposeLibrary"
 // names for an agent is made a link to it, or reported when it cannot be.
+// A dry run goes through the same checks and writes nothing.
 function expose(manifest, sources, { dry }) {
-  const wanted = manifest.exposeLibrary;
-  if (!wanted || typeof wanted !== "object") return [];
+  const { paths } = exposure(manifest, sources);
+  if (paths.length === 0) return [];
   const said = [];
   const lib = join(dataDir(), "library");
   const verb = dry ? "would" : "did";
+  // Can a link be made at this path? Asked of the nearest folder that exists.
+  const writable = (path) => {
+    let dir = dirname(path);
+    while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+    try {
+      accessSync(dir, constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // Only a link is replaced, or the folder of links sync itself made for several sources.
   const point = (path, target) => {
-    if (linkText(path) === target) return false;
+    const led = linkText(path);
+    if (led === target) return;
+    if (led === undefined && existsSync(path) && readdirSync(path).some((n) => linkText(join(path, n)) === undefined)) throw new Error(`${path} holds files sync did not put there; move it away`);
     if (!dry) {
-      // Only a link is replaced, or the folder of links sync itself made for several sources.
-      if (linkText(path) !== undefined) rmSync(path);
-      else if (existsSync(path)) {
-        if (readdirSync(path).some((n) => linkText(join(path, n)) === undefined)) throw new Error(`${path} holds files sync did not put there; move it away`);
-        rmSync(path, { recursive: true });
-      }
+      if (led !== undefined) rmSync(path);
+      else if (existsSync(path)) rmSync(path, { recursive: true });
       mkdirSync(dirname(path), { recursive: true });
       symlinkSync(target, path, "dir");
     }
-    said.push(`${verb} point ${path} at ${target}`);
-    return true;
+    said.push(`${verb} point ${path} at ${target}${led !== undefined ? ` (it led to ${led})` : ""}`);
   };
   if (sources.length === 1) point(lib, sources[0].home);
   else {
-    // A folder sync made itself (it holds only links), or nothing yet.
-    if (linkText(lib) !== undefined && !dry) rmSync(lib);
+    if (linkText(lib) !== undefined) {
+      if (!dry) rmSync(lib);
+    } else if (existsSync(lib) && readdirSync(lib).some((n) => linkText(join(lib, n)) === undefined)) throw new Error(`${lib} holds files sync did not put there; move it away`);
     if (!dry) mkdirSync(lib, { recursive: true });
     const names = new Set(sources.map((l) => l.name));
     for (const layer of sources) point(join(lib, layer.name), layer.home);
-    for (const name of existsSync(lib) ? readdirSync(lib) : []) {
-      if (names.has(name) || linkText(join(lib, name)) === undefined) continue;
+    for (const name of existsSync(lib) && linkText(lib) === undefined ? readdirSync(lib) : []) {
+      if (names.has(name)) continue;
       if (!dry) rmSync(join(lib, name));
       said.push(`${verb} remove ${join(lib, name)} (no source of that name now)`);
     }
   }
-  const known = agents().map((a) => a.name);
-  for (const [agent, where] of Object.entries(wanted)) {
-    if (!known.includes(agent)) throw new Error(`"exposeLibrary" names ${agent}; sync knows ${known.join(", ")}`);
-    const path = tilde(String(where));
+  for (const { agent, path } of paths) {
     if (linkText(path) === lib) continue;
     if (existsSync(path) && linkText(path) === undefined) {
       said.push(`${path} is a real folder, so ${agent} does not get the library through it; move it away`);
+      continue;
+    }
+    const admin = `${agent} needs ${path} to lead to ${lib}, and that folder needs admin rights. Once: sudo mkdir -p "${dirname(path)}" && sudo ln -sfn "${lib}" "${path}"`;
+    if (!writable(path)) {
+      said.push(admin);
       continue;
     }
     try {
       point(path, lib);
     } catch (e) {
       if (!["EACCES", "EPERM", "EROFS"].includes(e.code)) throw e;
-      said.push(`${agent} needs ${path} to lead to ${lib}, and that folder needs admin rights. Once: sudo mkdir -p "${dirname(path)}" && sudo ln -sfn "${lib}" "${path}"`);
+      said.push(admin);
     }
   }
   return said;

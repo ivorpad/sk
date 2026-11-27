@@ -110,7 +110,8 @@ export function mcp(flags) {
   // One JSON-RPC message in, its reply out; null for notifications and client replies.
   const answer = (handlers, msg) => {
     if (msg === null || typeof msg !== "object" || msg.id === undefined || msg.method === undefined) return null;
-    const handler = handlers[msg.method];
+    // Only a method this server defines: "constructor" and "toString" are not methods.
+    const handler = Object.hasOwn(handlers, msg.method) ? handlers[msg.method] : undefined;
     if (!handler) return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `unknown method ${msg.method}` } };
     try {
       return { jsonrpc: "2.0", id: msg.id, result: handler(msg.params) };
@@ -185,8 +186,9 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const MAX_BODY = 1 << 20;
 
 function serveHttp(spec, makeHandlers, answer, watch) {
-  const [host, port] = spec?.includes(":") ? [spec.slice(0, spec.lastIndexOf(":")), spec.slice(spec.lastIndexOf(":") + 1)] : ["127.0.0.1", spec];
-  if (!/^\d+$/.test(port ?? "")) {
+  const [given, port] = spec?.includes(":") ? [spec.slice(0, spec.lastIndexOf(":")), spec.slice(spec.lastIndexOf(":") + 1)] : ["127.0.0.1", spec];
+  const host = given.replace(/^\[(.*)\]$/, "$1");
+  if (!/^\d+$/.test(port ?? "") || Number(port) > 65535) {
     console.error("usage: node sk.mjs mcp --http [host:]port");
     process.exit(2);
   }
@@ -198,7 +200,8 @@ function serveHttp(spec, makeHandlers, answer, watch) {
   };
 
   const server = createServer((req, res) => {
-    const path = new URL(req.url, "http://localhost").pathname.replace(/\/+$/, "");
+    // The path as text: a request target such as "//" is not a URL, and must not end the server.
+    const path = String(req.url ?? "").split(/[?#]/)[0].replace(/\/+$/, "");
     const handlers = endpoints[path];
     if (!handlers) return json(res, 404, { error: "not found; use /mcp or /mcp/resources" });
     if (req.headers.origin && !LOCAL_ORIGIN.test(req.headers.origin)) return json(res, 403, { error: "origin not allowed" });
@@ -223,15 +226,20 @@ function serveHttp(spec, makeHandlers, answer, watch) {
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) req.destroy();
-      else chunks.push(chunk);
+      if (size <= MAX_BODY) return void chunks.push(chunk);
+      if (!res.headersSent) json(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "request body over 1 MiB" } });
+      req.destroy();
     });
     req.on("end", () => {
+      if (size > MAX_BODY) return;
       let msg;
       try {
         msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
         return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
+      }
+      if (msg === null || typeof msg !== "object" || (Array.isArray(msg) && msg.length === 0)) {
+        return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "not a JSON-RPC message" } });
       }
       // Batches came from the 2025-03-26 revision; answer them the same way.
       const replies = (Array.isArray(msg) ? msg : [msg]).map((m) => answer(handlers, m)).filter(Boolean);

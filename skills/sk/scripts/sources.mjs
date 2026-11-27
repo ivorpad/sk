@@ -1,5 +1,5 @@
 // The manifest's sources, and the folders they put skills in.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { library } from "./library.mjs";
 import { manifestPath } from "./paths.mjs";
@@ -25,7 +25,15 @@ export function libraries() {
   try {
     roots = declared(JSON.parse(readFileSync(manifestPath(), "utf8"))).map((s) => (s.dir ? tilde(s.dir) : checkoutPath(s)));
   } catch {}
-  return roots.includes(library) ? roots : [...roots, library];
+  // One folder once, whatever it is called: ~/.skills is often a link to a source's folder.
+  const seen = new Set();
+  return [...roots, library].filter((root) => {
+    let key = root;
+    try {
+      key = realpathSync(root);
+    } catch {}
+    return !seen.has(key) && seen.add(key);
+  });
 }
 
 // Each source as a layer: `root` is the folder to read skills from for this

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -58,8 +58,36 @@ test("exposeLibrary keeps one library path and points the agent's path at it, an
   assert.equal(w.sk("sync").status, 0);
   assert.equal(readlinkSync(join(w.data, "library")), join(w.root, "extra"));
 
-  w.write({ exposeLibrary: { emacs: path } });
-  assert.match(w.sk("sync").stderr, /"exposeLibrary" names emacs/);
+  // What it asks for is checked before anything is written.
+  for (const [bad, said] of [[{ emacs: path }, /"exposeLibrary" names emacs/], [{ codex: "rel/library" }, /must be an absolute path/], [{ codex: 5 }, /must be an absolute path/], [true, /is false, or an object/]]) {
+    w.write({ exposeLibrary: bad });
+    const run = w.sk("sync");
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, said);
+  }
+  w.write({ exposeLibrary: { codex: path }, sources: [{ name: "a/b", dir: w.lib }, { name: "mine", dir: join(w.root, "extra") }] });
+  assert.match(w.sk("sync").stderr, /source name "a\/b" must be/);
+});
+
+test("the library path is never made over files sync did not put there, and a link someone else made is named when it is replaced", () => {
+  const w = world();
+  const path = join(w.root, "system", "library");
+  mkdirSync(join(w.data, "library"), { recursive: true });
+  writeFileSync(join(w.data, "library", "mine.txt"), "keep me\n");
+  w.write({ exposeLibrary: { codex: path } });
+  for (const args of [["sync", "--dry-run"], ["sync"]]) assert.match(w.sk(...args).stderr, /share\/sk\/library holds files sync did not put there/);
+  assert.equal(readFileSync(join(w.data, "library", "mine.txt"), "utf8"), "keep me\n");
+  rmSync(join(w.data, "library"), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(join(w.root, "extra"), path);
+  assert.match(w.sk("sync").stdout, /did point .*system\/library at .*share\/sk\/library \(it led to .*\/extra\)/);
+  // A path inside the agent's own folder is the link that was asked for, not a leak to report.
+  const own = join(w.home, ".codex", "skills", "library");
+  w.write({ exposeLibrary: { codex: own } });
+  assert.equal(w.sk("sync").status, 0);
+  const again = w.sk("sync");
+  assert.doesNotMatch(again.stdout, /hands that agent the whole library/);
+  assert.match(again.stdout, /0 change\(s\)/);
 });
 
 test("exposeLibrary says the one command to run when the path needs admin rights, and leaves a real folder alone", () => {
@@ -68,8 +96,11 @@ test("exposeLibrary says the one command to run when the path needs admin rights
   mkdirSync(locked);
   chmodSync(locked, 0o555);
   w.write({ exposeLibrary: { codex: join(locked, "skills", "library") } });
+  const dry = w.sk("sync", "--dry-run");
   const run = w.sk("sync");
   chmodSync(locked, 0o755);
+  // A dry run says the same as the real one, and counts the same changes.
+  if (process.getuid?.() !== 0) assert.equal(dry.stdout.split("\n").filter((l) => /codex needs/.test(l)).join(), run.stdout.split("\n").filter((l) => /codex needs/.test(l)).join());
   if (process.getuid?.() !== 0) assert.match(run.stdout, /codex needs .*locked\/skills\/library to lead to .*admin rights\. Once: sudo mkdir -p ".*locked\/skills" && sudo ln -sfn/);
   assert.equal(run.status, 0);
   mkdirSync(join(w.root, "taken"));
@@ -106,6 +137,17 @@ test("sk skill write makes a generated entry that runs the installed sk, and syn
   assert.match(readFileSync(join(dir, "SKILL.md"), "utf8"), /my note/);
   assert.equal(w.sk("skill", "write", dir, "--force").status, 0);
 
+  // A mark that is not an object, and a folder that holds only a script, are someone else's too.
+  writeFileSync(join(dir, ".sk-generated.json"), "null");
+  assert.equal(w.sk("skill", "write", dir).status, 1);
+  assert.equal(w.sk("sync").status, 0);
+  mkdirSync(join(w.root, "loose", "scripts"), { recursive: true });
+  writeFileSync(join(w.root, "loose", "scripts", "sk.mjs"), "// mine\n");
+  assert.match(w.sk("skill", "write", join(w.root, "loose")).stderr, /holds a skill sk did not generate/);
+  assert.match(w.sk("skill", "write", fake).stderr, /is a file/);
+  // No sk to run: one line and exit 127, also when SK_BIN names a file that is not there.
+  const none = spawnSync(process.execPath, [join(w.lib, "agents", "sk", "scripts", "sk.mjs"), "x"], { encoding: "utf8", env: { PATH: "/nowhere", SK_BIN: join(w.root, "gone") } });
+  assert.deepEqual([none.status, /sk is not installed/.test(none.stderr)], [127, true]);
   // A skill sk did not generate is never replaced without --force.
   const other = join(w.lib, "security", "vault");
   assert.match(w.sk("skill", "write", other).stderr, /holds a skill sk did not generate/);

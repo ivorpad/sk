@@ -13,7 +13,7 @@
 // is and sync stops, and nothing here ever resets, cleans or forces. The
 // checkout moves only after sync has checked the manifest against the new commit.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dataDir } from "./paths.mjs";
@@ -36,17 +36,10 @@ function canonical(repo) {
 export function checkoutPath(source) {
   if (source.path) return source.path.replace(/^~(?=$|\/)/, homedir());
   const slug = canonical(source.repo).split(/[/:]/).filter(Boolean).slice(-2).join("-").replace(/[^a-z0-9._-]/g, "-");
-  // Checkouts lived in "checkouts" before; one made then moves over, once.
-  const [now, before] = [join(dataDir(), "sources", slug), join(dataDir(), "checkouts", slug)];
-  if (!existsSync(now) && existsSync(before)) {
-    try {
-      mkdirSync(dirname(now), { recursive: true });
-      renameSync(before, now);
-    } catch {
-      return before;
-    }
-  }
-  return now;
+  // Checkouts lived in "checkouts" before. One made then stays where it is, so
+  // the links that lead into it keep working; new ones go under "sources".
+  const before = join(dataDir(), "checkouts", slug);
+  return existsSync(before) ? before : join(dataDir(), "sources", slug);
 }
 
 // A URL as it is safe to print: without the user name or token some remotes carry.

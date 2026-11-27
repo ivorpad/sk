@@ -376,6 +376,8 @@ function unlink(given) {
 // ending session's folders are matched by session_id instead.
 function prune(flags) {
   const hook = flags.includes("--hook");
+  // As a hook it says nothing: an agent puts what a SessionStart hook prints into the conversation.
+  const say = hook ? () => {} : (line) => console.log(line);
   let ending;
   if (hook) {
     try {
@@ -399,11 +401,11 @@ function prune(flags) {
       const { pid, session } = readMark(path);
       const ended = ending !== undefined && session === ending;
       if (!ended && (pid ? alive(pid) : statSync(join(path, MARK)).mtimeMs > cutoff)) {
-        console.log(`kept ${path}${pid ? ` (session ${pid} running)` : ""}`);
+        say(`kept ${path}${pid ? ` (session ${pid} running)` : ""}`);
         continue;
       }
       if (!dry) rmSync(path, { recursive: true, force: true });
-      console.log(`${verb} ${path}`);
+      say(`${verb} ${path}`);
       links++;
     }
   }
@@ -423,7 +425,7 @@ function prune(flags) {
     if (!dry) rmSync(path, { recursive: true, force: true });
     dirs++;
   }
-  console.log(`${verb} ${dirs} temp folder(s) older than ${hours}h from ${tmp} and ${links} linked skill folder(s)`);
+  say(`${verb} ${dirs} temp folder(s) older than ${hours}h from ${tmp} and ${links} linked skill folder(s)`);
   return 0;
 }
 
