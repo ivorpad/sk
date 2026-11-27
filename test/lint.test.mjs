@@ -110,6 +110,17 @@ test("warnings do not fail a run unless --strict, and wording inside code is not
   assert.equal(w.run(w.dir, "--strict").status, 1);
 });
 
+test("steps written as Step N headings count, with the check anywhere under one, and a description may say \"should be used when\"", () => {
+  const headed = GOOD.replace(/^1\. .*\n2\. .*\n3\. (.*)\n/m, "## Step 1: List\n\nList the merged pull requests.\n\n## Step 2: Write\n\nGroup them by area.\n\n$1\n\n## After\n");
+  assert.match(headed, /## Step 2/);
+  const w = world(headed.replace("Use when the user asks", "This skill should be used when the user asks"));
+  assert.deepEqual(rules(w.run(w.dir, "--json")), []);
+  const unchecked = world(headed.replace(/Check the result.*\n/, "Save it.\n").replace(/Done when .*\n/, "Done when the file is saved.\n"));
+  assert.deepEqual(rules(unchecked.run(unchecked.dir, "--json")), ["steps"]);
+  const one = world(headed.replace("## Step 2: Write", "## Write"));
+  assert.deepEqual(rules(one.run(one.dir, "--json")), ["steps"]);
+});
+
 test("lint takes a library folder, a skill name, and --all, and says so when nothing matches", () => {
   const w = world();
   assert.match(w.run(join(w.root, "library")).stdout, /1 skill\(s\): 1 pass/);

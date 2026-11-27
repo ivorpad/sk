@@ -75,7 +75,7 @@ const RULES = [
       if (!d) return ["no description"];
       const out = [];
       if (d.length > 1024) out.push(`description is ${d.length} characters; the limit is 1024`);
-      if (!/\b(use (it |this |only )?(when|for|to|whenever|if|after|before)|when (the user|you|asked|a |an )|whenever|trigger(s|ed)? (on|when|by))\b/i.test(d)) {
+      if (!/\b(use (it |this |only )?(when|for|to|whenever|if|after|before)|used (when|for|whenever)|when (the user|you|asked|a |an )|whenever|trigger(s|ed)? (on|when|by))\b/i.test(d)) {
         out.push('description does not say when to use the skill; write "Does X. Use when Y."');
       }
       return out;
@@ -130,8 +130,12 @@ const RULES = [
     "error",
     ({ body, words }) => {
       const out = [];
-      // A step is a numbered line and the lines under it, up to the next step or a blank line.
-      const steps = words.match(/^[ \t]*\d+[.)][ \t]+\S.*(?:\n(?![ \t]*\d+[.)][ \t])(?![ \t]*$).*)*/gm) ?? [];
+      // A step is a numbered line and the lines under it, up to the next step or a blank line,
+      // or a "Step N" heading and everything under it up to the next heading.
+      const steps = [
+        ...(words.match(/^[ \t]*\d+[.)][ \t]+\S.*(?:\n(?![ \t]*\d+[.)][ \t])(?![ \t]*$).*)*/gm) ?? []),
+        ...(words.match(/^#{1,6}[ \t]+Step[ \t]+\d+\b.*(?:\n(?!#{1,6}[ \t]).*)*/gim) ?? []),
+      ];
       if (steps.length < 2) out.push("no numbered steps");
       else if (!steps.some((s) => /\b(check|verify|verifies|confirm|expect|make sure|ensure|should (print|show|return|exit|pass|list|be))\b/i.test(s))) out.push("no numbered step says how to check it worked");
       return out;
