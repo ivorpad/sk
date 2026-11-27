@@ -1,28 +1,41 @@
 // `sk mcp`: the library as an MCP server, for autocomplete in Claude Code.
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
-import { folders, library, localSkills } from "./library.mjs";
+import { folders, skillsIn } from "./library.mjs";
+import { libraries } from "./sources.mjs";
 
-// A minimal MCP server (JSON-RPC 2.0, one message per line on stdio) that lists
-// each library skill as a prompt named after its folder. Claude Code shows
-// prompts in its / menu as /<server>:<name> (MCP) and matches what you type
-// anywhere in that name, so /vau finds /lib:vault with no prefix to type.
-// Added with: claude mcp add -s user lib -- node <sk> mcp
+// A minimal MCP server (JSON-RPC 2.0) that lists each library skill as a prompt
+// named after its folder. Claude Code shows prompts in its / menu as
+// /<server>:<name> (MCP) and matches what you type anywhere in that name, so
+// /vau finds /lib:vault with no prefix to type.
 // Name the server something without "sk" in it: every entry carries the server
 // name, so typing /sk would list the whole library under the real /sk.
 // --resources also lists each skill as an @ resource. Claude Code ranks files
 // above resources, so the query has to start with the server name (@lib:vau),
 // and it adds two resource tools to every session while the server is connected.
-// The library is checked every few seconds; a change sends list_changed so
+// The library is every source the manifest names, else $SKILLS_HOME (sources.mjs).
+// It is checked every few seconds; a change sends list_changed so
 // Claude Code fetches the list again mid-session.
+//
+// Two transports:
+// - stdio (default), one message per line: every agent session starts its own
+//   copy. Added with: claude mcp add -s user lib -- node <sk> mcp
+// - --http [host:]port, Streamable HTTP: one shared copy for every session.
+//   /mcp serves prompts, /mcp/resources serves prompts and resources, so clients
+//   that want different listings still share the process. Stateless (no session
+//   IDs); list_changed goes out on each client's GET event stream. Binds
+//   127.0.0.1 unless a host is given, and refuses browser requests whose Origin
+//   is not localhost. Added with:
+//   claude mcp add -s user --transport http lib http://127.0.0.1:<port>/mcp
 export function mcp(flags) {
-  const withResources = flags.includes("--resources");
-  const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
   const brief = (s) => (s.description.length > 200 ? `${s.description.slice(0, 199)}…` : s.description);
   // /sk is already the way in, so the library's own copy of sk isn't offered.
   // A folder name two categories share is told apart by its category.
   const listed = () => {
-    const all = localSkills().filter((s) => s.name !== "sk");
+    const all = libraries()
+      .flatMap((root) => skillsIn(root))
+      .filter((s) => s.name !== "sk");
     const count = new Map();
     for (const s of all) count.set(s.name, (count.get(s.name) ?? 0) + 1);
     return all.map((s) =>
@@ -32,52 +45,110 @@ export function mcp(flags) {
     );
   };
   const find = (id) => listed().find((s) => s.id === id);
-  const handlers = {
-    initialize: (p) => ({
-      protocolVersion: p?.protocolVersion ?? "2025-06-18",
-      capabilities: {
-        prompts: { listChanged: true },
-        ...(withResources && { resources: { listChanged: true } }),
-      },
-      serverInfo: { name: "sk", version: "0.2.0" },
-    }),
-    ping: () => ({}),
-    "prompts/list": () => ({
-      prompts: listed().map((s) => ({
-        name: s.id,
-        title: s.title || s.name,
-        description: brief(s) || `Library skill ${s.path}`,
-      })),
-    }),
-    // No arguments: Claude Code splits what follows the command at spaces and
-    // would hand over only the first word. The request goes in the next message.
-    "prompts/get": (p) => {
-      const s = find(p?.name);
-      if (!s) throw { code: -32602, message: `no skill named ${p?.name} in ${library}` };
-      const text = `Load the library skill "${s.target}" with the sk skill. Call the Skill tool with skill "sk" (or "sk:sk" if it is listed that way) and args "use ${s.target}", then follow what it loads.`;
-      return { description: brief(s), messages: [{ role: "user", content: { type: "text", text } }] };
-    },
-  };
-  if (withResources) {
-    Object.assign(handlers, {
-      "resources/list": () => ({
-        resources: listed().map((s) => ({
-          uri: s.id,
+
+  const makeHandlers = (withResources) => {
+    const handlers = {
+      initialize: (p) => ({
+        protocolVersion: p?.protocolVersion ?? "2025-06-18",
+        capabilities: {
+          prompts: { listChanged: true },
+          tools: {},
+          ...(withResources && { resources: { listChanged: true } }),
+        },
+        serverInfo: { name: "sk", version: "0.3.0" },
+      }),
+      ping: () => ({}),
+      "tools/list": () => ({ tools: [] }),
+      "prompts/list": () => ({
+        prompts: listed().map((s) => ({
           name: s.id,
           title: s.title || s.name,
-          description: brief(s),
-          mimeType: "text/plain",
+          description: brief(s) || `Library skill ${s.path}`,
         })),
       }),
-      "resources/templates/list": () => ({ resourceTemplates: [] }),
-      "resources/read": (p) => {
-        const s = find(p?.uri);
-        if (!s) throw { code: -32002, message: `no skill named ${p?.uri} in ${library}` };
-        const text = `Library skill ${s.target} (${s.path}). The user picked it; load it with: node <sk> use ${s.target}`;
-        return { contents: [{ uri: s.id, mimeType: "text/plain", text }] };
+      // No arguments: Claude Code splits what follows the command at spaces and
+      // hands the server one word per declared argument. The model still gets
+      // the whole text in a <command-args> tag next to this prompt (Claude Code
+      // 2.1.317), so the prompt points the model there.
+      "prompts/get": (p) => {
+        const s = find(p?.name);
+        if (!s) throw { code: -32602, message: `no skill named ${p?.name} in ${libraries().join(", ")}` };
+        // "link", not "use": a model that follows the word would otherwise run
+        // `use --out` and read the skill as a file, which is not a loaded skill.
+        const text =
+          `Load the library skill "${s.target}" with the sk skill. Call the Skill tool with skill "sk" (or "sk:sk" if it is listed that way) and args "link ${s.target}". ` +
+          `With a Skill tool, which Claude Code has, that means three steps: run the sk script's link command for "${s.target}", call the Skill tool with the name it prints, then run its unlink command. ` +
+          `Only an agent with no Skill tool, or a link that fails, takes the text path (use ${s.target} --out). ` +
+          `Text typed after this command (the <command-args> tag) is the user's request for that skill.`;
+        return { description: brief(s), messages: [{ role: "user", content: { type: "text", text } }] };
       },
-    });
-  }
+    };
+    if (withResources) {
+      Object.assign(handlers, {
+        "resources/list": () => ({
+          resources: listed().map((s) => ({
+            uri: s.id,
+            name: s.id,
+            title: s.title || s.name,
+            description: brief(s),
+            mimeType: "text/plain",
+          })),
+        }),
+        "resources/templates/list": () => ({ resourceTemplates: [] }),
+        "resources/read": (p) => {
+          const s = find(p?.uri);
+          if (!s) throw { code: -32002, message: `no skill named ${p?.uri} in ${libraries().join(", ")}` };
+          const text = `Library skill ${s.target} (${s.path}). The user picked it; load it with: node <sk> use ${s.target}`;
+          return { contents: [{ uri: s.id, mimeType: "text/plain", text }] };
+        },
+      });
+    }
+    return handlers;
+  };
+
+  // One JSON-RPC message in, its reply out; null for notifications and client replies.
+  const answer = (handlers, msg) => {
+    if (msg === null || typeof msg !== "object" || msg.id === undefined || msg.method === undefined) return null;
+    const handler = handlers[msg.method];
+    if (!handler) return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `unknown method ${msg.method}` } };
+    try {
+      return { jsonrpc: "2.0", id: msg.id, result: handler(msg.params) };
+    } catch (e) {
+      return { jsonrpc: "2.0", id: msg.id, error: { code: e.code ?? -32603, message: e.message ?? String(e) } };
+    }
+  };
+
+  // Folder names only: reading 600 SKILL.md files every 5 seconds is wasteful.
+  const names = () =>
+    libraries()
+      .filter((root) => existsSync(root))
+      .flatMap((root) => folders(root).flatMap((top) => (existsSync(join(root, top, "SKILL.md")) ? [`${root}/${top}`] : folders(join(root, top)).map((sub) => `${root}/${top}/${sub}`))))
+      .join("\n");
+  // A folder that can't be read for a moment (a checkout, a sync, a permission change) would
+  // otherwise throw out of the timer and end the server, which Claude Code doesn't restart.
+  const scan = () => {
+    try {
+      return names();
+    } catch {
+      return null;
+    }
+  };
+  const watch = (onChange) => {
+    let seen = scan() ?? "";
+    setInterval(() => {
+      const now = scan();
+      if (now === null || now === seen) return;
+      seen = now;
+      onChange();
+    }, 5000).unref();
+  };
+
+  const at = flags.indexOf("--http");
+  if (at !== -1) return serveHttp(flags[at + 1], makeHandlers, answer, watch);
+
+  const withResources = flags.includes("--resources");
+  const handlers = makeHandlers(withResources);
+  const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
   let buffer = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => {
@@ -94,17 +165,8 @@ export function mcp(flags) {
         send({ id: null, error: { code: -32700, message: "parse error" } });
         continue;
       }
-      if (msg.id === undefined) continue; // a notification
-      const handler = handlers[msg.method];
-      if (!handler) {
-        send({ id: msg.id, error: { code: -32601, message: `unknown method ${msg.method}` } });
-        continue;
-      }
-      try {
-        send({ id: msg.id, result: handler(msg.params) });
-      } catch (e) {
-        send({ id: msg.id, error: { code: e.code ?? -32603, message: e.message ?? String(e) } });
-      }
+      const reply = answer(handlers, msg);
+      if (reply) send(reply);
     }
   });
   // Let a queued reply flush before exiting: a pipe holds about 64 KB and a big library's prompt list is larger.
@@ -112,23 +174,86 @@ export function mcp(flags) {
     setTimeout(() => process.exit(0), 2000).unref();
     process.stdout.write("", () => process.exit(0));
   });
-  // Folder names only: reading 600 SKILL.md files every 5 seconds is wasteful.
-  const names = () =>
-    existsSync(library)
-      ? folders(library)
-          .flatMap((top) =>
-            existsSync(join(library, top, "SKILL.md"))
-              ? [top]
-              : folders(join(library, top)).map((sub) => `${top}/${sub}`),
-          )
-          .join("\n")
-      : "";
-  let seen = names();
-  setInterval(() => {
-    const now = names();
-    if (now === seen) return;
-    seen = now;
+  watch(() => {
     send({ method: "notifications/prompts/list_changed" });
     if (withResources) send({ method: "notifications/resources/list_changed" });
-  }, 5000).unref();
+  });
+}
+
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+const MAX_BODY = 1 << 20;
+
+function serveHttp(spec, makeHandlers, answer, watch) {
+  const [host, port] = spec?.includes(":") ? [spec.slice(0, spec.lastIndexOf(":")), spec.slice(spec.lastIndexOf(":") + 1)] : ["127.0.0.1", spec];
+  if (!/^\d+$/.test(port ?? "")) {
+    console.error("usage: node sk.mjs mcp --http [host:]port");
+    process.exit(2);
+  }
+  const endpoints = { "/mcp": makeHandlers(false), "/mcp/resources": makeHandlers(true) };
+  const streams = new Set(); // { res, withResources }
+  const json = (res, status, body) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(body === undefined ? undefined : JSON.stringify(body));
+  };
+
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, "http://localhost").pathname.replace(/\/+$/, "");
+    const handlers = endpoints[path];
+    if (!handlers) return json(res, 404, { error: "not found; use /mcp or /mcp/resources" });
+    if (req.headers.origin && !LOCAL_ORIGIN.test(req.headers.origin)) return json(res, 403, { error: "origin not allowed" });
+
+    if (req.method === "GET") {
+      if (!String(req.headers.accept ?? "").includes("text/event-stream")) {
+        res.writeHead(405, { Allow: "POST, GET" });
+        return res.end();
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+      res.write(": sk\n\n");
+      const stream = { res, withResources: path === "/mcp/resources" };
+      streams.add(stream);
+      req.on("close", () => streams.delete(stream));
+      return;
+    }
+    if (req.method !== "POST") {
+      res.writeHead(405, { Allow: "POST, GET" });
+      return res.end();
+    }
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) req.destroy();
+      else chunks.push(chunk);
+    });
+    req.on("end", () => {
+      let msg;
+      try {
+        msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
+      }
+      // Batches came from the 2025-03-26 revision; answer them the same way.
+      const replies = (Array.isArray(msg) ? msg : [msg]).map((m) => answer(handlers, m)).filter(Boolean);
+      if (replies.length === 0) {
+        res.writeHead(202);
+        return res.end();
+      }
+      json(res, 200, Array.isArray(msg) ? replies : replies[0]);
+    });
+  });
+
+  // Keep idle event streams open through proxies and sleep.
+  setInterval(() => {
+    for (const { res } of streams) res.write(": ping\n\n");
+  }, 25000).unref();
+  watch(() => {
+    for (const { res, withResources } of streams) {
+      res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/prompts/list_changed" })}\n\n`);
+      if (withResources) {
+        res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/resources/list_changed" })}\n\n`);
+      }
+    }
+  });
+  // Port 0 asks the system for a free one; the line below says which it gave.
+  server.listen(Number(port), host, () => console.error(`sk mcp: http://${host}:${server.address().port}/mcp and /mcp/resources`));
 }
