@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -142,4 +142,20 @@ test("telemetry login hands the key to the Keychain on stdin, never in argv", ()
   assert.ok(log.split("\n").filter((l) => l.startsWith("argv:")).every((l) => !l.includes("tok.abc-123")));
   const bad = spawnSync(process.execPath, [cli, "telemetry", "login"], { env, input: 'a"b' });
   assert.notEqual(bad.status, 0);
+});
+
+test("a send the collector refuses is logged with its status, without the payload", async () => {
+  const placed = [{ row: { ts: new Date().toISOString(), agent: "claude", event: "prompt", session: "s" }, traceId: "a".repeat(32), spanId: "b".repeat(16), parentId: null }];
+  const refused = join(root, "refused.json");
+  writeFileSync(refused, JSON.stringify({ telemetry: { otlp: { endpoint: endpoint.replace("/v1/traces", "/nowhere"), credential: "keychain:sk-test" } } }));
+  // The collector runs in this process, so the sender must not block it.
+  const child = spawn(process.execPath, [cli, "telemetry", "send"], {
+    env: { ...env, SK_MANIFEST: refused, SK_SPANS: JSON.stringify(placed) },
+    stdio: "ignore",
+  });
+  const status = await new Promise((r) => child.on("exit", r));
+  assert.equal(status, 1);
+  const log = readFileSync(join(state, "hook-errors.log"), "utf8");
+  assert.match(log, /telemetry send HTTP 404\n$/);
+  assert.doesNotMatch(log, /kc-token|"prompt"/);
 });

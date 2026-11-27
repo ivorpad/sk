@@ -4,9 +4,10 @@
 // back through Phoenix's REST API.
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cliPath } from "./distribution.ts";
-import { manifestPath } from "./paths.ts";
+import { manifestPath, stateDir } from "./paths.ts";
 
 const PROJECT = "sk";
 const EVENTS = new Set([
@@ -155,7 +156,25 @@ export function dispatch(placed: Placed[]) {
   }
 }
 
+// A detached sender has no one to tell, so a failed send goes to the same log
+// as other hook problems. It names the reason, never the payload.
+function report(reason: string) {
+  try {
+    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+    appendFileSync(join(stateDir(), "hook-errors.log"), `${new Date().toISOString()} telemetry send ${reason}\n`, { mode: 0o600 });
+  } catch {}
+}
+
 async function send() {
+  try {
+    return await post();
+  } catch (e) {
+    report((e as Error).message);
+    return 1;
+  }
+}
+
+async function post() {
   const config = sink();
   if (!config) return 0;
   const placed: Placed[] = JSON.parse(process.env.SK_SPANS ?? "[]");
@@ -174,7 +193,9 @@ async function send() {
     body: codec.serializeRequest(spans) as Uint8Array<ArrayBuffer>,
   });
   await res.body?.cancel();
-  return res.ok ? 0 : 1;
+  if (res.ok) return 0;
+  report("HTTP " + res.status);
+  return 1;
 }
 
 function login(args: string[]) {
