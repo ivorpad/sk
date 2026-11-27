@@ -66,7 +66,7 @@ export function mcp(flags) {
           tools: {},
           ...(withResources && { resources: { listChanged: true } }),
         },
-        serverInfo: { name: "sk", version: "0.3.0" },
+        serverInfo: { name: "sk", version: JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")).version },
       }),
       ping: () => ({}),
       "tools/list": () => ({ tools: [] }),

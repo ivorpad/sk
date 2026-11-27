@@ -8,6 +8,8 @@ Agents normally put installed skill descriptions in context at the start of ever
 
 ## Install
 
+For the local 0.4.0 build, run `sk setup --dry-run` to preview native registration. The local QA guide covers installation from a tarball, picker checks, undo and optional Phoenix export. [Local installation and QA](docs/local-qa.md)
+
 On Claude Code, as a plugin:
 
 ```

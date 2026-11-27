@@ -6,6 +6,7 @@ import { agentHomes, stateDir as stateFolder } from "./paths.mjs";
 import { record } from "./telemetry.mjs";
 import { inputs } from "./classify.mjs";
 import { catalog, libraries } from "./sources.mjs";
+import { scheduleFlush } from "./ship.mjs";
 import { stamp } from "./stamp.mjs";
 
 function real(path) {
@@ -233,6 +234,7 @@ export function hook(agent, line) {
     const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
     if (inject.length) process.stdout.write(inject.join("\n\n") + "\n");
     record(agent, event, [...loads, ...extraLoads(agent, event)]);
+    if (["SessionStart", "SessionEnd", "sessionStart", "sessionEnd", "session.created", "session.deleted", "session.idle"].includes(name)) scheduleFlush();
   } catch (e) {
     try {
       const stateDir = stateFolder();

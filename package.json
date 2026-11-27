@@ -1,6 +1,6 @@
 {
   "name": "@ivorpad/sk",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "One skill that loads every other skill on demand, and a CLI that installs the few you always want into Claude Code, Codex, OpenCode and Cursor from one manifest.",
   "license": "MIT",
   "author": "Ivor Padilla",
@@ -31,8 +31,11 @@
   },
   "optionalDependencies": {
     "@cloudflare/codemode": "0.5.6",
+    "@opentelemetry/otlp-transformer": "0.209.0",
     "esbuild": "0.28.2",
-    "jsonc-parser": "3.3.1",
     "miniflare": "4.20260730.0"
+  },
+  "dependencies": {
+    "jsonc-parser": "3.3.1"
   }
 }

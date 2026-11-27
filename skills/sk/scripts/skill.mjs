@@ -37,7 +37,7 @@ const folders = [dirname(process.execPath), ...(process.env.PATH ?? "").split(de
 // SK_BIN names the sk to run, for a machine with more than one.
 const found = process.env.SK_BIN || folders.flatMap((f) => names.map((n) => join(f, n))).find((p) => existsSync(p));
 const missing = () => {
-  console.error("sk is not installed. Install it with: npm install -g @ivorpad/sk");
+  console.error("sk is not installed. Install it with: npm install -g github:ivorpad/sk");
   process.exit(127);
 };
 if (!found || !existsSync(found)) missing();

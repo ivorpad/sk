@@ -176,7 +176,12 @@ function rewrite(agent, before, argv, file, remove = false, original = null) {
   return same(was, config) ? before : JSON.stringify(config, null, 2) + "\n";
 }
 
-export function installHooks(remove = false) {
+export function hookReceipt(agent) {
+  const file = join(agentHomes()[agent], {claude:"settings.json", codex:"hooks.json", cursor:"hooks.json", opencode:"plugins/sk-telemetry.js"}[agent]);
+  return join(stateDir(), "hook-installs", hash(file) + ".json");
+}
+
+export function installHooks(remove = false, only) {
   const homes = agentHomes();
   const argv = executable();
   const files = { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" };
@@ -205,6 +210,7 @@ export function installHooks(remove = false) {
     }
     acquired = true;
     for (const [agent, name] of Object.entries(files)) {
+      if (only && !only.includes(agent)) continue;
       const file = join(homes[agent], name);
       const receipt = join(stateDir(), "hook-installs", hash(file) + ".json");
       const saved = JSON.parse(read(receipt));

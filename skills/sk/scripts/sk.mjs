@@ -441,9 +441,24 @@ switch (command) {
   }
   case "sync":
     process.exit(sync(rest));
+  case "--version":
+    console.log(JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")).version);
+    break;
+  case "setup":
+  case "update":
   case "uninstall":
-    if (rest.length !== 1 || rest[0] !== "--hooks") fail("usage: sk uninstall --hooks");
-    process.exit(installHooks(true));
+  case "doctor":
+  case "service":
+  case "telemetry": {
+    try {
+      if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true));
+      if (command === "doctor") process.exitCode = await (await import("./doctor.mjs")).doctor(rest);
+      else if (command === "telemetry") process.exitCode = await (await import("./ship.mjs")).telemetry(rest);
+      else if (command === "service") process.exitCode = await (await import("./service.mjs")).service(rest);
+      else process.exitCode = await (await import("./setup.mjs")).setup(command,rest);
+    } catch (error) { fail(error.message); }
+    break;
+  }
   case "hook":
     if (rest[0] === "opencode" && rest[1] === "--stream") {
       const { createInterface } = await import("node:readline");
@@ -458,6 +473,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | codemode gen|run|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
+      "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry flush | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | codemode gen|run|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
     );
 }
