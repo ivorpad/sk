@@ -38,7 +38,7 @@ test("one manifest produces scoped workflow pickers, updates them, and removes o
   };
   const write = (file: string, codeMode: unknown) => writeFileSync(file, JSON.stringify({ codeMode }));
   const paths = (name: string) => [
-    join(root, ".claude/commands", name + ".md"),
+    join(root, ".claude/commands", name, "SKILL.md"),
     join(root, ".agents/skills", name, "SKILL.md"),
     join(root, ".agents/skills", name, "agents/openai.yaml"),
     join(root, ".opencode/commands", name + ".md"),
@@ -78,6 +78,22 @@ test("one manifest produces scoped workflow pickers, updates them, and removes o
   run([]);
   assertShared(paths("owner"));
   assert.ok(!existsSync(cursorCopy("owner")));
+  const flatClaude = join(root, ".claude/commands/owner.md");
+  symlinkSync("../../.agents/skills/owner/SKILL.md", flatClaude);
+  rmSync(paths("owner")[0]);
+  run([]);
+  assert.ok(!lstatSync(flatClaude, { throwIfNoEntry: false }));
+  assertShared(paths("owner"));
+  const subcommand = join(dirname(paths("owner")[0]), "custom.md");
+  writeFileSync(subcommand, "personal subcommand");
+  run([]);
+  const alternate = join(root, ".claude/skills/owner/SKILL.md");
+  assert.equal(realpathSync(alternate), realpathSync(paths("owner")[1]));
+  assert.ok(!existsSync(paths("owner")[0]));
+  assert.equal(readFileSync(subcommand, "utf8"), "personal subcommand");
+  rmSync(subcommand);
+  run([]);
+  assert.ok(!lstatSync(alternate, { throwIfNoEntry: false }));
   const linkInode = lstatSync(paths("owner")[0]).ino;
   write(config, { tickets: { workflows: { owner: { file: "./owner.ts", description: "Updated in the manifest." } } } });
   run([]);
@@ -102,8 +118,8 @@ test("one manifest produces scoped workflow pickers, updates them, and removes o
   assert.ok(paths("owner").every((file) => !existsSync(file)));
   assertShared(paths("ticket-owner"));
   assert.match(readFileSync(paths("ticket-owner")[0], "utf8"), /Find the owner/);
-  assert.ok(existsSync(join(home, ".claude/commands/manual.md")));
-  assert.ok(!existsSync(join(home, ".claude/commands/ticket-owner.md")));
+  assert.ok(existsSync(join(home, ".claude/commands/manual/SKILL.md")));
+  assert.ok(!existsSync(join(home, ".claude/commands/ticket-owner/SKILL.md")));
   run([], true, home);
   assert.ok(paths("ticket-owner").every(existsSync));
   rmSync(paths("ticket-owner")[0]);
@@ -123,7 +139,7 @@ test("one manifest produces scoped workflow pickers, updates them, and removes o
   write(config, {});
   write(personal, {});
   run([]);
-  assert.ok(!existsSync(join(home, ".claude/commands/manual.md")));
+  assert.ok(!existsSync(join(home, ".claude/commands/manual/SKILL.md")));
   // Deleting the last manifest should prune dangling links on the next launch.
   rmSync(personal);
   write(config, { a: { workflows: { gone: "./gone.ts" } } });

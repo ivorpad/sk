@@ -1127,48 +1127,76 @@ function ownedCommand(text) {
   const mark = claudeMarker.exec(text ?? "");
   return !!text && !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
 }
+function hasClaudeSubcommands(dir) {
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+  try {
+    return readdirSync4(dir, { withFileTypes: true }).some((entry3) => entry3.name !== "SKILL.md" && (entry3.isDirectory() || /\.md$/i.test(entry3.name)));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return false;
+  }
+}
 function claudeCommands(home, skills2, enabled, { dry, unattended }) {
   if (!enabled && unattended || enabled && !skills2.length) return [];
   const root = join8(home, "commands");
-  const directory = existsSync7(root) ? readdirSync4(root, { withFileTypes: true }) : [];
-  const existing = new Map(directory.filter((f) => /\.md$/i.test(f.name)).map((f) => [f.name.toLowerCase(), f]));
-  const own = /* @__PURE__ */ new Map();
-  for (const [key2, f] of existing) {
-    if (!f.isFile()) continue;
-    const text = readFileSync7(join8(root, f.name), "utf8");
-    if (ownedCommand(text)) own.set(key2, text);
+  const skillsRoot = join8(home, "skills");
+  const owned3 = /* @__PURE__ */ new Map(), folders2 = /* @__PURE__ */ new Map();
+  const occupied = /* @__PURE__ */ new Set(), namespaces = /* @__PURE__ */ new Set();
+  for (const dir of [root, skillsRoot]) {
+    if (!existsSync7(dir)) continue;
+    for (const item of readdirSync4(dir, { withFileTypes: true })) {
+      const path = join8(dir, item.name);
+      const flat = dir === root && !item.isDirectory() && /\.md$/i.test(item.name);
+      const key2 = (flat ? item.name.slice(0, -3) : item.name).toLowerCase();
+      const file = flat ? path : join8(path, "SKILL.md");
+      const regular = flat ? item.isFile() : item.isDirectory() && lstatSync(file, { throwIfNoEntry: false })?.isFile();
+      const text = regular ? read(file) : void 0;
+      if (item.isDirectory()) folders2.set(join8(dir, key2), item.name);
+      if (dir === root && item.isDirectory() && hasClaudeSubcommands(path)) namespaces.add(key2);
+      if (text && ownedCommand(text)) owned3.set(file, text);
+      else if (!item.isDirectory() || lstatSync(file, { throwIfNoEntry: false }) || dir === skillsRoot) occupied.add(key2);
+    }
   }
-  const used = /* @__PURE__ */ new Set();
+  const used = /* @__PURE__ */ new Set(), keep = /* @__PURE__ */ new Set();
   const notes = [];
   let written = 0, removed = 0;
   for (const s of enabled ? skills2 : []) {
     const name = claudeCommandName(s.id);
     if (!name || name.startsWith(".")) continue;
-    const filename = name + ".md", key2 = filename.toLowerCase();
+    const key2 = name.toLowerCase();
     if (used.has(key2)) {
       notes.push("Claude command /" + name + " already represents another library skill; use the lib menu for " + s.id);
       continue;
     }
-    if (existsSync7(join8(home, "skills", name, "SKILL.md")) || existing.has(key2) && !own.has(key2)) {
+    if (occupied.has(key2)) {
       notes.push("Kept existing Claude command /" + name + "; use the lib menu for " + s.id);
       continue;
     }
     used.add(key2);
+    const dir = namespaces.has(key2) ? skillsRoot : root;
+    const file = join8(dir, folders2.get(join8(dir, key2)) ?? name, "SKILL.md");
+    keep.add(file);
     const body = entry(s, { name, "disable-model-invocation": "true", "sk-library-id": quote(s.id) });
     const text = body.replace(/^---\n/, "---\nsk-menu-sha256: " + commandHash(body) + "\n");
-    if (own.get(key2) === text) continue;
+    if (owned3.get(file) === text) continue;
     written++;
     if (dry) continue;
-    mkdirSync4(root, { recursive: true, mode: 448 });
-    const file = join8(root, existing.get(key2)?.name ?? filename);
-    if (!own.has(key2)) writeFileSync3(file, text, { flag: "wx", mode: 384 });
-    else rewrite(file, text);
+    mkdirSync4(dirname4(file), { recursive: true, mode: 448 });
+    if (owned3.has(file)) rewrite(file, text);
+    else {
+      try {
+        writeFileSync3(file, text, { flag: "wx", mode: 384 });
+      } catch (error) {
+        if (error.code !== "EEXIST" || read(file) !== text) throw error;
+      }
+    }
   }
-  for (const [key2, before] of own) {
-    if (used.has(key2)) continue;
-    const file = join8(root, existing.get(key2).name);
-    if (read(file) !== before) continue;
-    if (!dry) rmSync3(file);
+  for (const [file, before] of owned3) {
+    if (keep.has(file) || !lstatSync(file, { throwIfNoEntry: false })?.isFile() || read(file) !== before) continue;
+    if (!dry) {
+      rmSync3(file, { force: true });
+      if (dirname4(file) !== root) fold(dirname4(file), dirname4(file));
+    }
     removed++;
   }
   if (written || removed) notes.push((dry ? "would" : "did") + " update Claude short commands: " + written + " written, " + removed + " removed");
@@ -1176,12 +1204,18 @@ function claudeCommands(home, skills2, enabled, { dry, unattended }) {
 }
 function claudeCommandId(home, name) {
   if (!/^[a-z0-9_-][a-z0-9._-]*$/i.test(name)) return;
-  const file = join8(home, "commands", name + ".md");
-  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
-  const text = read(file);
-  if (!text || !ownedCommand(text)) return;
-  const id2 = /^sk-library-id: (".*")$/m.exec(text)?.[1];
-  if (id2) return JSON.parse(id2);
+  const dir = join8(home, "commands", name);
+  const files4 = lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? [join8(dir, "SKILL.md"), dir + ".md"] : [dir + ".md"];
+  const skill2 = join8(home, "skills", name);
+  if (lstatSync(skill2, { throwIfNoEntry: false })?.isDirectory()) files4.push(join8(skill2, "SKILL.md"));
+  for (const file of files4) {
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+    const text = read(file);
+    if (text && ownedCommand(text)) {
+      const id2 = /^sk-library-id: (".*")$/m.exec(text)?.[1];
+      if (id2) return JSON.parse(id2);
+    }
+  }
 }
 function menus(manifest, skills2, { dry, unattended, sourceRoot }) {
   const { agents: agents2 } = wanted(manifest);
@@ -1383,12 +1417,20 @@ function owned(text) {
   const body = text.slice(0, text.lastIndexOf("\n", text.length - 2) + 1);
   return text === signed(body) || text === signed(body, true);
 }
+function claudePaths(home, name) {
+  const alias2 = claudeCommandName(name);
+  const dir = join10(home, "commands", alias2);
+  const command2 = join10(dir, "SKILL.md");
+  const skill2 = join10(home, "skills", alias2, "SKILL.md");
+  const namespace = hasClaudeSubcommands(dir);
+  return { selected: namespace ? skill2 : command2, alternate: namespace ? command2 : skill2, legacy: dir + ".md" };
+}
 function files2(home, name) {
   return [
     { client: "codex", file: join10(home.codex, "skills", name, "SKILL.md") },
     { client: "codex", file: join10(home.codex, "skills", name, "agents", "openai.yaml") },
     { client: "cursor", file: join10(home.cursor, "skills", name, "SKILL.md") },
-    { client: "claude", file: join10(home.claude, "commands", claudeCommandName(name) + ".md") },
+    { client: "claude", file: claudePaths(home.claude, name).selected },
     { client: "opencode", file: join10(home.opencode, "commands", name + ".md") }
   ];
 }
@@ -1504,8 +1546,11 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false) {
       const paths = files2(h, name);
       const primary = paths.find(({ client }) => allowed2.includes(client))?.file;
       const cursorReadsCodex = allowed2.includes("codex") && (root !== void 0 || resolve3(h.codex) === join10(homedir5(), ".codex"));
-      for (const { client, file } of paths) {
-        const install = workflow && allowed2.includes(client) && primary !== void 0;
+      const { legacy, alternate } = claudePaths(h.claude, name);
+      const knownPaths = [...paths, ...[legacy, alternate].map((file) => ({ client: "claude", file }))];
+      for (const { client, file } of knownPaths) {
+        if (file === alternate && (!before.includes(name) || !lstatSync2(dirname6(file), { throwIfNoEntry: false })?.isDirectory())) continue;
+        const install = workflow && allowed2.includes(client) && primary !== void 0 && file !== alternate;
         const redundant = client === "cursor" && cursorReadsCodex;
         if (root) inside(root, file);
         else if (existsSync9(h[client])) inside(h[client], file);
@@ -1514,13 +1559,13 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false) {
         if (!install && destinations.has(file)) continue;
         const old = current(file);
         let next;
-        if (install && !redundant) {
+        if (install && !redundant && file !== legacy) {
           if (file === primary) next = asFile(content(name, workflow));
           else if (file.endsWith("openai.yaml")) next = asFile(signed("policy:\n  allow_implicit_invocation: false\n", true));
           else next = { kind: "link", value: relative(dirname6(file), primary) };
         }
         if (same(old, next)) continue;
-        const managed = old?.kind === "link" ? before.includes(name) && paths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative(dirname6(file), p.file)) : old && owned(old.value);
+        const managed = old?.kind === "link" ? before.includes(name) && knownPaths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative(dirname6(file), p.file)) : old && owned(old.value);
         if (old && !managed) {
           if (install)
             throw Error(
@@ -4929,7 +4974,7 @@ var init_find = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/scanner.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
   const len = text.length;
   let pos = 0, value = "", tokenOffset = 0, token = 16, lineNumber = 0, lineStartOffset = 0, tokenLineStartOffset = 0, prevTokenLineStartOffset = 0, scanError = 0;
@@ -5268,7 +5313,7 @@ function isDigit(ch) {
 }
 var CharacterCodes;
 var init_scanner = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
     "use strict";
     (function(CharacterCodes2) {
       CharacterCodes2[CharacterCodes2["lineFeed"] = 10] = "lineFeed";
@@ -5355,10 +5400,10 @@ var init_scanner = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/string-intern.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js
 var cachedSpaces, maxCachedValues, cachedBreakLinesWithSpaces, supportedEols;
 var init_string_intern = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
     cachedSpaces = new Array(20).fill(0).map((_, index2) => {
       return " ".repeat(index2);
     });
@@ -5391,7 +5436,7 @@ var init_string_intern = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/format.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js
 function format(documentText, range, options2) {
   let initialIndentLevel;
   let formatText;
@@ -5627,14 +5672,14 @@ function isEOL(text, offset) {
   return "\r\n".indexOf(text.charAt(offset)) !== -1;
 }
 var init_format = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/format.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js"() {
     "use strict";
     init_scanner();
     init_string_intern();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/parser.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js
 function getLocation(text, position) {
   const segments = [];
   const earlyReturnException = new Object();
@@ -6283,7 +6328,7 @@ function getNodeType(value) {
 }
 var ParseOptions;
 var init_parser = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
     "use strict";
     init_scanner();
     (function(ParseOptions2) {
@@ -6294,7 +6339,7 @@ var init_parser = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/edit.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js
 function setProperty(text, originalPath, value, options2) {
   const path = originalPath.slice();
   const errors = [];
@@ -6438,14 +6483,14 @@ function applyEdit(text, edit3) {
   return text.substring(0, edit3.offset) + edit3.content + text.substring(edit3.offset + edit3.length);
 }
 var init_edit = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
     "use strict";
     init_format();
     init_parser();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/main.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js
 var main_exports = {};
 __export(main_exports, {
   ParseErrorCode: () => ParseErrorCode,
@@ -6531,7 +6576,7 @@ function applyEdits(text, edits) {
 }
 var createScanner2, ScanError, SyntaxKind, getLocation2, parse3, parseTree2, findNodeAtLocation2, findNodeAtOffset2, getNodePath2, getNodeValue2, visit2, stripComments2, ParseErrorCode;
 var init_main = __esm({
-  "node_modules/jsonc-parser/lib/esm/main.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js"() {
     "use strict";
     init_format();
     init_edit();

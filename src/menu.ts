@@ -350,50 +350,84 @@ function ownedCommand(text: string | undefined) {
   return !!text && !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
 }
 
+// A directory-level command hides Markdown commands nested beneath it in Claude.
+export function hasClaudeSubcommands(dir: string) {
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+  try {
+    return readdirSync(dir, { withFileTypes: true }).some(entry =>
+      entry.name !== "SKILL.md" && (entry.isDirectory() || /\.md$/i.test(entry.name)));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return false;
+  }
+}
+
 // The commands folder is shared with the user. A checksum distinguishes an
 // untouched generated file from an independently created or edited command.
 function claudeCommands(home: string, skills: MenuSkill[], enabled: boolean, { dry, unattended }: MenuOptions) {
   if ((!enabled && unattended) || (enabled && !skills.length)) return [];
   const root = join(home, "commands");
-  const directory = existsSync(root) ? readdirSync(root, { withFileTypes: true }) : [];
-  const existing = new Map(directory.filter((f) => /\.md$/i.test(f.name)).map((f) => [f.name.toLowerCase(), f]));
-  const own = new Map<string, string>();
-  for (const [key, f] of existing) {
-    if (!f.isFile()) continue;
-    const text = readFileSync(join(root, f.name), "utf8");
-    if (ownedCommand(text)) own.set(key, text);
+  const skillsRoot = join(home, "skills");
+  const owned = new Map<string, string>(), folders = new Map<string, string>();
+  const occupied = new Set<string>(), namespaces = new Set<string>();
+  for (const dir of [root, skillsRoot]) {
+    if (!existsSync(dir)) continue;
+    for (const item of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, item.name);
+      const flat = dir === root && !item.isDirectory() && /\.md$/i.test(item.name);
+      const key = (flat ? item.name.slice(0, -3) : item.name).toLowerCase();
+      const file = flat ? path : join(path, "SKILL.md");
+      const regular = flat ? item.isFile() : item.isDirectory() && lstatSync(file, { throwIfNoEntry: false })?.isFile();
+      const text = regular ? read(file) : undefined;
+      if (item.isDirectory()) folders.set(join(dir, key), item.name);
+      if (dir === root && item.isDirectory() && hasClaudeSubcommands(path)) namespaces.add(key);
+      if (text && ownedCommand(text)) owned.set(file, text);
+      else if (!item.isDirectory() || lstatSync(file, { throwIfNoEntry: false }) || dir === skillsRoot) occupied.add(key);
+    }
   }
-  const used = new Set();
+  const used = new Set<string>(), keep = new Set<string>();
   const notes = [];
   let written = 0, removed = 0;
   for (const s of enabled ? skills : []) {
     const name = claudeCommandName(s.id);
     if (!name || name.startsWith(".")) continue;
-    const filename = name + ".md", key = filename.toLowerCase();
+    const key = name.toLowerCase();
     if (used.has(key)) {
       notes.push("Claude command /" + name + " already represents another library skill; use the lib menu for " + s.id);
       continue;
     }
-    if (existsSync(join(home, "skills", name, "SKILL.md")) || (existing.has(key) && !own.has(key))) {
+    if (occupied.has(key)) {
       notes.push("Kept existing Claude command /" + name + "; use the lib menu for " + s.id);
       continue;
     }
     used.add(key);
+    // Cursor imports flat Claude commands separately from its skills. Claude
+    // also accepts this directory form, which leaves Cursor one skill row.
+    // Putting SKILL.md beside a personal subcommand hides that subcommand in Claude.
+    const dir = namespaces.has(key) ? skillsRoot : root;
+    const file = join(dir, folders.get(join(dir, key)) ?? name, "SKILL.md");
+    keep.add(file);
     const body = entry(s, { name, "disable-model-invocation": "true", "sk-library-id": quote(s.id) });
     const text = body.replace(/^---\n/, "---\nsk-menu-sha256: " + commandHash(body) + "\n");
-    if (own.get(key) === text) continue;
+    if (owned.get(file) === text) continue;
     written++;
     if (dry) continue;
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    const file = join(root, existing.get(key)?.name ?? filename);
-    if (!own.has(key)) writeFileSync(file, text, { flag: "wx", mode: 0o600 });
-    else rewrite(file, text);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    if (owned.has(file)) rewrite(file, text);
+    else {
+      try {
+        writeFileSync(file, text, { flag: "wx", mode: 0o600 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || read(file) !== text) throw error;
+      }
+    }
   }
-  for (const [key, before] of own) {
-    if (used.has(key)) continue;
-    const file = join(root, existing.get(key)!.name);
-    if (read(file) !== before) continue;
-    if (!dry) rmSync(file);
+  for (const [file, before] of owned) {
+    if (keep.has(file) || !lstatSync(file, { throwIfNoEntry: false })?.isFile() || read(file) !== before) continue;
+    if (!dry) {
+      rmSync(file, { force: true });
+      if (dirname(file) !== root) fold(dirname(file), dirname(file));
+    }
     removed++;
   }
   if (written || removed) notes.push((dry ? "would" : "did") + " update Claude short commands: " + written + " written, " + removed + " removed");
@@ -402,12 +436,18 @@ function claudeCommands(home: string, skills: MenuSkill[], enabled: boolean, { d
 
 export function claudeCommandId(home: string, name: string): string | undefined {
   if (!/^[a-z0-9_-][a-z0-9._-]*$/i.test(name)) return;
-  const file = join(home, "commands", name + ".md");
-  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
-  const text = read(file);
-  if (!text || !ownedCommand(text)) return;
-  const id = /^sk-library-id: (".*")$/m.exec(text)?.[1];
-  if (id) return JSON.parse(id);
+  const dir = join(home, "commands", name);
+  const files = lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? [join(dir, "SKILL.md"), dir + ".md"] : [dir + ".md"];
+  const skill = join(home, "skills", name);
+  if (lstatSync(skill, { throwIfNoEntry: false })?.isDirectory()) files.push(join(skill, "SKILL.md"));
+  for (const file of files) {
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+    const text = read(file);
+    if (text && ownedCommand(text)) {
+      const id = /^sk-library-id: (".*")$/m.exec(text)?.[1];
+      if (id) return JSON.parse(id);
+    }
+  }
 }
 
 // Called by sync once the sources are in place. `skills` is the catalog.

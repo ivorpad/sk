@@ -111,7 +111,7 @@ OpenCode lists MCP prompts in its `/` menu as `/lib:<name>`, with a `:` in a nam
 
 or, with no shared server running, `{ "type": "local", "command": ["sk", "mcp", "--text"], "enabled": true }`. Text typed after the command is dropped, as in Claude Code, so the request goes in the next message.
 
-In Claude Code, `"menu": true` and `sk sync` make short commands such as `/outline` available from any directory. Start a fresh session with plain `claude`. Each generated file in `~/.claude/commands/` has `disable-model-invocation: true`. Claude loads the instructions when you select the command. The MCP spelling remains available. Existing personal commands keep their names. Built-in names receive an `sk-` prefix, as does `/sk-skill` because Claude treats a file named `SKILL.md` as a directory-level instruction.
+In Claude Code, `"menu": true` and `sk sync` make short commands such as `/outline` available from any directory. Start a fresh session with plain `claude`. Generated aliases use `~/.claude/commands/<name>/SKILL.md` with `disable-model-invocation: true`. Cursor skips that command layout and shows its own skill row once. If the name already groups personal subcommands, sk puts the alias in Claude’s skills folder to keep those subcommands accessible. Claude loads the instructions when you select the command. The MCP spelling remains available. Existing personal commands keep their names. Built-in names receive an `sk-` prefix, as does `/sk-skill` because Claude treats a file named `SKILL.md` as a directory-level instruction.
 
 Codex and Cursor list only what is on disk. Put `"menu": true` in sk's manifest (or `"menu": ["codex"]`) and `sk sync` writes one small entry per library skill where that agent alone looks:
 

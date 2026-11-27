@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { claudeCommandName } from "./menu.ts";
+import { claudeCommandName, hasClaudeSubcommands } from "./menu.ts";
 import { agentHomes, stateDir } from "./paths.ts";
 import { codePolicies, layerFiles, manifestLayers, type CodeWorkflow } from "./manifest-layers.ts";
 
@@ -38,12 +38,20 @@ function owned(text: string) {
   const body = text.slice(0, text.lastIndexOf("\n", text.length - 2) + 1);
   return text === signed(body) || text === signed(body, true);
 }
+function claudePaths(home: string, name: string) {
+  const alias = claudeCommandName(name);
+  const dir = join(home, "commands", alias);
+  const command = join(dir, "SKILL.md");
+  const skill = join(home, "skills", alias, "SKILL.md");
+  const namespace = hasClaudeSubcommands(dir);
+  return { selected: namespace ? skill : command, alternate: namespace ? command : skill, legacy: dir + ".md" };
+}
 function files(home: Homes, name: string) {
   return [
     { client: "codex", file: join(home.codex, "skills", name, "SKILL.md") },
     { client: "codex", file: join(home.codex, "skills", name, "agents", "openai.yaml") },
     { client: "cursor", file: join(home.cursor, "skills", name, "SKILL.md") },
-    { client: "claude", file: join(home.claude, "commands", claudeCommandName(name) + ".md") },
+    { client: "claude", file: claudePaths(home.claude, name).selected },
     { client: "opencode", file: join(home.opencode, "commands", name + ".md") },
   ] as const;
 }
@@ -172,8 +180,14 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
       // project's .agents/skills and the default personal ~/.codex/skills.
       const primary = paths.find(({ client }) => allowed.includes(client))?.file;
       const cursorReadsCodex = allowed.includes("codex") && (root !== undefined || resolve(h.codex) === join(homedir(), ".codex"));
-      for (const { client, file } of paths) {
-        const install = workflow && allowed.includes(client) && primary !== undefined;
+      // Older releases exposed a flat Claude command that Cursor imported a second time.
+      const { legacy, alternate } = claudePaths(h.claude, name);
+      const knownPaths = [...paths, ...[legacy, alternate].map(file => ({ client: "claude" as const, file }))];
+      for (const { client, file } of knownPaths) {
+        // A personal skill directory can link outside the managed home. Only
+        // inspect an alternate that could contain an earlier managed entry.
+        if (file === alternate && (!before.includes(name) || !lstatSync(dirname(file), { throwIfNoEntry: false })?.isDirectory())) continue;
+        const install = workflow && allowed.includes(client) && primary !== undefined && file !== alternate;
         const redundant = client === "cursor" && cursorReadsCodex;
         if (root) inside(root, file);
         else if (existsSync(h[client])) inside(h[client], file);
@@ -182,14 +196,14 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
         if (!install && destinations.has(file)) continue;
         const old = current(file);
         let next: Entry | undefined;
-        if (install && !redundant) {
+        if (install && !redundant && file !== legacy) {
           if (file === primary) next = asFile(content(name, workflow));
           else if (file.endsWith("openai.yaml")) next = asFile(signed("policy:\n  allow_implicit_invocation: false\n", true));
           else next = { kind: "link", value: relative(dirname(file), primary) };
         }
         if (same(old, next)) continue;
         const managed = old?.kind === "link"
-          ? before.includes(name) && paths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative(dirname(file), p.file))
+          ? before.includes(name) && knownPaths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative(dirname(file), p.file))
           : old && owned(old.value);
         if (old && !managed) {
           if (install)

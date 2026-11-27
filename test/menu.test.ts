@@ -75,7 +75,7 @@ test("menu writes one entry per library skill where Codex and Cursor alone look,
   assert.equal(existsSync(join(w.home, ".codex", "skills")), false);
   assert.equal(existsSync(join(w.home, ".agents")), false);
   assert.equal(existsSync(join(w.home, ".claude", "skills")), false);
-  assert.match(readFileSync(join(w.home, ".claude", "commands", "vault.md"), "utf8"), /\ndisable-model-invocation: true\n/);
+  assert.match(readFileSync(join(w.home, ".claude", "commands", "vault", "SKILL.md"), "utf8"), /\ndisable-model-invocation: true\n/);
 
   // Cursor: its own folder, the entry's name is its folder's, and the model is not offered it.
   assert.deepEqual(readdirSync(w.cursor).filter((n) => !n.startsWith(".")).sort(), NAMES);
@@ -324,6 +324,8 @@ test("Claude short commands keep foreign files and edited commands, including on
   mkdirSync(commands, { recursive: true });
   writeFileSync(join(commands, "vault.md"), "user command");
   symlinkSync(join(w.root, "missing"), join(commands, "odd.md"));
+  mkdirSync(join(commands, "plain"));
+  writeFileSync(join(commands, "plain", "custom.md"), "My subcommand");
   for (const name of ["skill", "debug"]) {
     mkdirSync(join(w.lib, "notes", name));
     writeFileSync(join(w.lib, "notes", name, "SKILL.md"), "# " + name);
@@ -334,7 +336,7 @@ test("Claude short commands keep foreign files and edited commands, including on
   assert.equal(lstatSync(join(commands, "odd.md")).isSymbolicLink(), true);
   for (const name of ["skill", "debug"]) {
     assert.equal(existsSync(join(commands, name + ".md")), false);
-    assert.equal(existsSync(join(commands, "sk-" + name + ".md")), true);
+    assert.equal(existsSync(join(commands, "sk-" + name, "SKILL.md")), true);
   }
   const event = {
     hook_event_name: "UserPromptExpansion", command_name: "pack-mode",
@@ -348,12 +350,22 @@ test("Claude short commands keep foreign files and edited commands, including on
   assert.equal(hooked.status, 0);
   const usage = readFileSync(join(w.home, ".local/state/sk/usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));
-  const own = join(commands, "deploy.md");
+  const fallback = join(w.home, ".claude", "skills", "plain", "SKILL.md");
+  assert.ok(existsSync(fallback));
+  assert.ok(!existsSync(join(commands, "plain", "SKILL.md")));
+  const own = join(commands, "deploy", "SKILL.md");
+  const legacy = join(commands, "deploy.md");
+  writeFileSync(legacy, readFileSync(own));
+  rmSync(own);
+  assert.equal(w.sk("sync").status, 0);
+  assert.ok(!existsSync(legacy));
+  assert.ok(existsSync(own));
   const edited = readFileSync(own, "utf8") + "A personal edit.\n";
   writeFileSync(own, edited);
   w.write({});
   assert.equal(w.sk("sync").status, 0);
   assert.equal(readFileSync(own, "utf8"), edited);
   assert.equal(readFileSync(join(commands, "vault.md"), "utf8"), "user command");
-  assert.equal(existsSync(join(commands, "plain.md")), false);
+  assert.equal(existsSync(fallback), false);
+  assert.equal(readFileSync(join(commands, "plain", "custom.md"), "utf8"), "My subcommand");
 });

@@ -1,5 +1,6 @@
 node_modules/
 /.claude/commands/ticket-owner.md
+/.claude/commands/ticket-owner/
 /.agents/skills/ticket-owner/
 /.cursor/skills/ticket-owner/
 /.opencode/commands/ticket-owner.md
