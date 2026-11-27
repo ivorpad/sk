@@ -347,3 +347,35 @@ sk codemode run context7 lookup.ts
 Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write a TypeScript or JavaScript async arrow function. sk strips TypeScript annotations before isolated execution. It can pass results between typed methods such as `codemode.resolve_library_id` and `codemode.query_docs` and return selected fields. Cloudflare’s DynamicWorkerExecutor runs it in a local workerd isolate. The host invokes mcporter and holds the MCP credentials. Each call writes its full result to a private file and prints the path, byte count and up to 20 lines. The usage log records the server, method, exit status, size and elapsed time. For tools with unconfirmed side effects, obtain approval and pass `--confirm <tool>` for each approved method. [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/)
 
 For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Apply saves a timestamped backup alongside each config and retains the transport privately in sk state. `sk codemode apply --undo` restores the original bytes and reports conflicts if a file changed after apply.
+
+#### Register your own workflow
+
+Add a workflow to `~/.config/sk/manifest.json` for personal use, or to a project's `.sk.json` to share it. Paths are relative to the file that declares them.
+
+```json
+{
+  "codeMode": {
+    "context7": {
+      "mode": "code",
+      "allow": ["resolve-library-id"],
+      "workflows": { "library-id": "./workflows/library-id.ts" }
+    }
+  }
+}
+```
+
+In `workflows/library-id.ts`, export an async function that accepts the JSON passed on the command line. The generated declaration file in `cm-context7/tools.d.ts` lists the available methods.
+
+```ts
+export default async ({ libraryName, query }: { libraryName: string; query: string }) => {
+  const result = await codemode.resolve_library_id({ libraryName, query });
+  return result.content[0].text.match(/library ID:\s*(\/[^\s]+)/i)?.[1] ?? null;
+};
+```
+
+```sh
+sk codemode list context7
+sk codemode run context7 library-id --args '{"libraryName":"SQLite","query":"SQLite BEGIN syntax"}'
+```
+
+Another skill can call the same workflow by name. Run `sk codemode gen context7` to include registered workflows in the generated skill.

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-export async function runIsolate(code, tools, call) {
+export async function runIsolate(code, tools, call, input = {}) {
   const [{ Miniflare }, { build }] = await Promise.all([import("miniflare"), import("esbuild")]);
   const worker = fileURLToPath(new URL("./codemode-worker.mjs", import.meta.url));
   const bundle = await build({
@@ -37,7 +37,7 @@ export async function runIsolate(code, tools, call) {
     const response = await runtime.dispatchFetch("http://sk.invalid/", {
       method: "POST",
       headers: { Authorization: access },
-      body: JSON.stringify({ code, tools }),
+      body: JSON.stringify({ code, tools, input }),
     });
     if (!response.ok) throw Error(`Code Mode runtime returned ${response.status}`);
     const value = await response.json();

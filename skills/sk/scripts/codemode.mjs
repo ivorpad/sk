@@ -97,7 +97,7 @@ function callTool({ dir, server, entry, policy, tools, confirmed }, tool, args) 
     appendUsage({ ts, event: "gateway", agent: "sk", server, tool, exit, bytes, durationMs: Math.round(performance.now() - start) });
   }
 }
-function printSkill(server, tools, types, root) {
+function printSkill(server, tools, types, root, workflows) {
   const name =
     "cm-" +
     server
@@ -131,6 +131,10 @@ function printSkill(server, tools, types, root) {
     `For one call, use the matching command below. For several calls, read \`tools.d.ts\` and run \`sk codemode run ${server} <script.ts>\`. The script is an async arrow function. Return only the fields you need. The CLI prints a result file and its size. Ask the user before any operation that changes external state.`,
     "",
     ...lines,
+    ...Array.from(
+      workflows?.keys() ?? [],
+      (id) => `- Run workflow \`${id}\` with \`sk codemode run ${server} ${id} --args '<JSON object>'\`.`,
+    ),
     "",
   ].join("\n");
   writeFileSync(definitions, types + "\n");
@@ -142,6 +146,14 @@ export async function codeMode(command, args) {
   const start = Date.now();
   try {
     const policies = codePolicies();
+    if (command === "codemode" && args[0] === "list") {
+      if (args.length > 2) throw Error("usage: sk codemode list [server]");
+      for (const [server, policy] of policies) {
+        if (!args[1] || args[1] === server)
+          for (const [workflow, file] of policy.workflows ?? []) console.log(`${server}.${workflow}  ${file}`);
+      }
+      return 0;
+    }
     if (command === "codemode" && args[0] === "apply") return await applyMode(args.slice(1), policies);
     const rest = [...args],
       confirmed = new Set();
@@ -157,12 +169,17 @@ export async function codeMode(command, args) {
     const direct = command === "tool" && !listing;
     const [server, tool, ...bad] = direct ? (operation ?? "").split(".") : [second];
     if (!listing && (!valid(server) || (direct && (!valid(tool) || bad.length)))) throw Error("specify a server and a valid tool name");
-    if (direct) pending = {server,tool};
+    if (direct) pending = { server, tool };
     if (direct && !allowed(policies.get(server), tool)) throw Error(`denied: ${server}.${tool}`);
     if (
       (listing && (rest.length > 2 || (second && !valid(second)))) ||
       (direct && !(rest.length === 1 || (rest.length === 3 && second === "--args"))) ||
-      (!direct && !listing && !((operation === "gen" && [2, 3].includes(rest.length)) || (operation === "run" && rest.length === 3)))
+      (!direct &&
+        !listing &&
+        !(
+          (operation === "gen" && [2, 3].includes(rest.length)) ||
+          (operation === "run" && (rest.length === 3 || (rest.length === 5 && rest[3] === "--args")))
+        ))
     )
       throw Error(
         "usage: sk tool --list [server] | tool server.tool [--args JSON] | codemode gen <server> [folder] | codemode run <server> <script.ts>",
@@ -197,23 +214,30 @@ export async function codeMode(command, args) {
         const input = second ? JSON.parse(third) : {};
         pending = null;
         show(callTool(context, tool, input), policy?.output === "inline");
-      }
-      else {
+      } else {
         const { runIsolate } = await import("./codemode-runtime.mjs");
         if (operation === "gen") {
           const { types } = await runIsolate(null, tools);
-          printSkill(name, tools, types, third ? resolve(third) : library);
+          printSkill(name, tools, types, third ? resolve(third) : library, policy?.workflows);
         } else {
-          let code = readFileSync(third, "utf8");
-          if (/\.[cm]?ts$/.test(third)) {
+          const script = policy?.workflows?.get(third) ?? third;
+          const input = rest[4] === undefined ? {} : JSON.parse(rest[4]);
+          if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("--args needs a JSON object");
+          let code = readFileSync(script, "utf8").replace(/^\s*export\s+default\s+/, "");
+          if (/\.[cm]?ts$/.test(script)) {
             const { transform } = await import("esbuild");
-            code = (await transform(code, {loader:"ts", target:"es2022"})).code;
+            code = (await transform(code, { loader: "ts", target: "es2022" })).code;
           }
-          const { result } = await runIsolate(code, tools, (t, args) => {
-            const file = callTool(context, t, args);
-            if (statSync(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
-            return JSON.parse(readFileSync(file, "utf8"));
-          });
+          const { result } = await runIsolate(
+            code,
+            tools,
+            (t, args) => {
+              const file = callTool(context, t, args);
+              if (statSync(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
+              return JSON.parse(readFileSync(file, "utf8"));
+            },
+            input,
+          );
           const file = outputFile();
           writeFileSync(file, JSON.stringify(result, null, 2) + "\n", { mode: 0o600, flag: "wx" });
           show(file, policy?.output === "inline");
@@ -225,7 +249,16 @@ export async function codeMode(command, args) {
     console.error("sk: " + e.message);
     return 2;
   } finally {
-    if (pending) appendUsage({ts:new Date(start).toISOString(),event:"gateway",agent:"sk",...pending,exit:2,bytes:0,durationMs:Date.now()-start});
+    if (pending)
+      appendUsage({
+        ts: new Date(start).toISOString(),
+        event: "gateway",
+        agent: "sk",
+        ...pending,
+        exit: 2,
+        bytes: 0,
+        durationMs: Date.now() - start,
+      });
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }

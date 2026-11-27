@@ -110,7 +110,7 @@ else {
     manifest,
     JSON.stringify({
       codeMode: {
-        claude: { mode: "code", allow: ["lookup", "excluded", "fail"], deny: ["excluded"] },
+        claude: { mode: "code", allow: ["lookup", "excluded", "fail"], deny: ["excluded"], workflows: { count: "work/count.ts" } },
         codex: { mode: "code" },
         opencode: { mode: "code" },
         cursor: { mode: "mcp" },
@@ -140,6 +140,14 @@ else {
       .map((s) => JSON.parse(s).exit),
     [2, 0, 7],
   );
+  write(
+    join(h, "work/count.ts"),
+    "export default async ({ value }: { value: string }) => ({ value, rows: (await codemode.lookup({})).lines.length });",
+  );
+  assert.match(ok("codemode", "list"), /claude.count/);
+  assert.match(skill, /codemode run claude count/);
+  const named = ok("codemode", "run", "claude", "count", "--args", JSON.stringify({ value: "custom-input" }));
+  assert.deepEqual(JSON.parse(readFileSync(named.split(" (")[0], "utf8")), { value: "custom-input", rows: 100 });
   const dry = ok("codemode", "apply", "--dry-run");
   assert.match(dry, /config.toml codex/);
   assert.doesNotMatch(dry, /mcp.json cursor/);
