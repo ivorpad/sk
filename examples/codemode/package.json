@@ -1,4 +1,8 @@
 {
   "private": true,
-  "type": "module"
+  "type": "module",
+  "name": "sk-codemode-examples",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.26.0"
+  }
 }
