@@ -379,3 +379,15 @@ sk codemode run context7 library-id --args '{"libraryName":"SQLite","query":"SQL
 ```
 
 Another skill can call the same workflow by name. Run `sk codemode gen context7` to include registered workflows in the generated skill.
+
+### Bundles and project manifests
+
+`sk add matt` and `sk add pstack` install each bundle as one choice. `sk remove matt` drops that choice. A plugin can declare its name in `plugin.json` and ship ordinary skills under `skills/`. Existing Claude and Cursor plugin manifests and namespaced skills also work. On sync, a bundle picks up new members from the pinned source.
+
+A repository can list required skills or bundles in `.sk.json`. A subdirectory can add its own `.sk.json`. Your user manifest applies everywhere, and `.sk.local.json` in the working directory adds local choices. Project files select from your configured library sources. For example:
+
+```json
+{"bundles":{"data-analyst":{"tier":"domain"}},"skills":{"check-schema":{"tier":"core"}}}
+```
+
+Start a harness with `sk claude` or run `sk sync`. Project selections go into that project's native skill folders. A user selection stays available outside the project. `sk sync --dry-run` names the source of each selection, including its bundle.

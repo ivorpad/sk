@@ -1,6 +1,7 @@
 // sk init, add and remove: the manifest and the agents' hooks, without editing JSON by hand.
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { bundleNames } from "./bundles.mjs";
 import { manifestPath } from "./paths.mjs";
 import { installHooks } from "./hook-install.mjs";
 import { installRecord } from "./telemetry.mjs";
@@ -80,7 +81,8 @@ function edit(change) {
   const manifest = JSON.parse(text);
   manifest.skills ??= {};
   const previous = new Set(Object.keys(manifest.skills));
-  const said = change(manifest.skills);
+  const beforeBundles = new Set(Object.keys(manifest.bundles ?? {}));
+  const said = change(manifest.skills, manifest);
   if (typeof said === "number") return said;
   writeJson(file, manifest);
   const code = now();
@@ -91,6 +93,8 @@ function edit(change) {
   }
   for (const name of Object.keys(manifest.skills)) if (!previous.has(name)) installRecord(name, "add");
   for (const name of previous) if (!Object.hasOwn(manifest.skills, name)) installRecord(name, "remove");
+  for (const name of Object.keys(manifest.bundles ?? {})) if (!beforeBundles.has(name)) installRecord(name, "add");
+  for (const name of beforeBundles) if (!Object.hasOwn(manifest.bundles ?? {}, name)) installRecord(name, "remove");
   console.log(said);
   return 0;
 }
@@ -103,8 +107,12 @@ export function add(args) {
   if (!TIERS.includes(tier) || from === null || args.length === 0 || args.some((a) => a.startsWith("--"))) {
     return fail(`usage: add <skill name>... [--tier ${TIERS.join("|")}] [--from <source>]`);
   }
-  return edit((skills) => {
-    for (const name of args) skills[name] = { ...skills[name], tier, ...(from && { from }) };
+  const bundles = bundleNames();
+  return edit((skills, manifest) => {
+    for (const name of args) {
+      const table = bundles.has(name) ? (manifest.bundles ??= {}) : skills;
+      Object.defineProperty(table, name, {value:{ ...table[name], tier, ...(from && { from }) }, writable:true, configurable:true, enumerable:true});
+    }
     return `Added ${args.join(", ")} as ${tier}${from ? ` from ${from}` : ""}`;
   });
 }
@@ -112,10 +120,10 @@ export function add(args) {
 // remove <name>...
 export function remove(args) {
   if (args.length === 0 || args.some((a) => a.startsWith("--"))) return fail("usage: remove <skill name>...");
-  return edit((skills) => {
-    const absent = args.filter((name) => !(name in skills));
+  return edit((skills, manifest) => {
+    const absent = args.filter((name) => !Object.hasOwn(skills,name) && !Object.hasOwn(manifest.bundles ?? {},name));
     if (absent.length > 0) return fail(`${absent.join(", ")} not in your manifest; a skill a source lists for everyone is removed in that source`);
-    for (const name of args) delete skills[name];
+    for (const name of args) { delete skills[name]; if (manifest.bundles) delete manifest.bundles[name]; }
     return `Removed ${args.join(", ")}`;
   });
 }

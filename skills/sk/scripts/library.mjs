@@ -3,7 +3,7 @@
 // or inside a plugin bundle that sits in a category.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 export const library = process.env.SKILLS_HOME || join(homedir(), ".skills");
 
@@ -64,26 +64,33 @@ export function skillsIn(library) {
   if (!existsSync(library)) return [];
   const found = [];
   const visited = new Set();
-  const walk = (dir, path, category) => {
+  const walk = (dir, path, category, bundle) => {
     const real = realpathSync(dir);
     if (visited.has(real)) return;
     visited.add(real);
     if (existsSync(join(dir, "SKILL.md"))) {
-      found.push({ name: path.split("/").at(-1), category, dir, path });
+      found.push({ name: path.split("/").at(-1), category, dir, path, bundle });
       return;
     }
-    for (const sub of folders(dir)) walk(join(dir, sub), `${path}/${sub}`, category);
+    for (const sub of folders(dir)) walk(join(dir, sub), `${path}/${sub}`, category, bundle);
   };
+  const rootBundle = bundleAt(library, basename(library));
   for (const top of folders(library)) {
     const dir = join(library, top);
+    if (rootBundle && top === "skills") { walk(dir,top,"",rootBundle); continue; }
     if (existsSync(join(dir, "SKILL.md"))) {
       found.push({ name: top, category: "", dir, path: top });
+      continue;
+    }
+    const topBundle = bundleAt(dir, top);
+    if (topBundle) {
+      walk(dir, top, "", topBundle);
       continue;
     }
     for (const sub of folders(dir)) {
       const inner = join(dir, sub);
       if (existsSync(join(inner, "SKILL.md"))) found.push({ name: sub, category: top, dir: inner, path: `${top}/${sub}` });
-      else if (BUNDLE.some((marker) => existsSync(join(inner, marker, "plugin.json")))) walk(inner, `${top}/${sub}`, top);
+      else { const bundle = bundleAt(inner,sub); if (bundle) walk(inner,`${top}/${sub}`,top,bundle); }
     }
   }
   return found.map((s) => {
@@ -93,7 +100,15 @@ export function skillsIn(library) {
   });
 }
 
-const BUNDLE = [".claude-plugin", ".cursor-plugin"];
+function bundleAt(dir, fallback) {
+  for (const marker of [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"]) {
+    const file=join(dir,marker);
+    if (existsSync(file)) {
+      if (marker==="plugin.json" && !existsSync(join(dir,"skills"))) continue;
+      try { return JSON.parse(readFileSync(file,"utf8")).name || fallback; } catch { return fallback; }
+    }
+  }
+}
 
 // Folders and links to folders. A link that leads nowhere is not one.
 export function folders(dir) {

@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { manifestPath, stateDir } from "./paths.mjs";
+import { layerFiles } from "./manifest-layers.mjs";
 import { lockPath, quietly } from "./sync.mjs";
 
 export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
@@ -22,7 +23,11 @@ const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 function refresh() {
   const manifest = manifestPath();
   if (!existsSync(manifest)) return;
-  const key = () => createHash("sha256").update(read(manifest)).update("\0").update(read(lockPath(manifest))).digest("hex");
+  const key = () => {
+    const hash = createHash("sha256");
+    for (const [,file] of layerFiles(manifest)) hash.update(file).update("\0").update(read(file)).update("\0");
+    return hash.update(read(lockPath(manifest))).digest("hex");
+  };
   const file = join(stateDir(), "launch.json");
   let last = {};
   try {
