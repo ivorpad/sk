@@ -377,7 +377,7 @@ sk run docs OpenSearch 'How do I create an index with an explicit field mapping?
 sk run opensearch-docs 'How do I create an index with an explicit field mapping?'
 ```
 
-The first command resolves the library name. Pick the official OpenSearch documentation when prompted, and sk passes the same question to `query-docs`. For automation, supply the chosen ID with `--choice /opensearch-project/documentation-website`. Without a terminal or a saved choice, sk prints the candidates so the harness can ask you. The dedicated task saves the library ID once and makes only the query call. To create it in another project, run
+The general task queries Context7’s first match for the library and question in the same run. To use a different match, pass its ID with `--choice /opensearch-project/documentation-website`. The dedicated task saves the library ID once and makes only the query call. To create it in another project, run
 
 ```sh
 sk codemode add opensearch-docs --from mcporter:context7 --tool query-docs \

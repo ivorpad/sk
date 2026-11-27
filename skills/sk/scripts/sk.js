@@ -1739,7 +1739,7 @@ function content(name, workflow) {
     "",
     description,
     "",
-    server ? `Run \`sk codemode run ${server} ${id2}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.` : `Run \`sk run ${id2}\` with the user\u2019s arguments. If it returns a tool list, choose from those tools and pass named inputs with --args. If library candidates are returned, choose with the user and call query-docs on this task with the chosen libraryId and original query.`,
+    server ? `Run \`sk codemode run ${server} ${id2}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.` : `Run \`sk run ${id2}\` with the user\u2019s arguments. If it returns a tool list, choose from those tools and pass named inputs with --args.`,
     "If sk requires confirmation, ask before passing the exact tool named in the message with --confirm. Report the result of the workflow.",
     ""
   ].join("\n");
@@ -8228,6 +8228,116 @@ var init_mcp_client = __esm({
   }
 });
 
+// src/context7-task.ts
+var context7_task_exports = {};
+__export(context7_task_exports, {
+  documentation: () => documentation
+});
+async function documentation(input, refs, choice2, call) {
+  if (!isObject(input) || typeof input.libraryName !== "string" || typeof input.query !== "string" || !input.libraryName || !input.query)
+    throw Error("supply a library name followed by a question");
+  const resolver = refs.find((r) => r.endsWith(".resolve-library-id")), query = refs.find((r) => r.endsWith(".query-docs"));
+  if (!resolver || !query) throw Error("the docs route needs both resolve-library-id and query-docs");
+  const found = await call(resolver, { libraryName: input.libraryName, query: input.query });
+  const text = typeof found === "string" ? found : isObject(found) && Array.isArray(found.content) ? found.content.flatMap((v) => isObject(v) && typeof v.text === "string" ? [v.text] : []).join("\n") : "";
+  const ids = Array.from(text.matchAll(/^- Context7-compatible library ID:[ \t]*(\/\S+)/gmi), (match) => match[1]);
+  if (!ids.length) throw Error("Context7 returned no recognizable library IDs");
+  const libraryId = choice2 ?? ids[0];
+  if (!ids.includes(libraryId)) throw Error("library ID is absent from this resolver result: " + libraryId);
+  return call(query, { libraryId, query: input.query });
+}
+var init_context7_task = __esm({
+  "src/context7-task.ts"() {
+    "use strict";
+    init_manifest_data();
+  }
+});
+
+// src/task-bindings.ts
+import { readFileSync as readFileSync23 } from "node:fs";
+import { dirname as dirname13, resolve as resolve13 } from "node:path";
+function positionalField(tool) {
+  const required = tool?.inputSchema?.required ?? [];
+  const names = required.length ? required : Object.keys(tool?.inputSchema?.properties ?? {});
+  if (names.length !== 1) return {};
+  const schema = tool?.inputSchema?.properties?.[names[0]];
+  return {
+    inputKey: names[0],
+    inputType: typeof schema === "object" && schema ? schema.type : void 0
+  };
+}
+async function parameters(script, file) {
+  const [path, member = "default"] = script.split("#");
+  const { transform } = await import("esbuild");
+  const text = (await transform(readFileSync23(resolve13(dirname13(file), path), "utf8"), { loader: /ts$/.test(path) ? "ts" : "js" })).code;
+  const id2 = member.replace(/\$/g, "\\$");
+  const pattern = member === "default" ? /export default (?:async )?(?:function(?:\s+\w+)?\s*)?\(([^)]*)\)/ : new RegExp("(?:function\\s+" + id2 + "\\s*|(?:const|let)\\s+" + id2 + "\\s*=\\s*(?:async\\s*)?)\\(([^)]*)\\)");
+  const args2 = pattern.exec(text)?.[1].split(",").map((s) => s.trim()) ?? [];
+  return args2.every((n) => /^[A-Za-z_$][\w$]*$/.test(n)) ? args2 : [];
+}
+async function draftBindings(steps, schemas, file) {
+  const bindings = {}, notes = [], unresolved2 = [];
+  const first = steps[0];
+  const input = "tool" in first ? positionalField(schemas.get(first.tool)) : {};
+  for (const [i, s] of steps.entries()) {
+    const prev = i ? "step" + i : "input";
+    let route = prev, label;
+    if ("tool" in s) {
+      label = s.tool;
+      const required = schemas.get(s.tool)?.inputSchema?.required ?? [];
+      const before = steps[i - 1];
+      const fields = before && "tool" in before ? Object.keys(schemas.get(before.tool)?.outputSchema?.properties ?? {}) : [];
+      if (required.length && (!i || fields.length)) {
+        const map = {};
+        for (const arg of required) {
+          const matches = fields.includes(arg) ? [arg] : fields.filter((k) => k.toLowerCase().endsWith(arg.toLowerCase()));
+          if (i && matches.length !== 1) {
+            unresolved2.push(
+              `step${i + 1}.${arg} needs a binding; available fields: ${fields.map((k) => prev + "." + k).join(", ")}`
+            );
+            continue;
+          }
+          map[arg] = prev + "." + (i ? matches[0] : arg);
+        }
+        if (i) bindings[String(i + 1)] = map;
+        route = JSON.stringify(map);
+      }
+    } else if ("script" in s) {
+      label = s.script;
+      const args2 = await parameters(s.script, file);
+      if (i >= 2 && args2.length === i) {
+        const paths = args2.map((_, n) => "step" + (n + 1));
+        bindings[String(i + 1)] = paths;
+        route = args2.map((n, j) => n + " \u2190 " + paths[j]).join(", ");
+      }
+    } else label = s.cli.join(" ");
+    notes.push(`step${i + 1}  ${label}  \u2190  ${route}`);
+  }
+  return { ...input, bindings, notes, unresolved: unresolved2 };
+}
+function missingBindings(steps, schemas, bindings, unresolved2) {
+  const missing = new Set(
+    unresolved2.filter((note) => {
+      const index2 = /^step(\d+)\./.exec(note)?.[1];
+      return !index2 || !Object.hasOwn(bindings, index2);
+    })
+  );
+  for (const [index2, binding] of Object.entries(bindings)) {
+    const step2 = steps[Number(index2) - 1];
+    if (typeof binding === "string" || !step2 || !("tool" in step2)) continue;
+    if (Array.isArray(binding)) throw Error("positional bindings require a script step");
+    for (const field3 of schemas.get(step2.tool)?.inputSchema?.required ?? []) {
+      if (!Object.hasOwn(binding, field3)) missing.add("step" + index2 + "." + field3 + " needs a binding");
+    }
+  }
+  return [...missing];
+}
+var init_task_bindings = __esm({
+  "src/task-bindings.ts"() {
+    "use strict";
+  }
+});
+
 // src/task-picker.ts
 import { createInterface as createInterface2, emitKeypressEvents } from "node:readline";
 function taskPicker() {
@@ -8344,134 +8454,6 @@ function taskPicker() {
 }
 var init_task_picker = __esm({
   "src/task-picker.ts"() {
-    "use strict";
-  }
-});
-
-// src/context7-task.ts
-var context7_task_exports = {};
-__export(context7_task_exports, {
-  documentation: () => documentation
-});
-async function documentation(input, refs, choice2, call) {
-  if (!isObject(input) || typeof input.libraryName !== "string" || typeof input.query !== "string" || !input.libraryName || !input.query)
-    throw Error("supply a library name followed by a question");
-  const resolver = refs.find((r) => r.endsWith(".resolve-library-id")), query = refs.find((r) => r.endsWith(".query-docs"));
-  if (!resolver || !query) throw Error("the docs route needs both resolve-library-id and query-docs");
-  const found = await call(resolver, { libraryName: input.libraryName, query: input.query });
-  const text = typeof found === "string" ? found : isObject(found) && Array.isArray(found.content) ? found.content.flatMap((v) => isObject(v) && typeof v.text === "string" ? [v.text] : []).join("\n") : "";
-  const options2 = [...text.matchAll(/(?:^|\n)- Title: ([^\n]+)\n- Context7-compatible library ID: (\/[^\s]+)/g)].map(
-    (m) => ({ value: m[2], label: m[1] })
-  );
-  if (!options2.length) throw Error("Context7 returned no recognizable library IDs");
-  let libraryId = choice2 ?? (options2.length === 1 ? options2[0].value : void 0);
-  if (!libraryId) {
-    const ui = taskPicker();
-    try {
-      if (!ui.tty)
-        throw Error(
-          `Choose a library for ${input.libraryName}:
-${options2.map((o) => o.value + "  " + o.label).join("\n")}
-Continue with query-docs, passing the chosen libraryId and the original query: ${JSON.stringify(input.query)}`
-        );
-      libraryId = await ui.choose("Choose the library for " + input.libraryName, options2);
-    } finally {
-      ui.close();
-    }
-  }
-  if (!options2.some((o) => o.value === libraryId))
-    throw Error("library ID is absent from this resolver result: " + libraryId);
-  return call(query, { libraryId, query: input.query });
-}
-var init_context7_task = __esm({
-  "src/context7-task.ts"() {
-    "use strict";
-    init_task_picker();
-    init_manifest_data();
-  }
-});
-
-// src/task-bindings.ts
-import { readFileSync as readFileSync23 } from "node:fs";
-import { dirname as dirname13, resolve as resolve13 } from "node:path";
-function positionalField(tool) {
-  const required = tool?.inputSchema?.required ?? [];
-  const names = required.length ? required : Object.keys(tool?.inputSchema?.properties ?? {});
-  if (names.length !== 1) return {};
-  const schema = tool?.inputSchema?.properties?.[names[0]];
-  return {
-    inputKey: names[0],
-    inputType: typeof schema === "object" && schema ? schema.type : void 0
-  };
-}
-async function parameters(script, file) {
-  const [path, member = "default"] = script.split("#");
-  const { transform } = await import("esbuild");
-  const text = (await transform(readFileSync23(resolve13(dirname13(file), path), "utf8"), { loader: /ts$/.test(path) ? "ts" : "js" })).code;
-  const id2 = member.replace(/\$/g, "\\$");
-  const pattern = member === "default" ? /export default (?:async )?(?:function(?:\s+\w+)?\s*)?\(([^)]*)\)/ : new RegExp("(?:function\\s+" + id2 + "\\s*|(?:const|let)\\s+" + id2 + "\\s*=\\s*(?:async\\s*)?)\\(([^)]*)\\)");
-  const args2 = pattern.exec(text)?.[1].split(",").map((s) => s.trim()) ?? [];
-  return args2.every((n) => /^[A-Za-z_$][\w$]*$/.test(n)) ? args2 : [];
-}
-async function draftBindings(steps, schemas, file) {
-  const bindings = {}, notes = [], unresolved2 = [];
-  const first = steps[0];
-  const input = "tool" in first ? positionalField(schemas.get(first.tool)) : {};
-  for (const [i, s] of steps.entries()) {
-    const prev = i ? "step" + i : "input";
-    let route = prev, label;
-    if ("tool" in s) {
-      label = s.tool;
-      const required = schemas.get(s.tool)?.inputSchema?.required ?? [];
-      const before = steps[i - 1];
-      const fields = before && "tool" in before ? Object.keys(schemas.get(before.tool)?.outputSchema?.properties ?? {}) : [];
-      if (required.length && (!i || fields.length)) {
-        const map = {};
-        for (const arg of required) {
-          const matches = fields.includes(arg) ? [arg] : fields.filter((k) => k.toLowerCase().endsWith(arg.toLowerCase()));
-          if (i && matches.length !== 1) {
-            unresolved2.push(
-              `step${i + 1}.${arg} needs a binding; available fields: ${fields.map((k) => prev + "." + k).join(", ")}`
-            );
-            continue;
-          }
-          map[arg] = prev + "." + (i ? matches[0] : arg);
-        }
-        if (i) bindings[String(i + 1)] = map;
-        route = JSON.stringify(map);
-      }
-    } else if ("script" in s) {
-      label = s.script;
-      const args2 = await parameters(s.script, file);
-      if (i >= 2 && args2.length === i) {
-        const paths = args2.map((_, n) => "step" + (n + 1));
-        bindings[String(i + 1)] = paths;
-        route = args2.map((n, j) => n + " \u2190 " + paths[j]).join(", ");
-      }
-    } else label = s.cli.join(" ");
-    notes.push(`step${i + 1}  ${label}  \u2190  ${route}`);
-  }
-  return { ...input, bindings, notes, unresolved: unresolved2 };
-}
-function missingBindings(steps, schemas, bindings, unresolved2) {
-  const missing = new Set(
-    unresolved2.filter((note) => {
-      const index2 = /^step(\d+)\./.exec(note)?.[1];
-      return !index2 || !Object.hasOwn(bindings, index2);
-    })
-  );
-  for (const [index2, binding] of Object.entries(bindings)) {
-    const step2 = steps[Number(index2) - 1];
-    if (typeof binding === "string" || !step2 || !("tool" in step2)) continue;
-    if (Array.isArray(binding)) throw Error("positional bindings require a script step");
-    for (const field3 of schemas.get(step2.tool)?.inputSchema?.required ?? []) {
-      if (!Object.hasOwn(binding, field3)) missing.add("step" + index2 + "." + field3 + " needs a binding");
-    }
-  }
-  return [...missing];
-}
-var init_task_bindings = __esm({
-  "src/task-bindings.ts"() {
     "use strict";
   }
 });

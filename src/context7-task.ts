@@ -1,4 +1,3 @@
-import { taskPicker } from "./task-picker.ts";
 import { isObject } from "./manifest-data.ts";
 
 export async function documentation(
@@ -25,24 +24,10 @@ export async function documentation(
       : isObject(found) && Array.isArray(found.content)
         ? found.content.flatMap((v) => (isObject(v) && typeof v.text === "string" ? [v.text] : [])).join("\n")
         : "";
-  const options = [...text.matchAll(/(?:^|\n)- Title: ([^\n]+)\n- Context7-compatible library ID: (\/[^\s]+)/g)].map(
-    (m) => ({ value: m[2], label: m[1] }),
-  );
-  if (!options.length) throw Error("Context7 returned no recognizable library IDs");
-  let libraryId = choice ?? (options.length === 1 ? options[0].value : undefined);
-  if (!libraryId) {
-    const ui = taskPicker();
-    try {
-      if (!ui.tty)
-        throw Error(
-          `Choose a library for ${input.libraryName}:\n${options.map((o) => o.value + "  " + o.label).join("\n")}\nContinue with query-docs, passing the chosen libraryId and the original query: ${JSON.stringify(input.query)}`,
-        );
-      libraryId = await ui.choose("Choose the library for " + input.libraryName, options);
-    } finally {
-      ui.close();
-    }
-  }
-  if (!options.some((o) => o.value === libraryId))
-    throw Error("library ID is absent from this resolver result: " + libraryId);
+  // Context7 returns matches in relevance order for the supplied library and question.
+  const ids = Array.from(text.matchAll(/^- Context7-compatible library ID:[ \t]*(\/\S+)/gmi), match => match[1]);
+  if (!ids.length) throw Error("Context7 returned no recognizable library IDs");
+  const libraryId = choice ?? ids[0];
+  if (!ids.includes(libraryId)) throw Error("library ID is absent from this resolver result: " + libraryId);
   return call(query, { libraryId, query: input.query });
 }

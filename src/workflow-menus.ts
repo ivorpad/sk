@@ -68,7 +68,7 @@ function content(name: string, workflow: Workflow) {
     "",
     description,
     "",
-    server ? `Run \`sk codemode run ${server} ${id}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.` : `Run \`sk run ${id}\` with the user’s arguments. If it returns a tool list, choose from those tools and pass named inputs with --args. If library candidates are returned, choose with the user and call query-docs on this task with the chosen libraryId and original query.`,
+    server ? `Run \`sk codemode run ${server} ${id}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.` : `Run \`sk run ${id}\` with the user’s arguments. If it returns a tool list, choose from those tools and pass named inputs with --args.`,
     "If sk requires confirmation, ask before passing the exact tool named in the message with --confirm. Report the result of the workflow.",
     "",
   ].join("\n");
