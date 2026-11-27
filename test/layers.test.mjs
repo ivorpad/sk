@@ -240,7 +240,7 @@ test("sk claude brings the skills up to date, then starts the agent with its arg
 test("the launcher skips the sync when nothing changed, names another program from the manifest, and says when the program is missing", () => {
   const w = world();
   const team = repo(w.root, "team", (dir) => skill(dir, "ops/deploy"));
-  w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } }, launch: { cursor: "my-cursor" } });
+  w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } }, launch: { cursor: "my-cursor", opencode: "sk-test-no-such-program" } });
   w.sk("sync");
   fakeAgent(w, "my-cursor");
   assert.equal(w.sk("cursor", "chat").status, 0);
@@ -251,9 +251,10 @@ test("the launcher skips the sync when nothing changed, names another program fr
   team.push("later", (dir) => skill(dir, "ops/rollback"));
   assert.equal(w.sk("cursor").status, 0);
   assert.equal(readFileSync(stamp, "utf8"), first);
+  // A name no machine has, so the test does not start a real agent where one is installed.
   const missing = w.sk("opencode");
   assert.equal(missing.status, 127);
-  assert.match(missing.stderr, /could not start opencode \(ENOENT\)/);
+  assert.match(missing.stderr, /could not start sk-test-no-such-program \(ENOENT\)/);
 });
 
 test("the agent still starts, after one line, when the skills cannot be refreshed: a dead remote, a dirty checkout, a missing skill", async () => {
