@@ -131,10 +131,10 @@ const RULES = [
     ({ body, words }) => {
       const out = [];
       // A step is a numbered line and the lines under it, up to the next step or a blank line,
-      // or a "Step N" heading and everything under it up to the next heading.
+      // or a "Step N" or "N." heading and everything under it up to the next heading.
       const steps = [
         ...(words.match(/^[ \t]*\d+[.)][ \t]+\S.*(?:\n(?![ \t]*\d+[.)][ \t])(?![ \t]*$).*)*/gm) ?? []),
-        ...(words.match(/^#{1,6}[ \t]+Step[ \t]+\d+\b.*(?:\n(?!#{1,6}[ \t]).*)*/gim) ?? []),
+        ...(words.match(/^#{1,6}[ \t]+(?:Step[ \t]+\d+\b|\d+[.)][ \t]).*(?:\n(?!#{1,6}[ \t]).*)*/gim) ?? []),
       ];
       if (steps.length < 2) out.push("no numbered steps");
       else if (!steps.some((s) => /\b(check|verify|verifies|confirm|expect|make sure|ensure|should (print|show|return|exit|pass|list|be))\b/i.test(s))) out.push("no numbered step says how to check it worked");

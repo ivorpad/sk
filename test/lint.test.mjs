@@ -110,7 +110,7 @@ test("warnings do not fail a run unless --strict, and wording inside code is not
   assert.equal(w.run(w.dir, "--strict").status, 1);
 });
 
-test("steps written as Step N headings count, with the check anywhere under one, and a description may say \"should be used when\"", () => {
+test("steps written as \"Step N\" or \"N.\" headings count, with the check anywhere under one, and a description may say \"should be used when\"", () => {
   const headed = GOOD.replace(/^1\. .*\n2\. .*\n3\. (.*)\n/m, "## Step 1: List\n\nList the merged pull requests.\n\n## Step 2: Write\n\nGroup them by area.\n\n$1\n\n## After\n");
   assert.match(headed, /## Step 2/);
   const w = world(headed.replace("Use when the user asks", "This skill should be used when the user asks"));
@@ -119,6 +119,8 @@ test("steps written as Step N headings count, with the check anywhere under one,
   assert.deepEqual(rules(unchecked.run(unchecked.dir, "--json")), ["steps"]);
   const one = world(headed.replace("## Step 2: Write", "## Write"));
   assert.deepEqual(rules(one.run(one.dir, "--json")), ["steps"]);
+  const plain = world(headed.replace("## Step 1: List", "### 1. List").replace("## Step 2: Write", "### 2. Write"));
+  assert.deepEqual(rules(plain.run(plain.dir, "--json")), []);
 });
 
 test("lint takes a library folder, a skill name, and --all, and says so when nothing matches", () => {
