@@ -28,7 +28,7 @@ function world() {
     lib,
     data: join(home, ".local", "share", "sk"),
     write: (manifest) => writeFileSync(join(home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
-    sk: (...args) => spawnSync(process.execPath, [SK, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, ...w.env } }),
+    sk: (...args) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, ...w.env } }),
     env: {},
   };
   return w;

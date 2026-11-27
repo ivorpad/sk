@@ -205,3 +205,17 @@ test("session traces never reuse the trace ids the old spool exporter sent to th
   const [start] = place({ ts: new Date().toISOString(), agent: "claude", session: "s9", event: "session-start" }, {});
   assert.notEqual(start!.traceId, old);
 });
+
+test("reading spans name the model and provider so Phoenix can price them", async () => {
+  const { place, spanFor } = await import("../src/ship.ts");
+  const llm = (agent: string, model: string) => {
+    const [p] = place({ ts: new Date().toISOString(), agent, session: "s", event: "reading", basis: "delta", input: 5, output: 1, model }, {});
+    const a = spanFor(p!).attributes;
+    return [a["llm.model_name"], a["llm.provider"]];
+  };
+  assert.deepEqual(llm("claude", "claude-opus-5-5[1m]"), ["claude-opus-5-5", "anthropic"]);
+  assert.deepEqual(llm("codex", "gpt-6.2-astra"), ["gpt-6.2-astra", "openai"]);
+  assert.deepEqual(llm("opencode", "anthropic/claude-sonnet-5-5"), ["claude-sonnet-5-5", "anthropic"]);
+  // Cursor's Auto mode reports "default", which names no model to price.
+  assert.deepEqual(llm("cursor", "default"), [undefined, undefined]);
+});

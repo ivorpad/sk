@@ -164,6 +164,19 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
 }
 
 const KINDS: Record<string, string> = { tool: "TOOL", reading: "LLM", turn: "AGENT" };
+// The provider each client's models come from, when its model label has no prefix.
+const PROVIDERS: Record<string, string> = { claude: "anthropic", codex: "openai" };
+
+// Phoenix prices a span from llm.model_name and llm.provider. OpenCode labels
+// models "provider/model", Claude appends a context size such as "[1m]", and
+// Cursor's Auto mode reports "default", which names nothing to price.
+function llmModel(agent: string, label: unknown): { name: string; provider: string } | undefined {
+  if (typeof label !== "string" || label === "default") return;
+  const [prefix, rest] = label.includes("/") ? label.split("/", 2) : [undefined, label];
+  const provider = prefix ?? PROVIDERS[agent];
+  const name = rest?.replace(/\[\d+[km]\]$/i, "");
+  return provider && name ? { name, provider } : undefined;
+}
 
 export function spanFor({ row, traceId, spanId, parentId, tokens, start }: Placed, seq = 0) {
   const event = row.event ?? "";
@@ -175,6 +188,11 @@ export function spanFor({ row, traceId, spanId, parentId, tokens, start }: Place
   };
   // A turn root is a container, not a usage record, so stats never counts it.
   if (event !== "turn") attributes["sk.row"] = JSON.stringify(row);
+  const model = event === "reading" ? llmModel(row.agent, row.model) : undefined;
+  if (model) {
+    attributes["llm.model_name"] = model.name;
+    attributes["llm.provider"] = model.provider;
+  }
   if (tokens) {
     attributes["llm.token_count.prompt"] = tokens.prompt;
     attributes["llm.token_count.completion"] = tokens.completion;

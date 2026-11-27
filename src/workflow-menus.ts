@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
@@ -70,6 +71,9 @@ function replace(file: string, value: string, existing: boolean) {
     writeFileSync(tmp, value, { mode: 0o600, flag: "wx" });
     if (existing) renameSync(tmp, file);
     else linkSync(tmp, file);
+  } catch (error) {
+    // Another harness can finish installing the same file while ours is being written.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || current(file) !== value) throw error;
   } finally {
     if (existsSync(tmp)) unlinkSync(tmp);
   }
@@ -181,10 +185,12 @@ export function applyWorkflowMenus(plans: Scope[], dry: boolean) {
     if (JSON.stringify(combined) !== JSON.stringify(before))
       replace(receipt, JSON.stringify(combined) + "\n", existsSync(receipt));
     for (const { file, before: old, after: next } of actions) {
-      if (current(file) !== old) throw Error(`workflow picker changed during sync: ${file}`);
+      const observed = current(file);
+      if (observed === next) continue;
+      if (observed !== old) throw Error(`workflow picker changed during sync: ${file}`);
       if (next !== undefined) replace(file, next, old !== undefined);
       else {
-        unlinkSync(file);
+        rmSync(file, { force: true });
         if (file.endsWith("openai.yaml") || file.endsWith("SKILL.md")) {
           for (const parent of file.endsWith("openai.yaml") ? [dirname(file), dirname(dirname(file))] : [dirname(file)]) {
             try {
@@ -196,7 +202,7 @@ export function applyWorkflowMenus(plans: Scope[], dry: boolean) {
         }
       }
     }
-    if (!after.length && existsSync(receipt)) unlinkSync(receipt);
+    if (!after.length) rmSync(receipt, { force: true });
     else if (combined.length !== after.length) replace(receipt, JSON.stringify(after) + "\n", true);
   }
   return notes;
