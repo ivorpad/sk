@@ -42,7 +42,8 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { library, localSkills } from "./library.mjs";
+import { library } from "./library.mjs";
+import { catalog } from "./sources.mjs";
 import { skill } from "./skill.mjs";
 import { mcp } from "./mcp.mjs";
 import { sync } from "./sync.mjs";
@@ -131,36 +132,6 @@ function save(text) {
   console.log(`Saved ${text.split("\n").length} lines to ${file}. Read all of it before acting.`);
 }
 
-function find(words) {
-  const terms = words.map((w) => w.toLowerCase()).filter(Boolean);
-  if (terms.length === 0) fail("find needs words");
-  const hits = localSkills()
-    .map((s) => {
-      const name = s.name.toLowerCase();
-      const category = s.category.toLowerCase();
-      const desc = s.description.toLowerCase();
-      const score = terms.reduce(
-        (n, t) =>
-          n + (name.includes(t) ? 3 : 0) + (category.includes(t) ? 1 : 0) + (desc.includes(t) ? 1 : 0),
-        0,
-      );
-      return { ...s, score };
-    })
-    .filter((s) => s.score > 0)
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-    .slice(0, 10);
-
-  console.log(`Local (${library}):`);
-  if (hits.length === 0) console.log("  none");
-  for (const s of hits) {
-    const desc = s.description.length > 140 ? `${s.description.slice(0, 139)}…` : s.description;
-    const where = s.category ? `  (${s.path})` : "";
-    console.log(`  ${s.name}${where}\n    ${desc}`);
-  }
-  console.log("\nRegistry (skills.sh):");
-  return skills("find", ...words);
-}
-
 // Extra flags (--skill <name>, as skills.sh prompts give) pass through to `skills use`.
 function use(target, extra) {
   target = alias(target);
@@ -204,11 +175,8 @@ function alias(target) {
 // .claude/skills. An installed skill the Skill tool won't take
 // (disable-model-invocation) still loads here when the user asks for it.
 function named(name) {
-  if (name.includes("/")) {
-    const dir = join(library, name);
-    return existsSync(join(dir, "SKILL.md")) ? dir : undefined;
-  }
-  const all = localSkills();
+  const all = catalog(undefined, { includeSelf: true });
+  if (name.includes("/")) return all.find((skill) => skill.path === name)?.dir;
   let hits = all.filter((s) => s.name === name);
   // A folder name beats a frontmatter name; the frontmatter one is the fallback.
   if (hits.length === 0) hits = all.filter((s) => s.title === name);
@@ -432,8 +400,14 @@ function prune(flags) {
 }
 
 switch (command) {
-  case "find":
-    process.exit(find(rest));
+  case "find": {
+    try {
+      const {search} = await import("./find.mjs");
+      const {registry,words} = await search(rest);
+      if (registry) { console.log("\nRegistry (skills.sh):"); process.exitCode = skills("find",...words); }
+    } catch (e) { fail(e.message); }
+    break;
+  }
   case "use":
     process.exit(use(rest[0], rest.slice(1)));
   case "link":

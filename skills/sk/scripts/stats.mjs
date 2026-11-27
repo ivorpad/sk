@@ -225,8 +225,9 @@ function summarize(loads, history, day, from) {
   };
 }
 
-export function skillStats(raw, { day = dayOf(new Date()), skill } = {}) {
+export function skillStats(raw, { day = dayOf(new Date()), skill, rolling = false } = {}) {
   const from = localWindow(day);
+  const inReport = (date) => rolling ? date >= from && date <= day : date === day;
   const sessions = new Map(),
     all = [],
     installRows = [];
@@ -274,7 +275,7 @@ export function skillStats(raw, { day = dayOf(new Date()), skill } = {}) {
     if (!named.has(g.name)) named.set(g.name, []);
     named.get(g.name).push(g);
   }
-  for (const r of installRows.filter((r) => r.day === day)) {
+  for (const r of installRows.filter((r) => inReport(r.day))) {
     const matches = named.get(r.skill);
     const g = groups.get(r.skill) ?? (matches?.length === 1 ? matches[0] : group(r.skill, r.skill));
     g.installs.push(r);
@@ -282,7 +283,7 @@ export function skillStats(raw, { day = dayOf(new Date()), skill } = {}) {
   const skills = [];
   const installCoverage = installRows.some((r) => r.day <= day);
   for (const g of groups.values()) {
-    const today = g.history.filter((l) => l.row.day === day);
+    const today = g.history.filter((l) => inReport(l.row.day));
     if (skill ? skill !== g.name && skill !== g.id : !today.length && !g.installs.length) continue;
     const agents = {};
     for (const agent of [

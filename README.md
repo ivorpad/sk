@@ -64,6 +64,12 @@ You can run it yourself too: `node <sk folder>/scripts/sk.mjs find pdf`, where t
 
 `skills use` copies the skill's `scripts/` and `references/` to a temp folder and says where, so relative paths in the skill still resolve.
 
+### Rank local skills with Jev
+
+`sk find --jev --local "shrink a photograph"` ranks skills with TypeSafe.ai Jev. Set `TYPESAFE_API_KEY` in the environment. To make ranked search the default, add `"search": {"rank": "jev"}` to your user manifest. Use `--context "text"` for a task constraint and `--keyword` for offline ranking. Without `--local`, ordinary text output also searches skills.sh. JSON output covers local results only.
+
+Jev receives your query, explicit context and up to 128 candidate names and short descriptions. A second request scores up to eight candidates with their longer descriptions and available 28-day counts of loads, active days and tool outcomes. A poor match can return an empty list. Missing credentials or a failed provider request produce a warning and keyword results. Skill bodies, transcripts and filesystem paths stay on your machine.
+
 ### Autocomplete in Claude Code
 
 Claude Code has no argument completion for skills: after `/sk use ` it shows the `argument-hint` and nothing else. It does list MCP prompts in the `/` menu, and it matches what you type anywhere in the name. So `sk mcp` serves each library skill as a prompt, and typing `/vau` offers `/lib:vault (MCP)` with the skill's description. Pick it and the agent loads the skill the way `/sk use vault` does.

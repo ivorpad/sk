@@ -44,8 +44,8 @@ export function unique(roots) {
 // <category>-<name> when two categories hold a skill of that name. `target` is
 // what `use` and `link` take for it. sk's own skill is left out, since /sk is
 // already the way in.
-export function catalog(roots = libraries()) {
-  const all = roots.flatMap((root) => skillsIn(root)).filter((s) => s.name !== "sk");
+export function catalog(roots = libraries(), { includeSelf = false } = {}) {
+  const all = roots.flatMap((root) => skillsIn(root)).filter((s) => includeSelf || s.name !== "sk");
   const count = new Map();
   for (const s of all) count.set(s.name, (count.get(s.name) ?? 0) + 1);
   return all.map((s) => (count.get(s.name) > 1 ? { ...s, id: s.category ? `${s.category}-${s.name}` : s.name, target: s.path } : { ...s, id: s.name, target: s.name }));
