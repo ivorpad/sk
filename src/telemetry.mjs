@@ -37,9 +37,9 @@ const kinds = new Map(Object.entries(phases).flatMap(([kind, events]) => events.
 // With a Phoenix sink, records leave once this tick or this process ends and
 // nothing is written here. Without one, they go to the local log.
 let outbox = null;
-function append(record, parents = {}) {
+function append(record, memory = {}) {
   if (sink()) {
-    const placed = place(record, parents);
+    const placed = place(record, memory);
     if (!placed) return;
     if (!outbox) {
       outbox = [];
@@ -176,7 +176,7 @@ export function record(agent, e, loads) {
     }
     state.model = modelName(e.model) ?? state.model;
     const flush = () => {
-      for (const row of state.awaitingModel ?? []) append({ ...row, model: state.model ?? null }, (state.parents ??= {}));
+      for (const row of state.awaitingModel ?? []) append({ ...row, model: state.model ?? null }, (state.otlp ??= {}));
       delete state.awaitingModel;
     };
     const emit = (event, fields = {}) => {
@@ -186,7 +186,7 @@ export function record(agent, e, loads) {
       if (!state.model && session && state.start && !["end", "stop"].includes(kind)) (state.awaitingModel ??= []).push(row);
       else {
         flush();
-        append(row, (state.parents ??= {}));
+        append(row, (state.otlp ??= {}));
       }
     };
     if (agent === "claude") reconcile(agent, e, session, state, emit, modelName, key);

@@ -163,3 +163,22 @@ test("a send the collector refuses is logged with its status, without the payloa
   assert.match(log, /telemetry send HTTP 404\n$/);
   assert.doesNotMatch(log, /kc-token|"prompt"/);
 });
+
+test("token readings become per-step llm.token_count attributes Phoenix can add up", async () => {
+  const { place, spanFor } = await import("../src/ship.ts");
+  const memory = {};
+  const at = (n: number) => new Date(Date.UTC(2026, 10, 27, 12, 0, n)).toISOString();
+  const reading = (n: number, basis: string, input: number, output: number, cached = 0) =>
+    place({ ts: at(n), agent: "claude", session: "s1", prompt: "p", event: "reading", basis, input, output, cached }, memory)!;
+  const counts = (p: ReturnType<typeof reading>) => {
+    const a = spanFor(p).attributes;
+    return [a["llm.token_count.prompt"], a["llm.token_count.completion"], a["llm.token_count.total"], a["llm.token_count.prompt_details.cache_read"]];
+  };
+  // Running totals: each span carries only what this step added.
+  assert.deepEqual(counts(reading(1, "total", 100, 10, 40)), [140, 10, 150, 40]);
+  assert.deepEqual(counts(reading(2, "total", 150, 30, 40)), [190, 30, 220, 40].map((n, i) => n - [140, 10, 150, 40][i]));
+  // A per-step reading passes through as it is.
+  assert.deepEqual(counts(reading(3, "delta", 7, 3)), [7, 3, 10, 0]);
+  assert.equal(spanFor(reading(4, "total", 150, 30, 40)).attributes["llm.token_count.total"], undefined);
+  assert.equal(spanFor(reading(5, "delta", 1, 1)).attributes["openinference.span.kind"], "LLM");
+});

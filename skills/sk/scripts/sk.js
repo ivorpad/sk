@@ -430,9 +430,9 @@ function unique(roots) {
 }
 function catalog(roots = libraries(), { includeSelf = false } = {}) {
   const all = roots.flatMap((root) => skillsIn(root)).filter((s) => includeSelf || s.name !== "sk");
-  const count2 = /* @__PURE__ */ new Map();
-  for (const s of all) count2.set(s.name, (count2.get(s.name) ?? 0) + 1);
-  return all.map((s) => count2.get(s.name) > 1 ? { ...s, id: s.category ? `${s.category}-${s.name}` : s.name, target: s.path } : { ...s, id: s.name, target: s.name });
+  const count3 = /* @__PURE__ */ new Map();
+  for (const s of all) count3.set(s.name, (count3.get(s.name) ?? 0) + 1);
+  return all.map((s) => count3.get(s.name) > 1 ? { ...s, id: s.category ? `${s.category}-${s.name}` : s.name, target: s.path } : { ...s, id: s.name, target: s.name });
 }
 function layers(manifest, lock, { dry, unattended, frozen, timeout }) {
   const opened = [];
@@ -1315,9 +1315,9 @@ var init_menu = __esm({
           written: /(?:\n# The sk skill library in the \$ picker[^\n]*)?\n\[plugins\."lib@sk"\]\nenabled = true\n(?=\n*(?:\[|$))/
         },
         limit: (names) => {
-          const count2 = /* @__PURE__ */ new Map();
-          for (const n of names) count2.set(shard(n), (count2.get(shard(n)) ?? 0) + 1);
-          const over = [...count2].filter(([, n]) => n * 2 + 1 > CODEX_FOLDERS).map(([c]) => c);
+          const count3 = /* @__PURE__ */ new Map();
+          for (const n of names) count3.set(shard(n), (count3.get(shard(n)) ?? 0) + 1);
+          const over = [...count3].filter(([, n]) => n * 2 + 1 > CODEX_FOLDERS).map(([c]) => c);
           return over.length > 0 ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and the skills that start with ${over.join(", ")} need more: some will be missing from its $ picker` : void 0;
         }
       }),
@@ -2028,8 +2028,8 @@ function evaluate(args2) {
     const outcome = c.type === "golden" ? golden(dir, c) : c.type === "trajectory" ? trajectory(dir, c, { agent, replay: replay && resolve4(replay), record: record2 && resolve4(record2) }) : c.type === "judged" ? { state: "pending", why: "for the author to judge" } : { state: "unknown", why: `type ${JSON.stringify(c.type)} is not golden, trajectory or judged` };
     return { id: String(c.id), type: c.type, ...outcome };
   });
-  const count2 = (state2) => results.filter((r) => r.state === state2).length;
-  const summary2 = { skill: basename2(dir), agent, cases: results.length, pass: count2("pass"), fail: count2("fail"), pending: count2("pending"), unknown: count2("unknown") };
+  const count3 = (state2) => results.filter((r) => r.state === state2).length;
+  const summary2 = { skill: basename2(dir), agent, cases: results.length, pass: count3("pass"), fail: count3("fail"), pending: count3("pending"), unknown: count3("unknown") };
   if (json) console.log(JSON.stringify({ ...summary2, results }, null, 1));
   else {
     for (const r of results) console.log(`${r.state.padEnd(7)} ${r.type.padEnd(10)} ${r.id}${r.why ? `: ${r.why}` : ""}`);
@@ -2775,12 +2775,35 @@ function auth(reference) {
   if (p?.status === 0 && p.stdout.trim()) return p.stdout.trim();
   throw Error("OTLP credential is unavailable");
 }
-function place(row, parents) {
+function tokensOf(row) {
+  const cacheRead = count2(row.cached), cacheWrite = count2(row.cacheWrite);
+  const input = count2(row.input) + (CACHE_IN_INPUT[row.agent] ? 0 : cacheRead + cacheWrite);
+  return { prompt: input, completion: count2(row.output), cacheRead, cacheWrite };
+}
+function stepTokens(row, traceId, memory) {
+  const now2 = tokensOf(row);
+  let step = now2;
+  if (row.basis === "total") {
+    const last = (memory.totals ??= {})[traceId];
+    memory.totals[traceId] = now2;
+    if (last && now2.prompt >= last.prompt && now2.completion >= last.completion)
+      step = {
+        prompt: now2.prompt - last.prompt,
+        completion: now2.completion - last.completion,
+        cacheRead: Math.max(0, now2.cacheRead - last.cacheRead),
+        cacheWrite: Math.max(0, now2.cacheWrite - last.cacheWrite)
+      };
+  }
+  return step.prompt || step.completion ? step : void 0;
+}
+function place(row, memory) {
   const event = row.event ?? (row.skill ? "skill" : "");
   if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return;
   const spanId = randomBytes(8).toString("hex");
   const traceId = hash2("session", row.agent, row.session ?? spanId).slice(0, 32);
   const turn = pseudonym(row.prompt);
+  const parents = memory.parents ??= {};
+  if (event === "session-start" || event === "session-end") delete memory.totals?.[traceId];
   if (event === "session-start" || event === "session-end") delete parents[traceId];
   const parent = parents[traceId];
   if (event === "skill") parents[traceId] = { turn, id: spanId };
@@ -2789,18 +2812,26 @@ function place(row, parents) {
     row: { ...row, event, session: pseudonym(row.session), prompt: turn, call: pseudonym(row.call) },
     traceId,
     spanId,
-    parentId: event === "tool" && parent?.turn === turn ? parent.id : null
+    parentId: event === "tool" && parent?.turn === turn ? parent.id : null,
+    ...event === "reading" && { tokens: stepTokens(row, traceId, memory) }
   };
 }
-function spanFor({ row, traceId, spanId, parentId }, seq = 0) {
+function spanFor({ row, traceId, spanId, parentId, tokens }, seq = 0) {
   const event = row.event ?? "";
   const attributes = {
     "sk.agent": row.agent,
     "sk.event": event,
     "sk.seq": seq,
     "sk.row": JSON.stringify(row),
-    "openinference.span.kind": event === "tool" ? "TOOL" : "CHAIN"
+    "openinference.span.kind": event === "tool" ? "TOOL" : event === "reading" ? "LLM" : "CHAIN"
   };
+  if (tokens) {
+    attributes["llm.token_count.prompt"] = tokens.prompt;
+    attributes["llm.token_count.completion"] = tokens.completion;
+    attributes["llm.token_count.total"] = tokens.prompt + tokens.completion;
+    attributes["llm.token_count.prompt_details.cache_read"] = tokens.cacheRead;
+    attributes["llm.token_count.prompt_details.cache_write"] = tokens.cacheWrite;
+  }
   if (typeof row.session === "string") attributes["session.id"] = row.session;
   for (const k of NAMES) if (safeName(row[k])) attributes["sk." + k] = row[k];
   for (const k of COUNTERS) {
@@ -2945,7 +2976,7 @@ async function remoteUsage(since) {
   found.sort((a, b) => Date.parse(a.row.ts) - Date.parse(b.row.ts) || a.seq - b.seq);
   return { rows: found.map((f) => f.row), skipped };
 }
-var PROJECT, EVENTS, AGENTS, NAMES, COUNTERS, hash2, pseudonym, safeName, clock, resource, cached;
+var PROJECT, EVENTS, AGENTS, NAMES, COUNTERS, hash2, pseudonym, safeName, clock, resource, cached, CACHE_IN_INPUT, count2;
 var init_ship = __esm({
   "src/ship.ts"() {
     "use strict";
@@ -2972,6 +3003,8 @@ var init_ship = __esm({
     safeName = (s) => typeof s === "string" && /^[\w.:-]{1,200}$/.test(s);
     clock = (ms) => [Math.floor(ms / 1e3), Math.round(ms % 1e3 * 1e6)];
     resource = { attributes: { "service.name": "sk", "openinference.project.name": PROJECT } };
+    CACHE_IN_INPUT = { codex: true };
+    count2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
   }
 });
 
@@ -2992,9 +3025,9 @@ import {
   writeFileSync as writeFileSync7
 } from "node:fs";
 import { join as join15 } from "node:path";
-function append(record2, parents = {}) {
+function append(record2, memory = {}) {
   if (sink()) {
-    const placed = place(record2, parents);
+    const placed = place(record2, memory);
     if (!placed) return;
     if (!outbox) {
       outbox = [];
@@ -3122,7 +3155,7 @@ function record(agent, e, loads) {
     }
     state2.model = modelName(e.model) ?? state2.model;
     const flush = () => {
-      for (const row of state2.awaitingModel ?? []) append({ ...row, model: state2.model ?? null }, state2.parents ??= {});
+      for (const row of state2.awaitingModel ?? []) append({ ...row, model: state2.model ?? null }, state2.otlp ??= {});
       delete state2.awaitingModel;
     };
     const emit = (event, fields = {}) => {
@@ -3130,7 +3163,7 @@ function record(agent, e, loads) {
       if (!state2.model && session && state2.start && !["end", "stop"].includes(kind)) (state2.awaitingModel ??= []).push(row);
       else {
         flush();
-        append(row, state2.parents ??= {});
+        append(row, state2.otlp ??= {});
       }
     };
     if (agent === "claude") reconcile(agent, e, session, state2, emit, modelName, key);
@@ -3723,17 +3756,17 @@ function lint(args2) {
     dirs = wanted2.flatMap(([name, entry3]) => known.filter((s) => entry3.path ? s.path === entry3.path : s.name === name).slice(0, 1).map((s) => s.dir));
   }
   const results = dirs.map((dir) => ({ skill: basename5(dir), dir, findings: check(dir) }));
-  const count2 = (level) => results.reduce((n, r) => n + r.findings.filter((f) => f.level === level).length, 0);
+  const count3 = (level) => results.reduce((n, r) => n + r.findings.filter((f) => f.level === level).length, 0);
   const failed = (r) => r.findings.some((f) => f.level === "error" || flags.includes("--strict"));
   if (flags.includes("--json")) {
-    console.log(JSON.stringify({ skills: results.length, passed: results.filter((r) => !failed(r)).length, errors: count2("error"), warnings: count2("warning"), results }, null, 1));
+    console.log(JSON.stringify({ skills: results.length, passed: results.filter((r) => !failed(r)).length, errors: count3("error"), warnings: count3("warning"), results }, null, 1));
   } else {
     const cwd = process.cwd() + sep3;
     for (const r of results) {
       const where = r.dir.startsWith(cwd) ? relative3(process.cwd(), r.dir) : r.dir;
       for (const f of r.findings) console.log(`${where}: ${f.level} ${f.rule}: ${f.message}`);
     }
-    console.log(`${results.length} skill(s): ${results.filter((r) => !failed(r)).length} pass, ${count2("error")} error(s), ${count2("warning")} warning(s)`);
+    console.log(`${results.length} skill(s): ${results.filter((r) => !failed(r)).length} pass, ${count3("error")} error(s), ${count3("warning")} warning(s)`);
   }
   return results.some(failed) ? 1 : 0;
 }
@@ -4552,10 +4585,10 @@ var init_find = __esm({
 function createScanner(text, ignoreTrivia = false) {
   const len = text.length;
   let pos = 0, value = "", tokenOffset = 0, token = 16, lineNumber = 0, lineStartOffset = 0, tokenLineStartOffset = 0, prevTokenLineStartOffset = 0, scanError = 0;
-  function scanHexDigits(count2, exact) {
+  function scanHexDigits(count3, exact) {
     let digits = 0;
     let value2 = 0;
-    while (digits < count2 || !exact) {
+    while (digits < count3 || !exact) {
       let ch = text.charCodeAt(pos);
       if (ch >= 48 && ch <= 57) {
         value2 = value2 * 16 + ch - 48;
@@ -4569,7 +4602,7 @@ function createScanner(text, ignoreTrivia = false) {
       pos++;
       digits++;
     }
-    if (digits < count2) {
+    if (digits < count3) {
       value2 = -1;
     }
     return value2;
@@ -5204,9 +5237,9 @@ function format(documentText, range, options2) {
   }
   return editOperations;
 }
-function repeat(s, count2) {
+function repeat(s, count3) {
   let result = "";
-  for (let i = 0; i < count2; i++) {
+  for (let i = 0; i < count3; i++) {
     result += s;
   }
   return result;

@@ -38,8 +38,12 @@ export type UsageRow = {
 };
 /** The last skill load in each trace, so later tool calls in its turn can name it as their parent. */
 export type Parents = Record<string, { turn: string | null; id: string }>;
+/** Token counts one span adds, in OpenInference terms, so Phoenix can sum them per session. */
+export type Tokens = { prompt: number; completion: number; cacheRead: number; cacheWrite: number };
+/** What a session remembers between hook processes: parent links and the last running token totals. */
+export type Memory = { parents?: Parents; totals?: Record<string, Tokens> };
 /** A record with its place in a trace, ready to become a span in another process. */
-export type Placed = { row: UsageRow; traceId: string; spanId: string; parentId: string | null };
+export type Placed = { row: UsageRow; traceId: string; spanId: string; parentId: string | null; tokens?: Tokens };
 type Sink = { endpoint: string; credential?: string };
 
 const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -80,15 +84,45 @@ function auth(reference: string | undefined) {
   throw Error("OTLP credential is unavailable");
 }
 
+// Codex counts cached tokens inside input_tokens. The other clients report them apart.
+const CACHE_IN_INPUT: Record<string, boolean> = { codex: true };
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+function tokensOf(row: UsageRow): Tokens {
+  const cacheRead = count(row.cached),
+    cacheWrite = count(row.cacheWrite);
+  const input = count(row.input) + (CACHE_IN_INPUT[row.agent] ? 0 : cacheRead + cacheWrite);
+  return { prompt: input, completion: count(row.output), cacheRead, cacheWrite };
+}
+// A running total becomes what changed since the session's previous total.
+// A drop means the client restarted its count, so the new total stands alone.
+function stepTokens(row: UsageRow, traceId: string, memory: Memory): Tokens | undefined {
+  const now = tokensOf(row);
+  let step = now;
+  if (row.basis === "total") {
+    const last = (memory.totals ??= {})[traceId];
+    memory.totals[traceId] = now;
+    if (last && now.prompt >= last.prompt && now.completion >= last.completion)
+      step = {
+        prompt: now.prompt - last.prompt,
+        completion: now.completion - last.completion,
+        cacheRead: Math.max(0, now.cacheRead - last.cacheRead),
+        cacheWrite: Math.max(0, now.cacheWrite - last.cacheWrite),
+      };
+  }
+  return step.prompt || step.completion ? step : undefined;
+}
+
 // Give a record its place in the session's trace. A tool call in the same turn
 // as a skill load becomes that load's child. Session, turn and call ids leave
 // the machine only as pseudonyms, which still group a session's records.
-export function place(row: UsageRow, parents: Parents): Placed | undefined {
+export function place(row: UsageRow, memory: Memory): Placed | undefined {
   const event = row.event ?? (row.skill ? "skill" : "");
   if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return;
   const spanId = randomBytes(8).toString("hex");
   const traceId = hash("session", row.agent, row.session ?? spanId).slice(0, 32);
   const turn = pseudonym(row.prompt);
+  const parents = (memory.parents ??= {});
+  if (event === "session-start" || event === "session-end") delete memory.totals?.[traceId];
   if (event === "session-start" || event === "session-end") delete parents[traceId];
   const parent = parents[traceId];
   if (event === "skill") parents[traceId] = { turn, id: spanId };
@@ -98,18 +132,26 @@ export function place(row: UsageRow, parents: Parents): Placed | undefined {
     traceId,
     spanId,
     parentId: event === "tool" && parent?.turn === turn ? parent.id : null,
+    ...(event === "reading" && { tokens: stepTokens(row, traceId, memory) }),
   };
 }
 
-export function spanFor({ row, traceId, spanId, parentId }: Placed, seq = 0) {
+export function spanFor({ row, traceId, spanId, parentId, tokens }: Placed, seq = 0) {
   const event = row.event ?? "";
   const attributes: Record<string, string | number> = {
     "sk.agent": row.agent,
     "sk.event": event,
     "sk.seq": seq,
     "sk.row": JSON.stringify(row),
-    "openinference.span.kind": event === "tool" ? "TOOL" : "CHAIN",
+    "openinference.span.kind": event === "tool" ? "TOOL" : event === "reading" ? "LLM" : "CHAIN",
   };
+  if (tokens) {
+    attributes["llm.token_count.prompt"] = tokens.prompt;
+    attributes["llm.token_count.completion"] = tokens.completion;
+    attributes["llm.token_count.total"] = tokens.prompt + tokens.completion;
+    attributes["llm.token_count.prompt_details.cache_read"] = tokens.cacheRead;
+    attributes["llm.token_count.prompt_details.cache_write"] = tokens.cacheWrite;
+  }
   // Phoenix's Sessions view groups spans by this OpenInference attribute.
   if (typeof row.session === "string") attributes["session.id"] = row.session;
   for (const k of NAMES) if (safeName(row[k])) attributes["sk." + k] = row[k];
