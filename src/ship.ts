@@ -124,7 +124,9 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
   const event = row.event ?? (row.skill ? "skill" : "");
   if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return [];
   const spanId = randomBytes(8).toString("hex");
-  const sessionTrace = hash("session", row.agent, row.session ?? spanId).slice(0, 32);
+  // Salted so it never matches a trace the old spool exporter sent to the
+  // default project: Phoenix files later spans under a trace's first project.
+  const sessionTrace = hash("sk-session-trace", row.agent, row.session ?? spanId).slice(0, 32);
   const placed: Placed[] = [];
   const close = () => {
     const open = memory.turn;

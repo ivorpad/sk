@@ -2800,7 +2800,7 @@ function place(row, memory) {
   const event = row.event ?? (row.skill ? "skill" : "");
   if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return [];
   const spanId = randomBytes(8).toString("hex");
-  const sessionTrace = hash2("session", row.agent, row.session ?? spanId).slice(0, 32);
+  const sessionTrace = hash2("sk-session-trace", row.agent, row.session ?? spanId).slice(0, 32);
   const placed = [];
   const close = () => {
     const open2 = memory.turn;

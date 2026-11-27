@@ -197,3 +197,11 @@ test("token readings become per-step llm.token_count attributes Phoenix can add 
   assert.equal(spanFor(reading(4, "total", 150, 30, 40)).attributes["llm.token_count.total"], undefined);
   assert.equal(spanFor(reading(5, "delta", 1, 1)).attributes["openinference.span.kind"], "LLM");
 });
+
+test("session traces never reuse the trace ids the old spool exporter sent to the default project", async () => {
+  const { createHash } = await import("node:crypto");
+  const { place } = await import("../src/ship.ts");
+  const old = createHash("sha256").update(JSON.stringify(["session", "claude", "s9"])).digest("hex").slice(0, 32);
+  const [start] = place({ ts: new Date().toISOString(), agent: "claude", session: "s9", event: "session-start" }, {});
+  assert.notEqual(start!.traceId, old);
+});
