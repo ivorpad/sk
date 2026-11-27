@@ -72,9 +72,10 @@ const TARGETS = {
       file: join(homes.codex, "config.toml"),
       table: '[plugins."lib@sk"]',
       block: '\n# The sk skill library in the $ picker, written by `sk sync` ("menu" in sk\'s manifest).\n[plugins."lib@sk"]\nenabled = true\n',
-      // The plugin named on any line that is not a comment. TOML has many spellings for one table
-      // (quoted, dotted, inline), and a second definition is a file Codex cannot read.
-      named: /^[^#\n]*lib@sk/m,
+      // The plugin named anywhere in the file, a comment included. TOML has many spellings for one
+      // table (quoted, dotted, inline), a # may sit inside a string, and a second definition is a
+      // file Codex cannot read. A file that only mentions it gets no table and a line saying so.
+      named: /lib@sk/,
       header: /^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])lib@sk\1[ \t]*\][ \t]*$/m,
       // The table as sync wrote it and nothing added to it, with or without the comment above it.
       written: /(?:\n# The sk skill library in the \$ picker[^\n]*)?\n\[plugins\."lib@sk"\]\nenabled = true\n(?=\n*(?:\[|$))/,
@@ -120,9 +121,12 @@ export function wanted(manifest) {
 // A menu entry's folder name: the skill's id, with what a file name cannot hold swapped out.
 export const folder = (id) => id.replace(/[^A-Za-z0-9._-]/g, "-");
 
+// Half of a surrogate pair on its own is no character: a YAML reader refuses its escape.
+const wellFormed = (value) => String(value).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
+
 // A value as a quoted YAML string. JSON's quoting is YAML's, except for a few
 // characters JSON leaves raw and a YAML reader may refuse.
-const quote = (value) => JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const quote = (value) => JSON.stringify(wellFormed(value)).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 // The skill's SKILL.md as a menu entry: a frontmatter sync writes itself, one
 // line saying where the skill's folder is, then the skill's text unchanged.

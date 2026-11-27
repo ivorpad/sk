@@ -16,26 +16,31 @@ function field(file, key) {
   const i = lines.findIndex((l) => l.startsWith(`${key}:`));
   if (i === -1) return "";
   let value = lines[i].slice(key.length + 1).trim();
-  if (value === "" || /^[>|][-+]?$/.test(value)) {
-    const block = [];
+  // In a > or | block the quotes and backslashes are the text itself.
+  const block = /^[>|][-+]?$/.test(value);
+  if (value === "" || block) {
+    const lines2 = [];
     for (let j = i + 1; j < lines.length && /^(\s+\S|\s*$)/.test(lines[j]); j++) {
-      block.push(lines[j].trim());
+      lines2.push(lines[j].trim());
     }
-    value = block.join(" ");
+    value = lines2.join(" ");
   }
-  return unquote(value).trim();
+  return (block ? value : unquote(value)).trim();
 }
 
-// A quoted YAML value as the text it stands for: "..." with its escapes read
-// (\" and \\, as JSON reads them), '...' with '' as one quote.
+// A quoted YAML value as the text it stands for: "..." with YAML's escapes
+// read, '...' with '' as one quote. An escape YAML does not have stays as written.
+const ESCAPES = { 0: "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r", e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\u0085", _: "\u00a0", L: "\u2028", P: "\u2029" };
 function unquote(value) {
   const double = /^"(.*)"$/s.exec(value);
   if (double) {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return double[1].replace(/\\(["\\])/g, "$1");
-    }
+    return double[1].replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[\s\S])/g, (all, e) => {
+      if (/^[xuU]./.test(e)) {
+        const code = parseInt(e.slice(1), 16);
+        return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+      }
+      return Object.hasOwn(ESCAPES, e) ? ESCAPES[e] : all;
+    });
   }
   const single = /^'(.*)'$/s.exec(value);
   return single ? single[1].replace(/''/g, "'") : value;

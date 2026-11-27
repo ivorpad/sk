@@ -236,13 +236,13 @@ test("Codex: the config line is added once, kept when the user switches the plug
     assert.equal(statSync(kept).mode & 0o777, 0o600);
     rmSync(config);
   }
-  // A comment that mentions it is not the table.
-  writeFileSync(config, '# [plugins."lib@sk"]\n');
-  assert.match(w.sk("sync").stdout, /did add \[plugins\."lib@sk"\]/);
+  // Any mention counts, a comment or a line with a # inside a string included: better no table than two.
+  for (const own of ['# [plugins."lib@sk"]\n', 'plugins = { "a#b" = { enabled = true }, "lib@sk" = { enabled = false } }\n']) {
+    writeFileSync(config, own);
+    assert.match(w.sk("sync").stdout, /names lib@sk in its own way, so sync adds nothing there/);
+    assert.equal(readFileSync(config, "utf8"), own);
+  }
   // Changed since sync wrote it (the comment gone, a key added): taken out only when it is still sync's own two lines.
-  w.write({});
-  assert.match(w.sk("sync").stdout, /did take \[plugins\."lib@sk"\] out of/);
-  assert.equal(readFileSync(config, "utf8"), '# [plugins."lib@sk"]\n');
   writeFileSync(config, 'a = 1\n\n[plugins."lib@sk"]\nenabled = true\n\n[other]\nb = 2\n');
   w.write({ menu: ["codex"] });
   assert.equal(w.sk("sync").status, 0);
@@ -305,6 +305,14 @@ test("a description the skill wrote as a quoted YAML string is read as the text 
   assert.equal(w.sk("sync").status, 0);
   assert.equal(readFileSync(join(w.cursor, "quoted", "SKILL.md"), "utf8").split("\n")[2], 'description: "Use for \\"how\\", and it\'s C:\\\\x."');
   assert.equal(readFileSync(join(w.cursor, "single", "SKILL.md"), "utf8").split("\n")[2], 'description: "It\'s \\"fine\\": yes"');
+  // In a | or > block the quotes and backslashes are the text; other YAML escapes are read, an unknown one is kept; half a surrogate pair is replaced.
+  const cases = [["block", 'description: |\n  "a \\"b\\" c"', '"\\"a \\\\\\"b\\\\\\" c\\""'], ["mixed", 'description: "a\\x41\\tb\\qc"', '"aA\\tb\\\\qc"'], ["lone", 'description: "a\\ud83d b"', '"a\ufffd b"'], ["nextline", 'description:\n  "a \\"b\\" c"', '"a \\"b\\" c"']];
+  for (const [name, line] of cases) {
+    mkdirSync(join(w.lib, "cloud", name), { recursive: true });
+    writeFileSync(join(w.lib, "cloud", name, "SKILL.md"), `---\nname: ${name}\n${line}\n---\n# X\n`);
+  }
+  assert.equal(w.sk("sync").status, 0);
+  for (const [name, , want] of cases) assert.equal(readFileSync(join(w.cursor, name, "SKILL.md"), "utf8").split("\n")[2], `description: ${want}`, name);
   // The same text in sk's own search output.
   assert.match(w.sk("find", "quoted", "--runner", "none").stdout + "", /Use for "how", and it's C:\\x\./);
 });
