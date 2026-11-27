@@ -22,7 +22,7 @@ const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 function refresh() {
   const manifest = manifestPath();
-  if (!existsSync(manifest)) return;
+  if (!layerFiles(manifest).some(([, file]) => existsSync(file))) return;
   const key = () => {
     const hash = createHash("sha256");
     for (const [,file] of layerFiles(manifest)) hash.update(file).update("\0").update(read(file)).update("\0");

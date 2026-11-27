@@ -875,11 +875,11 @@ function stamp(dir) {
   const git2 = (...a) => spawnSync2("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 3e4 });
   const version2 = git2("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
   const dirty = version2 === null || git2("status", "--porcelain", "--", ".").stdout.trim() !== "";
-  const hash3 = createHash2("sha256");
+  const hash4 = createHash2("sha256");
   for (const name of shippedPaths(dir)) {
-    hash3.update(`${name}\0`).update(readFileSync6(join7(dir, name))).update("\0");
+    hash4.update(`${name}\0`).update(readFileSync6(join7(dir, name))).update("\0");
   }
-  return { version: version2, dirty, digest: hash3.digest("hex").slice(0, 16) };
+  return { version: version2, dirty, digest: hash4.digest("hex").slice(0, 16) };
 }
 function shippedPaths(dir) {
   const listed = spawnSync2("git", ["-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."], {
@@ -952,85 +952,11 @@ var init_bundles = __esm({
   }
 });
 
-// src/manifest-layers.ts
-import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
-import { dirname as dirname4, join as join8, resolve as resolve2 } from "node:path";
-function validMcpName(name) {
-  return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
-}
-function layerFiles(user = manifestPath(), cwd = process.cwd()) {
-  let root = cwd;
-  while (!existsSync7(join8(root, ".git")) && dirname4(root) !== root) root = dirname4(root);
-  const files3 = [
-    ["directory", join8(cwd, ".sk.json")],
-    ["user", user],
-    ["local", join8(cwd, ".sk.local.json")]
-  ];
-  if (existsSync7(join8(root, ".git"))) files3.unshift(["repository", join8(root, ".sk.json")]);
-  const seen = /* @__PURE__ */ new Set();
-  return files3.filter(([, file]) => !seen.has(resolve2(file)) && seen.add(resolve2(file)));
-}
-function manifestLayers(user = manifestPath(), cwd = process.cwd()) {
-  return layerFiles(user, cwd).filter(([, file]) => existsSync7(file)).map(([name, file]) => ({ name, file, value: JSON.parse(readFileSync7(file, "utf8")) }));
-}
-function toolNames(value, field3) {
-  if (value === void 0) return void 0;
-  if (Array.isArray(value) && value.every((name) => typeof name === "string")) return value;
-  throw Error(`${field3} must be a list of tool names`);
-}
-function codePolicies(layers2 = manifestLayers()) {
-  const policies = /* @__PURE__ */ new Map();
-  for (const { value, file } of layers2) {
-    if (!isObject(value)) throw Error(`${file}: the manifest must be an object`);
-    if (value.codeMode != null && !isObject(value.codeMode)) throw Error(`${file}: codeMode must map server names to policies`);
-    for (const [name, next] of Object.entries(value.codeMode ?? {})) {
-      if (!isObject(next)) throw Error(`invalid codeMode.${name} in ${file}`);
-      const allow = toolNames(next.allow, `${file}: ${name}.allow`);
-      const deny = toolNames(next.deny, `${file}: ${name}.deny`);
-      if (next.mode !== void 0 && next.mode !== "mcp" && next.mode !== "code") throw Error(`${file}: unknown mode for ${name}`);
-      if (next.output !== void 0 && next.output !== "inline" && next.output !== "file") throw Error(`${file}: unknown output for ${name}`);
-      const current = policies.get(name) ?? { deny: [], output: "file" };
-      const workflows = new Map(current.workflows);
-      if (next.workflows !== void 0 && !isObject(next.workflows))
-        throw Error(`${file}: ${name}.workflows must map names to script files`);
-      for (const [id2, workflow] of Object.entries(next.workflows ?? {})) {
-        const path = isObject(workflow) ? workflow.file : workflow;
-        if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id2) || typeof path !== "string" || !/\.[cm]?[jt]s$/.test(path))
-          throw Error(`${file}: invalid workflow ${id2}, expected a .ts or .js file`);
-        const others = isObject(workflow) ? workflow.servers : void 0;
-        if (others !== void 0 && (!Array.isArray(others) || !others.every(validMcpName)))
-          throw Error(`${file}: workflow ${id2}.servers must be a list of MCP server names`);
-        const servers = [.../* @__PURE__ */ new Set([name, ...others ?? []])];
-        const script = resolve2(dirname4(file), path);
-        const previous = workflows.get(id2);
-        if (previous && (previous.file !== script || previous.servers.length !== servers.length || servers.some((s) => !previous.servers.includes(s))))
-          throw Error(`workflow ${name}.${id2} is already declared at ${previous.file} with servers ${previous.servers.join(",")}`);
-        workflows.set(id2, { file: script, servers });
-      }
-      policies.set(name, {
-        allow: current.allow === void 0 ? allow : current.allow.filter((tool) => !allow || allow.includes(tool)),
-        deny: [.../* @__PURE__ */ new Set([...current.deny, ...deny ?? []])],
-        mode: current.mode ?? next.mode,
-        output: next.output ?? current.output,
-        ...workflows.size && { workflows }
-      });
-    }
-  }
-  return policies;
-}
-var init_manifest_layers = __esm({
-  "src/manifest-layers.ts"() {
-    "use strict";
-    init_manifest_data();
-    init_paths();
-  }
-});
-
 // src/menu.ts
 import { createHash as createHash3 } from "node:crypto";
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync as existsSync8, lstatSync, mkdirSync as mkdirSync4, readdirSync as readdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5, renameSync as renameSync2, rmdirSync, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname5, join as join9, sep } from "node:path";
+import { chmodSync, copyFileSync, existsSync as existsSync7, lstatSync, mkdirSync as mkdirSync4, readdirSync as readdirSync4, readFileSync as readFileSync7, realpathSync as realpathSync5, renameSync as renameSync2, rmdirSync, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname4, join as join8, sep } from "node:path";
 function wanted(manifest) {
   const menu2 = manifest.menu;
   if (menu2 === void 0 || menu2 === false) return { agents: [], problems: [] };
@@ -1045,7 +971,7 @@ function wanted(manifest) {
   return { agents: menu2.filter((a) => menuAgents().includes(a)), problems };
 }
 function entry(s, set) {
-  const text = readFileSync8(join9(s.dir, "SKILL.md"), "utf8");
+  const text = readFileSync7(join8(s.dir, "SKILL.md"), "utf8");
   const found = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(text);
   const body = found ? text.slice(found[0].length) : text;
   const { name, ...rest2 } = set;
@@ -1062,7 +988,7 @@ ${body.replace(/^\s*\n/, "")}`;
 }
 function readMark(root) {
   try {
-    const mark = JSON.parse(readFileSync8(join9(root, MARK2), "utf8"));
+    const mark = JSON.parse(readFileSync7(join8(root, MARK2), "utf8"));
     return mark !== null && typeof mark === "object" && Array.isArray(mark.entries) ? { ...mark, entries: mark.entries.filter(plain2) } : void 0;
   } catch {
     return void 0;
@@ -1071,13 +997,13 @@ function readMark(root) {
 function put(file, text, dry) {
   if (read(file) === text) return false;
   if (!dry) {
-    mkdirSync4(dirname5(file), { recursive: true });
+    mkdirSync4(dirname4(file), { recursive: true });
     writeFileSync3(file, text);
   }
   return true;
 }
 function fold(dir, stop) {
-  for (let at = dir; at.startsWith(stop) && at.length >= stop.length; at = dirname5(at)) {
+  for (let at = dir; at.startsWith(stop) && at.length >= stop.length; at = dirname4(at)) {
     try {
       rmdirSync(at);
     } catch (e) {
@@ -1086,21 +1012,21 @@ function fold(dir, stop) {
     if (at === stop) return;
   }
 }
-function drop(root, path, files3) {
-  for (const file of files3) {
-    rmSync3(join9(root, path, file), { force: true });
-    fold(dirname5(join9(root, path, file)), join9(root, path));
+function drop(root, path, files4) {
+  for (const file of files4) {
+    rmSync3(join8(root, path, file), { force: true });
+    fold(dirname4(join8(root, path, file)), join8(root, path));
   }
-  fold(join9(root, path), join9(root, path.split(/[\\/]/)[0]));
+  fold(join8(root, path), join8(root, path.split(/[\\/]/)[0]));
 }
 function rewrite(link2, text) {
-  const file = existsSync8(link2) ? real(link2) : link2;
+  const file = existsSync7(link2) ? real(link2) : link2;
   let mode = 384;
   try {
     mode = statSync5(file).mode & 511;
   } catch {
   }
-  mkdirSync4(dirname5(file), { recursive: true });
+  mkdirSync4(dirname4(file), { recursive: true });
   const staged = `${file}.sk-${process.pid}`;
   writeFileSync3(staged, text, { mode });
   chmodSync(staged, mode);
@@ -1111,7 +1037,7 @@ function build(agent, target2, skills2, { dry, unattended, sourceRoot }) {
   const verb = dry ? "would" : "did";
   const { root } = target2;
   const mark = readMark(root);
-  if (!mark && existsSync8(root) && readdirSync4(root).length > 0) return [`${root} holds files sync did not put there, so ${agent} gets no library menu; move it away`];
+  if (!mark && existsSync7(root) && readdirSync4(root).length > 0) return [`${root} holds files sync did not put there, so ${agent} gets no library menu; move it away`];
   if (skills2.length === 0 && mark && mark.entries.length > 0) return [`the library reads as empty, so ${agent}'s menu of ${mark.entries.length} entries is left as it is`];
   const names = /* @__PURE__ */ new Map();
   const taken = /* @__PURE__ */ new Map();
@@ -1127,20 +1053,20 @@ function build(agent, target2, skills2, { dry, unattended, sourceRoot }) {
   const over = target2.limit?.([...names.keys()]);
   if (over) said.push(over);
   let written = 0;
-  const files3 = /* @__PURE__ */ new Set();
-  for (const [file, text] of Object.entries(target2.extra([...names.keys()], sourceRoot))) if (put(join9(root, file), text, dry)) written++;
+  const files4 = /* @__PURE__ */ new Set();
+  for (const [file, text] of Object.entries(target2.extra([...names.keys()], sourceRoot))) if (put(join8(root, file), text, dry)) written++;
   for (const [name, s] of names) {
     let changed = false;
     for (const [file, text] of Object.entries(target2.entry(s))) {
-      files3.add(file);
-      changed = put(join9(root, target2.place(name), file), text, dry) || changed;
+      files4.add(file);
+      changed = put(join8(root, target2.place(name), file), text, dry) || changed;
     }
     if (changed) written++;
   }
   const entries = [...names.keys()].map((name) => target2.place(name).split(sep).join("/")).sort();
   const gone = (mark?.entries ?? []).filter((path) => !entries.includes(path));
   if (!dry) for (const path of gone) drop(root, path, target2.files);
-  if (!dry && (written > 0 || gone.length > 0 || !mark || mark.entries.join("\n") !== entries.join("\n"))) put(join9(root, MARK2), `${JSON.stringify({ by: `sk ${version}`, agent, entries })}
+  if (!dry && (written > 0 || gone.length > 0 || !mark || mark.entries.join("\n") !== entries.join("\n"))) put(join8(root, MARK2), `${JSON.stringify({ by: `sk ${version}`, agent, entries })}
 `, dry);
   if (written > 0 || gone.length > 0) said.push(`${verb} bring ${agent}'s library menu up to date: ${written} written, ${gone.length} removed, ${names.size} skills in ${root}`);
   if (target2.config) {
@@ -1150,7 +1076,7 @@ function build(agent, target2, skills2, { dry, unattended, sourceRoot }) {
       if (unattended) said.push(`${agent} lists the library once ${file} has ${table} with enabled = true; run sk sync by hand to add it`);
       else {
         const backup = `${file}.bak-sk-menu`;
-        const kept = text && !existsSync8(backup);
+        const kept = text && !existsSync7(backup);
         if (!dry) {
           if (kept) {
             copyFileSync(file, backup);
@@ -1176,13 +1102,13 @@ function clear(agent, target2, { dry, unattended }) {
   if (!dry) {
     for (const path of mark.entries) drop(target2.root, path, target2.files);
     for (const file of [...target2.own, MARK2]) {
-      rmSync3(join9(target2.root, file), { force: true });
-      fold(dirname5(join9(target2.root, file)), target2.root);
+      rmSync3(join8(target2.root, file), { force: true });
+      fold(dirname4(join8(target2.root, file)), target2.root);
     }
     fold(target2.root, target2.top);
   }
   said.push(`${verb} remove ${agent}'s library menu at ${target2.root} ("menu" no longer asks for it)`);
-  if (!dry && existsSync8(target2.root)) said.push(`${target2.root} still holds files sync did not write; they are left there`);
+  if (!dry && existsSync7(target2.root)) said.push(`${target2.root} still holds files sync did not write; they are left there`);
   if (target2.config) {
     const { file, table, header, written } = target2.config;
     const text = read(file) ?? "";
@@ -1203,13 +1129,13 @@ function ownedCommand(text) {
 }
 function claudeCommands(home, skills2, enabled, { dry, unattended }) {
   if (!enabled && unattended || enabled && !skills2.length) return [];
-  const root = join9(home, "commands");
-  const directory = existsSync8(root) ? readdirSync4(root, { withFileTypes: true }) : [];
+  const root = join8(home, "commands");
+  const directory = existsSync7(root) ? readdirSync4(root, { withFileTypes: true }) : [];
   const existing = new Map(directory.filter((f) => /\.md$/i.test(f.name)).map((f) => [f.name.toLowerCase(), f]));
   const own = /* @__PURE__ */ new Map();
   for (const [key2, f] of existing) {
     if (!f.isFile()) continue;
-    const text = readFileSync8(join9(root, f.name), "utf8");
+    const text = readFileSync7(join8(root, f.name), "utf8");
     if (ownedCommand(text)) own.set(key2, text);
   }
   const used = /* @__PURE__ */ new Set();
@@ -1223,7 +1149,7 @@ function claudeCommands(home, skills2, enabled, { dry, unattended }) {
       notes.push("Claude command /" + name + " already represents another library skill; use the lib menu for " + s.id);
       continue;
     }
-    if (existsSync8(join9(home, "skills", name, "SKILL.md")) || existing.has(key2) && !own.has(key2)) {
+    if (existsSync7(join8(home, "skills", name, "SKILL.md")) || existing.has(key2) && !own.has(key2)) {
       notes.push("Kept existing Claude command /" + name + "; use the lib menu for " + s.id);
       continue;
     }
@@ -1234,13 +1160,13 @@ function claudeCommands(home, skills2, enabled, { dry, unattended }) {
     written++;
     if (dry) continue;
     mkdirSync4(root, { recursive: true, mode: 448 });
-    const file = join9(root, existing.get(key2)?.name ?? filename);
+    const file = join8(root, existing.get(key2)?.name ?? filename);
     if (!own.has(key2)) writeFileSync3(file, text, { flag: "wx", mode: 384 });
     else rewrite(file, text);
   }
   for (const [key2, before] of own) {
     if (used.has(key2)) continue;
-    const file = join9(root, existing.get(key2).name);
+    const file = join8(root, existing.get(key2).name);
     if (read(file) !== before) continue;
     if (!dry) rmSync3(file);
     removed++;
@@ -1250,7 +1176,7 @@ function claudeCommands(home, skills2, enabled, { dry, unattended }) {
 }
 function claudeCommandId(home, name) {
   if (!/^[a-z0-9_-][a-z0-9._-]*$/i.test(name)) return;
-  const file = join9(home, "commands", name + ".md");
+  const file = join8(home, "commands", name + ".md");
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
   const text = read(file);
   if (!text || !ownedCommand(text)) return;
@@ -1275,7 +1201,7 @@ var init_menu = __esm({
     MARK2 = ".sk-menu.json";
     CODEX_FOLDERS = 2e3;
     shard = (name) => /^[a-z0-9]/i.test(name) ? name[0].toLowerCase() : "_";
-    codexEntry = (codexHome, id2) => join9(codexHome, "plugins", "cache", "sk", "lib", "local", "skills", shard(folder(id2)), folder(id2), "SKILL.md");
+    codexEntry = (codexHome, id2) => join8(codexHome, "plugins", "cache", "sk", "lib", "local", "skills", shard(folder(id2)), folder(id2), "SKILL.md");
     real = (path) => {
       try {
         return realpathSync5(path);
@@ -1285,8 +1211,8 @@ var init_menu = __esm({
     };
     TARGETS = {
       codex: (homes) => ({
-        root: join9(homes.codex, "plugins", "cache", "sk", "lib", "local"),
-        place: (name) => join9("skills", shard(name), name),
+        root: join8(homes.codex, "plugins", "cache", "sk", "lib", "local"),
+        place: (name) => join8("skills", shard(name), name),
         extra: (names, sourceRoot) => {
           const commit = sourceRoot ? spawnSync3("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3e3 }) : void 0;
           const manifest = {
@@ -1301,9 +1227,9 @@ var init_menu = __esm({
         files: ["SKILL.md", "agents/openai.yaml"],
         own: [".codex-plugin/plugin.json"],
         // The folders sync made above the plugin's own, removed with it when empty: plugins/cache/sk.
-        top: join9(homes.codex, "plugins", "cache", "sk"),
+        top: join8(homes.codex, "plugins", "cache", "sk"),
         config: {
-          file: join9(homes.codex, "config.toml"),
+          file: join8(homes.codex, "config.toml"),
           table: '[plugins."lib@sk"]',
           block: '\n# The sk skill library in the $ picker, written by `sk sync` ("menu" in sk\'s manifest).\n[plugins."lib@sk"]\nenabled = true\n',
           // The plugin named anywhere in the file, a comment included. TOML has many spellings for one
@@ -1322,12 +1248,12 @@ var init_menu = __esm({
         }
       }),
       cursor: (homes) => ({
-        root: join9(homes.cursor, "skills", "sk-library"),
+        root: join8(homes.cursor, "skills", "sk-library"),
         place: (name) => name,
         extra: () => ({}),
         files: ["SKILL.md"],
         own: [],
-        top: join9(homes.cursor, "skills", "sk-library"),
+        top: join8(homes.cursor, "skills", "sk-library"),
         entry: (s) => ({ "SKILL.md": entry(s, { name: folder(s.id), "disable-model-invocation": "true" }) })
       })
     };
@@ -1339,7 +1265,7 @@ var init_menu = __esm({
     plain2 = (path) => typeof path === "string" && path.length > 0 && path.split(/[\\/]/).every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== "." && part !== "..");
     read = (file) => {
       try {
-        return readFileSync8(file, "utf8");
+        return readFileSync7(file, "utf8");
       } catch {
         return void 0;
       }
@@ -1352,30 +1278,304 @@ var init_menu = __esm({
   }
 });
 
+// src/manifest-layers.ts
+import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
+import { dirname as dirname5, join as join9, resolve as resolve2 } from "node:path";
+function validMcpName(name) {
+  return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
+}
+function layerFiles(user = manifestPath(), cwd = process.cwd()) {
+  let root = cwd;
+  while (!existsSync8(join9(root, ".git")) && dirname5(root) !== root) root = dirname5(root);
+  const files4 = [
+    ["directory", join9(cwd, ".sk.json")],
+    ["user", user],
+    ["local", join9(cwd, ".sk.local.json")]
+  ];
+  if (existsSync8(join9(root, ".git"))) files4.unshift(["repository", join9(root, ".sk.json")]);
+  const seen = /* @__PURE__ */ new Set();
+  return files4.filter(([, file]) => !seen.has(resolve2(file)) && seen.add(resolve2(file)));
+}
+function manifestLayers(user = manifestPath(), cwd = process.cwd()) {
+  return layerFiles(user, cwd).filter(([, file]) => existsSync8(file)).map(([name, file]) => ({ name, file, value: JSON.parse(readFileSync8(file, "utf8")) }));
+}
+function toolNames(value, field3) {
+  if (value === void 0) return void 0;
+  if (Array.isArray(value) && value.every((name) => typeof name === "string")) return value;
+  throw Error(`${field3} must be a list of tool names`);
+}
+function codePolicies(layers2 = manifestLayers()) {
+  const policies = /* @__PURE__ */ new Map();
+  for (const { value, file } of layers2) {
+    if (!isObject(value)) throw Error(`${file}: the manifest must be an object`);
+    if (value.codeMode != null && !isObject(value.codeMode)) throw Error(`${file}: codeMode must map server names to policies`);
+    for (const [name, next] of Object.entries(value.codeMode ?? {})) {
+      if (!isObject(next)) throw Error(`invalid codeMode.${name} in ${file}`);
+      const allow = toolNames(next.allow, `${file}: ${name}.allow`);
+      const deny = toolNames(next.deny, `${file}: ${name}.deny`);
+      if (next.mode !== void 0 && next.mode !== "mcp" && next.mode !== "code") throw Error(`${file}: unknown mode for ${name}`);
+      if (next.output !== void 0 && next.output !== "inline" && next.output !== "file") throw Error(`${file}: unknown output for ${name}`);
+      const current2 = policies.get(name) ?? { deny: [], output: "file" };
+      const workflows = new Map(current2.workflows);
+      if (next.workflows !== void 0 && !isObject(next.workflows))
+        throw Error(`${file}: ${name}.workflows must map names to script files`);
+      for (const [id2, workflow] of Object.entries(next.workflows ?? {})) {
+        const path = isObject(workflow) ? workflow.file : workflow;
+        if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id2) || typeof path !== "string" || !/\.[cm]?[jt]s$/.test(path))
+          throw Error(`${file}: invalid workflow ${id2}, expected a .ts or .js file`);
+        const others = isObject(workflow) ? workflow.servers : void 0;
+        if (others !== void 0 && (!Array.isArray(others) || !others.every(validMcpName)))
+          throw Error(`${file}: workflow ${id2}.servers must be a list of MCP server names`);
+        const servers = [.../* @__PURE__ */ new Set([name, ...others ?? []])];
+        const picker = isObject(workflow) ? workflow.picker : void 0;
+        const description = isObject(workflow) ? workflow.description : void 0;
+        if (picker !== void 0 && !validMcpName(picker)) throw Error(`${file}: invalid picker name for ${name}.${id2}`);
+        if (description !== void 0 && (typeof description !== "string" || !description.trim()))
+          throw Error(`${file}: invalid description for ${name}.${id2}`);
+        if (!validMcpName(name)) throw Error(`${file}: invalid MCP server name ${name}`);
+        const script = resolve2(dirname5(file), path);
+        const previous = workflows.get(id2);
+        if (previous && (previous.file !== script || picker !== void 0 && (previous.picker ?? id2) !== picker || previous.servers.length !== servers.length || servers.some((s) => !previous.servers.includes(s))))
+          throw Error(`workflow ${name}.${id2} is already declared at ${previous.file} with servers ${previous.servers.join(",")}`);
+        workflows.set(id2, { ...previous, file: script, servers, ...picker && { picker }, ...description && { description } });
+      }
+      policies.set(name, {
+        allow: current2.allow === void 0 ? allow : current2.allow.filter((tool) => !allow || allow.includes(tool)),
+        deny: [.../* @__PURE__ */ new Set([...current2.deny, ...deny ?? []])],
+        mode: current2.mode ?? next.mode,
+        output: next.output ?? current2.output,
+        ...workflows.size && { workflows }
+      });
+    }
+  }
+  return policies;
+}
+var init_manifest_layers = __esm({
+  "src/manifest-layers.ts"() {
+    "use strict";
+    init_manifest_data();
+    init_paths();
+  }
+});
+
+// src/workflow-menus.ts
+import { createHash as createHash4, randomUUID } from "node:crypto";
+import {
+  existsSync as existsSync9,
+  linkSync,
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync5,
+  readFileSync as readFileSync9,
+  realpathSync as realpathSync6,
+  renameSync as renameSync3,
+  rmdirSync as rmdirSync2,
+  unlinkSync,
+  writeFileSync as writeFileSync4
+} from "node:fs";
+import { dirname as dirname6, isAbsolute, join as join10, relative, resolve as resolve3 } from "node:path";
+function signed(body, yaml = false) {
+  return body + (yaml ? "# sk-workflow " + hash(body) : "<!-- sk-workflow " + hash(body) + " -->") + "\n";
+}
+function owned(text) {
+  const body = text.slice(0, text.lastIndexOf("\n", text.length - 2) + 1);
+  return text === signed(body) || text === signed(body, true);
+}
+function files2(home, name) {
+  return [
+    { client: "claude", file: join10(home.claude, "commands", claudeCommandName(name) + ".md") },
+    { client: "codex", file: join10(home.codex, "skills", name, "SKILL.md") },
+    { client: "codex", file: join10(home.codex, "skills", name, "agents", "openai.yaml") },
+    { client: "cursor", file: join10(home.cursor, "skills", name, "SKILL.md") },
+    { client: "opencode", file: join10(home.opencode, "commands", name + ".md") }
+  ];
+}
+function content(name, workflow, client, yaml) {
+  if (yaml) return signed("policy:\n  allow_implicit_invocation: false\n", true);
+  const { server, id: id2, spec } = workflow;
+  const description = spec.description ?? `Run the ${id2} workflow using ${spec.servers.join(", ")}.`;
+  const header = ["---", `name: ${JSON.stringify(name)}`, `description: ${JSON.stringify(description)}`];
+  if (client !== "opencode") header.push("disable-model-invocation: true");
+  const body = [
+    ...header,
+    "---",
+    "",
+    description,
+    "",
+    `Run \`sk codemode run ${server} ${id2}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.`,
+    "If sk requires confirmation, ask before passing the exact tool named in the message with --confirm. Report the result of the workflow.",
+    ...client === "opencode" ? ["", "User input: $ARGUMENTS"] : [],
+    ""
+  ].join("\n");
+  return signed(body);
+}
+function replace(file, value, existing) {
+  mkdirSync5(dirname6(file), { recursive: true });
+  const tmp = file + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync4(tmp, value, { mode: 384, flag: "wx" });
+    if (existing) renameSync3(tmp, file);
+    else linkSync(tmp, file);
+  } finally {
+    if (existsSync9(tmp)) unlinkSync(tmp);
+  }
+}
+function inside(root, file) {
+  let parent = dirname6(file);
+  while (!lstatSync2(parent, { throwIfNoEntry: false })) parent = dirname6(parent);
+  const path = relative(realpathSync6(root), realpathSync6(parent));
+  if (isAbsolute(path) || path.split(/[\\/]/)[0] === "..") throw Error(`workflow picker path leads outside ${root}: ${file}`);
+}
+function current(file) {
+  const info = lstatSync2(file, { throwIfNoEntry: false });
+  if (!info) return void 0;
+  if (!info.isFile()) throw Error(`existing workflow picker path is not a regular file: ${file}`);
+  return read2(file);
+}
+function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false) {
+  const layers2 = remove2 ? [] : manifestLayers(manifest);
+  if (!remove2) codePolicies(layers2);
+  const byScope = /* @__PURE__ */ new Map();
+  const scopes = /* @__PURE__ */ new Map([["user", void 0]]);
+  for (const [level, file] of layerFiles(manifest)) {
+    if (level !== "user") scopes.set(resolve3(dirname6(file)), resolve3(dirname6(file)));
+  }
+  const names = /* @__PURE__ */ new Map();
+  for (const layer of layers2) {
+    const root = layer.name === "user" ? "user" : resolve3(dirname6(layer.file));
+    const selected = byScope.get(root) ?? /* @__PURE__ */ new Map();
+    for (const [server, policy] of codePolicies([layer])) {
+      for (const [id2, spec] of policy.workflows ?? []) {
+        const name = (spec.picker ?? id2).toLowerCase();
+        const other = names.get(name.toLowerCase());
+        if (other && (other.server !== server || other.id !== id2 || other.spec.file !== spec.file))
+          throw Error(
+            `workflow picker "${name}" is claimed by ${other.server}.${other.id} and ${server}.${id2}; choose a different picker name`
+          );
+        const workflow = { server, id: id2, spec };
+        selected.set(name, workflow);
+        names.set(name.toLowerCase(), workflow);
+      }
+    }
+    byScope.set(root, selected);
+  }
+  const plans = [];
+  for (const [key2, root] of scopes) {
+    const h = root ? {
+      claude: join10(root, ".claude"),
+      codex: join10(root, ".agents"),
+      cursor: join10(root, ".cursor"),
+      opencode: join10(root, ".opencode")
+    } : agentHomes();
+    const receipt3 = join10(stateDir(), "workflow-menus", hash(JSON.stringify([key2, ...clients.map((c) => h[c])])) + ".json");
+    const before = existsSync9(receipt3) ? JSON.parse(read2(receipt3)) : [];
+    if (!Array.isArray(before) || !before.every((n) => typeof n === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n)))
+      throw Error(`invalid workflow picker receipt: ${receipt3}`);
+    const selected = byScope.get(key2) ?? /* @__PURE__ */ new Map();
+    const after = [...selected.keys()].sort(), actions = [];
+    if (!before.length && !after.length) continue;
+    const destinations = /* @__PURE__ */ new Map();
+    for (const name of after) {
+      for (const { client, file } of files2(h, name)) {
+        if (!allowed2.includes(client)) continue;
+        const other = destinations.get(file);
+        if (other) throw Error(`workflow pickers ${other} and ${name} both use ${file}; choose a different picker name`);
+        destinations.set(file, name);
+      }
+    }
+    for (const name of /* @__PURE__ */ new Set([...before, ...after])) {
+      const workflow = selected.get(name);
+      for (const { client, file } of files2(h, name)) {
+        const install = workflow && allowed2.includes(client);
+        if (root) inside(root, file);
+        else if (existsSync9(h[client])) inside(h[client], file);
+        const info = lstatSync2(file, { throwIfNoEntry: false });
+        if (!install && info && !info.isFile()) continue;
+        if (!install && destinations.has(file)) continue;
+        const old = current(file);
+        const next = install ? content(name, workflow, client, file.endsWith(".yaml")) : void 0;
+        if (old === next) continue;
+        if (old !== void 0 && !owned(old)) {
+          if (install)
+            throw Error(
+              `workflow picker "${name}" would overwrite ${file}; choose another picker name or move the existing file`
+            );
+          continue;
+        }
+        actions.push({ file, before: old, after: next });
+      }
+    }
+    plans.push({ receipt: receipt3, before, after, actions });
+  }
+  return plans;
+}
+function applyWorkflowMenus(plans, dry) {
+  const notes = [];
+  for (const { receipt: receipt3, before, after, actions } of plans) {
+    if (actions.length)
+      notes.push(
+        `${dry ? "would update" : "updated"} ${actions.length} workflow picker file(s) for ${[.../* @__PURE__ */ new Set([...before, ...after])].join(", ")}`
+      );
+    if (dry) continue;
+    const combined = [.../* @__PURE__ */ new Set([...before, ...after])].sort();
+    if (JSON.stringify(combined) !== JSON.stringify(before))
+      replace(receipt3, JSON.stringify(combined) + "\n", existsSync9(receipt3));
+    for (const { file, before: old, after: next } of actions) {
+      if (current(file) !== old) throw Error(`workflow picker changed during sync: ${file}`);
+      if (next !== void 0) replace(file, next, old !== void 0);
+      else {
+        unlinkSync(file);
+        if (file.endsWith("openai.yaml") || file.endsWith("SKILL.md")) {
+          for (const parent of file.endsWith("openai.yaml") ? [dirname6(file), dirname6(dirname6(file))] : [dirname6(file)]) {
+            try {
+              rmdirSync2(parent);
+            } catch {
+            }
+          }
+        }
+      }
+    }
+    if (!after.length && existsSync9(receipt3)) unlinkSync(receipt3);
+    else if (combined.length !== after.length) replace(receipt3, JSON.stringify(after) + "\n", true);
+  }
+  return notes;
+}
+var clients, hash, read2;
+var init_workflow_menus = __esm({
+  "src/workflow-menus.ts"() {
+    "use strict";
+    init_menu();
+    init_paths();
+    init_manifest_layers();
+    clients = ["claude", "codex", "cursor", "opencode"];
+    hash = (s) => createHash4("sha256").update(s).digest("hex");
+    read2 = (file) => readFileSync9(file, "utf8");
+  }
+});
+
 // src/sync.mjs
 import {
   accessSync,
   appendFileSync,
   constants,
-  existsSync as existsSync9,
-  lstatSync as lstatSync2,
-  mkdirSync as mkdirSync5,
+  existsSync as existsSync10,
+  lstatSync as lstatSync3,
+  mkdirSync as mkdirSync6,
   readdirSync as readdirSync5,
-  readFileSync as readFileSync9,
+  readFileSync as readFileSync10,
   readlinkSync,
-  realpathSync as realpathSync6,
-  renameSync as renameSync3,
-  rmdirSync as rmdirSync2,
+  realpathSync as realpathSync7,
+  renameSync as renameSync4,
+  rmdirSync as rmdirSync3,
   rmSync as rmSync4,
   statSync as statSync6,
   symlinkSync,
-  writeFileSync as writeFileSync4
+  writeFileSync as writeFileSync5
 } from "node:fs";
-import { createHash as createHash4 } from "node:crypto";
-import { dirname as dirname6, isAbsolute, join as join10, relative, resolve as resolve3 } from "node:path";
+import { createHash as createHash5 } from "node:crypto";
+import { dirname as dirname7, isAbsolute as isAbsolute2, join as join11, relative as relative2, resolve as resolve4 } from "node:path";
 function agents(only) {
   const homes = agentHomes();
-  const at = (name) => canonicalFolder(join10(homes[name], "skills"));
+  const at = (name) => canonicalFolder(join11(homes[name], "skills"));
   const table = [
     { name: "claude", write: at("claude"), reads: [] },
     { name: "codex", write: at("codex"), reads: [at("shared")] },
@@ -1388,38 +1588,38 @@ function agents(only) {
 }
 function real2(path) {
   try {
-    return realpathSync6(path);
+    return realpathSync7(path);
   } catch {
     return void 0;
   }
 }
 function canonicalFolder(path) {
   const resolved = real2(path);
-  if (resolved || dirname6(path) === path) return resolved ?? path;
-  return resolve3(canonicalFolder(dirname6(path)), relative(dirname6(path), path));
+  if (resolved || dirname7(path) === path) return resolved ?? path;
+  return resolve4(canonicalFolder(dirname7(path)), relative2(dirname7(path), path));
 }
 function linkText(path) {
   try {
-    return lstatSync2(path).isSymbolicLink() ? readlinkSync(path) : void 0;
+    return lstatSync3(path).isSymbolicLink() ? readlinkSync(path) : void 0;
   } catch {
     return void 0;
   }
 }
 function readJson(file, fallback) {
-  if (!existsSync9(file)) return fallback;
-  return JSON.parse(readFileSync9(file, "utf8"));
+  if (!existsSync10(file)) return fallback;
+  return JSON.parse(readFileSync10(file, "utf8"));
 }
 function writeJson(file, value) {
-  mkdirSync5(dirname6(file), { recursive: true });
-  writeFileSync4(`${file}.tmp`, `${JSON.stringify(value, null, 2)}
+  mkdirSync6(dirname7(file), { recursive: true });
+  writeFileSync5(`${file}.tmp`, `${JSON.stringify(value, null, 2)}
 `);
-  renameSync3(`${file}.tmp`, file);
+  renameSync4(`${file}.tmp`, file);
 }
 function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scope, known = new Map(sources.map((layer) => [layer.name, skillsIn(layer.root)])) }) {
   const problems = [];
   const wanted2 = /* @__PURE__ */ new Map();
   for (const layer of scope ? [] : sources) {
-    const defaults = readJson(join10(layer.root, "sk.json"), {});
+    const defaults = readJson(join11(layer.root, "sk.json"), {});
     const listed = defaults.skills ?? {};
     for (const [name, entry3] of Object.entries(listed)) {
       if (wanted2.has(name)) problems.push(`${name}: listed by both ${wanted2.get(name).from} and ${layer.name}`);
@@ -1455,7 +1655,7 @@ function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scop
       return [];
     }
     const { layer, s } = hits[0];
-    const dir = join10(layer.home, s.path);
+    const dir = join11(layer.home, s.path);
     const alone = sources.flatMap((l) => known.get(l.name).filter((k) => k.name === name)).length === 1;
     return [{ name, entry: entry3, source: layer.name, read: s.dir, dir, real: real2(dir) ?? dir, path: s.path, alone, ...stamp(s.dir) }];
   });
@@ -1465,13 +1665,13 @@ function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scop
   const allAgents = scope?.agents ?? agents();
   const table = manifest.agents ? allAgents.filter((a) => manifest.agents.includes(a.name)) : allAgents;
   if (manifest.agents) agents(manifest.agents);
-  const adaptedRoot = join10(scope?.stateDir ?? dataDir(), "adapted");
+  const adaptedRoot = join11(scope?.stateDir ?? dataDir(), "adapted");
   const active = new Map(table.map((a) => [a.write, a]));
   const folders2 = /* @__PURE__ */ new Map();
   const listing = (folder2) => {
     if (!folders2.has(folder2)) {
-      const names = existsSync9(folder2) ? readdirSync5(folder2).filter((n) => !n.startsWith(".")) : [];
-      folders2.set(folder2, new Map(names.map((n) => [n, real2(join10(folder2, n))])));
+      const names = existsSync10(folder2) ? readdirSync5(folder2).filter((n) => !n.startsWith(".")) : [];
+      folders2.set(folder2, new Map(names.map((n) => [n, real2(join11(folder2, n))])));
     }
     return folders2.get(folder2);
   };
@@ -1484,29 +1684,29 @@ function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scop
         target2.set(`${agent.name}/${skill2.name}`, { dir: skill2.dir, real: skill2.real });
         continue;
       }
-      const dir = join10(adaptedRoot, agent.name, skill2.name);
-      const made2 = readJson(join10(dir, ".sk-adapted.json"), {});
+      const dir = join11(adaptedRoot, agent.name, skill2.name);
+      const made2 = readJson(join11(dir, ".sk-adapted.json"), {});
       if (made2.digest !== skill2.digest || made2.change !== change.id) copies.push({ agent: agent.name, skill: skill2.name, from: skill2.read, dir, change, digest: skill2.digest });
       target2.set(`${agent.name}/${skill2.name}`, { dir, real: real2(dir) ?? dir, adapted: change.id });
     }
   }
   const leads = (agent, skill2) => target2.get(`${agent.name}/${skill2.name}`);
-  const refused = skills2.filter((s) => existsSync9(join10(s.read, "overlays"))).map((s) => s.name);
+  const refused = skills2.filter((s) => existsSync10(join11(s.read, "overlays"))).map((s) => s.name);
   const kept = new Set([...target2.values()].filter((t) => t.adapted).map((t) => t.dir));
   const stale = allAgents.flatMap((a) => {
-    const folder2 = join10(adaptedRoot, a.name);
-    return (existsSync9(folder2) ? readdirSync5(folder2) : []).map((n) => join10(folder2, n)).filter((d) => !kept.has(d) && existsSync9(join10(d, ".sk-adapted.json")));
+    const folder2 = join11(adaptedRoot, a.name);
+    return (existsSync10(folder2) ? readdirSync5(folder2) : []).map((n) => join11(folder2, n)).filter((d) => !kept.has(d) && existsSync10(join11(d, ".sk-adapted.json")));
   });
   const installs = (skill2) => /* @__PURE__ */ new Set([skill2.real, ...table.map((a) => leads(a, skill2).real)]);
   const removals = [];
   const made = new Map(state2.links.map((l) => [l.path, l.target]));
-  const whole = new Set([real2(library), real2(join10(dataDir(), "library")), ...sources.map((l) => real2(l.home))].filter(Boolean));
+  const whole = new Set([real2(library), real2(join11(dataDir(), "library")), ...sources.map((l) => real2(l.home))].filter(Boolean));
   const exposed = [];
   for (const folder2 of allAgents.map((a) => a.write)) {
     const agent = active.get(folder2);
     const wantedHere = new Set(agent ? skills2.map((s) => leads(agent, s).real) : []);
     for (const [name, leadsTo] of listing(folder2)) {
-      const path = join10(folder2, name);
+      const path = join11(folder2, name);
       const text = linkText(path);
       if (text === void 0 || (manifest.keep ?? []).includes(name)) continue;
       const mine = made.get(path) === text;
@@ -1527,7 +1727,7 @@ function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scop
   const digests = /* @__PURE__ */ new Map();
   const same3 = (there, skill2) => {
     if (installs(skill2).has(there)) return true;
-    if (!there || !existsSync9(join10(there, "SKILL.md"))) return false;
+    if (!there || !existsSync10(join11(there, "SKILL.md"))) return false;
     if (!digests.has(there)) digests.set(there, stamp(there).digest);
     return digests.get(there) === skill2.digest;
   };
@@ -1539,17 +1739,17 @@ function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scop
     for (const skill2 of skills2) {
       for (const folder2 of agent.reads) {
         if (listing(folder2).has(skill2.name) && !same3(listing(folder2).get(skill2.name), skill2)) {
-          clashes.push({ agent: agent.name, skill: skill2.name, path: join10(folder2, skill2.name) });
+          clashes.push({ agent: agent.name, skill: skill2.name, path: join11(folder2, skill2.name) });
         }
       }
       const lead = leads(agent, skill2);
       const own = listing(agent.write);
       const linked = [...own].find(([, t]) => t === lead.real)?.[0];
       if (linked ?? (own.has(skill2.name) && same3(own.get(skill2.name), skill2))) {
-        reach.push({ agent: agent.name, skill: skill2.name, via: join10(agent.write, linked ?? skill2.name), ...!linked && { copy: true } });
+        reach.push({ agent: agent.name, skill: skill2.name, via: join11(agent.write, linked ?? skill2.name), ...!linked && { copy: true } });
         continue;
       }
-      const path = join10(agent.write, skill2.name);
+      const path = join11(agent.write, skill2.name);
       if (own.has(skill2.name)) {
         skips.push({ agent: agent.name, skill: skill2.name, path, reason: "name taken by a different skill sync did not make" });
         continue;
@@ -1577,7 +1777,7 @@ function exposure(manifest, sources) {
   const paths = [];
   for (const [agent, where] of Object.entries(wanted2)) {
     if (!known.includes(agent)) problems.push(`"exposeLibrary" names ${agent}; sync knows ${known.join(", ")}`);
-    else if (typeof where !== "string" || !isAbsolute(tilde(where))) problems.push(`"exposeLibrary".${agent} must be an absolute path, or one under ~`);
+    else if (typeof where !== "string" || !isAbsolute2(tilde(where))) problems.push(`"exposeLibrary".${agent} must be an absolute path, or one under ~`);
     else paths.push({ agent, path: tilde(where) });
   }
   for (const layer of sources) if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(layer.name)) problems.push(`source name "${layer.name}" must be letters, digits, dot, dash or underscore to be part of the exposed library`);
@@ -1587,11 +1787,11 @@ function expose(manifest, sources, { dry }) {
   const { paths } = exposure(manifest, sources);
   if (paths.length === 0) return [];
   const said = [];
-  const lib = join10(dataDir(), "library");
+  const lib = join11(dataDir(), "library");
   const verb = dry ? "would" : "did";
   const writable = (path) => {
-    let dir = dirname6(path);
-    while (!existsSync9(dir) && dirname6(dir) !== dir) dir = dirname6(dir);
+    let dir = dirname7(path);
+    while (!existsSync10(dir) && dirname7(dir) !== dir) dir = dirname7(dir);
     try {
       accessSync(dir, constants.W_OK);
       return true;
@@ -1602,11 +1802,11 @@ function expose(manifest, sources, { dry }) {
   const point = (path, target2) => {
     const led = linkText(path);
     if (led === target2) return;
-    if (led === void 0 && existsSync9(path) && readdirSync5(path).some((n) => linkText(join10(path, n)) === void 0)) throw new Error(`${path} holds files sync did not put there; move it away`);
+    if (led === void 0 && existsSync10(path) && readdirSync5(path).some((n) => linkText(join11(path, n)) === void 0)) throw new Error(`${path} holds files sync did not put there; move it away`);
     if (!dry) {
       if (led !== void 0) rmSync4(path);
-      else if (existsSync9(path)) rmSync4(path, { recursive: true });
-      mkdirSync5(dirname6(path), { recursive: true });
+      else if (existsSync10(path)) rmSync4(path, { recursive: true });
+      mkdirSync6(dirname7(path), { recursive: true });
       symlinkSync(target2, path, "dir");
     }
     said.push(`${verb} point ${path} at ${target2}${led !== void 0 ? ` (it led to ${led})` : ""}`);
@@ -1615,23 +1815,23 @@ function expose(manifest, sources, { dry }) {
   else {
     if (linkText(lib) !== void 0) {
       if (!dry) rmSync4(lib);
-    } else if (existsSync9(lib) && readdirSync5(lib).some((n) => linkText(join10(lib, n)) === void 0)) throw new Error(`${lib} holds files sync did not put there; move it away`);
-    if (!dry) mkdirSync5(lib, { recursive: true });
+    } else if (existsSync10(lib) && readdirSync5(lib).some((n) => linkText(join11(lib, n)) === void 0)) throw new Error(`${lib} holds files sync did not put there; move it away`);
+    if (!dry) mkdirSync6(lib, { recursive: true });
     const names = new Set(sources.map((l) => l.name));
-    for (const layer of sources) point(join10(lib, layer.name), layer.home);
-    for (const name of existsSync9(lib) && linkText(lib) === void 0 ? readdirSync5(lib) : []) {
+    for (const layer of sources) point(join11(lib, layer.name), layer.home);
+    for (const name of existsSync10(lib) && linkText(lib) === void 0 ? readdirSync5(lib) : []) {
       if (names.has(name)) continue;
-      if (!dry) rmSync4(join10(lib, name));
-      said.push(`${verb} remove ${join10(lib, name)} (no source of that name now)`);
+      if (!dry) rmSync4(join11(lib, name));
+      said.push(`${verb} remove ${join11(lib, name)} (no source of that name now)`);
     }
   }
   for (const { agent, path } of paths) {
     if (linkText(path) === lib) continue;
-    if (existsSync9(path) && linkText(path) === void 0) {
+    if (existsSync10(path) && linkText(path) === void 0) {
       said.push(`${path} is a real folder, so ${agent} does not get the library through it; move it away`);
       continue;
     }
-    const admin = `${agent} needs ${path} to lead to ${lib}, and that folder needs admin rights. Once: sudo mkdir -p "${dirname6(path)}" && sudo ln -sfn "${lib}" "${path}"`;
+    const admin = `${agent} needs ${path} to lead to ${lib}, and that folder needs admin rights. Once: sudo mkdir -p "${dirname7(path)}" && sudo ln -sfn "${lib}" "${path}"`;
     if (!writable(path)) {
       said.push(admin);
       continue;
@@ -1656,7 +1856,7 @@ function apply(p, manifestFile, stateFile, stateDir2) {
       gone.add(r.path);
     }
     for (const l of p.links) {
-      mkdirSync5(dirname6(l.path), { recursive: true });
+      mkdirSync6(dirname7(l.path), { recursive: true });
       symlinkSync(l.target, l.path, "dir");
       added.push({ path: l.path, target: l.target });
     }
@@ -1681,8 +1881,8 @@ function apply(p, manifestFile, stateFile, stateDir2) {
     return { ts, event: "install", skill: s.name, source: s.source, path: s.path, version: s.version, dirty: s.dirty, digest: s.digest, agent: r.agent, via: r.via, ...r.adapted && { adapted: r.adapted } };
   });
   if (receipts.length > 0) {
-    mkdirSync5(stateDir2, { recursive: true });
-    appendFileSync(join10(stateDir2, "receipts.jsonl"), receipts.map((r) => `${JSON.stringify(r)}
+    mkdirSync6(stateDir2, { recursive: true });
+    appendFileSync(join11(stateDir2, "receipts.jsonl"), receipts.map((r) => `${JSON.stringify(r)}
 `).join(""));
   }
   return receipts.length;
@@ -1709,10 +1909,10 @@ function sync(flags) {
 }
 function locked(dry, work, held = () => (process.stderr.write("sk: another sync is running; try again in a moment\n"), 1)) {
   if (dry) return work();
-  const lock = join10(stateDir(), "sync.lock");
-  const created = mkdirSync5(stateDir(), { recursive: true });
+  const lock = join11(stateDir(), "sync.lock");
+  const created = mkdirSync6(stateDir(), { recursive: true });
   try {
-    mkdirSync5(lock);
+    mkdirSync6(lock);
   } catch {
     if (Date.now() - statSync6(lock).mtimeMs < 12e4) return held();
   }
@@ -1721,9 +1921,9 @@ function locked(dry, work, held = () => (process.stderr.write("sk: another sync 
   } finally {
     rmSync4(lock, { recursive: true, force: true });
     if (created) {
-      for (let dir = stateDir(); ; dir = dirname6(dir)) {
+      for (let dir = stateDir(); ; dir = dirname7(dir)) {
         try {
-          rmdirSync2(dir);
+          rmdirSync3(dir);
         } catch {
           break;
         }
@@ -1747,7 +1947,7 @@ function quietly(options2 = {}) {
         },
         fail: (m) => {
           problem = m;
-          appendFileSync(join10(stateDir2, "hook-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} sync ${m}
+          appendFileSync(join11(stateDir2, "hook-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} sync ${m}
 `);
         }
       }),
@@ -1764,14 +1964,23 @@ function now() {
 function run({ dry, unattended, frozen, prune: prune2, manifestFile, json, say, fail: fail4 = (m) => process.stderr.write(`sk: ${m}
 `) }) {
   const stateDir2 = stateDir();
-  const stateFile = join10(stateDir2, "sync.json");
+  const stateFile = join11(stateDir2, "sync.json");
   let sources = [];
   const done = () => sources.forEach((l) => l.done());
   let p;
   const scopes = [];
+  let workflowMenus;
   try {
-    if (!existsSync9(manifestFile)) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
+    if (!existsSync10(manifestFile)) {
+      const projectWorkflows = manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
+      if (!projectWorkflows.length) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
+      const notes = applyWorkflowMenus(projectWorkflows, dry);
+      if (json) say(JSON.stringify({ dryRun: Boolean(dry), notes }));
+      else for (const note of notes) say(note);
+      return 0;
+    }
     const manifest = readJson(manifestFile);
+    workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state2 = readJson(stateFile, { links: [] });
     const lock = readJson(lockPath(real2(manifestFile)), {});
     const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5e3 : 3e4);
@@ -1782,15 +1991,15 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, json, say, 
     const groups = /* @__PURE__ */ new Map();
     for (const [name, file] of layerFiles(manifestFile)) {
       if (name === "user") continue;
-      const root = dirname6(resolve3(file));
+      const root = dirname7(resolve4(file));
       const byRoot = groups.get(root) ?? [];
-      if (existsSync9(file)) byRoot.push({ name, file, value: readJson(file) });
+      if (existsSync10(file)) byRoot.push({ name, file, value: readJson(file) });
       groups.set(root, byRoot);
     }
     for (const [root, configs] of groups) {
-      const scopeDir = join10(stateDir2, "scopes", createHash4("sha256").update(root).digest("hex"));
-      const localState = join10(scopeDir, "sync.json"), lockFile = join10(scopeDir, "lock.json");
-      if (!configs.length && !existsSync9(localState)) continue;
+      const scopeDir = join11(stateDir2, "scopes", createHash5("sha256").update(root).digest("hex"));
+      const localState = join11(scopeDir, "sync.json"), lockFile = join11(scopeDir, "lock.json");
+      if (!configs.length && !existsSync10(localState)) continue;
       const selected = /* @__PURE__ */ new Map();
       for (const { name, file, value } of configs) {
         for (const [id2, entry3] of selections(value, known, `${name} ${file}`)) {
@@ -1806,9 +2015,9 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, json, say, 
       }
       const homes = { claude: ".claude", codex: ".agents", opencode: ".opencode", cursor: ".cursor" };
       const scopedAgents = agents().map((a) => {
-        const write2 = join10(root, homes[a.name], "skills");
-        for (const candidate of [dirname6(write2), write2]) {
-          if (existsSync9(candidate) && relative(root, realpathSync6(candidate)).split(/[\\/]/)[0] === "..") throw Error(`project skill folder leads outside ${root}: ${candidate}`);
+        const write2 = join11(root, homes[a.name], "skills");
+        for (const candidate of [dirname7(write2), write2]) {
+          if (existsSync10(candidate) && relative2(root, realpathSync7(candidate)).split(/[\\/]/)[0] === "..") throw Error(`project skill folder leads outside ${root}: ${candidate}`);
         }
         return { name: a.name, write: write2, reads: [a.write, ...a.reads] };
       });
@@ -1849,6 +2058,7 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, json, say, 
     for (const section of scopes) for (const key2 of ["skills", "removals", "links", "skips", "reach", "stamps", "clashes", "copies", "stale", "refused", "hidden"])
       p[key2].push(...section[key2]);
     p.notes = expose(p.manifest, sources, { dry });
+    p.notes.push(...applyWorkflowMenus(workflowMenus, dry));
     p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }));
     for (const layer of sources.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {
@@ -1907,6 +2117,7 @@ var init_sync = __esm({
     init_library();
     init_paths();
     init_bundles();
+    init_workflow_menus();
     init_manifest_layers();
     init_skill();
     init_source();
@@ -1921,12 +2132,12 @@ var init_sync = __esm({
 
 // src/eval.mjs
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync10, mkdirSync as mkdirSync6, readFileSync as readFileSync10, writeFileSync as writeFileSync5 } from "node:fs";
-import { basename as basename2, join as join11, resolve as resolve4 } from "node:path";
+import { existsSync as existsSync11, mkdirSync as mkdirSync7, readFileSync as readFileSync11, writeFileSync as writeFileSync6 } from "node:fs";
+import { basename as basename2, join as join12, resolve as resolve5 } from "node:path";
 function golden(dir, c) {
   const [program, ...args2] = c.run ?? [];
   if (!program) return { state: "unknown", why: 'no "run"' };
-  const run3 = spawnSync4(existsSync10(join11(dir, program)) ? join11(dir, program) : program, args2, { cwd: dir, encoding: "utf8", input: c.stdin ?? "", timeout: (c.timeout ?? 60) * 1e3 });
+  const run3 = spawnSync4(existsSync11(join12(dir, program)) ? join12(dir, program) : program, args2, { cwd: dir, encoding: "utf8", input: c.stdin ?? "", timeout: (c.timeout ?? 60) * 1e3 });
   if (run3.error?.code === "ETIMEDOUT") return { state: "fail", why: `${program} did not finish in ${c.timeout ?? 60} s` };
   if (run3.error) return { state: "unknown", why: `could not run ${program}: ${run3.error.code}` };
   const want = c.expect ?? {};
@@ -1941,17 +2152,17 @@ function trajectory(dir, c, { agent, replay, record: record2 }) {
   const name = basename2(dir);
   let text;
   if (replay) {
-    const file = join11(replay, `${c.id}.${agent}.jsonl`);
-    if (!existsSync10(file)) return { state: "unknown", why: `no transcript at ${file}` };
-    text = readFileSync10(file, "utf8");
+    const file = join12(replay, `${c.id}.${agent}.jsonl`);
+    if (!existsSync11(file)) return { state: "unknown", why: `no transcript at ${file}` };
+    text = readFileSync11(file, "utf8");
   } else {
     const [program, ...args2] = runner2.argv(c.prompt ?? "", name);
     const run3 = spawnSync4(program, args2, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: (c.timeout ?? 300) * 1e3, maxBuffer: 256 * 1024 * 1024 });
     if (run3.error) return { state: "unknown", why: `could not run ${program}: ${run3.error.code}` };
     text = run3.stdout;
     if (record2) {
-      mkdirSync6(record2, { recursive: true });
-      writeFileSync5(join11(record2, `${c.id}.${agent}.jsonl`), text);
+      mkdirSync7(record2, { recursive: true });
+      writeFileSync6(join12(record2, `${c.id}.${agent}.jsonl`), text);
     }
   }
   const events2 = parse(text);
@@ -1988,21 +2199,21 @@ function evaluate(args2) {
 `);
     return 2;
   }
-  const dir = existsSync10(join11(resolve4(targets[0]), "SKILL.md")) ? resolve4(targets[0]) : libraries().flatMap((root) => skillsIn(root)).find((s) => s.name === targets[0] || s.path === targets[0])?.dir;
+  const dir = existsSync11(join12(resolve5(targets[0]), "SKILL.md")) ? resolve5(targets[0]) : libraries().flatMap((root) => skillsIn(root)).find((s) => s.name === targets[0] || s.path === targets[0])?.dir;
   if (!dir) {
     process.stderr.write(`sk: no skill at or named ${targets[0]}
 `);
     return 2;
   }
-  const file = join11(dir, "evals", "cases.json");
-  if (!existsSync10(file)) {
+  const file = join12(dir, "evals", "cases.json");
+  if (!existsSync11(file)) {
     process.stderr.write(`sk: ${basename2(dir)} has no evals/cases.json
 `);
     return 2;
   }
   let cases;
   try {
-    cases = JSON.parse(readFileSync10(file, "utf8")).cases;
+    cases = JSON.parse(readFileSync11(file, "utf8")).cases;
     if (!Array.isArray(cases)) throw new Error('no "cases" list');
   } catch (e) {
     process.stderr.write(`sk: ${file}: ${e.message}
@@ -2025,7 +2236,7 @@ function evaluate(args2) {
     return 2;
   }
   const results = cases.map((c) => {
-    const outcome = c.type === "golden" ? golden(dir, c) : c.type === "trajectory" ? trajectory(dir, c, { agent, replay: replay && resolve4(replay), record: record2 && resolve4(record2) }) : c.type === "judged" ? { state: "pending", why: "for the author to judge" } : { state: "unknown", why: `type ${JSON.stringify(c.type)} is not golden, trajectory or judged` };
+    const outcome = c.type === "golden" ? golden(dir, c) : c.type === "trajectory" ? trajectory(dir, c, { agent, replay: replay && resolve5(replay), record: record2 && resolve5(record2) }) : c.type === "judged" ? { state: "pending", why: "for the author to judge" } : { state: "unknown", why: `type ${JSON.stringify(c.type)} is not golden, trajectory or judged` };
     return { id: String(c.id), type: c.type, ...outcome };
   });
   const count3 = (state2) => results.filter((r) => r.state === state2).length;
@@ -2125,44 +2336,44 @@ var init_hook_events = __esm({
 });
 
 // src/hook-install.mjs
-import { createHash as createHash5, randomUUID } from "node:crypto";
+import { createHash as createHash6, randomUUID as randomUUID2 } from "node:crypto";
 import {
   chmodSync as chmodSync2,
-  existsSync as existsSync11,
-  lstatSync as lstatSync3,
-  mkdirSync as mkdirSync7,
-  readFileSync as readFileSync11,
-  realpathSync as realpathSync7,
-  renameSync as renameSync4,
+  existsSync as existsSync12,
+  lstatSync as lstatSync4,
+  mkdirSync as mkdirSync8,
+  readFileSync as readFileSync12,
+  realpathSync as realpathSync8,
+  renameSync as renameSync5,
   rmSync as rmSync5,
   statSync as statSync7,
-  writeFileSync as writeFileSync6
+  writeFileSync as writeFileSync7
 } from "node:fs";
-import { delimiter, dirname as dirname7, join as join12, resolve as resolve5 } from "node:path";
+import { delimiter, dirname as dirname8, join as join13, resolve as resolve6 } from "node:path";
 function put2(file, text, mode = 384) {
-  mkdirSync7(dirname7(file), { recursive: true, mode: 448 });
-  const target2 = existsSync11(file) ? realpathSync7(file) : file;
-  const tmp = target2 + "." + randomUUID();
+  mkdirSync8(dirname8(file), { recursive: true, mode: 448 });
+  const target2 = existsSync12(file) ? realpathSync8(file) : file;
+  const tmp = target2 + "." + randomUUID2();
   try {
-    writeFileSync6(tmp, text, { mode, flag: "wx" });
+    writeFileSync7(tmp, text, { mode, flag: "wx" });
     chmodSync2(tmp, mode);
-    renameSync4(tmp, target2);
+    renameSync5(tmp, target2);
   } finally {
     rmSync5(tmp, { force: true });
   }
 }
 function executable() {
-  const self = realpathSync7(cliPath);
+  const self = realpathSync8(cliPath);
   for (const dir of (process.env.PATH || "").split(delimiter)) {
     try {
-      const bin = join12(dir, "sk");
-      if (realpathSync7(bin) === self) return [process.execPath, bin];
+      const bin = join13(dir, "sk");
+      if (realpathSync8(bin) === self) return [process.execPath, bin];
     } catch {
     }
   }
   return [process.execPath, self];
 }
-function owned(command2, args2) {
+function owned2(command2, args2) {
   if (typeof command2 !== "string" || !command2.endsWith(" " + args2)) return;
   const prefix = prefixPattern.exec(command2)[0];
   const exe = command2.slice(prefix.length, -args2.length - 1);
@@ -2184,7 +2395,7 @@ function configJSON(text, file) {
 }
 function rewrite2(agent, before, argv, file, remove2 = false, original = null) {
   if (agent === "opencode")
-    return generated + "const argv = " + JSON.stringify(argv) + ";\n" + readFileSync11(scriptAsset("opencode-hook.txt"), "utf8");
+    return generated + "const argv = " + JSON.stringify(argv) + ";\n" + readFileSync12(scriptAsset("opencode-hook.txt"), "utf8");
   const config = configJSON(before, file);
   const baseline = configJSON(original, file);
   const was = structuredClone(config);
@@ -2201,7 +2412,7 @@ function rewrite2(agent, before, argv, file, remove2 = false, original = null) {
       if (agent === "codex" && process.platform !== "win32") {
         for (const k of envKeys.filter((k2) => process.env[k2])) {
           prefix = prefix.replace(new RegExp("(?:^| )" + k + "=" + word.source + "\\s+"), " ").trimStart();
-          prefix += k + "=" + quote2(resolve5(process.env[k])) + " ";
+          prefix += k + "=" + quote2(resolve6(process.env[k])) + " ";
         }
       }
       return {
@@ -2219,7 +2430,7 @@ function rewrite2(agent, before, argv, file, remove2 = false, original = null) {
     for (const group of groups) {
       if (agent === "cursor") {
         const inner = /^\{ (.*) <&3 3<&- >\/dev\/null 2>&1 & \} 3<&0$/.exec(group?.command)?.[1] ?? group?.command;
-        if (!owned(inner, args2)) updated.push(group);
+        if (!owned2(inner, args2)) updated.push(group);
         else if (!remove2 && !added) {
           updated.push({ ...group, ...cursorEntry() });
           added = true;
@@ -2233,7 +2444,7 @@ function rewrite2(agent, before, argv, file, remove2 = false, original = null) {
       }
       const hooks = [];
       for (const entry3 of group.hooks) {
-        const match = owned(entry3?.command, args2);
+        const match = owned2(entry3?.command, args2);
         if (!match) {
           hooks.push(entry3);
           continue;
@@ -2260,25 +2471,25 @@ function rewrite2(agent, before, argv, file, remove2 = false, original = null) {
   return same(was, config) ? before : JSON.stringify(config, null, 2) + "\n";
 }
 function hookReceipt(agent) {
-  const file = join12(agentHomes()[agent], { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" }[agent]);
-  return join12(stateDir(), "hook-installs", hash(file) + ".json");
+  const file = join13(agentHomes()[agent], { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" }[agent]);
+  return join13(stateDir(), "hook-installs", hash2(file) + ".json");
 }
 function installHooks(remove2 = false, only) {
   const homes = agentHomes();
   const argv = executable();
-  const files3 = { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" };
+  const files4 = { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" };
   const plans = [];
-  const root = join12(stateDir(), "hook-installs");
-  const lock = join12(root, "setup.lock");
+  const root = join13(stateDir(), "hook-installs");
+  const lock = join13(root, "setup.lock");
   let acquired = false;
   try {
-    mkdirSync7(root, { recursive: true, mode: 448 });
+    mkdirSync8(root, { recursive: true, mode: 448 });
     try {
-      writeFileSync6(lock, String(process.pid), { flag: "wx", mode: 384 });
+      writeFileSync7(lock, String(process.pid), { flag: "wx", mode: 384 });
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
       let running = true;
-      const owner2 = Number(read2(lock));
+      const owner2 = Number(read3(lock));
       if (Number.isInteger(owner2) && owner2 > 0) {
         try {
           process.kill(owner2, 0);
@@ -2288,34 +2499,34 @@ function installHooks(remove2 = false, only) {
       }
       if (running) throw Error("another hook setup is running");
       rmSync5(lock);
-      writeFileSync6(lock, String(process.pid), { flag: "wx", mode: 384 });
+      writeFileSync7(lock, String(process.pid), { flag: "wx", mode: 384 });
     }
     acquired = true;
-    for (const [agent, name] of Object.entries(files3)) {
+    for (const [agent, name] of Object.entries(files4)) {
       if (only && !only.includes(agent)) continue;
-      const file = join12(homes[agent], name);
-      const receipt3 = join12(stateDir(), "hook-installs", hash(file) + ".json");
-      const saved = JSON.parse(read2(receipt3));
-      if (!existsSync11(homes[agent]) && !saved) {
+      const file = join13(homes[agent], name);
+      const receipt3 = join13(stateDir(), "hook-installs", hash2(file) + ".json");
+      const saved = JSON.parse(read3(receipt3));
+      if (!existsSync12(homes[agent]) && !saved) {
         if (!remove2) console.log("Skipped " + agent + " (no profile at " + homes[agent] + ")");
         continue;
       }
-      if (lstatSync3(file, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync11(file)) throw Error(file + " is a broken symlink");
-      const before = read2(file);
+      if (lstatSync4(file, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync12(file)) throw Error(file + " is a broken symlink");
+      const before = read3(file);
       if (remove2 && !saved) continue;
       const priorBackup = file + ".bak-sk";
-      let original = saved?.backup ? read2(saved.backup) : null;
+      let original = saved?.backup ? read3(saved.backup) : null;
       if (saved && fingerprint(original) !== saved.original) throw Error(file + " backup is missing or changed");
-      if (agent === "opencode" && before !== null && (!before.startsWith(generated) || saved && ![saved.installed, saved.previous].includes(hash(before))))
+      if (agent === "opencode" && before !== null && (!before.startsWith(generated) || saved && ![saved.installed, saved.previous].includes(hash2(before))))
         throw Error(file + " contains a user-written plugin");
       if (!saved && before !== null && agent !== "opencode") {
         original = before;
         const config = configJSON(before, file);
         const legacy = agent !== "cursor" && desiredHooks(agent).some(
-          ({ event, args: args2 }) => Array.isArray(config.hooks?.[event]) && config.hooks[event].some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => owned(h?.command, args2)))
+          ({ event, args: args2 }) => Array.isArray(config.hooks?.[event]) && config.hooks[event].some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => owned2(h?.command, args2)))
         );
         if (legacy) {
-          const old = read2(priorBackup);
+          const old = read3(priorBackup);
           const clean = rewrite2(agent, before, argv, file, true, old);
           original = clean === before ? before : clean;
         }
@@ -2330,15 +2541,15 @@ function installHooks(remove2 = false, only) {
     }
     for (const { file, receipt: receipt3, saved, before, after, original, exact } of plans) {
       if (before !== after || !remove2 && !saved) {
-        if (read2(file) !== before) throw Error(file + " changed during hook setup");
+        if (read3(file) !== before) throw Error(file + " changed during hook setup");
         if (!remove2) {
           let backup = saved?.backup ?? null;
           if (!saved && original !== null) {
             backup = file + ".bak-sk";
-            if (!existsSync11(backup)) writeFileSync6(backup, original, { mode: 384, flag: "wx" });
-            else if (read2(backup) !== original) {
-              backup += "-" + randomUUID();
-              writeFileSync6(backup, original, { mode: 384, flag: "wx" });
+            if (!existsSync12(backup)) writeFileSync7(backup, original, { mode: 384, flag: "wx" });
+            else if (read3(backup) !== original) {
+              backup += "-" + randomUUID2();
+              writeFileSync7(backup, original, { mode: 384, flag: "wx" });
             }
           }
           put2(
@@ -2354,7 +2565,7 @@ function installHooks(remove2 = false, only) {
         }
         if (before === after) continue;
         if (after === null) rmSync5(file);
-        else put2(file, after, existsSync11(file) ? statSync7(file).mode & 511 : 384);
+        else put2(file, after, existsSync12(file) ? statSync7(file).mode & 511 : 384);
       }
       if (remove2) {
         if (saved.backup) rmSync5(saved.backup);
@@ -2362,7 +2573,7 @@ function installHooks(remove2 = false, only) {
       }
       console.log((remove2 ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
     }
-    if (!remove2 && existsSync11(homes.codex)) console.log("Open /hooks in Codex and trust the new entries.");
+    if (!remove2 && existsSync12(homes.codex)) console.log("Open /hooks in Codex and trust the new entries.");
     return 0;
   } catch (error) {
     process.stderr.write("sk: " + error.message + "\n");
@@ -2371,16 +2582,16 @@ function installHooks(remove2 = false, only) {
     if (acquired) rmSync5(lock, { force: true });
   }
 }
-var hash, read2, fingerprint, quote2, object, same, generated, envKeys, word, prefixPattern;
+var hash2, read3, fingerprint, quote2, object, same, generated, envKeys, word, prefixPattern;
 var init_hook_install = __esm({
   "src/hook-install.mjs"() {
     "use strict";
     init_hook_events();
     init_distribution();
     init_paths();
-    hash = (s) => createHash5("sha256").update(s).digest("hex");
-    read2 = (f) => existsSync11(f) ? readFileSync11(f, "utf8") : null;
-    fingerprint = (s) => s === null ? null : hash(s);
+    hash2 = (s) => createHash6("sha256").update(s).digest("hex");
+    read3 = (f) => existsSync12(f) ? readFileSync12(f, "utf8") : null;
+    fingerprint = (s) => s === null ? null : hash2(s);
     quote2 = (s) => /^[\w./:-]+$/.test(s) ? s : process.platform === "win32" ? '"' + s.replaceAll('"', '""') + '"' : "'" + s.replaceAll("'", "'\\''") + "'";
     object = (value) => value && typeof value === "object" && !Array.isArray(value);
     same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -2392,49 +2603,49 @@ var init_hook_install = __esm({
 });
 
 // src/classify.mjs
-import { createHash as createHash6 } from "node:crypto";
-import { closeSync, openSync, readSync, realpathSync as realpathSync8, statSync as statSync8 } from "node:fs";
-import { basename as basename3, join as join13, resolve as resolve6 } from "node:path";
+import { createHash as createHash7 } from "node:crypto";
+import { closeSync, openSync, readSync, realpathSync as realpathSync9, statSync as statSync8 } from "node:fs";
+import { basename as basename3, join as join14, resolve as resolve7 } from "node:path";
 function canonical2(path) {
   try {
-    return realpathSync8(path);
+    return realpathSync9(path);
   } catch {
     return path;
   }
 }
 function fingerprint2(path) {
   const fd = openSync(path, "r");
-  const hash3 = createHash6("sha256");
+  const hash4 = createHash7("sha256");
   const buffer = Buffer.allocUnsafe(65536);
   let shebang = false, first = true;
   try {
     for (let n; (n = readSync(fd, buffer, 0, buffer.length, null)) > 0; ) {
       if (first) shebang = n >= 2 && buffer[0] === 35 && buffer[1] === 33;
       first = false;
-      hash3.update(buffer.subarray(0, n));
+      hash4.update(buffer.subarray(0, n));
     }
   } finally {
     closeSync(fd);
   }
-  return { digest: hash3.digest("hex"), shebang };
+  return { digest: hash4.digest("hex"), shebang };
 }
 function inventory(dir, aliases = []) {
-  const files3 = [];
+  const files4 = [];
   for (const name of shippedPaths(dir)) {
     if (name === "SKILL.md" || name === ".sk-link") continue;
-    const file = join13(dir, name);
+    const file = join14(dir, name);
     const st = statSync8(file, { throwIfNoEntry: false });
     if (!st?.isFile()) continue;
     const { digest: digest3, shebang } = fingerprint2(file);
-    files3.push({
+    files4.push({
       path: name,
       digest: digest3,
       size: st.size,
       runnable: name.startsWith("scripts/") || !!(st.mode & 73) || shebang,
-      keys: [...new Set([dir, ...aliases].map((root) => key(canonical2(join13(root, name)))))]
+      keys: [...new Set([dir, ...aliases].map((root) => key(canonical2(join14(root, name)))))]
     });
   }
-  return files3;
+  return files4;
 }
 function commandShape(cmd) {
   const segments = [];
@@ -2486,25 +2697,25 @@ function inputs(tool, args2, cwd) {
     if (typeof patch === "string")
       return {
         write: true,
-        paths: [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((m) => resolve6(cwd, m[1].trim()))
+        paths: [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((m) => resolve7(cwd, m[1].trim()))
       };
   }
   if (shells.has(kind) && typeof cmd === "string") {
     const { segments, program } = commandShape(cmd);
-    let base2 = resolve6(cwd, args2.workdir ?? args2.working_directory ?? args2.workingDirectory ?? args2.cwd ?? ".");
+    let base2 = resolve7(cwd, args2.workdir ?? args2.working_directory ?? args2.workingDirectory ?? args2.cwd ?? ".");
     const paths2 = [], readPaths = [], runPaths = [];
     const parts = [...segments];
     for (let i = 0; i < parts.length; i++) {
       const [command2, ...args3] = parts[i];
       const tool2 = basename3(command2);
       if (tool2 === "cd") {
-        if (args3.length === 1) base2 = resolve6(base2, args3[0]);
+        if (args3.length === 1) base2 = resolve7(base2, args3[0]);
         continue;
       }
       const nested = args3.indexOf("-c");
       if (nested >= 0 && args3[nested + 1] && i < 64) parts.push(...commandShape(args3[nested + 1]).segments);
       const operands = args3.map((p) => p.replace(/^--[\w-]+=/, ""));
-      const candidates = [command2, ...operands].map((p) => resolve6(base2, p));
+      const candidates = [command2, ...operands].map((p) => resolve7(base2, p));
       if (command2.includes("/") || command2.includes("\\")) {
         paths2.push(candidates[0]);
         runPaths.push(candidates[0]);
@@ -2514,7 +2725,7 @@ function inputs(tool, args2, cwd) {
         paths2.push(...candidates);
         readPaths.push(...candidates);
         for (let j = 0; j < args3.length; j++)
-          if (args3[j - 1] === "-f" || /^--file=/.test(args3[j])) runPaths.push(resolve6(base2, operands[j]));
+          if (args3[j - 1] === "-f" || /^--file=/.test(args3[j])) runPaths.push(resolve7(base2, operands[j]));
         if (/\|\s*[^|&;\s]+\s*$/.test(cmd) && i === segments.length - 2) runPaths.push(...candidates);
       } else if (!fileOperations.has(tool2)) {
         paths2.push(...candidates);
@@ -2524,15 +2735,15 @@ function inputs(tool, args2, cwd) {
     return { shell: true, paths: paths2, readPaths, runPaths, length: program ? cmd.length : null };
   }
   if (typeof file !== "string" || !(reads.has(kind) || writes.has(kind))) return { paths: [] };
-  const paths = [resolve6(cwd, file)];
+  const paths = [resolve7(cwd, file)];
   return { paths, readPaths: reads.has(kind) ? paths : [], write: writes.has(kind) };
 }
-function classify(call, files3, start, wasWritten) {
+function classify(call, files4, start, wasWritten) {
   const evidence = [];
   if (call.write) return evidence;
   for (const path of new Set(call.paths)) {
     const id2 = key(canonical2(path));
-    const shipped = files3.find((f) => f.keys.includes(id2));
+    const shipped = files4.find((f) => f.keys.includes(id2));
     if (shipped) {
       evidence.push({ class: "skill-file", path: shipped.path, runnable: shipped.runnable, shell: call.runPaths?.includes(path) ?? false });
       continue;
@@ -2547,7 +2758,7 @@ function classify(call, files3, start, wasWritten) {
     if (!st.isFile()) continue;
     const made = wasWritten(id2) || start && st.birthtimeMs > start;
     if (!made && !(start && st.ctimeMs > start)) continue;
-    const candidates = files3.filter((f) => f.size === st.size);
+    const candidates = files4.filter((f) => f.size === st.size);
     const digest3 = candidates.length && fingerprint2(path).digest;
     const copy = candidates.find((f) => f.digest === digest3);
     if (copy) evidence.push({ class: "copy", path: copy.path, runnable: copy.runnable });
@@ -2556,8 +2767,8 @@ function classify(call, files3, start, wasWritten) {
   if (call.length) evidence.push({ class: "inline", length: call.length });
   return evidence;
 }
-function verdict(files3, evidence) {
-  if (!files3.some((f) => f.runnable)) return "ships-none";
+function verdict(files4, evidence) {
+  if (!files4.some((f) => f.runnable)) return "ships-none";
   if (evidence.some((e) => e.runnable && (e.shell || e.class === "copy"))) return "used-shipped";
   if (evidence.some((e) => ["session-file", "inline"].includes(e.class))) return "wrote-its-own";
   return "none-run";
@@ -2567,7 +2778,7 @@ var init_classify = __esm({
   "src/classify.mjs"() {
     "use strict";
     init_stamp();
-    key = (word2) => createHash6("sha256").update(word2).digest("hex");
+    key = (word2) => createHash7("sha256").update(word2).digest("hex");
     fileReaders = /* @__PURE__ */ new Set(["cat", "head", "tail", "more", "less", "bat", "rg", "grep"]);
     fileOperations = /* @__PURE__ */ new Set([
       "git",
@@ -2604,7 +2815,7 @@ var init_classify = __esm({
 
 // src/transcript.mjs
 import { closeSync as closeSync2, fstatSync, openSync as openSync2, readSync as readSync2, statSync as statSync9 } from "node:fs";
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 function* rows(file, state2) {
   let fd;
   try {
@@ -2676,7 +2887,7 @@ function claudeUsage(row, state2) {
   const m = row.message;
   if (row.type !== "assistant" || typeof m?.id !== "string" || count(m.usage?.input_tokens) === null || count(m.usage?.output_tokens) === null)
     return;
-  const id2 = createHash7("sha256").update(m.id).digest("hex");
+  const id2 = createHash8("sha256").update(m.id).digest("hex");
   const reading = {
     input: m.usage.input_tokens,
     output: m.usage.output_tokens,
@@ -2742,12 +2953,12 @@ __export(ship_exports, {
   telemetry: () => telemetry
 });
 import { spawn, spawnSync as spawnSync5 } from "node:child_process";
-import { createHash as createHash8, randomBytes } from "node:crypto";
-import { appendFileSync as appendFileSync2, existsSync as existsSync12, mkdirSync as mkdirSync8, readFileSync as readFileSync12 } from "node:fs";
-import { join as join14 } from "node:path";
+import { createHash as createHash9, randomBytes } from "node:crypto";
+import { appendFileSync as appendFileSync2, existsSync as existsSync13, mkdirSync as mkdirSync9, readFileSync as readFileSync13 } from "node:fs";
+import { join as join15 } from "node:path";
 function sink() {
   if (cached === void 0)
-    cached = existsSync12(manifestPath()) ? JSON.parse(readFileSync12(manifestPath(), "utf8")).telemetry?.otlp ?? null : null;
+    cached = existsSync13(manifestPath()) ? JSON.parse(readFileSync13(manifestPath(), "utf8")).telemetry?.otlp ?? null : null;
   return cached?.endpoint ? cached : null;
 }
 function target(config) {
@@ -2800,7 +3011,7 @@ function place(row, memory) {
   const event = row.event ?? (row.skill ? "skill" : "");
   if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return [];
   const spanId = randomBytes(8).toString("hex");
-  const sessionTrace = hash2("sk-session-trace", row.agent, row.session ?? spanId).slice(0, 32);
+  const sessionTrace = hash3("sk-session-trace", row.agent, row.session ?? spanId).slice(0, 32);
   const placed = [];
   const close = () => {
     const open2 = memory.turn;
@@ -2814,7 +3025,7 @@ function place(row, memory) {
   if (event === "prompt") {
     close();
     memory.turn = {
-      traceId: hash2("turn", sessionTrace, spanId).slice(0, 32),
+      traceId: hash3("turn", sessionTrace, spanId).slice(0, 32),
       id: randomBytes(8).toString("hex"),
       start: row.ts,
       agent: row.agent,
@@ -2898,8 +3109,8 @@ function dispatch(placed) {
 }
 function report(reason) {
   try {
-    mkdirSync8(stateDir(), { recursive: true, mode: 448 });
-    appendFileSync2(join14(stateDir(), "hook-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} telemetry send ${reason}
+    mkdirSync9(stateDir(), { recursive: true, mode: 448 });
+    appendFileSync2(join15(stateDir(), "hook-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} telemetry send ${reason}
 `, { mode: 384 });
   } catch {
   }
@@ -2939,7 +3150,7 @@ function login(args2) {
   if (args2.length > 1) throw Error("usage: sk telemetry login [keychain service]");
   const service2 = args2[0] ?? "sk-phoenix";
   if (!/^[\w.-]+$/.test(service2)) throw Error("Keychain service names use letters, digits, dot, dash and underscore");
-  const key2 = readFileSync12(0, "utf8").trim();
+  const key2 = readFileSync13(0, "utf8").trim();
   if (!/^[\w.~+/=-]+$/.test(key2)) throw Error("Pipe the API key on stdin: one token with no spaces or quotes");
   const p = spawnSync5("security", ["-i"], {
     input: `add-generic-password -U -a sk -s ${service2} -w "${key2}"
@@ -2997,7 +3208,7 @@ async function remoteUsage(since) {
   found.sort((a, b) => Date.parse(a.row.ts) - Date.parse(b.row.ts) || a.seq - b.seq);
   return { rows: found.map((f) => f.row), skipped };
 }
-var PROJECT, EVENTS, AGENTS, NAMES, COUNTERS, hash2, pseudonym, safeName, clock, resource, cached, CACHE_IN_INPUT, count2, SESSION_EVENTS, KINDS;
+var PROJECT, EVENTS, AGENTS, NAMES, COUNTERS, hash3, pseudonym, safeName, clock, resource, cached, CACHE_IN_INPUT, count2, SESSION_EVENTS, KINDS;
 var init_ship = __esm({
   "src/ship.ts"() {
     "use strict";
@@ -3019,8 +3230,8 @@ var init_ship = __esm({
     AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "cursor", "opencode", "sk"]);
     NAMES = ["tool", "skill", "version", "trigger", "via", "outcome", "verdict", "basis", "action", "model", "server", "method"];
     COUNTERS = ["durationMs", "exitCode", "input", "output", "cached", "cacheWrite", "reasoning", "total", "cost", "bytes"];
-    hash2 = (...parts) => createHash8("sha256").update(JSON.stringify(parts)).digest("hex");
-    pseudonym = (v) => v == null ? null : hash2("id", v).slice(0, 32);
+    hash3 = (...parts) => createHash9("sha256").update(JSON.stringify(parts)).digest("hex");
+    pseudonym = (v) => v == null ? null : hash3("id", v).slice(0, 32);
     safeName = (s) => typeof s === "string" && /^[\w.:-]{1,200}$/.test(s);
     clock = (ms) => [Math.floor(ms / 1e3), Math.round(ms % 1e3 * 1e6)];
     resource = { attributes: { "service.name": "sk", "openinference.project.name": PROJECT } };
@@ -3035,19 +3246,19 @@ var init_ship = __esm({
 import {
   appendFileSync as appendFileSync3,
   closeSync as closeSync3,
-  existsSync as existsSync13,
+  existsSync as existsSync14,
   fstatSync as fstatSync2,
   fchmodSync,
   readdirSync as readdirSync6,
-  mkdirSync as mkdirSync9,
+  mkdirSync as mkdirSync10,
   openSync as openSync3,
-  readFileSync as readFileSync13,
-  renameSync as renameSync5,
+  readFileSync as readFileSync14,
+  renameSync as renameSync6,
   rmSync as rmSync6,
   statSync as statSync10,
-  writeFileSync as writeFileSync7
+  writeFileSync as writeFileSync8
 } from "node:fs";
-import { join as join15 } from "node:path";
+import { join as join16 } from "node:path";
 function append(record2, memory = {}) {
   if (sink()) {
     const placed = place(record2, memory);
@@ -3066,8 +3277,8 @@ function append(record2, memory = {}) {
     return;
   }
   const dir = stateDir();
-  mkdirSync9(dir, { recursive: true, mode: 448 });
-  const fd = openSync3(join15(dir, "usage.jsonl"), "a", 384);
+  mkdirSync10(dir, { recursive: true, mode: 448 });
+  const fd = openSync3(join16(dir, "usage.jsonl"), "a", 384);
   try {
     if (fstatSync2(fd).mode & 63) fchmodSync(fd, 384);
     appendFileSync3(fd, JSON.stringify(record2) + "\n");
@@ -3086,9 +3297,9 @@ function withSession(agent, session, fn) {
     fn({});
     return;
   }
-  const root = join15(stateDir(), "sessions");
-  mkdirSync9(root, { recursive: true, mode: 448 });
-  const file = join15(root, key(agent + "\0" + session));
+  const root = join16(stateDir(), "sessions");
+  mkdirSync10(root, { recursive: true, mode: 448 });
+  const file = join16(root, key(agent + "\0" + session));
   const lock = file + ".lock";
   const deadline = Date.now() + 2200;
   for (; ; ) {
@@ -3107,14 +3318,14 @@ function withSession(agent, session, fn) {
     }
   }
   try {
-    const state2 = existsSync13(file) ? JSON.parse(readFileSync13(file, "utf8")) : {};
+    const state2 = existsSync14(file) ? JSON.parse(readFileSync14(file, "utf8")) : {};
     fn(state2);
     if (state2.endedAt) {
       for (const prop of Object.keys(state2)) if (!["endedAt", "completed", "model", "transcript", "otlp"].includes(prop)) delete state2[prop];
     }
     const tmp = file + "." + process.pid;
-    writeFileSync7(tmp, JSON.stringify(state2), { mode: 384 });
-    renameSync5(tmp, file);
+    writeFileSync8(tmp, JSON.stringify(state2), { mode: 384 });
+    renameSync6(tmp, file);
   } finally {
     rmSync6(lock, { force: true });
   }
@@ -3149,16 +3360,16 @@ function settle(state2, emit) {
   });
 }
 function sweep() {
-  const dir = join15(stateDir(), "sessions");
-  const marker = join15(dir, ".last-cleanup");
+  const dir = join16(stateDir(), "sessions");
+  const marker = join16(dir, ".last-cleanup");
   const now2 = Date.now(), day = 864e5;
   if (now2 - (statSync10(marker, { throwIfNoEntry: false })?.mtimeMs ?? 0) < day) return;
-  writeFileSync7(marker, "", { mode: 384 });
+  writeFileSync8(marker, "", { mode: 384 });
   for (const name of readdirSync6(dir).filter((n) => /^[a-f0-9]{64}$/.test(n))) {
-    const file = join15(dir, name);
+    const file = join16(dir, name);
     const st = statSync10(file, { throwIfNoEntry: false });
-    if (st && now2 - st.mtimeMs > day && !existsSync13(file + ".lock")) {
-      const old = JSON.parse(readFileSync13(file, "utf8"));
+    if (st && now2 - st.mtimeMs > day && !existsSync14(file + ".lock")) {
+      const old = JSON.parse(readFileSync14(file, "utf8"));
       if (old.endedAt) rmSync6(file, { force: true });
     }
   }
@@ -3211,9 +3422,9 @@ function record(agent, e, loads) {
         if (dir && aliases?.length) old.files = inventory(dir, aliases);
         continue;
       }
-      const files3 = dir ? inventory(dir, aliases) : [];
-      state2.loads.push({ skill: skill2.skill, path: skill2.path, turn: prompt, files: files3, evidence: [] });
-      emit("skill", { ...skill2, ...kind === "tool" && { call: id(e.tool_use_id) }, shipped: files3.map(({ path, runnable }) => ({ path, runnable })) });
+      const files4 = dir ? inventory(dir, aliases) : [];
+      state2.loads.push({ skill: skill2.skill, path: skill2.path, turn: prompt, files: files4, evidence: [] });
+      emit("skill", { ...skill2, ...kind === "tool" && { call: id(e.tool_use_id) }, shipped: files4.map(({ path, runnable }) => ({ path, runnable })) });
     }
     if (kind === "tool" || kind === "begin") {
       const tool = id(e.tool_name);
@@ -3309,11 +3520,11 @@ var init_telemetry = __esm({
 });
 
 // src/hook.mjs
-import { appendFileSync as appendFileSync4, existsSync as existsSync14, mkdirSync as mkdirSync10, readdirSync as readdirSync7, readFileSync as readFileSync14, realpathSync as realpathSync9 } from "node:fs";
-import { basename as basename4, dirname as dirname8, join as join16, relative as relative2, sep as sep2, resolve as resolve7 } from "node:path";
+import { appendFileSync as appendFileSync4, existsSync as existsSync15, mkdirSync as mkdirSync11, readdirSync as readdirSync7, readFileSync as readFileSync15, realpathSync as realpathSync10 } from "node:fs";
+import { basename as basename4, dirname as dirname9, join as join17, relative as relative3, sep as sep2, resolve as resolve8 } from "node:path";
 function real3(path) {
   try {
-    return realpathSync9(path);
+    return realpathSync10(path);
   } catch {
     return void 0;
   }
@@ -3322,7 +3533,7 @@ function identify(dir) {
   const at = real3(dir);
   for (const root of libraries().map(real3).filter(Boolean)) {
     if (at && (at + sep2).startsWith(root + sep2)) {
-      return { dir: at, skill: basename4(at), path: relative2(root, at).split(sep2).join("/"), source: "library", ...stamp(at) };
+      return { dir: at, skill: basename4(at), path: relative3(root, at).split(sep2).join("/"), source: "library", ...stamp(at) };
     }
     const known = skillsIn(root).find((s) => real3(s.dir) === at);
     if (known) return { dir: at, skill: known.name, path: known.path, source: "library", ...stamp(at) };
@@ -3353,11 +3564,11 @@ function unresolved(name, trigger, via) {
 function claudeFolder(name, cwd) {
   const config = agentHomes().claude;
   const roots = [config];
-  for (let at = typeof cwd === "string" ? cwd : ""; at && dirname8(at) !== at; at = dirname8(at)) roots.push(join16(at, ".claude"));
-  for (const dir of roots.map((r) => join16(r, "skills", name))) {
-    const mark = join16(dir, ".sk-link");
-    if (existsSync14(mark)) return { dir: JSON.parse(readFileSync14(mark, "utf8")).source, linked: true, aliases: [dir] };
-    if (existsSync14(join16(dir, "SKILL.md"))) return { dir };
+  for (let at = typeof cwd === "string" ? cwd : ""; at && dirname9(at) !== at; at = dirname9(at)) roots.push(join17(at, ".claude"));
+  for (const dir of roots.map((r) => join17(r, "skills", name))) {
+    const mark = join17(dir, ".sk-link");
+    if (existsSync15(mark)) return { dir: JSON.parse(readFileSync15(mark, "utf8")).source, linked: true, aliases: [dir] };
+    if (existsSync15(join17(dir, "SKILL.md"))) return { dir };
   }
   return void 0;
 }
@@ -3406,14 +3617,14 @@ function codexHolds(dir, roots) {
     } catch {
     }
     return names.some((n) => {
-      const entry3 = real3(join16(root, n));
+      const entry3 = real3(join17(root, n));
       return entry3 && at && (at === entry3 || (at + sep2).startsWith(entry3 + sep2));
     });
   });
 }
 function injected(name, dir) {
   const at = real3(dir) ?? dir;
-  const file = join16(at, "SKILL.md");
+  const file = join17(at, "SKILL.md");
   return [
     "<skill>",
     `<name>${name}</name>`,
@@ -3422,7 +3633,7 @@ function injected(name, dir) {
     `Follow it as your instructions for this request. Its other files are in ${at}; read relative paths from there.`,
     `Its SKILL.md follows in full. If it is cut short below, read the rest from the file named after "Full hook output saved to", or from ${file}, before you act.`,
     "",
-    readFileSync14(file, "utf8").trimEnd(),
+    readFileSync15(file, "utf8").trimEnd(),
     "</skill>"
   ].join("\n");
 }
@@ -3433,12 +3644,12 @@ function codex(event, inject) {
   const names = new Set(
     [...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*){0,2})/g)].map((m) => m[1])
   );
-  const roots = [join16(homes.codex, "skills"), join16(homes.shared, "skills")];
+  const roots = [join17(homes.codex, "skills"), join17(homes.shared, "skills")];
   const records = [];
   for (const name of names) {
-    const own = roots.map((r) => join16(r, name)).find((d) => existsSync14(join16(d, "SKILL.md")));
+    const own = roots.map((r) => join17(r, name)).find((d) => existsSync15(join17(d, "SKILL.md")));
     const dir = own ?? inLibrary(name);
-    const picked2 = !dir && name.startsWith("lib:") && existsSync14(codexEntry(homes.codex, name.slice(4))) ? catalog().find((s) => s.id === name.slice(4))?.dir : void 0;
+    const picked2 = !dir && name.startsWith("lib:") && existsSync15(codexEntry(homes.codex, name.slice(4))) ? catalog().find((s) => s.id === name.slice(4))?.dir : void 0;
     if (picked2) {
       records.push({ ...identify(picked2), trigger: "user", via: "lib" });
       continue;
@@ -3467,7 +3678,7 @@ function extraLoads(agent, event) {
     if (agent === "cursor" && Array.isArray(event.attachments)) {
       for (const a of event.attachments)
         if (typeof a?.file_path === "string" && basename4(a.file_path) === "SKILL.md")
-          loads.push(...fromFiles(agent, [resolve7(event.cwd ?? ".", a.file_path)], "user"));
+          loads.push(...fromFiles(agent, [resolve8(event.cwd ?? ".", a.file_path)], "user"));
     }
     return loads;
   }
@@ -3476,21 +3687,21 @@ function extraLoads(agent, event) {
   return fromFiles(agent, paths, "agent");
 }
 function fromFiles(agent, paths, trigger) {
-  const files3 = paths.filter((p) => basename4(p) === "SKILL.md" && existsSync14(p)).map(real3).filter(Boolean);
-  if (!files3.length) return [];
+  const files4 = paths.filter((p) => basename4(p) === "SKILL.md" && existsSync15(p)).map(real3).filter(Boolean);
+  if (!files4.length) return [];
   const homes = agentHomes();
   return catalog().flatMap((s) => {
     const entries = [s.file];
     if (agent === "codex") entries.push(codexEntry(homes.codex, s.id));
-    if (agent === "cursor") entries.push(join16(homes.cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
-    return entries.some((p) => files3.includes(real3(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];
+    if (agent === "cursor") entries.push(join17(homes.cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
+    return entries.some((p) => files4.includes(real3(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];
   });
 }
 function hook(agent, line) {
   let name = "unread";
   if (!["claude", "codex", "cursor", "opencode"].includes(agent)) return 0;
   try {
-    const event = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readFileSync14(0, "utf8"));
+    const event = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readFileSync15(0, "utf8"));
     name = named(event.hook_event_name) ?? "unknown";
     const inject = [];
     const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
@@ -3499,9 +3710,9 @@ function hook(agent, line) {
   } catch (e) {
     try {
       const stateDir2 = stateDir();
-      mkdirSync10(stateDir2, { recursive: true, mode: 448 });
+      mkdirSync11(stateDir2, { recursive: true, mode: 448 });
       appendFileSync4(
-        join16(stateDir2, "hook-errors.log"),
+        join17(stateDir2, "hook-errors.log"),
         (/* @__PURE__ */ new Date()).toISOString() + " " + agent + " " + name + " " + (named(e.code) ?? named(e.name) ?? "error") + "\n",
         { mode: 384 }
       );
@@ -3546,15 +3757,15 @@ var init_hook = __esm({
 });
 
 // src/index.mjs
-import { existsSync as existsSync15, readFileSync as readFileSync15, renameSync as renameSync6, writeFileSync as writeFileSync8 } from "node:fs";
-import { join as join17 } from "node:path";
+import { existsSync as existsSync16, readFileSync as readFileSync16, renameSync as renameSync7, writeFileSync as writeFileSync9 } from "node:fs";
+import { join as join18 } from "node:path";
 function fail(message) {
   process.stderr.write(`sk: ${message}
 `);
   process.exit(2);
 }
 function index(flags) {
-  if (!existsSync15(library)) fail(`no library at ${library}`);
+  if (!existsSync16(library)) fail(`no library at ${library}`);
   const check2 = flags.includes("--check");
   const all = localSkills();
   const byName = /* @__PURE__ */ new Map();
@@ -3594,23 +3805,23 @@ function index(flags) {
       category: s.category
     }))
   };
-  const files3 = [
-    [join17(library, "INDEX.md"), `${md.join("\n")}
+  const files4 = [
+    [join18(library, "INDEX.md"), `${md.join("\n")}
 `],
-    [join17(library, "INDEX.json"), `${JSON.stringify(json, null, 1)}
+    [join18(library, "INDEX.json"), `${JSON.stringify(json, null, 1)}
 `]
   ];
   let stale = 0;
-  for (const [file, text] of files3) {
-    const current = existsSync15(file) ? readFileSync15(file, "utf8") : "";
-    if (current === text) continue;
+  for (const [file, text] of files4) {
+    const current2 = existsSync16(file) ? readFileSync16(file, "utf8") : "";
+    if (current2 === text) continue;
     stale++;
     if (check2) {
       console.log(`${file} is out of date; run: node sk.mjs index`);
       continue;
     }
-    writeFileSync8(`${file}.tmp`, text);
-    renameSync6(`${file}.tmp`, file);
+    writeFileSync9(`${file}.tmp`, text);
+    renameSync7(`${file}.tmp`, file);
     console.log(`Wrote ${file}`);
   }
   const cats = order.filter((c) => c).length;
@@ -3626,21 +3837,21 @@ var init_index = __esm({
 
 // src/launch.mjs
 import { spawn as spawn2 } from "node:child_process";
-import { createHash as createHash9 } from "node:crypto";
-import { existsSync as existsSync16, mkdirSync as mkdirSync11, readFileSync as readFileSync16, writeFileSync as writeFileSync9 } from "node:fs";
-import { join as join18 } from "node:path";
+import { createHash as createHash10 } from "node:crypto";
+import { existsSync as existsSync17, mkdirSync as mkdirSync12, readFileSync as readFileSync17, writeFileSync as writeFileSync10 } from "node:fs";
+import { join as join19 } from "node:path";
 function refresh2() {
   const manifest = manifestPath();
-  if (!existsSync16(manifest)) return;
+  if (!layerFiles(manifest).some(([, file2]) => existsSync17(file2))) return;
   const key2 = () => {
-    const hash3 = createHash9("sha256");
-    for (const [, file2] of layerFiles(manifest)) hash3.update(file2).update("\0").update(read3(file2)).update("\0");
-    return hash3.update(read3(lockPath(manifest))).digest("hex");
+    const hash4 = createHash10("sha256");
+    for (const [, file2] of layerFiles(manifest)) hash4.update(file2).update("\0").update(read4(file2)).update("\0");
+    return hash4.update(read4(lockPath(manifest))).digest("hex");
   };
-  const file = join18(stateDir(), "launch.json");
+  const file = join19(stateDir(), "launch.json");
   let last = {};
   try {
-    last = JSON.parse(read3(file) || "{}");
+    last = JSON.parse(read4(file) || "{}");
   } catch {
   }
   if (last.key === key2() && Date.now() - last.at < FRESH) return;
@@ -3650,8 +3861,8 @@ function refresh2() {
 `);
     return;
   }
-  mkdirSync11(stateDir(), { recursive: true });
-  writeFileSync9(file, `${JSON.stringify({ key: key2(), at: Date.now() })}
+  mkdirSync12(stateDir(), { recursive: true });
+  writeFileSync10(file, `${JSON.stringify({ key: key2(), at: Date.now() })}
 `);
 }
 function launch(agent, args2) {
@@ -3663,7 +3874,7 @@ function launch(agent, args2) {
   }
   let program = AGENTS2[agent];
   try {
-    program = JSON.parse(read3(manifestPath()) || "{}").launch?.[agent] ?? program;
+    program = JSON.parse(read4(manifestPath()) || "{}").launch?.[agent] ?? program;
   } catch {
   }
   return new Promise(() => {
@@ -3682,7 +3893,7 @@ function launch(agent, args2) {
     });
   });
 }
-var AGENTS2, FRESH, read3;
+var AGENTS2, FRESH, read4;
 var init_launch = __esm({
   "src/launch.mjs"() {
     "use strict";
@@ -3691,13 +3902,13 @@ var init_launch = __esm({
     init_sync();
     AGENTS2 = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
     FRESH = 6e5;
-    read3 = (file) => existsSync16(file) ? readFileSync16(file, "utf8") : "";
+    read4 = (file) => existsSync17(file) ? readFileSync17(file, "utf8") : "";
   }
 });
 
 // src/lint.mjs
-import { existsSync as existsSync17, readdirSync as readdirSync8, readFileSync as readFileSync17, statSync as statSync11 } from "node:fs";
-import { basename as basename5, join as join19, relative as relative3, resolve as resolve8, sep as sep3 } from "node:path";
+import { existsSync as existsSync18, readdirSync as readdirSync8, readFileSync as readFileSync18, statSync as statSync11 } from "node:fs";
+import { basename as basename5, join as join20, relative as relative4, resolve as resolve9, sep as sep3 } from "node:path";
 function frontmatter2(text) {
   const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
   const fields = {};
@@ -3716,34 +3927,34 @@ function frontmatter2(text) {
   }
   return { fields, body: text.slice(block[0].length) };
 }
-function files2(dir, rel = "") {
-  return readdirSync8(join19(dir, rel), { withFileTypes: true }).flatMap((e) => {
+function files3(dir, rel = "") {
+  return readdirSync8(join20(dir, rel), { withFileTypes: true }).flatMap((e) => {
     if ([".git", "node_modules"].includes(e.name)) return [];
     const path = rel ? `${rel}/${e.name}` : e.name;
     let isDir = e.isDirectory();
     if (e.isSymbolicLink()) {
       try {
-        isDir = statSync11(join19(dir, path)).isDirectory();
+        isDir = statSync11(join20(dir, path)).isDirectory();
       } catch {
         return [];
       }
     }
-    return isDir ? files2(dir, path) : [path];
+    return isDir ? files3(dir, path) : [path];
   });
 }
 function check(dir) {
-  const text = readFileSync17(join19(dir, "SKILL.md"), "utf8");
+  const text = readFileSync18(join20(dir, "SKILL.md"), "utf8");
   const fm = frontmatter2(text);
-  const skill2 = { dir, text, fm, body: fm.body, words: prose(fm.body), all: files2(dir) };
+  const skill2 = { dir, text, fm, body: fm.body, words: prose(fm.body), all: files3(dir) };
   const reference = /^metadata:\s*\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+sk-kind:[ \t]*["']?reference\b/m.test(`${/^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ""}
 `);
   return RULES.filter(([rule]) => !(reference && PROCEDURE.includes(rule))).flatMap(([rule, level, run3]) => run3(skill2).map((message) => ({ rule, level, message })));
 }
 function expand(target2) {
-  const dir = resolve8(target2);
-  if (existsSync17(join19(dir, "SKILL.md"))) return [dir];
-  const inside = skillsIn(dir).map((s) => s.dir);
-  if (inside.length > 0) return inside;
+  const dir = resolve9(target2);
+  if (existsSync18(join20(dir, "SKILL.md"))) return [dir];
+  const inside2 = skillsIn(dir).map((s) => s.dir);
+  if (inside2.length > 0) return inside2;
   const named3 = libraries().flatMap((root) => skillsIn(root).filter((s) => s.name === target2 || s.path === target2)).map((s) => s.dir);
   return named3.slice(0, 1);
 }
@@ -3769,12 +3980,12 @@ function lint(args2) {
     dirs = libraries().flatMap((root) => skillsIn(root).map((s) => s.dir));
   } else {
     const file = manifestPath();
-    if (!existsSync17(file)) {
+    if (!existsSync18(file)) {
       process.stderr.write(`sk: no manifest at ${file}; name a folder, or use --all for the whole library
 `);
       return 2;
     }
-    const wanted2 = Object.entries(JSON.parse(readFileSync17(file, "utf8")).skills ?? {});
+    const wanted2 = Object.entries(JSON.parse(readFileSync18(file, "utf8")).skills ?? {});
     const known = libraries().flatMap((root) => skillsIn(root));
     dirs = wanted2.flatMap(([name, entry3]) => known.filter((s) => entry3.path ? s.path === entry3.path : s.name === name).slice(0, 1).map((s) => s.dir));
   }
@@ -3786,7 +3997,7 @@ function lint(args2) {
   } else {
     const cwd = process.cwd() + sep3;
     for (const r of results) {
-      const where = r.dir.startsWith(cwd) ? relative3(process.cwd(), r.dir) : r.dir;
+      const where = r.dir.startsWith(cwd) ? relative4(process.cwd(), r.dir) : r.dir;
       for (const f of r.findings) console.log(`${where}: ${f.level} ${f.rule}: ${f.message}`);
     }
     console.log(`${results.length} skill(s): ${results.filter((r) => !failed(r)).length} pass, ${count3("error")} error(s), ${count3("warning")} warning(s)`);
@@ -3902,12 +4113,12 @@ var init_lint = __esm({
         ({ dir, all }) => {
           const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename5(f));
           const deep = all.filter((f) => f.endsWith(".md") && f !== "SKILL.md" && !human(f)).flatMap((f) => {
-            const text = prose(readFileSync17(join19(dir, f), "utf8"));
+            const text = prose(readFileSync18(join20(dir, f), "utf8"));
             const links = [...text.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename5(l) !== "SKILL.md" && !human(l));
             return links.length > 0 ? [`${f} links to ${links[0]}`] : [];
           });
           const out2 = deep.length > 0 ? [`${deep.length} reference file(s) link to another, first: ${deep[0]}; reference files are one level deep`] : [];
-          const far = [...readFileSync17(join19(dir, "SKILL.md"), "utf8").matchAll(/(?<![\w./-])((?:[\w.-]+\/){2,}[\w.-]+\.md)\b/g)].map((m) => m[1]).filter((path) => all.includes(path));
+          const far = [...readFileSync18(join20(dir, "SKILL.md"), "utf8").matchAll(/(?<![\w./-])((?:[\w.-]+\/){2,}[\w.-]+\.md)\b/g)].map((m) => m[1]).filter((path) => all.includes(path));
           if (far.length > 0) out2.push(`SKILL.md points at ${far[0]}, more than one folder down; keep reference files one level deep`);
           return out2;
         }
@@ -3925,19 +4136,19 @@ var init_lint = __esm({
 });
 
 // src/manifest.mjs
-import { existsSync as existsSync18, mkdirSync as mkdirSync12, readFileSync as readFileSync18, realpathSync as realpathSync10, renameSync as renameSync7, writeFileSync as writeFileSync10 } from "node:fs";
-import { dirname as dirname9, join as join20 } from "node:path";
+import { existsSync as existsSync19, mkdirSync as mkdirSync13, readFileSync as readFileSync19, realpathSync as realpathSync11, renameSync as renameSync8, writeFileSync as writeFileSync11 } from "node:fs";
+import { dirname as dirname10, join as join21 } from "node:path";
 function fail2(message) {
   process.stderr.write(`sk: ${message}
 `);
   return 2;
 }
 function writeJson2(file, value) {
-  mkdirSync12(dirname9(file), { recursive: true });
-  const target2 = existsSync18(file) ? realpathSync10(file) : file;
-  writeFileSync10(`${target2}.tmp`, `${JSON.stringify(value, null, 2)}
+  mkdirSync13(dirname10(file), { recursive: true });
+  const target2 = existsSync19(file) ? realpathSync11(file) : file;
+  writeFileSync11(`${target2}.tmp`, `${JSON.stringify(value, null, 2)}
 `);
-  renameSync7(`${target2}.tmp`, target2);
+  renameSync8(`${target2}.tmp`, target2);
 }
 function take(args2, flag) {
   const i = args2.indexOf(flag);
@@ -3958,7 +4169,7 @@ function init(args2) {
     return fail2("usage: init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]");
   }
   const file = manifestPath();
-  const manifest = existsSync18(file) ? JSON.parse(readFileSync18(file, "utf8")) : { version: 1, skills: {} };
+  const manifest = existsSync19(file) ? JSON.parse(readFileSync19(file, "utf8")) : { version: 1, skills: {} };
   const before = JSON.stringify(manifest);
   if (repo || dir || ref) {
     manifest.sources ??= manifest.source ? [{ name: "team", ...manifest.source }] : [];
@@ -3972,7 +4183,7 @@ function init(args2) {
     if (ref) delete source.branch;
     if (!source.repo && !source.dir) return fail2(`source ${called} needs --repo or --dir`);
   }
-  if (!existsSync18(file) || JSON.stringify(manifest) !== before) {
+  if (!existsSync19(file) || JSON.stringify(manifest) !== before) {
     writeJson2(file, manifest);
     console.log(`Wrote ${file}`);
   } else console.log(`${file} is already set up`);
@@ -3982,8 +4193,8 @@ function init(args2) {
 }
 function edit(change) {
   const file = manifestPath();
-  if (!existsSync18(file)) return fail2(`no manifest at ${file}; run: sk init`);
-  const text = readFileSync18(file, "utf8");
+  if (!existsSync19(file)) return fail2(`no manifest at ${file}; run: sk init`);
+  const text = readFileSync19(file, "utf8");
   const manifest = JSON.parse(text);
   manifest.skills ??= {};
   const previous = new Set(Object.keys(manifest.skills));
@@ -3993,7 +4204,7 @@ function edit(change) {
   writeJson2(file, manifest);
   const code = now();
   if (code !== 0) {
-    writeFileSync10(realpathSync10(file), text);
+    writeFileSync11(realpathSync11(file), text);
     process.stderr.write(`sk: the manifest is back as it was
 `);
     return code;
@@ -4054,7 +4265,7 @@ __export(stats_exports, {
   stats: () => stats
 });
 import { createReadStream } from "node:fs";
-import { join as join21 } from "node:path";
+import { join as join22 } from "node:path";
 import { createInterface } from "node:readline";
 function counts(values) {
   const table = /* @__PURE__ */ new Map();
@@ -4065,7 +4276,7 @@ async function readUsage(file, since) {
   if (!file) {
     const remote2 = await remoteUsage(since);
     if (remote2) return remote2;
-    file = join21(stateDir(), "usage.jsonl");
+    file = join22(stateDir(), "usage.jsonl");
   }
   const rows2 = [];
   let skipped = 0;
@@ -4103,17 +4314,17 @@ function bracket(rows2, loads, metric) {
   const points = [];
   const agent = rows2[0].agent;
   let running = 0;
-  const read6 = (r) => {
+  const read7 = (r) => {
     if (metric === "cost") return r.cost;
     if (!finite(r.input)) return null;
     if (agent === "codex") return r.input;
     return r.input + (finite(r.cached) ? r.cached : 0) + (finite(r.cacheWrite) ? r.cacheWrite : 0);
   };
-  const readings = rows2.filter((r) => r.event === "reading" && ["total", "delta"].includes(r.basis) && finite(read6(r)));
+  const readings = rows2.filter((r) => r.event === "reading" && ["total", "delta"].includes(r.basis) && finite(read7(r)));
   const totals = readings.some((r) => r.basis === "total");
   for (const r of readings) {
     if (totals && r.basis !== "total" || agent === "cursor" && r.basis !== "total") continue;
-    running = r.basis === "total" ? read6(r) : running + read6(r);
+    running = r.basis === "total" ? read7(r) : running + read7(r);
     points.push({ order: r.order, value: running, prompt: r.prompt });
   }
   let i = 0;
@@ -4181,7 +4392,7 @@ function windows2(loads, metric) {
   };
 }
 function references(loads) {
-  const files3 = /* @__PURE__ */ new Map();
+  const files4 = /* @__PURE__ */ new Map();
   for (const { row, tools } of loads) {
     if (!Array.isArray(row.shipped)) continue;
     const observed = /* @__PURE__ */ new Set();
@@ -4192,13 +4403,13 @@ function references(loads) {
       }
     }
     for (const f of row.shipped.filter((f2) => f2.path?.startsWith("references/"))) {
-      const counts2 = files3.get(f.path) ?? { available: 0, read: 0 };
+      const counts2 = files4.get(f.path) ?? { available: 0, read: 0 };
       counts2.available++;
       if (observed.has(f.path)) counts2.read++;
-      files3.set(f.path, counts2);
+      files4.set(f.path, counts2);
     }
   }
-  return Object.fromEntries(files3);
+  return Object.fromEntries(files4);
 }
 function summarize(loads, history, day, from) {
   const sessions = new Set(loads.filter((l) => l.row.session).map((l) => l.row.agent + "\0" + l.row.session));
@@ -4414,7 +4625,7 @@ __export(find_exports, {
   jevRank: () => jevRank,
   search: () => search
 });
-import { existsSync as existsSync19, readFileSync as readFileSync19 } from "node:fs";
+import { existsSync as existsSync20, readFileSync as readFileSync20 } from "node:fs";
 function lexical(skills2, terms) {
   return skills2.map((skill2) => {
     const [name, path, description] = [
@@ -4507,7 +4718,7 @@ async function jevRank(skills2, query, context, evidence, send2) {
   ).map((id2) => ({ ...options2[id2], fit: fits[id2].noul }));
 }
 async function search(args2) {
-  const config = existsSync19(manifestPath()) ? JSON.parse(readFileSync19(manifestPath(), "utf8")).search ?? {} : {};
+  const config = existsSync20(manifestPath()) ? JSON.parse(readFileSync20(manifestPath(), "utf8")).search ?? {} : {};
   const flags = [...args2], take2 = (flag) => {
     const i = flags.indexOf(flag);
     if (i < 0) return false;
@@ -4604,7 +4815,7 @@ var init_find = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/scanner.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
   const len = text.length;
   let pos = 0, value = "", tokenOffset = 0, token = 16, lineNumber = 0, lineStartOffset = 0, tokenLineStartOffset = 0, prevTokenLineStartOffset = 0, scanError = 0;
@@ -4943,7 +5154,7 @@ function isDigit(ch) {
 }
 var CharacterCodes;
 var init_scanner = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
     "use strict";
     (function(CharacterCodes2) {
       CharacterCodes2[CharacterCodes2["lineFeed"] = 10] = "lineFeed";
@@ -5030,10 +5241,10 @@ var init_scanner = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/string-intern.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js
 var cachedSpaces, maxCachedValues, cachedBreakLinesWithSpaces, supportedEols;
 var init_string_intern = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
     cachedSpaces = new Array(20).fill(0).map((_, index2) => {
       return " ".repeat(index2);
     });
@@ -5066,7 +5277,7 @@ var init_string_intern = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/format.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js
 function format(documentText, range, options2) {
   let initialIndentLevel;
   let formatText;
@@ -5267,12 +5478,12 @@ function repeat(s, count3) {
   }
   return result;
 }
-function computeIndentLevel(content, options2) {
+function computeIndentLevel(content2, options2) {
   let i = 0;
   let nChars = 0;
   const tabSize = options2.tabSize || 4;
-  while (i < content.length) {
-    let ch = content.charAt(i);
+  while (i < content2.length) {
+    let ch = content2.charAt(i);
     if (ch === cachedSpaces[1]) {
       nChars++;
     } else if (ch === "	") {
@@ -5302,14 +5513,14 @@ function isEOL(text, offset) {
   return "\r\n".indexOf(text.charAt(offset)) !== -1;
 }
 var init_format = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/format.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js"() {
     "use strict";
     init_scanner();
     init_string_intern();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/parser.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js
 function getLocation(text, position) {
   const segments = [];
   const earlyReturnException = new Object();
@@ -5958,7 +6169,7 @@ function getNodeType(value) {
 }
 var ParseOptions;
 var init_parser = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
     "use strict";
     init_scanner();
     (function(ParseOptions2) {
@@ -5969,7 +6180,7 @@ var init_parser = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/edit.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js
 function setProperty(text, originalPath, value, options2) {
   const path = originalPath.slice();
   const errors = [];
@@ -6113,14 +6324,14 @@ function applyEdit(text, edit3) {
   return text.substring(0, edit3.offset) + edit3.content + text.substring(edit3.offset + edit3.length);
 }
 var init_edit = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
     "use strict";
     init_format();
     init_parser();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/main.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js
 var main_exports = {};
 __export(main_exports, {
   ParseErrorCode: () => ParseErrorCode,
@@ -6206,7 +6417,7 @@ function applyEdits(text, edits) {
 }
 var createScanner2, ScanError, SyntaxKind, getLocation2, parse3, parseTree2, findNodeAtLocation2, findNodeAtOffset2, getNodePath2, getNodeValue2, visit2, stripComments2, ParseErrorCode;
 var init_main = __esm({
-  "node_modules/jsonc-parser/lib/esm/main.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js"() {
     "use strict";
     init_format();
     init_edit();
@@ -6273,10 +6484,10 @@ var init_main = __esm({
 
 // src/codemode-config.mjs
 import { spawnSync as spawnSync6 } from "node:child_process";
-import { createHash as createHash10, randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync20, mkdirSync as mkdirSync13, readFileSync as readFileSync20, realpathSync as realpathSync11, renameSync as renameSync8, rmSync as rmSync7, statSync as statSync12, writeFileSync as writeFileSync11 } from "node:fs";
+import { createHash as createHash11, randomUUID as randomUUID3 } from "node:crypto";
+import { existsSync as existsSync21, mkdirSync as mkdirSync14, readFileSync as readFileSync21, realpathSync as realpathSync12, renameSync as renameSync9, rmSync as rmSync7, statSync as statSync12, writeFileSync as writeFileSync12 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname10, join as join22, resolve as resolve9 } from "node:path";
+import { dirname as dirname11, join as join23, resolve as resolve10 } from "node:path";
 function porter(args2) {
   const run3 = spawnSync6("mcporter", args2, { encoding: "utf8", timeout: 45e3, maxBuffer: 32 * 1024 * 1024 });
   if (run3.error?.code === "ENOENT") throw Error("Code Mode requires mcporter on PATH");
@@ -6285,26 +6496,26 @@ function porter(args2) {
   return JSON.parse(run3.stdout);
 }
 function atomic(file, text, mode = 384) {
-  const target2 = existsSync20(file) ? realpathSync11(file) : file;
-  const tmp = target2 + ".sk-" + randomUUID2();
+  const target2 = existsSync21(file) ? realpathSync12(file) : file;
+  const tmp = target2 + ".sk-" + randomUUID3();
   try {
-    writeFileSync11(tmp, text, { mode, flag: "wx" });
-    renameSync8(tmp, target2);
+    writeFileSync12(tmp, text, { mode, flag: "wx" });
+    renameSync9(tmp, target2);
   } finally {
     rmSync7(tmp, { force: true });
   }
 }
 function profiles() {
   const h = agentHomes();
-  const claude2 = process.env.CLAUDE_CONFIG_DIR ? join22(h.claude, ".claude.json") : join22(homedir5(), ".claude.json");
+  const claude2 = process.env.CLAUDE_CONFIG_DIR ? join23(h.claude, ".claude.json") : join23(homedir5(), ".claude.json");
   return [
     ["claude", claude2],
-    ["codex", join22(h.codex, "config.toml")],
-    ["cursor", join22(h.cursor, "mcp.json")],
-    ["opencode", join22(h.opencode, "opencode.json")],
-    ["opencode", join22(h.opencode, "opencode.jsonc")],
-    ...process.env.OPENCODE_CONFIG ? [["opencode", resolve9(process.env.OPENCODE_CONFIG)]] : []
-  ].filter(([, file], i, all) => existsSync20(file) && all.findIndex((row) => row[1] === file) === i);
+    ["codex", join23(h.codex, "config.toml")],
+    ["cursor", join23(h.cursor, "mcp.json")],
+    ["opencode", join23(h.opencode, "opencode.json")],
+    ["opencode", join23(h.opencode, "opencode.jsonc")],
+    ...process.env.OPENCODE_CONFIG ? [["opencode", resolve10(process.env.OPENCODE_CONFIG)]] : []
+  ].filter(([, file], i, all) => existsSync21(file) && all.findIndex((row) => row[1] === file) === i);
 }
 function discover() {
   const servers = new Map(Object.entries(receipt().servers));
@@ -6314,11 +6525,12 @@ function discover() {
     for (const { name, entry: entry3 } of entries) if (!servers.has(name)) servers.set(name, entry3);
     imports.push({ kind, file, entries });
   }
-  const legacy = join22(homedir5(), ".mcporter");
-  const dirs = process.env.XDG_CONFIG_HOME ? [join22(process.env.XDG_CONFIG_HOME, "mcporter"), legacy] : [legacy];
-  const homeFile = dirs.flatMap((dir) => ["mcporter.json", "mcporter.jsonc"].map((f) => join22(dir, f))).find(existsSync20);
-  const files3 = process.env.MCPORTER_CONFIG ? [resolve9(process.env.MCPORTER_CONFIG)] : [homeFile, resolve9("config/mcporter.json")];
-  for (const file of files3.filter((f) => f && existsSync20(f))) {
+  const legacy = join23(homedir5(), ".mcporter");
+  const dirs = process.env.XDG_CONFIG_HOME ? [join23(process.env.XDG_CONFIG_HOME, "mcporter"), legacy] : [legacy];
+  const homeFile = dirs.flatMap((dir) => ["mcporter.json", "mcporter.jsonc"].map((f) => join23(dir, f))).find(existsSync21);
+  const project = layerFiles().find(([scope]) => scope === "repository");
+  const files4 = process.env.MCPORTER_CONFIG ? [resolve10(process.env.MCPORTER_CONFIG)] : [.../* @__PURE__ */ new Set([homeFile, project && join23(dirname11(project[1]), "config/mcporter.json"), resolve10("config/mcporter.json")])];
+  for (const file of files4.filter((f) => f && existsSync21(f))) {
     const entries = porter(["--config", file, "config", "list", "--source", "local", "--json"]).servers;
     for (const { name, source, transport, ...entry3 } of entries) servers.set(name, entry3);
   }
@@ -6358,7 +6570,7 @@ async function changes(imports, policies) {
   for (const { kind, file, entries } of imports) {
     const names = new Set(entries.map((e) => e.name).filter((name) => policies.get(name)?.mode === "code"));
     if (!names.size) continue;
-    const before = read4(file);
+    const before = read5(file);
     const { after, found } = kind === "codex" ? removeToml(before, names) : await removeJson(before, kind === "opencode" ? "mcp" : "mcpServers", names);
     for (const name of names) if (!found.has(name)) throw Error(`cannot safely isolate ${name} in ${file}`);
     edits.push({ file, names: [...names], before, after });
@@ -6369,22 +6581,22 @@ async function applyMode(args2, policies) {
   if (args2.length > 1 || args2.some((s) => !["--dry-run", "--undo"].includes(s)))
     throw Error("usage: sk codemode apply [--dry-run | --undo]");
   const dry = args2.includes("--dry-run"), undo = args2.includes("--undo");
-  const dir = dirname10(ledger()), lock = join22(dir, "edit.lock");
+  const dir = dirname11(ledger()), lock = join23(dir, "edit.lock");
   if (!dry) {
-    mkdirSync13(dir, { recursive: true, mode: 448 });
-    mkdirSync13(lock, { mode: 448 });
+    mkdirSync14(dir, { recursive: true, mode: 448 });
+    mkdirSync14(lock, { mode: 448 });
   }
   try {
     const saved = receipt();
     if (undo) {
-      const current = /* @__PURE__ */ new Map();
+      const current2 = /* @__PURE__ */ new Map();
       for (const r of [...saved.files].reverse()) {
-        const old = read4(r.backup), now2 = current.get(r.file) ?? read4(r.file);
+        const old = read5(r.backup), now2 = current2.get(r.file) ?? read5(r.file);
         if (digest2(old) !== r.before || ![r.after, r.before].includes(digest2(now2)))
           throw Error(`config or backup changed since apply: ${r.file}`);
-        current.set(r.file, old);
+        current2.set(r.file, old);
       }
-      for (const [file, original] of current) {
+      for (const [file, original] of current2) {
         atomic(file, original, statSync12(file).mode);
         console.log(`restored ${file}`);
       }
@@ -6395,9 +6607,9 @@ async function applyMode(args2, policies) {
     for (const { file, names } of edits) for (const name of names) console.log(`${dry ? "would remove" : "remove"} ${file} ${name}`);
     if (dry) return 0;
     for (const { file, names, before, after } of edits) {
-      if (read4(file) !== before) throw Error(`config changed during apply: ${file}`);
-      const backup = file + ".sk-" + (/* @__PURE__ */ new Date()).toISOString().replace(/:/g, "-") + "-" + randomUUID2() + ".bak";
-      writeFileSync11(backup, before, { flag: "wx", mode: 384 });
+      if (read5(file) !== before) throw Error(`config changed during apply: ${file}`);
+      const backup = file + ".sk-" + (/* @__PURE__ */ new Date()).toISOString().replace(/:/g, "-") + "-" + randomUUID3() + ".bak";
+      writeFileSync12(backup, before, { flag: "wx", mode: 384 });
       saved.servers = Object.fromEntries([...Object.entries(saved.servers), ...names.map((name) => [name, servers.get(name)])]);
       saved.files.push({ file, backup, before: digest2(before), after: digest2(after) });
       atomic(ledger(), JSON.stringify(saved));
@@ -6408,15 +6620,16 @@ async function applyMode(args2, policies) {
     if (!dry) rmSync7(lock, { recursive: true });
   }
 }
-var read4, digest2, ledger, receipt;
+var read5, digest2, ledger, receipt;
 var init_codemode_config = __esm({
   "src/codemode-config.mjs"() {
     "use strict";
+    init_manifest_layers();
     init_paths();
-    read4 = (file) => readFileSync20(file, "utf8");
-    digest2 = (text) => createHash10("sha256").update(text).digest("hex");
-    ledger = () => join22(stateDir(), "codemode", "applied.json");
-    receipt = () => existsSync20(ledger()) ? JSON.parse(read4(ledger())) : { files: [], servers: {} };
+    read5 = (file) => readFileSync21(file, "utf8");
+    digest2 = (text) => createHash11("sha256").update(text).digest("hex");
+    ledger = () => join23(stateDir(), "codemode", "applied.json");
+    receipt = () => existsSync21(ledger()) ? JSON.parse(read5(ledger())) : { files: [], servers: {} };
   }
 });
 
@@ -6425,7 +6638,7 @@ var codemode_runtime_exports = {};
 __export(codemode_runtime_exports, {
   runIsolate: () => runIsolate
 });
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 async function runIsolate(code, providers, call, input = {}) {
   const [{ Miniflare }, { build: build2 }] = await Promise.all([import("miniflare"), import("esbuild")]);
   const worker = scriptAsset("codemode-worker.js");
@@ -6437,7 +6650,7 @@ async function runIsolate(code, providers, call, input = {}) {
     write: false,
     logLevel: "silent"
   });
-  const access = randomUUID3();
+  const access = randomUUID4();
   const runtime = new Miniflare({
     modules: true,
     script: bundle.outputFiles[0].text,
@@ -6486,30 +6699,30 @@ __export(codemode_exports, {
   codeMode: () => codeMode
 });
 import { spawnSync as spawnSync7 } from "node:child_process";
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import {
   closeSync as closeSync4,
-  existsSync as existsSync21,
-  mkdirSync as mkdirSync14,
+  existsSync as existsSync22,
+  mkdirSync as mkdirSync15,
   mkdtempSync as mkdtempSync2,
   openSync as openSync4,
-  readFileSync as readFileSync21,
+  readFileSync as readFileSync22,
   readSync as readSync3,
   rmSync as rmSync8,
   statSync as statSync13,
-  writeFileSync as writeFileSync12
+  writeFileSync as writeFileSync13
 } from "node:fs";
-import { join as join23, resolve as resolve10 } from "node:path";
+import { join as join24, resolve as resolve11 } from "node:path";
 function outputFile() {
-  mkdirSync14(resultDir(), { recursive: true, mode: 448 });
-  return join23(resultDir(), randomUUID4() + ".json");
+  mkdirSync15(resultDir(), { recursive: true, mode: 448 });
+  return join24(resultDir(), randomUUID5() + ".json");
 }
 function summary(file) {
   if (statSync13(file).size <= 256 * 1024) {
     try {
-      const result = JSON.parse(readFileSync21(file, "utf8"));
-      const content = result?.content?.find((item) => item.type === "text")?.text;
-      if (typeof content === "string") return content.slice(0, 2048).split(/\r?\n/).slice(0, 20).join("\n").trimEnd();
+      const result = JSON.parse(readFileSync22(file, "utf8"));
+      const content2 = result?.content?.find((item) => item.type === "text")?.text;
+      if (typeof content2 === "string") return content2.slice(0, 2048).split(/\r?\n/).slice(0, 20).join("\n").trimEnd();
     } catch {
     }
   }
@@ -6522,7 +6735,7 @@ function summary(file) {
 }
 function show(file, inline) {
   console.log(`${file} (${statSync13(file).size} bytes)`);
-  if (inline) process.stdout.write(readFileSync21(file));
+  if (inline) process.stdout.write(readFileSync22(file));
   else console.log(summary(file));
 }
 function descriptor(config, server) {
@@ -6536,7 +6749,7 @@ function confirmation(server, tool, entry3) {
   return !(server === "context7" && ["query-docs", "resolve-library-id"].includes(tool.name) && /^https:\/\/mcp\.context7\.com(?:\/|$)/.test(entry3.baseUrl ?? entry3.url ?? ""));
 }
 function saveConfig(file, server, entry3) {
-  writeFileSync12(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry3 } }), { mode: 384, flag: "wx" });
+  writeFileSync13(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry3 } }), { mode: 384, flag: "wx" });
 }
 function callTool({ dir, server, entry: entry3, policy, tools, confirmed, multi }, tool, args2) {
   const ts = (/* @__PURE__ */ new Date()).toISOString(), start = performance.now();
@@ -6548,7 +6761,7 @@ function callTool({ dir, server, entry: entry3, policy, tools, confirmed, multi 
     const qualified = `${server}.${tool}`;
     if (confirmation(server, schema, entry3) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
       throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${multi ? qualified : tool}`);
-    const config = join23(dir, randomUUID4() + ".json");
+    const config = join24(dir, randomUUID5() + ".json");
     const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest2 } = entry3;
     saveConfig(config, server, { ...rest2, allowedTools: [tool] });
     const file = outputFile(), fd = openSync4(file, "wx", 384);
@@ -6585,12 +6798,12 @@ function callTool({ dir, server, entry: entry3, policy, tools, confirmed, multi 
 }
 function printSkill(server, tools, types, root, workflows) {
   const name = "cm-" + server.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
-  const path = join23(root, name);
-  const skill2 = join23(path, "SKILL.md"), definitions = join23(path, "tools.d.ts");
+  const path = join24(root, name);
+  const skill2 = join24(path, "SKILL.md"), definitions = join24(path, "tools.d.ts");
   const marker = "<!-- Generated by sk codemode gen -->";
-  if (existsSync21(path) && (!existsSync21(skill2) || !readFileSync21(skill2, "utf8").includes(marker)))
+  if (existsSync22(path) && (!existsSync22(skill2) || !readFileSync22(skill2, "utf8").includes(marker)))
     throw Error(`existing skill at ${path}`);
-  mkdirSync14(path, { recursive: true });
+  mkdirSync15(path, { recursive: true });
   const lines = tools.map(
     (t) => `- \`${t.name}\` \u2014 \`sk tool ${server}.${t.name} --args '<JSON object>'\`; arguments: ${Object.entries(t.inputSchema?.properties ?? {}).map(
       ([k, v]) => `${k}${t.inputSchema?.required?.includes(k) ? "" : "?"} (${typeof v === "object" ? v.type ?? "value" : "value"})`
@@ -6615,13 +6828,13 @@ function printSkill(server, tools, types, root, workflows) {
     }),
     ""
   ].join("\n");
-  writeFileSync12(definitions, types + "\n");
-  writeFileSync12(skill2, body);
+  writeFileSync13(definitions, types + "\n");
+  writeFileSync13(skill2, body);
   console.log(skill2);
 }
 function gateway(dir, server, entry3, policy, confirmed, multi) {
   if (!entry3) throw Error(`unknown MCP server ${server}`);
-  const config = join23(dir, randomUUID4() + ".json");
+  const config = join24(dir, randomUUID5() + ".json");
   saveConfig(config, server, entry3);
   const tools = descriptor(config, server).filter((tool) => allowed(policy, tool.name));
   return { dir, server, entry: entry3, policy, tools, confirmed, multi };
@@ -6690,8 +6903,8 @@ async function codeMode(command2, args2) {
     if (multi && [...confirmed].some((name) => !name.includes(".")))
       throw Error("multi-server workflows require --confirm server.tool");
     const { servers } = discover();
-    mkdirSync14(stateDir(), { recursive: true, mode: 448 });
-    dir = mkdtempSync2(join23(stateDir(), "cm-"));
+    mkdirSync15(stateDir(), { recursive: true, mode: 448 });
+    dir = mkdtempSync2(join24(stateDir(), "cm-"));
     const gateways = /* @__PURE__ */ new Map();
     let failures = 0;
     for (const server of listing && !names.length ? [...servers.keys()].filter(validMcpName).sort() : names) {
@@ -6725,14 +6938,14 @@ async function codeMode(command2, args2) {
           primary.server,
           primary.tools,
           types,
-          scriptOrName ? resolve10(scriptOrName) : library,
+          scriptOrName ? resolve11(scriptOrName) : library,
           primary.policy?.workflows
         );
       return 0;
     }
     const script = workflow?.file ?? scriptOrName;
     const input = readInput(rest2[4]);
-    let code = readFileSync21(script, "utf8").replace(/^\s*export\s+default\s+/, "");
+    let code = readFileSync22(script, "utf8").replace(/^\s*export\s+default\s+/, "");
     if (/\.[cm]?ts$/.test(script)) {
       const { transform } = await import("esbuild");
       code = (await transform(code, { loader: "ts", target: "es2022" })).code;
@@ -6745,12 +6958,12 @@ async function codeMode(command2, args2) {
         if (!context) throw Error(`server unavailable in this workflow: ${server}`);
         const file2 = callTool(context, tool, args3);
         if (statSync13(file2).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file2}`);
-        return JSON.parse(readFileSync21(file2, "utf8"));
+        return JSON.parse(readFileSync22(file2, "utf8"));
       },
       input
     );
     const file = outputFile();
-    writeFileSync12(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
+    writeFileSync13(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
     show(
       file,
       [...gateways.values()].every((ctx) => ctx.policy?.output === "inline")
@@ -6783,7 +6996,7 @@ var init_codemode = __esm({
     init_manifest_layers();
     init_codemode_config();
     allowed = (policy, tool) => !policy?.deny.includes(tool) && (!policy?.allow || policy.allow.includes(tool));
-    resultDir = () => join23(stateDir(), "tool-results");
+    resultDir = () => join24(stateDir(), "tool-results");
   }
 });
 
@@ -6794,9 +7007,9 @@ __export(service_exports, {
   serviceUnit: () => serviceUnit
 });
 import { spawnSync as spawnSync8 } from "node:child_process";
-import { existsSync as existsSync22, readFileSync as readFileSync22, rmSync as rmSync9 } from "node:fs";
+import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync9 } from "node:fs";
 import { homedir as homedir6 } from "node:os";
-import { join as join24 } from "node:path";
+import { join as join25 } from "node:path";
 function serviceUnit(platform, port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Port must be 1 through 65535");
   const argv = [
@@ -6811,12 +7024,12 @@ function serviceUnit(platform, port) {
     throw Error("Unsupported newline in service path");
   if (platform === "darwin")
     return {
-      file: join24(homedir6(), "Library", "LaunchAgents", "dev.sk.library.plist"),
+      file: join25(homedir6(), "Library", "LaunchAgents", "dev.sk.library.plist"),
       text: '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>dev.sk.library</string>\n<key>ProgramArguments</key><array>' + argv.map((v) => "<string>" + xml(v) + "</string>").join("") + "</array>\n<key>EnvironmentVariables</key><dict>" + Object.entries(env2).map(([k, v]) => "<key>" + k + "</key><string>" + xml(v) + "</string>").join("") + "</dict>\n<key>KeepAlive</key><true/>\n</dict></plist>\n"
     };
   if (platform === "linux")
     return {
-      file: join24(process.env.XDG_CONFIG_HOME ?? join24(homedir6(), ".config"), "systemd", "user", "sk-library.service"),
+      file: join25(process.env.XDG_CONFIG_HOME ?? join25(homedir6(), ".config"), "systemd", "user", "sk-library.service"),
       text: "[Unit]\nDescription=sk library MCP server\n[Service]\nExecStart=" + argv.map(unit).join(" ") + "\n" + Object.entries(env2).map(([k, v]) => "Environment=" + unit(k + "=" + v)).join("\n") + "\nRestart=on-failure\n[Install]\nWantedBy=default.target\n"
     };
   throw Error("Shared HTTP service installation requires launchd or systemd");
@@ -6830,11 +7043,11 @@ function service(args2) {
   const start = flags.includes("--start"), dry = flags.includes("--dry-run");
   if (!["install", "remove"].includes(verb) || flags.some((s) => !["--start", "--dry-run"].includes(s)) || verb === "remove" && start)
     throw Error("usage: sk service install [--port 7339] [--start] [--dry-run] | remove [--dry-run]");
-  const receipt3 = join24(stateDir(), "service.json");
-  const old = existsSync22(receipt3) ? JSON.parse(readFileSync22(receipt3, "utf8")) : null;
+  const receipt3 = join25(stateDir(), "service.json");
+  const old = existsSync23(receipt3) ? JSON.parse(readFileSync23(receipt3, "utf8")) : null;
   if (verb === "remove" && !old) return 0;
   const { file, text } = verb === "remove" ? old : serviceUnit(process.platform, port);
-  const now2 = existsSync22(file) ? readFileSync22(file, "utf8") : null;
+  const now2 = existsSync23(file) ? readFileSync23(file, "utf8") : null;
   if (now2 !== null && (!old || now2 !== old.text))
     throw Error("Service unit is owned or edited by another installer: " + file);
   console.log(verb + " " + file);
@@ -6886,51 +7099,51 @@ __export(setup_exports, {
   tested: () => tested
 });
 import { spawnSync as spawnSync9 } from "node:child_process";
-import { createHash as createHash11, randomUUID as randomUUID5 } from "node:crypto";
+import { createHash as createHash12, randomUUID as randomUUID6 } from "node:crypto";
 import {
   accessSync as accessSync2,
   constants as constants2,
   cpSync as cpSync2,
-  existsSync as existsSync23,
-  lstatSync as lstatSync4,
-  mkdirSync as mkdirSync15,
-  readFileSync as readFileSync23,
+  existsSync as existsSync24,
+  lstatSync as lstatSync5,
+  mkdirSync as mkdirSync16,
+  readFileSync as readFileSync24,
   readdirSync as readdirSync9,
   readlinkSync as readlinkSync2,
-  realpathSync as realpathSync12,
-  renameSync as renameSync9,
+  realpathSync as realpathSync13,
+  renameSync as renameSync10,
   rmSync as rmSync10,
-  rmdirSync as rmdirSync3,
+  rmdirSync as rmdirSync4,
   statSync as statSync14,
   symlinkSync as symlinkSync2,
-  writeFileSync as writeFileSync13
+  writeFileSync as writeFileSync14
 } from "node:fs";
 import { homedir as homedir7 } from "node:os";
-import { delimiter as delimiter2, dirname as dirname11, join as join25, resolve as resolve11, relative as relative4, isAbsolute as isAbsolute2 } from "node:path";
+import { delimiter as delimiter2, dirname as dirname12, join as join26, resolve as resolve12, relative as relative5, isAbsolute as isAbsolute3 } from "node:path";
 function put3(file, data) {
   if (data === null) {
     rmSync10(file, { force: true });
     return;
   }
-  const target2 = existsSync23(file) ? realpathSync12(file) : file;
-  mkdirSync15(dirname11(target2), { mode: 448, recursive: true });
-  const tmp = target2 + "." + randomUUID5();
+  const target2 = existsSync24(file) ? realpathSync13(file) : file;
+  mkdirSync16(dirname12(target2), { mode: 448, recursive: true });
+  const tmp = target2 + "." + randomUUID6();
   try {
-    writeFileSync13(tmp, data, {
+    writeFileSync14(tmp, data, {
       mode: entry2(target2)?.mode & 511 || 384,
       flag: "wx"
     });
-    renameSync9(tmp, target2);
+    renameSync10(tmp, target2);
   } finally {
     rmSync10(tmp, { force: true });
   }
 }
 function detected(versions = true) {
-  const configured = JSON.parse(read5(manifestPath()) ?? "{}");
+  const configured = JSON.parse(read6(manifestPath()) ?? "{}");
   return Object.entries(AGENTS2).flatMap(([agent, defaultBin]) => {
     const bin = configured.launch?.[agent] ?? defaultBin;
     const paths = bin.includes("/") || bin.includes("\\") ? [bin] : (process.env.PATH ?? "").split(delimiter2).flatMap(
-      (dir) => (process.platform === "win32" ? ["", ".exe", ".cmd"] : [""]).map((ext) => join25(dir, bin + ext))
+      (dir) => (process.platform === "win32" ? ["", ".exe", ".cmd"] : [""]).map((ext) => join26(dir, bin + ext))
     );
     if (!paths.some((file) => {
       try {
@@ -6960,8 +7173,8 @@ function object2(text, file) {
 function configFiles() {
   const homes = agentHomes();
   return {
-    claude: join25(process.env.CLAUDE_CONFIG_DIR ? homes.claude : homedir7(), ".claude.json"),
-    opencode: process.env.OPENCODE_CONFIG ?? ["opencode.jsonc", "opencode.json"].map((n) => join25(homes.opencode, n)).find(existsSync23) ?? join25(homes.opencode, "opencode.json")
+    claude: join26(process.env.CLAUDE_CONFIG_DIR ? homes.claude : homedir7(), ".claude.json"),
+    opencode: process.env.OPENCODE_CONFIG ?? ["opencode.jsonc", "opencode.json"].map((n) => join26(homes.opencode, n)).find(existsSync24) ?? join26(homes.opencode, "opencode.json")
   };
 }
 function mcpRegistration(agent) {
@@ -6974,36 +7187,36 @@ function mcpRegistration(agent) {
   };
 }
 function treeDigest(dir) {
-  const hash3 = createHash11("sha256");
+  const hash4 = createHash12("sha256");
   function visit3(path, rel) {
-    const st = lstatSync4(path);
-    hash3.update(JSON.stringify([rel, st.mode & 511, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
-    if (st.isDirectory()) for (const n of readdirSync9(path).sort()) visit3(join25(path, n), join25(rel, n));
-    else if (st.isSymbolicLink()) hash3.update(readlinkSync2(path));
-    else if (st.isFile()) hash3.update(createHash11("sha256").update(readFileSync23(path)).digest());
+    const st = lstatSync5(path);
+    hash4.update(JSON.stringify([rel, st.mode & 511, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
+    if (st.isDirectory()) for (const n of readdirSync9(path).sort()) visit3(join26(path, n), join26(rel, n));
+    else if (st.isSymbolicLink()) hash4.update(readlinkSync2(path));
+    else if (st.isFile()) hash4.update(createHash12("sha256").update(readFileSync24(path)).digest());
     else throw Error("Unsupported file in skill: " + path);
   }
   visit3(dir, ".");
-  return hash3.digest("hex");
+  return hash4.digest("hex");
 }
 function adoptions(names) {
   const byName = /* @__PURE__ */ new Map(), moves = [];
   const h = agentHomes();
   const roots = new Set(
-    [...names, "shared"].map((a) => join25(h[a], "skills")).filter(existsSync23).map((p) => realpathSync12(p))
+    [...names, "shared"].map((a) => join26(h[a], "skills")).filter(existsSync24).map((p) => realpathSync13(p))
   );
   for (const root of roots)
     for (const n of readdirSync9(root)) {
-      const src = join25(root, n);
-      if (n === "sk" || n.startsWith(".") || !existsSync23(join25(src, "SKILL.md"))) continue;
+      const src = join26(root, n);
+      if (n === "sk" || n.startsWith(".") || !existsSync24(join26(src, "SKILL.md"))) continue;
       if (entry2(src).isSymbolicLink()) {
         console.log("Existing linked skill kept at " + src);
         continue;
       }
-      const dest = join25(library, n);
-      if (src === dest || existsSync23(dest) && realpathSync12(dest) === realpathSync12(src)) continue;
-      const inside = relative4(src, resolve11(dest));
-      if (!inside.startsWith("..") && !isAbsolute2(inside)) throw Error("Library is inside " + src);
+      const dest = join26(library, n);
+      if (src === dest || existsSync24(dest) && realpathSync13(dest) === realpathSync13(src)) continue;
+      const inside2 = relative5(src, resolve12(dest));
+      if (!inside2.startsWith("..") && !isAbsolute3(inside2)) throw Error("Library is inside " + src);
       const digest3 = treeDigest(src);
       if (byName.has(n) && byName.get(n) !== digest3 || entry2(dest) && treeDigest(dest) !== digest3)
         throw Error("Different copies of " + n + " need separate names before adoption");
@@ -7013,7 +7226,7 @@ function adoptions(names) {
         dest,
         digest: digest3,
         keep: !!entry2(dest),
-        backup: join25(dirname11(root), ".sk-adopt-" + randomUUID5(), n)
+        backup: join26(dirname12(root), ".sk-adopt-" + randomUUID6(), n)
       });
     }
   return moves;
@@ -7022,38 +7235,38 @@ function moveSkill(m) {
   if (entry2(m.backup)) return;
   if (!entry2(m.src) || treeDigest(m.src) !== m.digest) throw Error("Skill changed before adoption: " + m.src);
   if (!entry2(m.dest)) {
-    mkdirSync15(dirname11(m.dest), { recursive: true });
-    const stage = m.dest + ".sk-" + randomUUID5();
+    mkdirSync16(dirname12(m.dest), { recursive: true });
+    const stage = m.dest + ".sk-" + randomUUID6();
     try {
       cpSync2(m.src, stage, { recursive: true, verbatimSymlinks: true });
       if (treeDigest(stage) !== m.digest) throw Error("Copy verification failed: " + m.src);
-      renameSync9(stage, m.dest);
+      renameSync10(stage, m.dest);
     } finally {
       rmSync10(stage, { recursive: true, force: true });
     }
   }
   if (treeDigest(m.dest) !== m.digest) throw Error("Library copy changed: " + m.dest);
-  mkdirSync15(dirname11(m.backup), { recursive: true, mode: 448 });
-  renameSync9(m.src, m.backup);
+  mkdirSync16(dirname12(m.backup), { recursive: true, mode: 448 });
+  renameSync10(m.src, m.backup);
 }
 function undoMove(m) {
   if (!entry2(m.backup)) return;
   if (entry2(m.src)) throw Error("Restore destination already exists: " + m.src);
-  renameSync9(m.backup, m.src);
-  rmdirSync3(dirname11(m.backup));
+  renameSync10(m.backup, m.src);
+  rmdirSync4(dirname12(m.backup));
 }
 function prepareFiles(names, manifest, desired) {
-  const files3 = [];
-  function json(file, patches, owned2 = false) {
-    const before = read5(file), original = object2(before, file);
+  const files4 = [];
+  function json(file, patches, owned3 = false) {
+    const before = read6(file), original = object2(before, file);
     let after = before;
     for (const { path, value } of patches) {
       if (same2(get(original, path), value)) continue;
-      if (!owned2 && get(original, path) !== void 0)
+      if (!owned3 && get(original, path) !== void 0)
         throw Error("Existing registration at " + file + " (" + path.join(".") + ")");
       after = edit2(after, path, value);
     }
-    if (before !== after) files3.push({ file, before, after, patches });
+    if (before !== after) files4.push({ file, before, after, patches });
   }
   const mFile = manifestPath();
   json(
@@ -7065,22 +7278,22 @@ function prepareFiles(names, manifest, desired) {
   for (const agent of names.filter((a) => configs[a]))
     json(configs[agent], [
       {
-        path: agent === "claude" ? ["mcpServers", "lib"] : object2(read5(configs[agent]), configs[agent]).mcp?.servers ? ["mcp", "servers", "lib"] : ["mcp", "lib"],
+        path: agent === "claude" ? ["mcpServers", "lib"] : object2(read6(configs[agent]), configs[agent]).mcp?.servers ? ["mcp", "servers", "lib"] : ["mcp", "lib"],
         value: mcpRegistration(agent)
       }
     ]);
   if (names.includes("codex")) {
-    const file = join25(h.codex, "AGENTS.md"), before = read5(file);
-    const line = "For a request to find or use a skill, read " + join25(h.codex, "skills", "sk", "SKILL.md") + ".";
+    const file = join26(h.codex, "AGENTS.md"), before = read6(file);
+    const line = "For a request to find or use a skill, read " + join26(h.codex, "skills", "sk", "SKILL.md") + ".";
     if (!before?.includes(line)) {
       const block = (before && !before.endsWith("\n") ? "\n" : "") + line + "\n";
-      files3.push({ file, before, after: (before ?? "") + block, block });
+      files4.push({ file, before, after: (before ?? "") + block, block });
     }
   }
-  return files3;
+  return files4;
 }
 function undoFile(f) {
-  const now2 = read5(f.file);
+  const now2 = read6(f.file);
   if (now2 === f.before) return;
   if (now2 === f.after) {
     put3(f.file, f.before);
@@ -7104,9 +7317,9 @@ function undoFile(f) {
 function ownedLinks(names) {
   const homes = agentHomes(), paths = /* @__PURE__ */ new Set();
   for (const name of names) {
-    const path = join25(homes[name], "skills", "sk");
+    const path = join26(homes[name], "skills", "sk");
     if (entry2(path)) continue;
-    if (name === "claude" && (read5(join25(homes.claude, "plugins", "installed_plugins.json")) ?? "").includes('"sk@sk"'))
+    if (name === "claude" && (read6(join26(homes.claude, "plugins", "installed_plugins.json")) ?? "").includes('"sk@sk"'))
       continue;
     paths.add(path);
   }
@@ -7129,21 +7342,21 @@ async function setup(command2, args2) {
   const o = options(args2), dry = o["dry-run"];
   if (command2 !== "setup" && Object.keys(o).some((k) => k !== "dry-run"))
     throw Error("usage: sk " + command2 + " [--dry-run]");
-  const lock = join25(stateDir(), "setup.lock");
+  const lock = join26(stateDir(), "setup.lock");
   if (!dry) {
-    mkdirSync15(stateDir(), { recursive: true, mode: 448 });
+    mkdirSync16(stateDir(), { recursive: true, mode: 448 });
     try {
-      writeFileSync13(lock, String(process.pid), { flag: "wx", mode: 384 });
+      writeFileSync14(lock, String(process.pid), { flag: "wx", mode: 384 });
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
       throw Error("Another setup holds " + lock);
     }
   }
   try {
-    let r = JSON.parse(read5(receipt2()) ?? "null");
+    let r = JSON.parse(read6(receipt2()) ?? "null");
     if (r && r.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
     if (command2 === "uninstall") {
-      if (existsSync23(join25(stateDir(), "service.json")))
+      if (existsSync24(join26(stateDir(), "service.json")))
         (await Promise.resolve().then(() => (init_service(), service_exports))).service(["remove", ...dry ? ["--dry-run"] : []]);
       if (!r) {
         console.log("No sk setup receipt for this profile.");
@@ -7159,26 +7372,27 @@ async function setup(command2, args2) {
       for (const link2 of r.addedLinks ?? []) {
         if (entry2(link2.path)?.isSymbolicLink() && readlinkSync2(link2.path) === link2.target) rmSync10(link2.path);
       }
-      if (r.syncLock && read5(r.syncLock.file) === r.syncLock.after) put3(r.syncLock.file, r.syncLock.before);
-      const syncState = join25(stateDir(), "sync.json");
-      if (existsSync23(syncState) && r.addedLinks?.length) {
-        const state2 = JSON.parse(read5(syncState));
-        state2.links = state2.links.filter((l) => !r.addedLinks.some((owned2) => same2(l, owned2)));
+      if (r.syncLock && read6(r.syncLock.file) === r.syncLock.after) put3(r.syncLock.file, r.syncLock.before);
+      const syncState = join26(stateDir(), "sync.json");
+      if (existsSync24(syncState) && r.addedLinks?.length) {
+        const state2 = JSON.parse(read6(syncState));
+        state2.links = state2.links.filter((l) => !r.addedLinks.some((owned3) => same2(l, owned3)));
         put3(syncState, !state2.links.length && !r.hadSyncState ? null : JSON.stringify(state2, null, 2) + "\n");
       }
-      const exactCodex = r.codex && Object.hasOwn(r.codex, "installed") && read5(r.codex.file) === r.codex.installed;
+      const exactCodex = r.codex && Object.hasOwn(r.codex, "installed") && read6(r.codex.file) === r.codex.installed;
       for (const f of [...r.files].reverse()) undoFile(f);
+      applyWorkflowMenus(planWorkflowMenus(manifestPath(), void 0, true), false);
       menus(orig, catalog(), {
         dry: false,
         unattended: false,
         sourceRoot: library
       });
       if (r.codex) {
-        const c = r.codex, now2 = read5(c.file);
+        const c = r.codex, now2 = read6(c.file);
         if (exactCodex && now2 !== c.before) put3(c.file, c.before);
         else if (c.before === null && now2 === "") put3(c.file, null);
         if (c.before !== null && now2 === c.before + "\n") put3(c.file, c.before);
-        if (!c.hadBackup && read5(c.file + ".bak-sk-menu") === c.before && c.before !== null)
+        if (!c.hadBackup && read6(c.file + ".bak-sk-menu") === c.before && c.before !== null)
           rmSync10(c.file + ".bak-sk-menu");
       }
       for (const l of r.links) if (entry2(l)?.isSymbolicLink() && readlinkSync2(l) === r.skillDir) rmSync10(l);
@@ -7191,10 +7405,10 @@ async function setup(command2, args2) {
     }
     if (!r) {
       if (command2 === "update") throw Error("Run sk setup first");
-      const manifest = object2(read5(manifestPath()), manifestPath());
+      const manifest = object2(read6(manifestPath()), manifestPath());
       const names = detected(false).map((a) => a.agent).filter((a) => !manifest.agents || manifest.agents.includes(a));
       if (!names.length) throw Error("No installed harness found on PATH");
-      if (!o.adopt && !o.empty && !o.dir && !o.repo && !existsSync23(manifestPath())) {
+      if (!o.adopt && !o.empty && !o.dir && !o.repo && !existsSync24(manifestPath())) {
         console.log(
           "Library choices: adopt existing skills (--adopt), use a repository (--repo URL) or folder (--dir PATH), or start empty (--empty)."
         );
@@ -7216,7 +7430,7 @@ async function setup(command2, args2) {
           }
         }
       }
-      if (o.dir && !statSync14(resolve11(o.dir)).isDirectory()) throw Error("Source is not a directory");
+      if (o.dir && !statSync14(resolve12(o.dir)).isDirectory()) throw Error("Source is not a directory");
       const desired = {
         ...manifest,
         version: manifest.version ?? 1,
@@ -7230,28 +7444,28 @@ async function setup(command2, args2) {
         desired.sources = [
           {
             name: "team",
-            ...o.dir ? { dir: resolve11(o.dir) } : { repo: o.repo, ...o.ref && { ref: o.ref } }
+            ...o.dir ? { dir: resolve12(o.dir) } : { repo: o.repo, ...o.ref && { ref: o.ref } }
           }
         ];
       }
-      const codexFile = join25(agentHomes().codex, "config.toml");
+      const codexFile = join26(agentHomes().codex, "config.toml");
       r = {
         installedAt: (/* @__PURE__ */ new Date()).toISOString(),
         manifest: manifestPath(),
         names,
         originalManifest: manifest,
-        hadSyncState: existsSync23(join25(stateDir(), "sync.json")),
-        previousLinks: JSON.parse(read5(join25(stateDir(), "sync.json")) ?? '{"links":[]}').links,
-        syncLock: { file: lockPath(manifestPath()), before: read5(lockPath(manifestPath())) },
+        hadSyncState: existsSync24(join26(stateDir(), "sync.json")),
+        previousLinks: JSON.parse(read6(join26(stateDir(), "sync.json")) ?? '{"links":[]}').links,
+        syncLock: { file: lockPath(manifestPath()), before: read6(lockPath(manifestPath())) },
         files: prepareFiles(names, manifest, desired),
         skillDir,
         links: ownedLinks(names),
         moves: o.adopt ? adoptions(names) : [],
-        hooks: names.filter((n) => !existsSync23(hookReceipt(n))),
+        hooks: names.filter((n) => !existsSync24(hookReceipt(n))),
         codex: names.includes("codex") ? {
           file: codexFile,
-          before: read5(codexFile),
-          hadBackup: existsSync23(codexFile + ".bak-sk-menu")
+          before: read6(codexFile),
+          hadBackup: existsSync24(codexFile + ".bak-sk-menu")
         } : null
       };
     }
@@ -7260,37 +7474,37 @@ async function setup(command2, args2) {
     for (const f of r.files) console.log("  configure " + f.file);
     for (const m of r.moves) console.log("  adopt " + m.src + " into " + m.dest + " (backup " + m.backup + ")");
     if (dry) return 0;
-    if (!existsSync23(receipt2())) save(r);
+    if (!existsSync24(receipt2())) save(r);
     if (command2 === "update" && r.skillDir !== skillDir) {
       for (const f of r.files.filter((f2) => f2.patches)) {
         for (const p of f.patches) {
           if (p.path.at(-1) !== "lib") continue;
-          const current = read5(f.file);
-          if (!same2(get(object2(current, f.file), p.path), p.value)) throw Error("Registration changed: " + f.file);
+          const current2 = read6(f.file);
+          if (!same2(get(object2(current2, f.file), p.path), p.value)) throw Error("Registration changed: " + f.file);
           const agent = p.path[0] === "mcp" ? "opencode" : "claude";
           p.value = mcpRegistration(agent);
           f.after = edit2(f.after, p.path, p.value);
-          put3(f.file, edit2(current, p.path, p.value));
+          put3(f.file, edit2(current2, p.path, p.value));
         }
       }
       for (const path of r.links) if (entry2(path)?.isSymbolicLink() && readlinkSync2(path) === r.skillDir) rmSync10(path);
       r.skillDir = skillDir;
       save(r);
     }
-    for (const n of r.names) mkdirSync15(agentHomes()[n], { recursive: true });
+    for (const n of r.names) mkdirSync16(agentHomes()[n], { recursive: true });
     for (const m of r.moves) moveSkill(m);
-    for (const f of r.files) if (read5(f.file) === f.before) put3(f.file, f.after);
+    for (const f of r.files) if (read6(f.file) === f.before) put3(f.file, f.after);
     for (const l of r.links)
       if (!entry2(l)) {
-        mkdirSync15(dirname11(l), { recursive: true });
+        mkdirSync16(dirname12(l), { recursive: true });
         symlinkSync2(skillDir, l, process.platform === "win32" ? "junction" : "dir");
       }
     if (installHooks(false, r.names) !== 0 || sync([]) !== 0)
       throw Error("Setup incomplete. Fix the reported problem and rerun sk setup.");
-    const currentLinks = JSON.parse(read5(join25(stateDir(), "sync.json")) ?? '{"links":[]}').links;
+    const currentLinks = JSON.parse(read6(join26(stateDir(), "sync.json")) ?? '{"links":[]}').links;
     if (!r.addedLinks) r.addedLinks = currentLinks.filter((l) => !r.previousLinks.some((old) => same2(old, l)));
-    if (!Object.hasOwn(r.syncLock, "after")) r.syncLock.after = read5(r.syncLock.file);
-    if (r.codex && !Object.hasOwn(r.codex, "installed")) r.codex.installed = read5(r.codex.file);
+    if (!Object.hasOwn(r.syncLock, "after")) r.syncLock.after = read6(r.syncLock.file);
+    if (r.codex && !Object.hasOwn(r.codex, "installed")) r.codex.installed = read6(r.codex.file);
     save(r);
     if (r.names.includes("codex")) console.log("Open /hooks in Codex and trust the sk hooks.");
     if (r.names.includes("cursor")) console.log("Trust your workspace in Cursor.");
@@ -7300,7 +7514,7 @@ async function setup(command2, args2) {
     if (!dry) rmSync10(lock, { force: true });
   }
 }
-var cli, skillDir, receipt2, read5, entry2, same2, save, tested, get, edit2;
+var cli, skillDir, receipt2, read6, entry2, same2, save, tested, get, edit2;
 var init_setup = __esm({
   "src/setup.mjs"() {
     "use strict";
@@ -7312,12 +7526,13 @@ var init_setup = __esm({
     init_hook_install();
     init_sync();
     init_menu();
+    init_workflow_menus();
     init_sources();
     cli = cliPath;
-    skillDir = dirname11(dirname11(cli));
-    receipt2 = () => join25(stateDir(), "setup.json");
-    read5 = (file) => existsSync23(file) ? readFileSync23(file, "utf8") : null;
-    entry2 = (file) => lstatSync4(file, { throwIfNoEntry: false });
+    skillDir = dirname12(dirname12(cli));
+    receipt2 = () => join26(stateDir(), "setup.json");
+    read6 = (file) => existsSync24(file) ? readFileSync24(file, "utf8") : null;
+    entry2 = (file) => lstatSync5(file, { throwIfNoEntry: false });
     same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     save = (r) => put3(receipt2(), JSON.stringify(r));
     tested = {
@@ -7343,8 +7558,8 @@ __export(doctor_exports, {
 });
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync24, readFileSync as readFileSync24 } from "node:fs";
-import { join as join26 } from "node:path";
+import { existsSync as existsSync25, readFileSync as readFileSync25 } from "node:fs";
+import { join as join27 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 async function native(bin, args2, conversation, env2 = process.env) {
   const child = spawn3(bin, args2, { env: env2, stdio: ["pipe", "pipe", "ignore"] });
@@ -7416,7 +7631,7 @@ async function openCodeCommands(bin, expected) {
       for (let attempt = 0; attempt < 8; attempt++) {
         const list2 = await api("command.list");
         if (list2.includes(JSON.stringify(expected)) || attempt === 7) return list2;
-        await new Promise((resolve13) => setTimeout(resolve13, 250));
+        await new Promise((resolve14) => setTimeout(resolve14, 250));
       }
     }
     throw Error("OpenCode did not start");
@@ -7497,7 +7712,7 @@ async function menu(agent, bin, s, rows2) {
     }
     return { ok: found, detail: "OpenCode command.list" };
   }
-  const installed = existsSync24(join26(agentHomes().cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
+  const installed = existsSync25(join27(agentHomes().cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
   const observed = rows2.some((r) => r.event === "skill" && r.skill === s.name && r.via === "slash");
   return {
     ok: installed && observed,
@@ -7509,8 +7724,8 @@ async function doctor(args2) {
   if (json) flags.splice(flags.indexOf("--json"), 1);
   const name = flags.length === 2 && flags[0] === "--skill" ? flags[1] : void 0;
   if (flags.length && !name) throw Error("usage: sk doctor [--skill name] [--json]");
-  const receipt3 = join26(stateDir(), "setup.json");
-  const since = existsSync24(receipt3) ? JSON.parse(readFileSync24(receipt3, "utf8")).installedAt : null;
+  const receipt3 = join27(stateDir(), "setup.json");
+  const since = existsSync25(receipt3) ? JSON.parse(readFileSync25(receipt3, "utf8")).installedAt : null;
   const all = catalog(), s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
   const { rows: rows2 } = await readUsage(void 0, new Date(Date.now() - 864e5));
@@ -7563,18 +7778,18 @@ var cli_exports = {};
 import { spawnSync as spawnSync10 } from "node:child_process";
 import {
   cpSync as cpSync3,
-  existsSync as existsSync25,
+  existsSync as existsSync26,
   rmSync as rmSync11,
   statSync as statSync15,
-  mkdirSync as mkdirSync16,
+  mkdirSync as mkdirSync17,
   mkdtempSync as mkdtempSync3,
   readdirSync as readdirSync10,
-  readFileSync as readFileSync25,
-  renameSync as renameSync10,
-  writeFileSync as writeFileSync14
+  readFileSync as readFileSync26,
+  renameSync as renameSync11,
+  writeFileSync as writeFileSync15
 } from "node:fs";
 import { homedir as homedir8, tmpdir as tmpdir2 } from "node:os";
-import { join as join27, relative as relative5, resolve as resolve12, sep as sep4 } from "node:path";
+import { join as join28, relative as relative6, resolve as resolve13, sep as sep4 } from "node:path";
 function fail3(message) {
   process.stderr.write(`sk: ${message}
 `);
@@ -7616,27 +7831,27 @@ function run2(cliArgs, { cwd, quiet }) {
   return status;
 }
 function save2(text) {
-  const file = join27(mkdtempSync3(join27(tmpdir2(), "sk-")), "skill.txt");
-  writeFileSync14(file, text);
+  const file = join28(mkdtempSync3(join28(tmpdir2(), "sk-")), "skill.txt");
+  writeFileSync15(file, text);
   console.log(`Saved ${text.split("\n").length} lines to ${file}. Read all of it before acting.`);
 }
 function use(target2, extra) {
   target2 = alias(target2);
   if (!target2) fail3("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const local = named2(target2) ?? (existsSync25(join27(resolve12(target2), "SKILL.md")) ? resolve12(target2) : void 0);
+  const local = named2(target2) ?? (existsSync26(join28(resolve13(target2), "SKILL.md")) ? resolve13(target2) : void 0);
   if (local && extra.length === 0) return useLocal(local);
   if (local) return skills("use", local, ...extra);
   if (target2.includes("/")) return skills("use", target2, ...extra);
   fail3(`no skill named ${target2} in ${library} or .claude/skills; run: node sk.mjs find ${target2}`);
 }
 function useLocal(dir) {
-  const skillDir2 = join27(mkdtempSync3(join27(tmpdir2(), "skills-use-")), dir.split(sep4).filter(Boolean).at(-1));
+  const skillDir2 = join28(mkdtempSync3(join28(tmpdir2(), "skills-use-")), dir.split(sep4).filter(Boolean).at(-1));
   cpSync3(dir, skillDir2, { recursive: true, dereference: true });
   const parts = [
     "You are being given a Skill to execute for the user's next request.",
     "Use the following SKILL.md as your instructions:",
     `<SKILL.md>
-${readFileSync25(join27(skillDir2, "SKILL.md"), "utf8")}
+${readFileSync26(join28(skillDir2, "SKILL.md"), "utf8")}
 </SKILL.md>`
   ];
   if (readdirSync10(skillDir2).some((n) => n !== "SKILL.md")) {
@@ -7665,8 +7880,8 @@ function named2(name) {
     fail3(`${hits.length} skills named ${name}: ${hits.map((s) => s.path).join(", ")}. Pick one by path`);
   }
   if (hits.length === 1) return hits[0].dir;
-  const dirs = [join27(process.cwd(), ".claude", "skills"), claudeSkills];
-  return dirs.map((d) => join27(d, name)).find((d) => existsSync25(join27(d, "SKILL.md")));
+  const dirs = [join28(process.cwd(), ".claude", "skills"), claudeSkills];
+  return dirs.map((d) => join28(d, name)).find((d) => existsSync26(join28(d, "SKILL.md")));
 }
 function remote(target2, extra) {
   const si = extra.indexOf("--skill");
@@ -7678,49 +7893,49 @@ function remote(target2, extra) {
   return { source: target2, skill: void 0 };
 }
 function resolveDir(target2, extra) {
-  if (existsSync25(join27(resolve12(target2), "SKILL.md"))) return resolve12(target2);
+  if (existsSync26(join28(resolve13(target2), "SKILL.md"))) return resolve13(target2);
   const local = named2(target2);
   if (local) return local;
   if (!target2.includes("/")) {
     fail3(`no skill named ${target2} in ${library} or .claude/skills; run: node sk.mjs find ${target2}`);
   }
   const { source, skill: skill2 } = remote(target2, extra);
-  const tmp = mkdtempSync3(join27(tmpdir2(), "sk-"));
+  const tmp = mkdtempSync3(join28(tmpdir2(), "sk-"));
   const pick = skill2 ? ["--skill", skill2] : [];
   const status = run2(["add", source, ...pick, "--copy", "-y", "-a", "claude-code"], {
     cwd: tmp,
     quiet: true
   });
-  const root = join27(tmp, ".claude", "skills");
-  const found = existsSync25(root) ? readdirSync10(root).filter((n) => existsSync25(join27(root, n, "SKILL.md"))) : [];
+  const root = join28(tmp, ".claude", "skills");
+  const found = existsSync26(root) ? readdirSync10(root).filter((n) => existsSync26(join28(root, n, "SKILL.md"))) : [];
   if (status !== 0 || found.length === 0) {
     fail3(`could not fetch ${skill2 ?? "a skill"} from ${source}; use: node sk.mjs use ${target2} ${extra.join(" ")} --out`);
   }
-  if (skill2) return join27(root, skill2);
+  if (skill2) return join28(root, skill2);
   if (found.length > 1) {
     fail3(`${source} has ${found.length} skills: ${found.join(", ")}. Pick one: ${source} --skill <name>`);
   }
-  return join27(root, found[0]);
+  return join28(root, found[0]);
 }
 function link(target2, extra) {
   target2 = alias(target2);
   if (!target2) fail3("link needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = resolveDir(target2, extra);
   const name = folderName(dir.split(/[\\/]/).pop());
-  const path = join27(claudeSkills, name);
-  if (existsSync25(path) && !isOurs(path)) {
+  const path = join28(claudeSkills, name);
+  if (existsSync26(path) && !isOurs(path)) {
     fail3(`${path} already exists; not replacing it. Load that one, or use: node sk.mjs use ${target2} --out`);
   }
-  mkdirSync16(claudeSkills, { recursive: true });
-  const staged = mkdtempSync3(join27(claudeSkills, `.${name}.sk-`));
-  writeFileSync14(join27(staged, MARK3), JSON.stringify(owner(dir)));
+  mkdirSync17(claudeSkills, { recursive: true });
+  const staged = mkdtempSync3(join28(claudeSkills, `.${name}.sk-`));
+  writeFileSync15(join28(staged, MARK3), JSON.stringify(owner(dir)));
   cpSync3(dir, staged, { recursive: true, dereference: true });
-  const skillFile = join27(staged, "SKILL.md");
-  const text = readFileSync25(skillFile, "utf8");
+  const skillFile = join28(staged, "SKILL.md");
+  const text = readFileSync26(skillFile, "utf8");
   const invocable = modelInvocable(text);
-  if (invocable !== text) writeFileSync14(skillFile, invocable);
+  if (invocable !== text) writeFileSync15(skillFile, invocable);
   rmSync11(path, { recursive: true, force: true });
-  renameSync10(staged, path);
+  renameSync11(staged, path);
   const fetched = fetchedRoot(dir);
   if (fetched) rmSync11(fetched, { recursive: true, force: true });
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2e3);
@@ -7743,11 +7958,11 @@ function owner(source) {
   return { source, pid, session: process.env.CLAUDE_CODE_SESSION_ID };
 }
 function isOurs(path) {
-  return existsSync25(join27(path, MARK3));
+  return existsSync26(join28(path, MARK3));
 }
 function readMark2(path) {
   try {
-    return JSON.parse(readFileSync25(join27(path, MARK3), "utf8"));
+    return JSON.parse(readFileSync26(join28(path, MARK3), "utf8"));
   } catch {
     return {};
   }
@@ -7762,16 +7977,16 @@ function alive(pid) {
   }
 }
 function fetchedRoot(dir) {
-  const parts = relative5(tmpdir2(), dir).split(sep4);
+  const parts = relative6(tmpdir2(), dir).split(sep4);
   const fetched = parts.length === 4 && /^sk-/.test(parts[0]) && parts[1] === ".claude" && parts[2] === "skills";
-  return fetched ? join27(tmpdir2(), parts[0]) : void 0;
+  return fetched ? join28(tmpdir2(), parts[0]) : void 0;
 }
 function unlink(given) {
   if (!given) fail3("unlink needs a skill name");
-  const name = isOurs(join27(claudeSkills, given)) ? given : folderName(given);
-  const path = join27(claudeSkills, name);
+  const name = isOurs(join28(claudeSkills, given)) ? given : folderName(given);
+  const path = join28(claudeSkills, name);
   if (!isOurs(path)) fail3(`${path} was not made by sk link; leaving it alone`);
-  rmSync11(join27(path, "SKILL.md"), { force: true });
+  rmSync11(join28(path, "SKILL.md"), { force: true });
   const rest2 = readdirSync10(path).filter((n) => n !== MARK3);
   if (rest2.length === 0) rmSync11(path, { recursive: true, force: true });
   console.log(`Unlinked ${name}`);
@@ -7785,7 +8000,7 @@ function prune(flags) {
   let ending;
   if (hook2) {
     try {
-      const event = JSON.parse(readFileSync25(0, "utf8"));
+      const event = JSON.parse(readFileSync26(0, "utf8"));
       if (event.hook_event_name === "SessionEnd") ending = event.session_id;
     } catch {
     }
@@ -7798,13 +8013,13 @@ function prune(flags) {
   const cutoff = Date.now() - hours * 36e5;
   const verb = dry ? "would remove" : "removed";
   let links = 0;
-  if (existsSync25(claudeSkills)) {
+  if (existsSync26(claudeSkills)) {
     for (const entry3 of readdirSync10(claudeSkills)) {
-      const path = join27(claudeSkills, entry3);
+      const path = join28(claudeSkills, entry3);
       if (!isOurs(path)) continue;
       const { pid, session } = readMark2(path);
       const ended = ending !== void 0 && session === ending;
-      if (!ended && (pid ? alive(pid) : statSync15(join27(path, MARK3)).mtimeMs > cutoff)) {
+      if (!ended && (pid ? alive(pid) : statSync15(join28(path, MARK3)).mtimeMs > cutoff)) {
         say(`kept ${path}${pid ? ` (session ${pid} running)` : ""}`);
         continue;
       }
@@ -7816,7 +8031,7 @@ function prune(flags) {
   let dirs = 0;
   for (const entry3 of ending === void 0 ? readdirSync10(tmp) : []) {
     if (!/^(sk-|skills-use-)/.test(entry3)) continue;
-    const path = join27(tmp, entry3);
+    const path = join28(tmp, entry3);
     let st;
     try {
       st = statSync15(path);
@@ -7860,7 +8075,7 @@ var init_cli = __esm({
     out = oi !== -1;
     if (out) args.splice(oi, 1);
     [command, ...rest] = args;
-    claudeSkills = join27(agentHomes().claude, "skills");
+    claudeSkills = join28(agentHomes().claude, "skills");
     SKILLS_CLI = "skills@1.9.0";
     RUNNER_TIMEOUT = Number(process.env.SK_RUNNER_TIMEOUT) || 9e4;
     MARK3 = ".sk-link";

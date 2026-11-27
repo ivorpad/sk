@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { layerFiles } from "./manifest-layers.ts";
 import { agentHomes, stateDir } from "./paths.ts";
 
 export function porter(args) {
@@ -50,7 +51,9 @@ export function discover() {
   const legacy = join(homedir(), ".mcporter");
   const dirs = process.env.XDG_CONFIG_HOME ? [join(process.env.XDG_CONFIG_HOME, "mcporter"), legacy] : [legacy];
   const homeFile = dirs.flatMap((dir) => ["mcporter.json", "mcporter.jsonc"].map((f) => join(dir, f))).find(existsSync);
-  const files = process.env.MCPORTER_CONFIG ? [resolve(process.env.MCPORTER_CONFIG)] : [homeFile, resolve("config/mcporter.json")];
+  const project = layerFiles().find(([scope]) => scope === "repository");
+  const files = process.env.MCPORTER_CONFIG ? [resolve(process.env.MCPORTER_CONFIG)] :
+    [...new Set([homeFile, project && join(dirname(project[1]), "config/mcporter.json"), resolve("config/mcporter.json")])];
   for (const file of files.filter((f) => f && existsSync(f))) {
     const entries = porter(["--config", file, "config", "list", "--source", "local", "--json"]).servers;
     for (const { name, source, transport, ...entry } of entries) servers.set(name, entry);

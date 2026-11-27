@@ -28,6 +28,7 @@ import { library } from "./library.ts";
 import { installHooks, hookReceipt } from "./hook-install.mjs";
 import { sync, lockPath } from "./sync.mjs";
 import { menus } from "./menu.ts";
+import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { catalog } from "./sources.mjs";
 
 const cli = cliPath;
@@ -345,6 +346,7 @@ export async function setup(command, args) {
       }
       const exactCodex = r.codex && Object.hasOwn(r.codex, "installed") && read(r.codex.file) === r.codex.installed;
       for (const f of [...r.files].reverse()) undoFile(f);
+      applyWorkflowMenus(planWorkflowMenus(manifestPath(), undefined, true), false);
       menus(orig, catalog(), {
         dry: false,
         unattended: false,

@@ -7,7 +7,7 @@ type LayerName = "repository" | "directory" | "user" | "local";
 type LayerFile = [name: LayerName, file: string];
 type ManifestLayer = { name: LayerName; file: string; value: unknown };
 
-export type CodeWorkflow = { file: string; servers: string[] };
+export type CodeWorkflow = { file: string; servers: string[]; picker?: string; description?: string };
 
 export function validMcpName(name: unknown): name is string {
   return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
@@ -69,11 +69,17 @@ export function codePolicies(layers: Pick<ManifestLayer, "value" | "file">[] = m
         if (others !== undefined && (!Array.isArray(others) || !others.every(validMcpName)))
           throw Error(`${file}: workflow ${id}.servers must be a list of MCP server names`);
         const servers = [...new Set<string>([name, ...(others ?? [])])];
+        const picker = isObject(workflow) ? workflow.picker : undefined;
+        const description = isObject(workflow) ? workflow.description : undefined;
+        if (picker !== undefined && !validMcpName(picker)) throw Error(`${file}: invalid picker name for ${name}.${id}`);
+        if (description !== undefined && (typeof description !== "string" || !description.trim()))
+          throw Error(`${file}: invalid description for ${name}.${id}`);
+        if (!validMcpName(name)) throw Error(`${file}: invalid MCP server name ${name}`);
         const script = resolve(dirname(file), path);
         const previous = workflows.get(id);
-        if (previous && (previous.file !== script || previous.servers.length !== servers.length || servers.some(s => !previous.servers.includes(s))))
+        if (previous && (previous.file !== script || (picker !== undefined && (previous.picker ?? id) !== picker) || previous.servers.length !== servers.length || servers.some(s => !previous.servers.includes(s))))
           throw Error(`workflow ${name}.${id} is already declared at ${previous.file} with servers ${previous.servers.join(",")}`);
-        workflows.set(id, { file: script, servers });
+        workflows.set(id, { ...previous, file: script, servers, ...(picker && { picker }), ...(description && { description }) });
       }
       policies.set(name, {
         allow: current.allow === undefined ? allow : current.allow.filter((tool) => !allow || allow.includes(tool)),

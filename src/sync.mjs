@@ -63,6 +63,7 @@ import { stamp } from "./stamp.mjs";
 import { library, skillsIn } from "./library.ts";
 import { agentHomes, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
 import { selections } from "./bundles.mjs";
+import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import { refresh } from "./skill.mjs";
 import { Refusal } from "./source.mjs";
@@ -551,9 +552,18 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   const done = () => sources.forEach((l) => l.done());
   let p;
   const scopes = [];
+  let workflowMenus;
   try {
-    if (!existsSync(manifestFile)) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
+    if (!existsSync(manifestFile)) {
+      const projectWorkflows = manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
+      if (!projectWorkflows.length) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
+      const notes = applyWorkflowMenus(projectWorkflows, dry);
+      if (json) say(JSON.stringify({ dryRun: Boolean(dry), notes }));
+      else for (const note of notes) say(note);
+      return 0;
+    }
     const manifest = readJson(manifestFile);
+    workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state = readJson(stateFile, { links: [] });
     const lock = readJson(lockPath(real(manifestFile)), {});
     const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
@@ -634,6 +644,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
     for (const section of scopes) for (const key of ["skills","removals","links","skips","reach","stamps","clashes","copies","stale","refused","hidden"])
       p[key].push(...section[key]);
     p.notes = expose(p.manifest, sources, { dry });
+    p.notes.push(...applyWorkflowMenus(workflowMenus, dry));
     p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }));
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {

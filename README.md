@@ -390,7 +390,9 @@ sk codemode list context7
 sk codemode run context7 library-id --args '{"libraryName":"SQLite","query":"SQLite BEGIN syntax"}'
 ```
 
-Another skill can call the same workflow by name. Run `sk codemode gen context7` to include registered workflows in the generated skill.
+Run `sk sync` to add each declared workflow to the native Claude Code, Codex, Cursor and OpenCode pickers. The workflow key supplies the command name. A string such as `"library-id": "./workflows/library-id.ts"` is enough. Open a fresh session to pick it. On your next sync, removing or renaming the declaration removes the old generated entries. A project manifest installs them in that project and a user manifest installs them in your profiles. Sync also runs when you launch a harness with sk.
+
+For a different picker name, set `"picker": "sqlite-library"` alongside `file` in the workflow object. An optional `description` explains what inputs to supply. The underlying `sk codemode run` command still uses the workflow key. Existing personal commands are preserved and sync reports a naming conflict. `sk codemode gen context7` remains available for authors who want a separate server reference with tool signatures.
 
 #### Call several MCP servers in one workflow
 
@@ -416,7 +418,7 @@ To share it by name, add this to the project’s `.sk.json`. The enclosing serve
   "codeMode": {
     "tickets": {
       "workflows": {
-        "owner": { "file": "./workflows/owner.ts", "servers": ["directory"] }
+        "owner": { "file": "./workflows/owner.ts", "servers": ["directory"], "picker": "ticket-owner" }
       }
     }
   }
