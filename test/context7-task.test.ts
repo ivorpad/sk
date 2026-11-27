@@ -37,7 +37,7 @@ test("add remembers a non-first choice in the project; run needs only the saved 
     `
     const fs = require("node:fs");
     const [log, offline] = process.argv.slice(2);
-    const tool = (name, required) => ({name, annotations:{readOnlyHint:true}, inputSchema:{
+    const tool = (name, required) => ({name, annotations:{readOnlyHint:name !== "resolve-library-id" || !fs.existsSync(log+".confirm")}, inputSchema:{
       type:"object", required, properties:Object.fromEntries(required.map(key=>[key,{type:"string"}]))}});
     require("node:readline").createInterface({input:process.stdin}).on("line", line => {
       const {id, method, params} = JSON.parse(line);
@@ -118,8 +118,20 @@ test("add remembers a non-first choice in the project; run needs only the saved 
   assert.deepEqual(JSON.parse(manifest()).workflows.manual.libraries, { Foo: "/example/docs" });
   run(register); // Repeating the original setup preserves the user's choice.
   const configured = manifest();
+  run([...register, "--library", "Foo", "--choice", "/example/client"]);
+  assert.equal(JSON.parse(manifest()).workflows.manual.libraries.Foo, "/example/client");
+  run([...register, "--library", "Foo", "--choice", "/example/docs"]);
+  assert.equal(manifest(), configured);
   assert.match(run(["codemode", "add", "manual", "--library", "foo", "--choice", "/example/missing"], "", 2), /absent/);
   assert.equal(manifest(), configured);
+  writeFileSync(calls + ".confirm", "");
+  writeFileSync(calls, "");
+  const args = ["codemode", "add", "manual", "--library", "Foo", "--choice", "/example/docs"];
+  const ref = "mcporter:manuals.resolve-library-id";
+  assert.match(run(args, "", 2), /then pass --confirm mcporter:manuals.resolve-library-id/);
+  assert.equal(readFileSync(calls, "utf8"), "connect\n");
+  assert.ok(run([...args, "--confirm", ref]).includes("--confirm " + ref));
+  assert.equal(readFileSync(calls, "utf8"), "connect\nconnect\nresolve-library-id\n");
   writeFileSync(offline, "");
   writeFileSync(calls, "");
   assert.match(run(["run", "manual", "foo", "second question"]), /\/example\/docs second question/);

@@ -65,8 +65,8 @@ export async function openMcp(entry: ServerEntry) {
     return {
       tools,
       close: () => client.close(),
-      async call(tool: string, args: Record<string, unknown>) {
-        const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args }));
+      async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
+        const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args }, undefined, { signal }));
         if (result.isError) throw Error(result.content.find(item => item.type === "text")?.text ?? `MCP call failed: ${tool}`);
         return result.structuredContent ?? result;
       },

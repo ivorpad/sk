@@ -1,6 +1,7 @@
 import { isObject } from "./manifest-data.ts";
 
-export const validLibraryId = (id: unknown): id is string => typeof id === "string" && /^\/[^\s/]+\/[^\s]+$/.test(id);
+export const validLibraryId = (id: unknown): id is string =>
+  typeof id === "string" && /^\/[^\s/]+\/[^\s]+$/.test(id) && !/[\x00-\x1f\x7f-\x9f]/.test(id);
 
 export function libraryKey(libraries: Record<string, string> | undefined, name: string) {
   return Object.keys(libraries ?? {}).find((key) => key.trim().toLowerCase() === name.trim().toLowerCase());

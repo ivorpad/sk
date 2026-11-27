@@ -357,14 +357,15 @@ sk run ticket-report T-17
 #### Add a task
 
 ```sh
-sk codemode add
 sk codemode add docs
 sk codemode add docs --from mcporter
 sk codemode add docs --from mcporter:context7
 sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs
 ```
 
-With no arguments sk asks for the task name. With a name, choose a registered server, search across servers by tool name, or enter an npm package. Each match includes its source. `claude:server` and `codex:server` follow the active profile. Use `claude@work:server` or `codex@alt:server` to name a particular profile. sk saves the qualified tool reference and reads its transport and credentials from that registration when you run it.
+Give the task a name, then choose a registered server, search across servers by tool name, or choose **npm package…** to search the public npm registry as you type. Selecting a package opens its version list with the latest release highlighted. A bare `sk codemode add` prints usage and exits 2.
+
+Each registered tool includes its source. `claude:server` and `codex:server` follow the active profile. Use `claude@work:server` or `codex@alt:server` to name a particular profile. sk saves the qualified tool reference and reads its transport and credentials from that registration when you run it.
 
 Selecting a server opens its live tool list with nothing checked. Type to filter and press Space to toggle a tool. Ctrl+A toggles all matches. Space on the Select All row toggles the whole list. Enter confirms the selection. Repeat `--tool` to skip this screen. Selecting several tools with `--from` gives the task access to each one. To call a particular one, use `sk run TASK TOOL --args '{"field":"value"}'`.
 
@@ -372,7 +373,7 @@ After saving, sk prints the equivalent command with flags. You can run it from t
 
 #### Look up documentation
 
-In a new project, add the task and choose the OpenSearch library during setup. This example uses a Context7 server registered in mcporter.
+In a new project, add the task and allow Context7 to search while you type. Use the arrow keys to highlight the library ID and press Enter to save it. Esc skips the library. This example starts the search with OpenSearch already entered.
 
 ```sh
 sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs --library OpenSearch

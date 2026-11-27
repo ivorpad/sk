@@ -1395,7 +1395,7 @@ var init_context7_task = __esm({
   "src/context7-task.ts"() {
     "use strict";
     init_manifest_data();
-    validLibraryId = (id2) => typeof id2 === "string" && /^\/[^\s/]+\/[^\s]+$/.test(id2);
+    validLibraryId = (id2) => typeof id2 === "string" && /^\/[^\s/]+\/[^\s]+$/.test(id2) && !/[\x00-\x1f\x7f-\x9f]/.test(id2);
   }
 });
 
@@ -1692,8 +1692,8 @@ function positional(value, key2, kind) {
 function referencedTools(flow) {
   return flow.steps.flatMap((s) => "tool" in s ? [s.tool] : []);
 }
-function command(argv2, cwd, input) {
-  const r2 = spawnSync4(argv2[0], argv2.slice(1), {
+function command(argv3, cwd, input) {
+  const r2 = spawnSync4(argv3[0], argv3.slice(1), {
     cwd,
     encoding: "utf8",
     shell: false,
@@ -1703,7 +1703,7 @@ function command(argv2, cwd, input) {
   });
   if (r2.error || r2.status !== 0)
     throw Error(
-      `${argv2[0]} failed: ${r2.error?.message || r2.stderr?.trim().slice(0, 500) || `exit ${r2.status ?? r2.signal}`}`
+      `${argv3[0]} failed: ${r2.error?.message || r2.stderr?.trim().slice(0, 500) || `exit ${r2.status ?? r2.signal}`}`
     );
   try {
     return JSON.parse(r2.stdout);
@@ -2864,9 +2864,9 @@ function configJSON(text2, file) {
   if (!object(config) || config.hooks !== void 0 && !object(config.hooks)) throw Error(file + " needs a hooks object");
   return config;
 }
-function rewrite2(agent, before, argv2, file, remove2 = false, original = null) {
+function rewrite2(agent, before, argv3, file, remove2 = false, original = null) {
   if (agent === "opencode")
-    return generated + "const argv = " + JSON.stringify(argv2) + ";\n" + readFileSync12(scriptAsset("opencode-hook.txt"), "utf8");
+    return generated + "const argv = " + JSON.stringify(argv3) + ";\n" + readFileSync12(scriptAsset("opencode-hook.txt"), "utf8");
   const config = configJSON(before, file);
   const baseline = configJSON(original, file);
   const was = structuredClone(config);
@@ -2875,7 +2875,7 @@ function rewrite2(agent, before, argv2, file, remove2 = false, original = null) 
   for (const { event, args: args2, async } of desiredHooks(agent)) {
     const groups = config.hooks[event] ?? [];
     if (!Array.isArray(groups)) throw Error(file + " needs a hook list for " + event);
-    const command3 = argv2.map(quote2).join(" ") + " " + args2;
+    const command3 = argv3.map(quote2).join(" ") + " " + args2;
     let prefix = "";
     let added = false;
     const updated = [];
@@ -2947,7 +2947,7 @@ function hookReceipt(agent) {
 }
 function installHooks(remove2 = false, only) {
   const homes = agentHomes();
-  const argv2 = executable();
+  const argv3 = executable();
   const files4 = { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" };
   const plans = [];
   const root = join13(stateDir(), "hook-installs");
@@ -2998,16 +2998,16 @@ function installHooks(remove2 = false, only) {
         );
         if (legacy) {
           const old = read3(priorBackup);
-          const clean = rewrite2(agent, before, argv2, file, true, old);
+          const clean = rewrite2(agent, before, argv3, file, true, old);
           original = clean === before ? before : clean;
         }
       }
       let after;
-      if (!remove2) after = rewrite2(agent, before, argv2, file);
+      if (!remove2) after = rewrite2(agent, before, argv3, file);
       else if (before === null || fingerprint(before) === saved.installed && saved.exact !== false || agent === "opencode")
         after = before === null ? null : original;
-      else after = rewrite2(agent, before, argv2, file, true, original);
-      const exact = !saved || agent === "opencode" || fingerprint(before) === saved.installed && saved.exact !== false || rewrite2(agent, before, argv2, file, true, original) === original;
+      else after = rewrite2(agent, before, argv3, file, true, original);
+      const exact = !saved || agent === "opencode" || fingerprint(before) === saved.installed && saved.exact !== false || rewrite2(agent, before, argv3, file, true, original) === original;
       plans.push({ file, receipt: receipt3, saved, before, after, original, exact });
     }
     for (const { file, receipt: receipt3, saved, before, after, original, exact } of plans) {
@@ -8266,16 +8266,16 @@ async function transport(entry3) {
   }
   if (typeof entry3.command !== "string" || entry3.args !== void 0 && !Array.isArray(entry3.args))
     throw Error("expected an MCP command with argv or a Streamable HTTP URL");
-  const env3 = strings(entry3.env);
+  const env4 = strings(entry3.env);
   for (const variable of Array.isArray(entry3.env_vars) ? entry3.env_vars : []) {
-    if (typeof variable === "string" && process.env[variable] !== void 0) env3[variable] = process.env[variable];
+    if (typeof variable === "string" && process.env[variable] !== void 0) env4[variable] = process.env[variable];
   }
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
   return new StdioClientTransport({
     command: entry3.command,
     args: (entry3.args ?? []).map(environment),
     cwd: typeof entry3.cwd === "string" ? entry3.cwd : void 0,
-    env: env3,
+    env: env4,
     stderr: "ignore"
   });
 }
@@ -8305,8 +8305,8 @@ async function openMcp(entry3) {
     return {
       tools,
       close: () => client.close(),
-      async call(tool, args2) {
-        const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args2 }));
+      async call(tool, args2, signal) {
+        const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args2 }, void 0, { signal }));
         if (result.isError) throw Error(result.content.find((item) => item.type === "text")?.text ?? `MCP call failed: ${tool}`);
         return result.structuredContent ?? result;
       }
@@ -9742,9 +9742,9 @@ ${i2}
 var require_picocolors = __commonJS({
   "node_modules/picocolors/picocolors.js"(exports, module) {
     var p = process || {};
-    var argv2 = p.argv || [];
-    var env3 = p.env || {};
-    var isColorSupported = !(!!env3.NO_COLOR || argv2.includes("--no-color")) && (!!env3.FORCE_COLOR || argv2.includes("--color") || p.platform === "win32" || (p.stdout || {}).isTTY && env3.TERM !== "dumb" || !!env3.CI);
+    var argv3 = p.argv || [];
+    var env4 = p.env || {};
+    var isColorSupported = !(!!env4.NO_COLOR || argv3.includes("--no-color")) && (!!env4.FORCE_COLOR || argv3.includes("--color") || p.platform === "win32" || (p.stdout || {}).isTTY && env4.TERM !== "dumb" || !!env4.CI);
     var formatter = (open, close, replace2 = open) => (input) => {
       let string = "" + input, index2 = string.indexOf(close, open.length);
       return ~index2 ? open + replaceClose(string, close, replace2, index2) + close : open + string + close;
@@ -10222,6 +10222,236 @@ var init_skills_ui = __esm({
   }
 });
 
+// src/vendor/skills-find.mjs
+import * as readline2 from "readline";
+function stripTerminalEscapes(str) {
+  return str.replace(OSC_RE, "").replace(DCS_PM_APC_RE, "").replace(CSI_RE, "").replace(SIMPLE_ESC_RE, "").replace(C1_RE, "").replace(CONTROL_RE2, "");
+}
+function sanitizeMetadata(str) {
+  return stripTerminalEscapes(str).replace(/[\r\n]+/g, " ").trim();
+}
+function formatInstalls(count3) {
+  if (!count3 || count3 <= 0) return "";
+  if (count3 >= 1e6) return `${(count3 / 1e6).toFixed(1).replace(/\.0$/, "")}M installs`;
+  if (count3 >= 1e3) return `${(count3 / 1e3).toFixed(1).replace(/\.0$/, "")}K installs`;
+  return `${count3} install${count3 === 1 ? "" : "s"}`;
+}
+async function searchSkillsAPI(query, owner2) {
+  try {
+    const params = new URLSearchParams({ q: query });
+    if (owner2) params.set("owner", owner2);
+    const url = `${SEARCH_API_BASE}/api/search?${params.toString()}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    return (await res.json()).skills.map((skill2) => ({
+      name: sanitizeMetadata(skill2.name),
+      slug: sanitizeMetadata(skill2.id),
+      source: sanitizeMetadata(skill2.source || ""),
+      installs: skill2.installs
+    }));
+  } catch {
+    return [];
+  }
+}
+async function searchSkills(query, owner2) {
+  const exact = await searchSkillsAPI(query, owner2);
+  const terms = [...new Set(query.trim().split(/\s+/).filter(Boolean))];
+  if (exact.length >= MIN_EXACT_RESULTS || terms.length < 2 || terms.length > MAX_FALLBACK_TERMS) return {
+    skills: exact,
+    exactCount: exact.length
+  };
+  const subqueries = terms.map((_, i2) => terms.filter((_2, j) => j !== i2).join(" "));
+  const partialLists = await Promise.all(subqueries.map((q) => searchSkillsAPI(q, owner2)));
+  const seen = new Set(exact.map((skill2) => skill2.slug));
+  const candidates = /* @__PURE__ */ new Map();
+  for (const list2 of partialLists) list2.forEach((skill2, rank) => {
+    if (seen.has(skill2.slug)) return;
+    const entry3 = candidates.get(skill2.slug);
+    if (entry3) {
+      entry3.hits++;
+      entry3.bestRank = Math.min(entry3.bestRank, rank);
+    } else candidates.set(skill2.slug, {
+      skill: skill2,
+      hits: 1,
+      bestRank: rank
+    });
+  });
+  const partial = [...candidates.values()].sort((a2, b) => b.hits - a2.hits || a2.bestRank - b.bestRank || (b.skill.installs || 0) - (a2.skill.installs || 0)).slice(0, Math.max(0, MAX_MERGED_RESULTS - exact.length)).map((entry3) => entry3.skill);
+  return {
+    skills: [...exact, ...partial],
+    exactCount: exact.length
+  };
+}
+async function runSearchPrompt(initialQuery = "", owner2, sk = {}) {
+  let results = [];
+  let selectedIndex = 0;
+  let query = initialQuery;
+  let loading = false;
+  let debounceTimer = null;
+  let request, failed = false;
+  let lastRenderedLines = 0;
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  readline2.emitKeypressEvents(process.stdin);
+  process.stdin.resume();
+  process.stdout.write(HIDE_CURSOR);
+  function render() {
+    if (lastRenderedLines > 0) process.stdout.write(MOVE_UP(lastRenderedLines) + MOVE_TO_COL(1));
+    process.stdout.write(CLEAR_DOWN);
+    const lines = [];
+    const cursor2 = `${BOLD}_${RESET}`;
+    lines.push(`${TEXT}${sk.label ?? "Search skills:"}${RESET} ${query}${cursor2}`);
+    lines.push("");
+    if (!query || query.length < 2) lines.push(`${DIM}Start typing to search (min 2 chars)${RESET}`);
+    else if (results.length === 0 && loading) lines.push(`${DIM}Searching\u2026${RESET}`);
+    else if (results.length === 0) lines.push(`${DIM}${failed ? sk.failed ?? "Search failed" : sk.none ?? "No skills found"}${RESET}`);
+    else {
+      const offset = sk.search ? Math.max(0, selectedIndex - 7) : 0;
+      const visible = results.slice(offset, offset + 8);
+      for (let i2 = 0; i2 < visible.length; i2++) {
+        const skill2 = visible[i2];
+        const isSelected = offset + i2 === selectedIndex;
+        const arrow = isSelected ? `${BOLD}>${RESET}` : " ";
+        const name = isSelected ? `${BOLD}${skill2.name}${RESET}` : `${TEXT}${skill2.name}${RESET}`;
+        const source = skill2.source ? ` ${DIM}${skill2.source}${RESET}` : "";
+        const installs = formatInstalls(skill2.installs);
+        const installsBadge = installs ? ` ${CYAN}${installs}${RESET}` : "";
+        const loadingIndicator = loading && i2 === 0 ? ` ${DIM}\u2026${RESET}` : "";
+        lines.push(`  ${arrow} ${name}${source}${installsBadge}${loadingIndicator}`);
+      }
+    }
+    lines.push("");
+    lines.push(`${DIM}up/down navigate | enter select | esc cancel${RESET}`);
+    for (const line of lines) process.stdout.write(line + "\n");
+    lastRenderedLines = lines.length;
+  }
+  function triggerSearch(q) {
+    if (sk.search) {
+      request?.abort();
+      request = new AbortController();
+      results = [];
+      selectedIndex = 0;
+      failed = false;
+    }
+    const signal = request?.signal;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    loading = false;
+    if (!q || q.length < 2) {
+      results = [];
+      selectedIndex = 0;
+      render();
+      return;
+    }
+    loading = true;
+    render();
+    const debounceMs = Math.max(150, 350 - q.length * 50);
+    debounceTimer = setTimeout(async () => {
+      try {
+        const found = await (sk.search ?? searchSkills)(q, owner2, signal);
+        if (signal?.aborted) return;
+        results = found.skills;
+        selectedIndex = 0;
+      } catch {
+        if (signal?.aborted) return;
+        failed = !!sk.search;
+        results = [];
+      } finally {
+        if (!signal?.aborted) {
+          loading = false;
+          debounceTimer = null;
+          render();
+        }
+      }
+    }, debounceMs);
+  }
+  if (initialQuery) triggerSearch(initialQuery);
+  render();
+  return new Promise((resolve18) => {
+    function cleanup() {
+      if (sk.search) {
+        clearTimeout(debounceTimer);
+        request?.abort();
+      }
+      process.stdin.removeListener("keypress", handleKeypress);
+      if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      process.stdout.write(SHOW_CURSOR);
+      process.stdin.pause();
+    }
+    function handleKeypress(_ch, key2) {
+      if (!key2) return;
+      if (key2.name === "escape" || key2.ctrl && key2.name === "c") {
+        cleanup();
+        resolve18(null);
+        return;
+      }
+      if (key2.name === "return") {
+        if (sk.search && (loading || !results[selectedIndex])) return;
+        cleanup();
+        resolve18(results[selectedIndex] || null);
+        return;
+      }
+      if (key2.name === "up") {
+        selectedIndex = Math.max(0, selectedIndex - 1);
+        render();
+        return;
+      }
+      if (key2.name === "down") {
+        selectedIndex = Math.min(Math.max(0, results.length - 1), selectedIndex + 1);
+        render();
+        return;
+      }
+      if (key2.name === "backspace") {
+        if (query.length > 0) {
+          query = query.slice(0, -1);
+          triggerSearch(query);
+        }
+        return;
+      }
+      if (key2.sequence && !key2.ctrl && !key2.meta && key2.sequence.length === 1) {
+        const char = key2.sequence;
+        if (char >= " " && char <= "~") {
+          query += char;
+          triggerSearch(query);
+        }
+      }
+    }
+    process.stdin.on("keypress", handleKeypress);
+  });
+}
+var env3, argv2, isTTY2, colorEnabled2, sgr, RESET, BOLD, DIM, TEXT, CYAN, SEARCH_API_BASE, CSI_RE, OSC_RE, DCS_PM_APC_RE, SIMPLE_ESC_RE, C1_RE, CONTROL_RE2, MIN_EXACT_RESULTS, MAX_FALLBACK_TERMS, MAX_MERGED_RESULTS, HIDE_CURSOR, SHOW_CURSOR, CLEAR_DOWN, MOVE_UP, MOVE_TO_COL;
+var init_skills_find = __esm({
+  "src/vendor/skills-find.mjs"() {
+    "use strict";
+    env3 = process.env;
+    argv2 = process.argv;
+    isTTY2 = process.stdout.isTTY === true;
+    colorEnabled2 = !(env3.NO_COLOR || argv2.includes("--no-color")) && !!(env3.FORCE_COLOR || argv2.includes("--color") || env3.CI || isTTY2 && env3.TERM !== "dumb");
+    sgr = (code) => colorEnabled2 ? `\x1B[${code}m` : "";
+    RESET = sgr("0");
+    BOLD = sgr("1");
+    DIM = sgr("38;5;102");
+    TEXT = sgr("38;5;145");
+    CYAN = sgr("36");
+    SEARCH_API_BASE = process.env.SKILLS_API_URL || "https://skills.sh";
+    CSI_RE = /\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/g;
+    OSC_RE = /\x1b\][\s\S]*?(?:\x07|\x1b\\)/g;
+    DCS_PM_APC_RE = /\x1b[P^_][\s\S]*?(?:\x1b\\)/g;
+    SIMPLE_ESC_RE = /\x1b[\x20-\x7e]/g;
+    C1_RE = /[\x80-\x9f]/g;
+    CONTROL_RE2 = /[\x00-\x06\x07\x08\x0b\x0c\x0d-\x1a\x1c-\x1f\x7f]/g;
+    MIN_EXACT_RESULTS = 10;
+    MAX_FALLBACK_TERMS = 6;
+    MAX_MERGED_RESULTS = 25;
+    HIDE_CURSOR = "\x1B[?25l";
+    SHOW_CURSOR = "\x1B[?25h";
+    CLEAR_DOWN = "\x1B[J";
+    MOVE_UP = (n3) => `\x1B[${n3}A`;
+    MOVE_TO_COL = (n3) => `\x1B[${n3}G`;
+  }
+});
+
 // src/task-picker.ts
 import { createInterface as createInterface4 } from "node:readline";
 import { stripVTControlCharacters as stripVTControlCharacters3 } from "node:util";
@@ -10255,13 +10485,10 @@ function taskPicker(update2 = false) {
     if (r2.done) throw Error("selection cancelled");
     return r2.value.trim() || fallback;
   }
-  async function ask2(message, fallback = "", placeholder = "", hint = "", validate) {
-    if (!tty) {
-      if (update2) return updateLine(message, fallback);
-      return missing(message, [], hint);
-    }
+  async function ask2(message, initialValue) {
+    if (!tty) return missing(message, [], "Run the interactive editor in a terminal.");
     start();
-    const result = await text({ message, placeholder, initialValue: fallback || void 0, validate });
+    const result = await text({ message, initialValue });
     if (typeof result === "symbol") return cancel2();
     return result.trim();
   }
@@ -10307,10 +10534,36 @@ function taskPicker(update2 = false) {
     if (!Array.isArray(result)) return cancel2();
     return result;
   }
-  async function confirm2(message) {
+  async function consent(message) {
     start();
     const result = await confirm({ message });
-    if (result !== true) cancel2();
+    if (typeof result === "symbol") return cancel2();
+    return result;
+  }
+  async function search2(label, initial, none, find) {
+    start();
+    const pending = /* @__PURE__ */ new Set();
+    try {
+      return await runSearchPrompt(initial, void 0, {
+        label,
+        none,
+        failed: "Search failed. Edit the query to retry or press Esc.",
+        async search(query, _owner, signal) {
+          const request = find(query, signal);
+          pending.add(request);
+          try {
+            const rows2 = await request;
+            return {
+              skills: rows2.map((row) => ({ ...row, query, name: display2(row.name), source: display2(row.source) }))
+            };
+          } finally {
+            pending.delete(request);
+          }
+        }
+      });
+    } finally {
+      await Promise.allSettled(pending);
+    }
   }
   async function lookup(message, read8, done) {
     if (!started) return read8();
@@ -10342,7 +10595,9 @@ function taskPicker(update2 = false) {
     ask: ask2,
     choose,
     many,
-    confirm: confirm2,
+    consent,
+    cancel: cancel2,
+    search: search2,
     lookup,
     note: note2,
     saved,
@@ -10359,6 +10614,7 @@ var init_task_picker = __esm({
     "use strict";
     init_dist6();
     init_skills_ui();
+    init_skills_find();
     PickerCancelled = class extends Error {
     };
     display2 = (value = "") => stripVTControlCharacters3(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
@@ -10606,6 +10862,18 @@ async function findTool(query, ui, inspect, policies, exact) {
   if (exact && !ui.tty) throw Error("specify a qualified tool: " + matches.map((m) => m.value).join(" or "));
   return ui.choose("Choose the tool and source", matches, "Use --tool with a qualified name from this list.");
 }
+async function searchNpm(query, signal) {
+  const url = new URL("https://registry.npmjs.org/-/v1/search");
+  url.search = new URLSearchParams({ text: query, size: "20" }).toString();
+  const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(15e3)]) });
+  if (!response.ok) throw Error("npm search failed with HTTP " + response.status);
+  const { objects } = await response.json();
+  return objects.filter((row) => validPackage(row.package.name)).map((row) => ({
+    name: row.package.name,
+    source: row.package.version,
+    installs: row.downloads?.monthly
+  }));
+}
 async function selectSource(value, ui, task, policies, inspect, executable2) {
   let searchedTool;
   if (!value || taskSources().includes(value)) {
@@ -10626,7 +10894,11 @@ async function selectSource(value, ui, task, policies, inspect, executable2) {
       choices,
       "Supply --from <source:server> or --from <package@version>."
     );
-    if (value === "npm package\u2026") value = await ui.ask("npm package", "", "chrome-devtools-mcp");
+    if (value === "npm package\u2026") {
+      const selected = await ui.search("Search npm:", "mcp", "No packages found", searchNpm);
+      if (!selected) return ui.cancel();
+      value = selected.name;
+    }
     if (value === "Search tools") {
       const ref = await findTool(await ui.ask("Tool name"), ui, inspect, policies, false);
       value = ref.slice(0, ref.lastIndexOf("."));
@@ -10712,90 +10984,88 @@ function flags(args2) {
   if (executable2 && !from) throw Error("--executable requires --from <package@version>");
   return { steps, from, bindings, defaults, yes, append: append2, library: library2, choice: choice2, executable: executable2, confirm: confirm2 };
 }
-async function chooseLibrary(name, flow, library2, choice2, ui, trial, policies, confirm2) {
+async function chooseLibrary(flow, library2, choice2, ui, openResolver, policies, confirm2) {
   const ref = referencedTools(flow).find((ref2) => ref2.endsWith(".resolve-library-id"));
   if (flow.route !== "context7-docs" || !ref)
     throw Error("--library requires a docs task with resolve-library-id and query-docs");
-  const resolver = { file: flow.file, mode: "tools", steps: [{ tool: ref }] };
-  const input = { libraryName: library2, query: library2 + " documentation" };
   if (confirm2 && confirm2 !== ref) throw Error("--confirm expects " + ref);
-  const question = "Allow the library lookup using " + ref + "?";
-  const asked = !choice2 && ui.tty && !confirm2;
-  if (asked) await ui.confirm(question);
-  const lookup = () => ui.lookup(
-    "Looking up " + library2 + "\u2026",
-    async () => libraryMatches(await trial(name, resolver, input, new Set(confirm2 ? [confirm2] : []), policies, false)),
-    (rows2) => "Found " + rows2.length + (rows2.length === 1 ? " library" : " libraries")
-  );
-  let matches;
-  try {
-    matches = await lookup();
-  } catch (error) {
-    if (!ui.tty || confirm2 || !(error instanceof Error) || !error.message.endsWith("then pass --confirm " + ref))
-      throw error;
-    if (!asked) await ui.confirm(question);
-    confirm2 = ref;
-    matches = await lookup();
+  const live = ui.tty && !choice2;
+  let approved = confirm2 === ref;
+  if (live && !approved) {
+    approved = await ui.consent("Allow library lookups using " + ref + " while you type?");
+    if (!approved) return;
   }
-  if (!matches.length) throw Error("Context7 returned no recognizable library IDs for " + library2);
-  if (choice2 && !matches.some((m) => m.id === choice2))
-    throw Error("library ID is absent from this resolver result: " + choice2);
+  const resolver = await ui.lookup(
+    "Connecting to " + ref + "\u2026",
+    () => openResolver(ref, policies),
+    () => "Connected to " + ref
+  );
+  if (resolver.requiresConfirmation && !approved) {
+    if (!ui.tty) throw Error("confirm " + ref + " with the user, then pass --confirm " + ref);
+    approved = await ui.consent("Allow the library lookup using " + ref + "?");
+    if (!approved) return;
+  }
+  const matches = async (query, signal) => libraryMatches(await resolver.lookup(query, approved, signal));
+  if (live) {
+    const row = await ui.search(
+      "Library to remember:",
+      library2 ?? "",
+      "No libraries found",
+      async (query, signal) => query.trim() ? (await matches(query.trim(), signal)).map((m) => ({ name: m.id, source: m.title })) : []
+    );
+    if (!row) return;
+    library2 = row.query.trim();
+    choice2 = row.name;
+  } else {
+    if (!library2) throw Error("supply --library <name>");
+    const rows2 = await matches(library2);
+    if (!rows2.length) throw Error("Context7 returned no recognizable library IDs for " + library2);
+    if (choice2 && !rows2.some((row) => row.id === choice2))
+      throw Error("library ID is absent from this resolver result: " + choice2);
+    choice2 ??= await ui.choose(
+      "Save a library for " + library2,
+      rows2.map((m) => ({ value: m.id, label: m.title })),
+      "Supply --choice <library-id> from this list."
+    );
+  }
   const key2 = libraryKey(flow.libraries, library2) ?? library2;
-  const current2 = flow.libraries?.[key2];
-  if (current2) matches.sort((left, right) => Number(right.id === current2) - Number(left.id === current2));
-  const id2 = choice2 ?? (matches.length === 1 ? matches[0].id : await ui.choose(
-    "Save a library for " + library2,
-    matches.map((m) => ({
-      value: m.id,
-      label: [m.id === current2 ? "(saved)" : "", m.title, m.description].filter(Boolean).join("  ")
-    })),
-    "Supply --choice <library-id> from this list.",
-    8
-  ));
   return {
-    libraries: { ...flow.libraries, [key2]: id2 },
-    flags: ["--library", library2, "--choice", id2, ...confirm2 ? ["--confirm", confirm2] : []]
+    key: key2,
+    id: choice2,
+    libraries: { ...flow.libraries, [key2]: choice2 },
+    flags: ["--library", key2, "--choice", choice2, ...resolver.requiresConfirmation ? ["--confirm", ref] : []]
   };
 }
-async function author(args2, policies, inspect, trial) {
+async function author(args2, policies, inspect, trial, openResolver) {
   const ui = taskPicker(args2[0] === "update");
   try {
     if (args2[0] === "update") {
       await update(args2.slice(1), ui, inspect, policies);
       return 0;
     }
-    const suppliedName = args2[1] && !args2[1].startsWith("--");
-    const name = suppliedName ? args2[1] : await ui.ask(
-      "Task name",
-      "",
-      "docs",
-      "Use sk codemode add <task> --from <source:server> --tool <tool>.",
-      (value) => validMcpName(value) ? void 0 : "Use letters, digits, underscores or dashes"
-    );
-    if (!validMcpName(name)) throw Error("expected a task name");
-    const options2 = flags(args2.slice(suppliedName ? 2 : 1)), file = destination(), previous = read6(file);
+    const name = args2[1];
+    if (!validMcpName(name))
+      throw Error("Usage: sk codemode add <task> [--from <source:server> | <package@version>] [--tool <name>]...");
+    const options2 = flags(args2.slice(2)), file = destination(), previous = read6(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = compositions().get(name);
     if (options2.library && existing && !options2.from && !options2.steps.length) {
       if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
       if (options2.bindings || Object.keys(options2.defaults).length)
         throw Error("configure the library separately from step bindings or defaults");
-      const { libraries: libraries2, flags: flags2 } = await chooseLibrary(
-        name,
+      const selection = await chooseLibrary(
         existing,
         options2.library,
         options2.choice,
         ui,
-        trial,
+        openResolver,
         policies,
         options2.confirm
       );
-      manifest.workflows[name].libraries = libraries2;
+      if (!selection) return 0;
+      manifest.workflows[name].libraries = selection.libraries;
       commitManifest(file, previous, manifest);
-      ui.saved(`Saved ${options2.library} \u2192 ${libraries2[libraryKey(libraries2, options2.library)]} in ${file}`, [
-        name,
-        ...flags2
-      ]);
+      ui.saved(`Saved ${selection.key} \u2192 ${selection.id} in ${file}`, [name, ...selection.flags]);
       return 0;
     }
     const base2 = options2.append ? existing : void 0;
@@ -10988,29 +11258,29 @@ async function author(args2, policies, inspect, trial) {
       if (steps.length > 1) replay.push("--yes");
     } else if (options2.bindings) replay.push("--bindings", options2.bindings);
     for (const [field3, value] of Object.entries(options2.defaults)) replay.push("--set", field3 + "=" + value);
-    let library2 = options2.library;
-    if (!library2 && flow.route === "context7-docs" && ui.started && !options2.yes)
-      library2 = await ui.ask("Library to remember (Enter to finish)", "", "OpenSearch");
-    if (library2) {
+    if (options2.library || flow.route === "context7-docs" && ui.started && !options2.yes) {
       const draftPolicies = codePolicies([
         ...manifestLayers().filter((layer) => layer.file !== file),
         { file, value: manifest }
       ]);
-      const result = await chooseLibrary(
-        name,
+      const selection = await chooseLibrary(
         flow,
-        library2,
+        options2.library,
         options2.choice,
         ui,
-        trial,
+        openResolver,
         draftPolicies,
         options2.confirm
       );
-      flow.libraries = result.libraries;
-      replay.push(...result.flags);
+      if (selection) {
+        flow.libraries = selection.libraries;
+        replay.push(...selection.flags);
+      }
     }
     const { file: unused, ...definition } = flow;
-    if (!base2 && existing && (existing.file !== file || !isDeepStrictEqual2(manifest.workflows?.[name], definition)))
+    const saved = manifest.workflows?.[name];
+    const comparable = saved?.route === "context7-docs" && definition.libraries ? { ...saved, libraries: definition.libraries } : saved;
+    if (!base2 && existing && (existing.file !== file || !isDeepStrictEqual2(comparable, definition)))
       throw Error(`task ${name} already exists; use --append or edit ${existing.file}`);
     manifest.workflows = { ...manifest.workflows, [name]: definition };
     commitManifest(file, previous, manifest);
@@ -11047,7 +11317,8 @@ var codemode_exports = {};
 __export(codemode_exports, {
   codeMode: () => codeMode
 });
-import { spawnSync as spawnSync11 } from "node:child_process";
+import { execFile, spawnSync as spawnSync11 } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID as randomUUID6 } from "node:crypto";
 import {
   closeSync as closeSync4,
@@ -11110,7 +11381,7 @@ function confirmation(server, tool, entry3) {
 function saveConfig(file, server, entry3) {
   writeFileSync14(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry3 } }), { mode: 384, flag: "wx" });
 }
-async function callTool({ native: native2, dir, server, entry: entry3, policy, tools, confirmed, multi }, tool, args2) {
+async function callTool({ native: native2, dir, server, entry: entry3, policy, tools, confirmed, multi }, tool, args2, signal) {
   const ts = (/* @__PURE__ */ new Date()).toISOString(), start = performance.now();
   let exit = 2, bytes = 0;
   try {
@@ -11121,7 +11392,7 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
     if (confirmation(server, schema, entry3) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
       throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${multi ? qualified : tool}`);
     if (native2) {
-      const result = await native2.call(tool, args2);
+      const result = await native2.call(tool, args2, signal);
       const file2 = outputFile();
       writeFileSync14(file2, JSON.stringify(result) + "\n", { mode: 384, flag: "wx" });
       bytes = statSync16(file2).size;
@@ -11132,15 +11403,22 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
     const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest2 } = entry3;
     saveConfig(config, server, { ...rest2, allowedTools: [tool] });
     const file = outputFile(), fd = openSync4(file, "wx", 384);
-    let r2;
+    let r2, discard = false;
     try {
-      r2 = spawnSync11(
-        "mcporter",
-        ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args2), "--output", "json", "--no-oauth"],
-        { stdio: ["ignore", fd, "pipe"], timeout: 45e3, maxBuffer: 1024 * 1024 }
-      );
+      const argv3 = ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args2), "--output", "json", "--no-oauth"];
+      if (signal) {
+        const { stdout: stdout2 } = await promisify(execFile)("mcporter", argv3, { signal, timeout: 45e3, maxBuffer: 16 * 1024 * 1024 });
+        writeFileSync14(fd, stdout2);
+        r2 = { status: 0, stderr: "", error: void 0 };
+      } else {
+        r2 = spawnSync11("mcporter", argv3, { stdio: ["ignore", fd, "pipe"], timeout: 45e3, maxBuffer: 1024 * 1024 });
+      }
+    } catch (error) {
+      discard = true;
+      throw error;
     } finally {
       closeSync4(fd);
+      if (discard) rmSync11(file, { force: true });
       rmSync11(config, { force: true });
     }
     bytes = statSync16(file).size;
@@ -11218,10 +11496,14 @@ function readInput(raw) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("--args needs a JSON object");
   return input;
 }
-async function toolResult(ctx, tool, value) {
-  const file = await callTool(ctx, tool, value);
-  if (statSync16(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
-  return JSON.parse(readFileSync25(file, "utf8"));
+async function toolResult(ctx, tool, value, signal) {
+  const file = await callTool(ctx, tool, value, signal);
+  try {
+    if (statSync16(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
+    return JSON.parse(readFileSync25(file, "utf8"));
+  } finally {
+    if (signal) rmSync11(file, { force: true });
+  }
 }
 function showResult(result, inline) {
   const file = outputFile();
@@ -11336,7 +11618,7 @@ async function codeMode(command3, args2) {
       console.log(
         [
           "sk add <name> --tool [source:]server.tool [--script file.ts] [--cli command args...]",
-          "sk codemode add [task] [--append] [--from source] [--tool name]... [--set field=value]",
+          "sk codemode add <task> [--append] [--from source] [--tool name]... [--set field=value]",
           "sk codemode add <task> --from <package@version> [--executable name] --tool <name>",
           "sk codemode add <docs-task> --library <name> [--choice /owner/library] [--confirm resolver]",
           "sk run <task> [arguments...] [--args JSON]",
@@ -11374,6 +11656,23 @@ async function codeMode(command3, args2) {
           } finally {
             await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
           }
+        },
+        async (ref, lookupPolicies) => {
+          const { server, tool } = toolReference(ref);
+          const { entry: entry3, native: native2 } = toolResolver(lookupPolicies)(ref);
+          mkdirSync17(stateDir(), { recursive: true, mode: 448 });
+          dir ??= mkdtempSync3(join25(stateDir(), "cm-"));
+          const ctx = await gateway(dir, server, entry3, lookupPolicies.get(server), /* @__PURE__ */ new Set(), true, native2, /* @__PURE__ */ new Set([tool]));
+          gateways.set(ref, ctx);
+          const schema = ctx.tools.find((t2) => t2.name === tool);
+          if (!schema) throw Error("tool unavailable or denied: " + ref);
+          return {
+            requiresConfirmation: confirmation(server, schema, entry3),
+            async lookup(library2, approved, signal) {
+              if (approved) ctx.confirmed.add(server + "." + tool);
+              return toolResult(ctx, tool, { libraryName: library2, query: library2 + " documentation" }, signal);
+            }
+          };
         }
       );
     }
@@ -11597,25 +11896,25 @@ import { homedir as homedir7 } from "node:os";
 import { join as join26 } from "node:path";
 function serviceUnit(platform, port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Port must be 1 through 65535");
-  const argv2 = [
+  const argv3 = [
     process.execPath,
     cliPath,
     "mcp",
     "--http",
     "127.0.0.1:" + port
   ];
-  const env3 = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
-  if ([...argv2, ...Object.values(env3)].some((s) => /[\r\n\0]/.test(s)))
+  const env4 = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
+  if ([...argv3, ...Object.values(env4)].some((s) => /[\r\n\0]/.test(s)))
     throw Error("Unsupported newline in service path");
   if (platform === "darwin")
     return {
       file: join26(homedir7(), "Library", "LaunchAgents", "dev.sk.library.plist"),
-      text: '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>dev.sk.library</string>\n<key>ProgramArguments</key><array>' + argv2.map((v) => "<string>" + xml(v) + "</string>").join("") + "</array>\n<key>EnvironmentVariables</key><dict>" + Object.entries(env3).map(([k, v]) => "<key>" + k + "</key><string>" + xml(v) + "</string>").join("") + "</dict>\n<key>KeepAlive</key><true/>\n</dict></plist>\n"
+      text: '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>dev.sk.library</string>\n<key>ProgramArguments</key><array>' + argv3.map((v) => "<string>" + xml(v) + "</string>").join("") + "</array>\n<key>EnvironmentVariables</key><dict>" + Object.entries(env4).map(([k, v]) => "<key>" + k + "</key><string>" + xml(v) + "</string>").join("") + "</dict>\n<key>KeepAlive</key><true/>\n</dict></plist>\n"
     };
   if (platform === "linux")
     return {
       file: join26(process.env.XDG_CONFIG_HOME ?? join26(homedir7(), ".config"), "systemd", "user", "sk-library.service"),
-      text: "[Unit]\nDescription=sk library MCP server\n[Service]\nExecStart=" + argv2.map(unit).join(" ") + "\n" + Object.entries(env3).map(([k, v]) => "Environment=" + unit(k + "=" + v)).join("\n") + "\nRestart=on-failure\n[Install]\nWantedBy=default.target\n"
+      text: "[Unit]\nDescription=sk library MCP server\n[Service]\nExecStart=" + argv3.map(unit).join(" ") + "\n" + Object.entries(env4).map(([k, v]) => "Environment=" + unit(k + "=" + v)).join("\n") + "\nRestart=on-failure\n[Install]\nWantedBy=default.target\n"
     };
   throw Error("Shared HTTP service installation requires launchd or systemd");
 }
@@ -11763,11 +12062,11 @@ function configFiles() {
   };
 }
 function mcpRegistration(agent) {
-  const env3 = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
-  return agent === "claude" ? { type: "stdio", command: process.execPath, args: [cli, "mcp"], env: env3 } : {
+  const env4 = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
+  return agent === "claude" ? { type: "stdio", command: process.execPath, args: [cli, "mcp"], env: env4 } : {
     type: "local",
     command: [process.execPath, cli, "mcp", "--text"],
-    environment: env3,
+    environment: env4,
     enabled: true
   };
 }
@@ -12146,8 +12445,8 @@ import { spawn as spawn3 } from "node:child_process";
 import { existsSync as existsSync27, readFileSync as readFileSync28 } from "node:fs";
 import { join as join28 } from "node:path";
 import { createInterface as createInterface5 } from "node:readline";
-async function native(bin, args2, conversation, env3 = process.env) {
-  const child = spawn3(bin, args2, { env: env3, stdio: ["pipe", "pipe", "ignore"] });
+async function native(bin, args2, conversation, env4 = process.env) {
+  const child = spawn3(bin, args2, { env: env4, stdio: ["pipe", "pipe", "ignore"] });
   const timer = setTimeout(() => child.kill("SIGKILL"), 2e4);
   const messages = [];
   const send2 = (message) => child.stdin.write(JSON.stringify(message) + "\n");
@@ -12184,15 +12483,15 @@ async function native(bin, args2, conversation, env3 = process.env) {
   }
 }
 async function openCodeCommands(bin, expected) {
-  const env3 = { ...process.env, OPENCODE_PASSWORD: randomBytes2(32).toString("hex") };
+  const env4 = { ...process.env, OPENCODE_PASSWORD: randomBytes2(32).toString("hex") };
   const child = spawn3(bin, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
-    env: env3,
+    env: env4,
     stdio: ["pipe", "pipe", "ignore"]
   });
   const timer = setTimeout(() => child.kill("SIGKILL"), 2e4);
   const lines = createInterface5({ input: child.stdout });
   let session, remote2;
-  const api = (...args2) => native(bin, ["api", "--server", remote2, ...args2], void 0, env3);
+  const api = (...args2) => native(bin, ["api", "--server", remote2, ...args2], void 0, env4);
   try {
     for await (const line of lines) {
       let message;
@@ -12396,16 +12695,16 @@ function run2(cliArgs, { cwd, quiet }) {
     bun: ["bunx", []]
   }[runner] ?? fail3(`unknown runner ${runner}; use npx, pnpm or bun`);
   const windows3 = process.platform === "win32";
-  const argv2 = [...pre, SKILLS_CLI, ...cliArgs].map(
+  const argv3 = [...pre, SKILLS_CLI, ...cliArgs].map(
     (a2) => windows3 && /\s/.test(a2) ? `"${a2}"` : a2
   );
   if (quiet) {
-    return finished(bin, spawnSync14(bin, argv2, { stdio: "ignore", shell: windows3, cwd, timeout: RUNNER_TIMEOUT }));
+    return finished(bin, spawnSync14(bin, argv3, { stdio: "ignore", shell: windows3, cwd, timeout: RUNNER_TIMEOUT }));
   }
   if (!out) {
-    return finished(bin, spawnSync14(bin, argv2, { stdio: "inherit", shell: windows3, timeout: RUNNER_TIMEOUT }));
+    return finished(bin, spawnSync14(bin, argv3, { stdio: "inherit", shell: windows3, timeout: RUNNER_TIMEOUT }));
   }
-  const result = spawnSync14(bin, argv2, {
+  const result = spawnSync14(bin, argv3, {
     stdio: ["ignore", "pipe", "inherit"],
     shell: windows3,
     maxBuffer: 64 * 1024 * 1024,

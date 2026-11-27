@@ -2,8 +2,10 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import * as prompts from "@clack/prompts";
 import { searchMultiselect, pc } from "./vendor/skills-ui.mjs";
+import { runSearchPrompt } from "./vendor/skills-find.mjs";
 
 export type Choice = { value: string; label?: string };
+export type SearchRow = { name: string; source: string; installs?: number };
 export class PickerCancelled extends Error {}
 
 // Schemas and library descriptions may come from a remote server.
@@ -42,19 +44,10 @@ export function taskPicker(update = false) {
     if (r.done) throw Error("selection cancelled");
     return r.value.trim() || fallback;
   }
-  async function ask(
-    message: string,
-    fallback = "",
-    placeholder = "",
-    hint = "",
-    validate?: (value: string | undefined) => string | undefined,
-  ) {
-    if (!tty) {
-      if (update) return updateLine(message, fallback);
-      return missing(message, [], hint);
-    }
+  async function ask(message: string, initialValue?: string) {
+    if (!tty) return missing(message, [], "Run the interactive editor in a terminal.");
     start();
-    const result = await prompts.text({ message, placeholder, initialValue: fallback || undefined, validate });
+    const result = await prompts.text({ message, initialValue });
     if (typeof result === "symbol") return cancel();
     return result.trim();
   }
@@ -100,10 +93,41 @@ export function taskPicker(update = false) {
     if (!Array.isArray(result)) return cancel();
     return result;
   }
-  async function confirm(message: string) {
+  async function consent(message: string) {
     start();
     const result = await prompts.confirm({ message });
-    if (result !== true) cancel();
+    if (typeof result === "symbol") return cancel();
+    return result;
+  }
+  async function search(
+    label: string,
+    initial: string,
+    none: string,
+    find: (query: string, signal: AbortSignal) => Promise<SearchRow[]>,
+  ) {
+    start();
+    const pending = new Set<Promise<SearchRow[]>>();
+    try {
+      return (await runSearchPrompt(initial, undefined, {
+        label,
+        none,
+        failed: "Search failed. Edit the query to retry or press Esc.",
+        async search(query: string, _owner: unknown, signal: AbortSignal) {
+          const request = find(query, signal);
+          pending.add(request);
+          try {
+            const rows = await request;
+            return {
+              skills: rows.map((row) => ({ ...row, query, name: display(row.name), source: display(row.source) })),
+            };
+          } finally {
+            pending.delete(request);
+          }
+        },
+      })) as (SearchRow & { query: string }) | null;
+    } finally {
+      await Promise.allSettled(pending);
+    }
   }
   async function lookup<T>(message: string, read: () => Promise<T>, done: (result: T) => string) {
     if (!started) return read();
@@ -135,7 +159,9 @@ export function taskPicker(update = false) {
     ask,
     choose,
     many,
-    confirm,
+    consent,
+    cancel,
+    search,
     lookup,
     note,
     saved,

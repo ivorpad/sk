@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -99,7 +100,7 @@ function confirmation(server: string, tool: McpTool, entry: Entry) {
 function saveConfig(file: string, server: string, entry: Entry) {
   writeFileSync(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry } }), { mode: 0o600, flag: "wx" });
 }
-async function callTool({ native, dir, server, entry, policy, tools, confirmed, multi }: Gateway, tool: string, args: unknown) {
+async function callTool({ native, dir, server, entry, policy, tools, confirmed, multi }: Gateway, tool: string, args: unknown, signal?: AbortSignal) {
   const ts = new Date().toISOString(),
     start = performance.now();
   let exit = 2,
@@ -112,7 +113,7 @@ async function callTool({ native, dir, server, entry, policy, tools, confirmed, 
     if (confirmation(server, schema, entry) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
       throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${multi ? qualified : tool}`);
     if (native) {
-      const result = await native.call(tool, args as Record<string, unknown>);
+      const result = await native.call(tool, args as Record<string, unknown>, signal);
       const file = outputFile();
       writeFileSync(file, JSON.stringify(result) + "\n", { mode: 0o600, flag: "wx" });
       bytes = statSync(file).size;
@@ -126,15 +127,23 @@ async function callTool({ native, dir, server, entry, policy, tools, confirmed, 
     saveConfig(config, server, { ...rest, allowedTools: [tool] });
     const file = outputFile(),
       fd = openSync(file, "wx", 0o600);
-    let r;
+    let r, discard = false;
     try {
-      r = spawnSync(
-        "mcporter",
-        ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args), "--output", "json", "--no-oauth"],
-        { stdio: ["ignore", fd, "pipe"], timeout: 45_000, maxBuffer: 1024 * 1024 },
-      );
+      const argv = ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args), "--output", "json", "--no-oauth"];
+      if (signal) {
+        // Typeahead can supersede this call while mcporter is waiting on the server.
+        const { stdout } = await promisify(execFile)("mcporter", argv, { signal, timeout: 45_000, maxBuffer: 16 * 1024 * 1024 });
+        writeFileSync(fd, stdout);
+        r = { status: 0, stderr: "", error: undefined };
+      } else {
+        r = spawnSync("mcporter", argv, { stdio: ["ignore", fd, "pipe"], timeout: 45_000, maxBuffer: 1024 * 1024 });
+      }
+    } catch (error) {
+      discard = true;
+      throw error;
     } finally {
       closeSync(fd);
+      if (discard) rmSync(file, { force: true });
       rmSync(config, { force: true });
     }
     bytes = statSync(file).size;
@@ -238,10 +247,14 @@ function readInput(raw?: string): Record<string, unknown> {
   return input;
 }
 
-async function toolResult(ctx: Gateway, tool: string, value: unknown) {
-  const file = await callTool(ctx, tool, value);
-  if (statSync(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
-  return JSON.parse(readFileSync(file, "utf8"));
+async function toolResult(ctx: Gateway, tool: string, value: unknown, signal?: AbortSignal) {
+  const file = await callTool(ctx, tool, value, signal);
+  try {
+    if (statSync(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
+    return JSON.parse(readFileSync(file, "utf8"));
+  } finally {
+    if (signal) rmSync(file, { force: true });
+  }
 }
 
 function showResult(result: unknown, inline: boolean) {
@@ -379,7 +392,7 @@ export async function codeMode(command: string, args: string[]) {
       console.log(
         [
           "sk add <name> --tool [source:]server.tool [--script file.ts] [--cli command args...]",
-          "sk codemode add [task] [--append] [--from source] [--tool name]... [--set field=value]",
+          "sk codemode add <task> [--append] [--from source] [--tool name]... [--set field=value]",
           "sk codemode add <task> --from <package@version> [--executable name] --tool <name>",
           "sk codemode add <docs-task> --library <name> [--choice /owner/library] [--confirm resolver]",
           "sk run <task> [arguments...] [--args JSON]",
@@ -417,6 +430,23 @@ export async function codeMode(command: string, args: string[]) {
           } finally {
             await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
           }
+        },
+        async (ref, lookupPolicies) => {
+          const { server, tool } = toolReference(ref);
+          const { entry, native } = toolResolver(lookupPolicies)(ref);
+          mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+          dir ??= mkdtempSync(join(stateDir(), "cm-"));
+          const ctx = await gateway(dir, server, entry, lookupPolicies.get(server), new Set(), true, native, new Set([tool]));
+          gateways.set(ref, ctx);
+          const schema = ctx.tools.find(t => t.name === tool);
+          if (!schema) throw Error("tool unavailable or denied: " + ref);
+          return {
+            requiresConfirmation: confirmation(server, schema, entry),
+            async lookup(library, approved, signal) {
+              if (approved) ctx.confirmed.add(server + "." + tool);
+              return toolResult(ctx, tool, { libraryName: library, query: library + " documentation" }, signal);
+            },
+          };
         },
       );
     }
