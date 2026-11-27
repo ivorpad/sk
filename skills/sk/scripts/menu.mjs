@@ -72,8 +72,9 @@ const TARGETS = {
       file: join(homes.codex, "config.toml"),
       table: '[plugins."lib@sk"]',
       block: '\n# The sk skill library in the $ picker, written by `sk sync` ("menu" in sk\'s manifest).\n[plugins."lib@sk"]\nenabled = true\n',
-      // The plugin named in any way TOML allows: its own table, a dotted key, or a key of [plugins].
-      named: /^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])lib@sk\1[ \t]*\]|^[ \t]*plugins[ \t]*\.[ \t]*(["'])lib@sk\2|^[ \t]*(["'])lib@sk\3[ \t]*[=.]/m,
+      // The plugin named on any line that is not a comment. TOML has many spellings for one table
+      // (quoted, dotted, inline), and a second definition is a file Codex cannot read.
+      named: /^[^#\n]*lib@sk/m,
       header: /^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])lib@sk\1[ \t]*\][ \t]*$/m,
       // The table as sync wrote it and nothing added to it, with or without the comment above it.
       written: /(?:\n# The sk skill library in the \$ picker[^\n]*)?\n\[plugins\."lib@sk"\]\nenabled = true\n(?=\n*(?:\[|$))/,
@@ -195,7 +196,9 @@ function drop(root, path, files) {
 
 // The agent's config file with one change, written beside it and swapped in
 // with the mode it had, so a secret in it is never left readable by others.
-function rewrite(file, text) {
+function rewrite(link, text) {
+  // A config kept elsewhere and linked in (a dotfiles folder) stays a link: the file it leads to is the one replaced.
+  const file = existsSync(link) ? real(link) : link;
   let mode = 0o600;
   try {
     mode = statSync(file).mode & 0o777;
@@ -272,7 +275,8 @@ function build(agent, target, skills, { dry, unattended }) {
       }
     } else {
       const at = header.exec(text);
-      if (at && /^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0])) said.push(`${table} is switched off in ${file}, so ${agent} does not list the library`);
+      if (!at) said.push(`${file} names lib@sk in its own way, so sync adds nothing there; ${agent} lists the library when that entry has enabled = true`);
+      else if (/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0])) said.push(`${table} is switched off in ${file}, so ${agent} does not list the library`);
     }
   }
   return said;

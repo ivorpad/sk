@@ -2,7 +2,7 @@
 // "menu": the whole library in Codex's and Cursor's own pickers, as entries the model is never shown.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -213,11 +213,28 @@ test("Codex: the config line is added once, kept when the user switches the plug
   assert.equal(existsSync(join(w.home, ".codex", "plugins", "cache")), true);
 
   // The plugin named in another spelling TOML allows, or switched off that way: never a second definition.
-  for (const own of ["[plugins.'lib@sk']\nenabled = false\n", '[plugins]\n"lib@sk" = { enabled = false }\n', 'plugins."lib@sk".enabled = false\n', '[ plugins."lib@sk" ]\nenabled = false\n']) {
+  for (const own of ["[plugins.'lib@sk']\nenabled = false\n", '[plugins]\n"lib@sk" = { enabled = false }\n', 'plugins."lib@sk".enabled = false\n', '["plugins"."lib@sk"]\nenabled = false\n', 'plugins = { "lib@sk" = { enabled = false } }\n']) {
     writeFileSync(config, own);
     w.write({ menu: ["codex"] });
-    assert.equal(w.sk("sync").status, 0);
+    assert.match(w.sk("sync").stdout, /config\.toml names lib@sk in its own way, so sync adds nothing there|is switched off in/);
     assert.equal(readFileSync(config, "utf8"), own);
+  }
+  writeFileSync(config, '[ plugins."lib@sk" ]\nenabled = false\n');
+  assert.match(w.sk("sync").stdout, /is switched off in/);
+  assert.equal(readFileSync(config, "utf8"), '[ plugins."lib@sk" ]\nenabled = false\n');
+
+  // A config that is a link to a file kept elsewhere stays a link, and the file it leads to gets the table.
+  if (process.platform !== "win32") {
+    const kept = join(w.root, "dotfiles-config.toml");
+    writeFileSync(kept, 'model = "y"\n', { mode: 0o600 });
+    rmSync(config);
+    rmSync(`${config}.bak-sk-menu`);
+    symlinkSync(kept, config);
+    assert.equal(w.sk("sync").status, 0);
+    assert.equal(lstatSync(config).isSymbolicLink(), true);
+    assert.match(readFileSync(kept, "utf8"), /^model = "y"\n\n# The sk skill library.*\n\[plugins\."lib@sk"\]\nenabled = true\n$/);
+    assert.equal(statSync(kept).mode & 0o777, 0o600);
+    rmSync(config);
   }
   // A comment that mentions it is not the table.
   writeFileSync(config, '# [plugins."lib@sk"]\n');
