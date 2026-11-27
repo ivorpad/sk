@@ -120,3 +120,24 @@ test("lint takes a library folder, a skill name, and --all, and says so when not
   assert.match(none.stderr, /no skill at or named no-such-skill/);
   assert.equal(w.run("--fix").status, 2);
 });
+
+test("a skill marked as reference material is not asked for steps, a done line or a recovery table, and is still held to the rest", () => {
+  const guide = `---
+name: release-notes
+description: Guide to the release notes format. Use when writing or reviewing release notes.
+metadata:
+  sk-kind: reference
+---
+
+# Release notes format
+
+Each line names one change. Group lines by area, because readers scan by area.
+`;
+  const w = world(guide);
+  assert.deepEqual(rules(w.run(w.dir, "--json")), []);
+  assert.equal(w.run(w.dir).status, 0);
+  const loud = world(guide.replace("Each line names one change.", "You MUST name one change per line."));
+  assert.deepEqual(rules(loud.run(loud.dir, "--json")), ["shouting"]);
+  const unmarked = world(guide.replace("metadata:\n  sk-kind: reference\n", ""));
+  assert.deepEqual(rules(unmarked.run(unmarked.dir, "--json")), ["done", "recovery-table", "steps"]);
+});

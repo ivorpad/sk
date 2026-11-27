@@ -58,6 +58,10 @@ function files(dir, rel = "") {
 
 // Every rule: an id, whether breaking it is an error, and a function that
 // returns the messages for one skill.
+// A skill that is reference material, a guide to an API or a tool with no
+// procedure of its own, says so with `sk-kind: reference` under metadata, and
+// the three rules that ask for a procedure do not apply to it.
+const PROCEDURE = ["done", "steps", "recovery-table"];
 const RULES = [
   ["frontmatter", "error", ({ fm }) => (fm.missing ? ["SKILL.md has no frontmatter block"] : [])],
   ["name", "error", ({ fm }) => (fm.missing || /^[a-z0-9]+(-[a-z0-9]+)*$/.test(fm.fields.name ?? "") ? [] : [`name "${fm.fields.name ?? ""}" is not lowercase words joined by hyphens`])],
@@ -186,7 +190,8 @@ function check(dir) {
   const text = readFileSync(join(dir, "SKILL.md"), "utf8");
   const fm = frontmatter(text);
   const skill = { dir, text, fm, body: fm.body, words: prose(fm.body), all: files(dir) };
-  return RULES.flatMap(([rule, level, run]) => run(skill).map((message) => ({ rule, level, message })));
+  const reference = /^metadata:\s*\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+sk-kind:[ \t]*["']?reference\b/m.test(`${/^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ""}\n`);
+  return RULES.filter(([rule]) => !(reference && PROCEDURE.includes(rule))).flatMap(([rule, level, run]) => run(skill).map((message) => ({ rule, level, message })));
 }
 
 // The skill folders a target names: one skill, or every skill under a folder.

@@ -219,7 +219,7 @@ Installed skills put their descriptions in every session again, which is the cos
 | `mcp-json`, `overlays` | error | No `.mcp.json`, and no folder of per-model wording |
 | `portable` | warning | No path from one machine |
 
-Wording inside code fences and code spans isn't read as wording. In a skills repository's CI:
+Wording inside code fences and code spans isn't read as wording. A skill that is reference material, a guide to an API or a tool with no procedure of its own, says so with `sk-kind: reference` under `metadata`, and `done`, `steps` and `recovery-table` don't apply to it. In a skills repository's CI:
 
 ```yaml
 - uses: actions/setup-node@v4
