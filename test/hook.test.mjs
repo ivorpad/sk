@@ -120,7 +120,7 @@ test("Codex: a skill is found by its frontmatter name too, and inside quotes or 
   const w = world();
   mkdirSync(join(w.lib, "qa", "web-qa-explain"), { recursive: true });
   writeFileSync(join(w.lib, "qa", "web-qa-explain", "SKILL.md"), "---\nname: web-qa\ndescription: x\n---\n");
-  quiet(w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, prompt: 'use $web-qa, then ($vault) and "$commit".' }));
+  w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, prompt: 'use $web-qa, then ($vault) and "$commit".' });
   assert.deepEqual(w.usage().map((r) => [r.skill, r.path]), [
     ["web-qa-explain", "qa/web-qa-explain"],
     ["vault", "security/vault"],
@@ -161,4 +161,40 @@ test("a skill sk cannot find is labelled unknown, and values that are not names 
     ["vault", "library", null, null],
   ]);
   assert.equal(readFileSync(join(w.state, "usage.jsonl"), "utf8").includes(CANARY), false);
+});
+
+test("Codex: a $name for a library skill Codex does not hold is handed to the model for that turn, and one it holds is left to Codex", () => {
+  const w = world();
+  mkdirSync(join(w.lib, "big", "long"), { recursive: true });
+  writeFileSync(join(w.lib, "big", "long", "SKILL.md"), `---\nname: long\ndescription: x\n---\n${"A line of the long skill.\n".repeat(400)}`);
+  mkdirSync(join(w.lib, "eng", "pack", ".claude-plugin"), { recursive: true });
+  writeFileSync(join(w.lib, "eng", "pack", ".claude-plugin", "plugin.json"), "{}");
+  mkdirSync(join(w.lib, "eng", "pack", "skills", "mode"), { recursive: true });
+  writeFileSync(join(w.lib, "eng", "pack", "skills", "mode", "SKILL.md"), '---\nname: "pack:mode"\ndescription: x\n---\n# Mode\n');
+  // Installed in Codex's own folder: Codex loads it, the hook says nothing.
+  mkdirSync(join(w.home, ".codex", "skills"), { recursive: true });
+  symlinkSync(join(w.lib, "git", "commit"), join(w.home, ".codex", "skills", "commit"));
+  const submit = (prompt) => w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t9", prompt_id: undefined, prompt });
+  quiet(submit("$commit this and print $HOME and $nothing"));
+
+  const one = submit(`$vault ${CANARY}`);
+  assert.equal(one.status, 0);
+  assert.match(one.stdout, /^<skill>\n<name>vault<\/name>\n<path>.*security\/vault\/SKILL\.md<\/path>\n/);
+  assert.match(one.stdout, /Its SKILL\.md, in full:\n---\nname: vault/);
+  assert.match(one.stdout, /<\/skill>\n$/);
+  assert.equal(one.stdout.includes(CANARY), false);
+  // A long skill is named and read from disk: Codex cuts hook output at about 2,500 tokens.
+  const long = submit("$long now");
+  assert.match(long.stdout, /Its SKILL\.md is 40\d lines: read all of .*big\/long\/SKILL\.md before you act\./);
+  assert.ok(long.stdout.length < 1200);
+  // A bundle skill by its prefixed name, and two skills in one prompt.
+  const two = submit("$pack:mode then $vault");
+  assert.equal(two.stdout.match(/<skill>/g).length, 2);
+  assert.match(two.stdout, /<name>pack:mode<\/name>/);
+  assert.deepEqual(
+    w.usage().map((r) => [r.skill, r.via]),
+    [["commit", "dollar"], ["vault", "sk-inject"], ["long", "sk-inject"], ["mode", "sk-inject"]],
+  );
+  // Nothing was put in any agent's folder.
+  assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["commit"]);
 });

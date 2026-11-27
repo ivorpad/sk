@@ -9,9 +9,15 @@
 // Codex: UserPromptSubmit, for each $name in the prompt that is a skill. Codex
 // has no event for a skill the model picks itself.
 //
-// A hook must never hold up or change the session: no output, exit code 0, and
-// a failure leaves one line in hook-errors.log.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+// Codex only: a $name that is a library skill Codex does not hold is injected.
+// Codex resolves $name against its own skill folders and nothing else, and it
+// gives the model whatever a UserPromptSubmit hook prints as context for that
+// turn. So the hook prints the skill. Nothing of the library is installed, and
+// nothing is in context until the skill is called.
+//
+// Otherwise a hook must never hold up or change the session: no output, exit
+// code 0, and a failure leaves one line in hook-errors.log.
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { skillsIn } from "./library.mjs";
 import { agentHomes, stateDir as stateFolder } from "./paths.mjs";
@@ -104,20 +110,58 @@ function claude(event) {
   return [];
 }
 
-function codex(event) {
+// Is this skill folder one Codex loads by itself: an entry of one of its skill
+// folders that is the skill, or leads to a folder that holds it?
+function codexHolds(dir, roots) {
+  const at = real(dir);
+  return roots.some((root) => {
+    let names = [];
+    try {
+      names = readdirSync(root);
+    } catch {}
+    return names.some((n) => {
+      const entry = real(join(root, n));
+      return entry && at && (at === entry || (at + sep).startsWith(entry + sep));
+    });
+  });
+}
+
+// A skill as the context a hook hands Codex for one turn. Codex cuts hook
+// output off at about 2,500 tokens, so a long skill is named and read from
+// disk, and a short one is given whole.
+function injected(name, dir) {
+  const at = real(dir) ?? dir;
+  const file = join(at, "SKILL.md");
+  const text = readFileSync(file, "utf8");
+  const head = [
+    "<skill>",
+    `<name>${name}</name>`,
+    `<path>${file}</path>`,
+    `The user called the skill "${name}" with $${name}. It is not installed in Codex: sk hands it over for this request only.`,
+    `Follow it as your instructions for this request. Its other files are in ${at}; read relative paths from there.`,
+  ];
+  const body = text.length <= 6000 ? ["Its SKILL.md, in full:", text.trimEnd()] : [`Its SKILL.md is ${text.split("\n").length} lines: read all of ${file} before you act.`];
+  return [...head, ...body, "</skill>"].join("\n");
+}
+
+function codex(event, inject) {
   if (event.hook_event_name !== "UserPromptSubmit") return [];
   const homes = agentHomes();
   // $name at the start, after a space, or after an opening quote or bracket.
   // Pasted shell text with a $variable that is also a skill's name counts too:
   // the prompt is all Codex shows a hook, so it cannot be told apart from a pick.
   const prompt = typeof event.prompt === "string" ? event.prompt : "";
-  const names = new Set([...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]));
+  // A bundle skill carries its prefix: $pstack:poteto-mode.
+  const names = new Set([...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-z0-9][a-z0-9-]*(?::[a-z0-9][a-z0-9-]*)?)/g)].map((m) => m[1]));
+  const roots = [join(homes.codex, "skills"), join(homes.shared, "skills")];
   const records = [];
   for (const name of names) {
-    const dir =
-      [join(homes.codex, "skills", name), join(homes.shared, "skills", name)].find((d) => existsSync(join(d, "SKILL.md"))) ??
-      inLibrary(name);
-    if (dir) records.push({ ...identify(dir), trigger: "user", via: "dollar" });
+    const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
+    const dir = own ?? inLibrary(name);
+    if (!dir) continue;
+    const held = Boolean(own) || codexHolds(dir, roots);
+    records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });
+    if (!held) inject.push(injected(name, dir));
   }
   return records;
 }
@@ -127,7 +171,10 @@ export function hook(agent) {
   try {
     const event = JSON.parse(readFileSync(0, "utf8"));
     name = String(event.hook_event_name);
-    const records = agent === "claude" ? claude(event) : agent === "codex" ? codex(event) : [];
+    const inject = [];
+    const records = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
+    // First, so a problem writing the log below cannot keep the skill from the model.
+    if (inject.length > 0) process.stdout.write(`${inject.join("\n\n")}\n`);
     if (records.length === 0) return 0;
     mkdirSync(stateDir, { recursive: true });
     const file = join(stateDir, "usage.jsonl");
