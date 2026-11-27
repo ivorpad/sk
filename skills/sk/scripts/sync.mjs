@@ -304,7 +304,12 @@ function expose(manifest, sources, { dry }) {
   const point = (path, target) => {
     if (linkText(path) === target) return false;
     if (!dry) {
-      rmSync(path, { recursive: true, force: true });
+      // Only a link is replaced, or the folder of links sync itself made for several sources.
+      if (linkText(path) !== undefined) rmSync(path);
+      else if (existsSync(path)) {
+        if (readdirSync(path).some((n) => linkText(join(path, n)) === undefined)) throw new Error(`${path} holds files sync did not put there; move it away`);
+        rmSync(path, { recursive: true });
+      }
       mkdirSync(dirname(path), { recursive: true });
       symlinkSync(target, path, "dir");
     }
