@@ -284,6 +284,14 @@ The log excludes prompts, commands, tool output, file contents and paths outside
 
 Run `sk uninstall --hooks` to restore the files from setup. An untouched config returns byte for byte. After an ordinary settings edit, sk removes its own hooks and keeps the new settings. The local usage history remains available.
 
+### Daily skill statistics
+
+Run `sk stats` for today's local usage, or `sk stats vault --day 2026-11-27` for one skill and calendar day. A library-relative path selects one of several skills with the same name. Add `--json` for the per-skill totals and harness breakdown.
+
+Usage counts invocations and distinct sessions on this machine. Retention counts days used in the 28 calendar days ending on the selected date. Co-use counts distinct sessions shared with another skill. The report lists tool failures, tools, models, versions and logged adds and removals. Latency runs from the load to its verdict or observed end of turn. It reports the median and the nearest-rank 90th percentile. A tool can contribute to two skills active in the same turn.
+
+Cost and context are mean USD and mean input tokens per measured invocation. Each sample needs a reading on either side of the load in the same session. When the client supplies request increments, sk accumulates them first. It uses session totals when both streams are available. Claude, Cursor and OpenCode report cache tokens separately from ordinary input. Codex includes cached input in its input count. Cursor's counters are scoped to its generation, so loads without a comparable pair show `unknown`. Counts beside each measure show its coverage. Historical skill receipts still contribute usage, retention, versions and co-use.
+
 ## Why not just `npx skills use`
 
 `sk` calls `npx skills@1.9.0 use` for a registry skill and builds the same prompt itself for a library one, so the skill still isn't installed. The release is pinned, and a runner that hasn't answered in 90 seconds (`$SK_RUNNER_TIMEOUT`, in milliseconds) is stopped with an error instead of hanging the agent. What it adds:

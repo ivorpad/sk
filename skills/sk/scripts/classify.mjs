@@ -202,11 +202,16 @@ export function classify(call, files, start, wasWritten) {
     } catch {
       continue;
     }
-    if (!st.isFile() || !(wasWritten(id) || (start && st.birthtimeMs > start))) continue;
+    if (!st.isFile()) continue;
+    const made = wasWritten(id) || (start && st.birthtimeMs > start);
+    // APFS clones can inherit the source birth time. A newer change time
+    // only counts when the bytes also match a particular shipped file.
+    if (!made && !(start && st.ctimeMs > start)) continue;
     const candidates = files.filter((f) => f.size === st.size);
     const digest = candidates.length && fingerprint(path).digest;
     const copy = candidates.find((f) => f.digest === digest);
-    evidence.push(copy ? { class: "copy", path: copy.path, runnable: copy.runnable } : { class: "session-file" });
+    if (copy) evidence.push({ class: "copy", path: copy.path, runnable: copy.runnable });
+    else if (made) evidence.push({ class: "session-file" });
   }
   if (call.length) evidence.push({ class: "inline", length: call.length });
   return evidence;

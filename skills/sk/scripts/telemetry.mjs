@@ -192,7 +192,7 @@ export function record(agent, e, loads) {
       }
       const files = dir ? inventory(dir, aliases) : [];
       state.loads.push({ skill: skill.skill, path: skill.path, turn: prompt, files, evidence: [] });
-      emit("skill", { ...skill, shipped: files.map(({ path, runnable }) => ({ path, runnable })) });
+      emit("skill", { ...skill, ...(kind === "tool" && { call: id(e.tool_use_id) }), shipped: files.map(({ path, runnable }) => ({ path, runnable })) });
     }
     if (kind === "tool" || kind === "begin") {
       const tool = id(e.tool_name);
