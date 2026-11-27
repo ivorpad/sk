@@ -122,7 +122,7 @@ test("with a Phoenix sink, hooks send each event to project sk and keep no usage
   assert.equal(bash.parent_id, skill.context.span_id);
   // Each prompt opens a trace whose AGENT root spans the turn; the session's
   // start and end sit in a trace of their own.
-  const turnRoot = received.find((s) => s.name === "turn")!;
+  const turnRoot = received.find((s) => s.attributes["sk.event"] === "turn")!;
   assert.equal(turnRoot.parent_id, null);
   assert.equal(turnRoot.attributes["openinference.span.kind"], "AGENT");
   assert.equal(turnRoot.attributes["sk.row"], undefined);
@@ -134,6 +134,13 @@ test("with a Phoenix sink, hooks send each event to project sk and keep no usage
   const start = received.find((s) => s.attributes["sk.event"] === "session-start")!;
   assert.notEqual(start.context.trace_id, turnRoot.context.trace_id);
   assert.equal(received.find((s) => s.attributes["sk.event"] === "verdict")!.name, "verdict: sample");
+  // Every span says where the session ran: the directory and its project name.
+  const project = root.split("/").pop();
+  for (const s of received) {
+    assert.equal(s.attributes["sk.dir"], root, String(s.name));
+    assert.equal(s.attributes["sk.project"], project, String(s.name));
+  }
+  assert.equal(turnRoot.name, "turn: " + project);
   // Phoenix's Sessions view groups spans by the OpenInference session.id.
   const ids = new Set(received.map((s) => s.attributes["session.id"]));
   assert.equal(ids.size, 1);

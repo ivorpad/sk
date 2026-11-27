@@ -39,7 +39,17 @@ export type UsageRow = {
 /** Token counts one span adds, in OpenInference terms, so Phoenix can sum them per session. */
 export type Tokens = { prompt: number; completion: number; cacheRead: number; cacheWrite: number };
 /** A prompt's trace while its turn is open. Its AGENT root span is sent when the turn closes. */
-type OpenTurn = { traceId: string; id: string; start: string; agent: string; session: string | null; prompt: string | null; model: unknown };
+type OpenTurn = {
+  traceId: string;
+  id: string;
+  start: string;
+  agent: string;
+  session: string | null;
+  prompt: string | null;
+  model: unknown;
+  dir: unknown;
+  project: unknown;
+};
 /** What a session remembers between hook processes: its open turn, the turn's last skill load and running token totals. */
 export type Memory = { turn?: OpenTurn; skill?: { traceId: string; id: string }; totals?: Record<string, Tokens> };
 /** A record with its place in a trace, ready to become a span in another process. */
@@ -147,6 +157,8 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
       session: pseudonym(row.session),
       prompt: pseudonym(row.prompt),
       model: row.model ?? null,
+      dir: row.dir ?? null,
+      project: row.project ?? null,
     };
   }
   const open = SESSION_EVENTS.has(event) ? undefined : memory.turn;
@@ -203,6 +215,10 @@ export function spanFor({ row, traceId, spanId, parentId, tokens, start }: Place
   // Phoenix's Sessions view groups spans by this OpenInference attribute.
   if (typeof row.session === "string") attributes["session.id"] = row.session;
   for (const k of NAMES) if (safeName(row[k])) attributes["sk." + k] = row[k];
+  for (const k of ["dir", "project"]) {
+    const v = row[k];
+    if (typeof v === "string" && v.length <= 1000) attributes["sk." + k] = v;
+  }
   for (const k of COUNTERS) {
     const n = row[k];
     if (typeof n === "number" && Number.isFinite(n)) attributes["sk." + k] = n;
@@ -210,7 +226,12 @@ export function spanFor({ row, traceId, spanId, parentId, tokens, start }: Place
   const at = Date.parse(row.ts);
   const duration = typeof row.durationMs === "number" && Number.isFinite(row.durationMs) ? Math.max(0, row.durationMs) : 0;
   return {
-    name: event === "verdict" ? `verdict: ${attributes["sk.skill"] ?? "unknown"}` : String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
+    name:
+      event === "verdict"
+        ? `verdict: ${attributes["sk.skill"] ?? "unknown"}`
+        : event === "turn" && attributes["sk.project"]
+          ? `turn: ${attributes["sk.project"]}`
+          : String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
     kind: 0,
     spanContext: () => ({ traceId, spanId, traceFlags: 1 }),
     ...(parentId && { parentSpanContext: { traceId, spanId: parentId, traceFlags: 1 } }),

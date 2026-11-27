@@ -3062,7 +3062,9 @@ function place(row, memory) {
       agent: row.agent,
       session: pseudonym(row.session),
       prompt: pseudonym(row.prompt),
-      model: row.model ?? null
+      model: row.model ?? null,
+      dir: row.dir ?? null,
+      project: row.project ?? null
     };
   }
   const open = SESSION_EVENTS.has(event) ? void 0 : memory.turn;
@@ -3108,6 +3110,10 @@ function spanFor({ row, traceId, spanId, parentId, tokens, start }, seq = 0) {
   }
   if (typeof row.session === "string") attributes["session.id"] = row.session;
   for (const k of NAMES) if (safeName(row[k])) attributes["sk." + k] = row[k];
+  for (const k of ["dir", "project"]) {
+    const v = row[k];
+    if (typeof v === "string" && v.length <= 1e3) attributes["sk." + k] = v;
+  }
   for (const k of COUNTERS) {
     const n = row[k];
     if (typeof n === "number" && Number.isFinite(n)) attributes["sk." + k] = n;
@@ -3115,7 +3121,7 @@ function spanFor({ row, traceId, spanId, parentId, tokens, start }, seq = 0) {
   const at = Date.parse(row.ts);
   const duration = typeof row.durationMs === "number" && Number.isFinite(row.durationMs) ? Math.max(0, row.durationMs) : 0;
   return {
-    name: event === "verdict" ? `verdict: ${attributes["sk.skill"] ?? "unknown"}` : String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
+    name: event === "verdict" ? `verdict: ${attributes["sk.skill"] ?? "unknown"}` : event === "turn" && attributes["sk.project"] ? `turn: ${attributes["sk.project"]}` : String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
     kind: 0,
     spanContext: () => ({ traceId, spanId, traceFlags: 1 }),
     ...parentId && { parentSpanContext: { traceId, spanId: parentId, traceFlags: 1 } },
@@ -3302,7 +3308,8 @@ import {
   statSync as statSync10,
   writeFileSync as writeFileSync8
 } from "node:fs";
-import { join as join16 } from "node:path";
+import { spawnSync as spawnSync6 } from "node:child_process";
+import { basename as basename4, join as join16 } from "node:path";
 function append(record2, memory = {}) {
   if (sink()) {
     const placed = place(record2, memory);
@@ -3418,6 +3425,10 @@ function sweep() {
     }
   }
 }
+function projectOf(dir) {
+  const git2 = spawnSync6("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", timeout: 2e3, stdio: ["ignore", "pipe", "ignore"] });
+  return basename4(git2.status === 0 && git2.stdout.trim() ? git2.stdout.trim() : dir);
+}
 function record(agent, e, loads) {
   const name = e.hook_event_name;
   const kind = kinds.get(name);
@@ -3432,12 +3443,17 @@ function record(agent, e, loads) {
       state2.completed = [];
     }
     state2.model = modelName(e.model) ?? state2.model;
+    const cwd = typeof e.cwd === "string" ? e.cwd : typeof e.workspace_roots?.[0] === "string" ? e.workspace_roots[0] : null;
+    if (cwd && cwd !== state2.dir) {
+      state2.dir = cwd;
+      state2.project = projectOf(cwd);
+    }
     const flush = () => {
       for (const row of state2.awaitingModel ?? []) append({ ...row, model: state2.model ?? null }, state2.otlp ??= {});
       delete state2.awaitingModel;
     };
     const emit = (event, fields = {}) => {
-      const row = { ts, agent, session, prompt: prompt ?? state2.turn ?? null, model: state2.model ?? null, event, ...fields };
+      const row = { ts, agent, session, prompt: prompt ?? state2.turn ?? null, model: state2.model ?? null, dir: state2.dir ?? null, project: state2.project ?? null, event, ...fields };
       if (!state2.model && session && state2.start && !["end", "stop"].includes(kind)) (state2.awaitingModel ??= []).push(row);
       else {
         flush();
@@ -3565,7 +3581,7 @@ var init_telemetry = __esm({
 
 // src/hook.mjs
 import { appendFileSync as appendFileSync4, existsSync as existsSync15, mkdirSync as mkdirSync11, readdirSync as readdirSync7, readFileSync as readFileSync15, realpathSync as realpathSync10 } from "node:fs";
-import { basename as basename4, dirname as dirname9, join as join17, relative as relative3, sep as sep2, resolve as resolve8 } from "node:path";
+import { basename as basename5, dirname as dirname9, join as join17, relative as relative3, sep as sep2, resolve as resolve8 } from "node:path";
 function real3(path) {
   try {
     return realpathSync10(path);
@@ -3577,12 +3593,12 @@ function identify(dir) {
   const at = real3(dir);
   for (const root of libraries().map(real3).filter(Boolean)) {
     if (at && (at + sep2).startsWith(root + sep2)) {
-      return { dir: at, skill: basename4(at), path: relative3(root, at).split(sep2).join("/"), source: "library", ...stamp(at) };
+      return { dir: at, skill: basename5(at), path: relative3(root, at).split(sep2).join("/"), source: "library", ...stamp(at) };
     }
     const known = skillsIn(root).find((s) => real3(s.dir) === at);
     if (known) return { dir: at, skill: known.name, path: known.path, source: "library", ...stamp(at) };
   }
-  return { dir: at, skill: basename4(at), path: null, source: "user", ...stamp(at) };
+  return { dir: at, skill: basename5(at), path: null, source: "user", ...stamp(at) };
 }
 function inLibrary(name) {
   for (const root of libraries()) {
@@ -3721,7 +3737,7 @@ function extraLoads(agent, event) {
     const loads = names.flatMap((n) => picked(n, "slash"));
     if (agent === "cursor" && Array.isArray(event.attachments)) {
       for (const a of event.attachments)
-        if (typeof a?.file_path === "string" && basename4(a.file_path) === "SKILL.md")
+        if (typeof a?.file_path === "string" && basename5(a.file_path) === "SKILL.md")
           loads.push(...fromFiles(agent, [resolve8(event.cwd ?? ".", a.file_path)], "user"));
     }
     return loads;
@@ -3731,7 +3747,7 @@ function extraLoads(agent, event) {
   return fromFiles(agent, paths, "agent");
 }
 function fromFiles(agent, paths, trigger) {
-  const files4 = paths.filter((p) => basename4(p) === "SKILL.md" && existsSync15(p)).map(real3).filter(Boolean);
+  const files4 = paths.filter((p) => basename5(p) === "SKILL.md" && existsSync15(p)).map(real3).filter(Boolean);
   if (!files4.length) return [];
   const homes = agentHomes();
   return catalog().flatMap((s) => {
@@ -3954,7 +3970,7 @@ var init_launch = __esm({
 
 // src/lint.mjs
 import { existsSync as existsSync18, readdirSync as readdirSync8, readFileSync as readFileSync18, statSync as statSync11 } from "node:fs";
-import { basename as basename5, join as join20, relative as relative4, resolve as resolve9, sep as sep3 } from "node:path";
+import { basename as basename6, join as join20, relative as relative4, resolve as resolve9, sep as sep3 } from "node:path";
 function frontmatter2(text) {
   const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
   const fields = {};
@@ -4035,7 +4051,7 @@ function lint(args2) {
     const known = libraries().flatMap((root) => skillsIn(root));
     dirs = wanted2.flatMap(([name, entry3]) => known.filter((s) => entry3.path ? s.path === entry3.path : s.name === name).slice(0, 1).map((s) => s.dir));
   }
-  const results = dirs.map((dir) => ({ skill: basename5(dir), dir, findings: check(dir) }));
+  const results = dirs.map((dir) => ({ skill: basename6(dir), dir, findings: check(dir) }));
   const count3 = (level) => results.reduce((n, r) => n + r.findings.filter((f) => f.level === level).length, 0);
   const failed = (r) => r.findings.some((f) => f.level === "error" || flags.includes("--strict"));
   if (flags.includes("--json")) {
@@ -4063,7 +4079,7 @@ var init_lint = __esm({
     RULES = [
       ["frontmatter", "error", ({ fm }) => fm.missing ? ["SKILL.md has no frontmatter block"] : []],
       ["name", "error", ({ fm }) => fm.missing || /^[a-z0-9]+(-[a-z0-9]+)*$/.test(fm.fields.name ?? "") ? [] : [`name "${fm.fields.name ?? ""}" is not lowercase words joined by hyphens`]],
-      ["name-folder", "warning", ({ fm, dir }) => fm.fields.name && fm.fields.name !== basename5(dir) ? [`name "${fm.fields.name}" differs from the folder "${basename5(dir)}"`] : []],
+      ["name-folder", "warning", ({ fm, dir }) => fm.fields.name && fm.fields.name !== basename6(dir) ? [`name "${fm.fields.name}" differs from the folder "${basename6(dir)}"`] : []],
       [
         "description",
         "error",
@@ -4143,7 +4159,7 @@ var init_lint = __esm({
           return ok ? [] : ["no error recovery table (a table of what fails and what to do then)"];
         }
       ],
-      ["mcp-json", "error", ({ all }) => all.filter((f) => basename5(f) === ".mcp.json").map((f) => `${f}: a skill must not install tool servers`)],
+      ["mcp-json", "error", ({ all }) => all.filter((f) => basename6(f) === ".mcp.json").map((f) => `${f}: a skill must not install tool servers`)],
       ["overlays", "error", ({ all }) => all.some((f) => f.startsWith("overlays/")) ? ["overlays/ holds per-model wording; keep one model-neutral SKILL.md"] : []],
       [
         "reference-eager",
@@ -4157,10 +4173,10 @@ var init_lint = __esm({
         "reference-depth",
         "error",
         ({ dir, all }) => {
-          const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename5(f));
+          const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename6(f));
           const deep = all.filter((f) => f.endsWith(".md") && f !== "SKILL.md" && !human(f)).flatMap((f) => {
             const text = prose(readFileSync18(join20(dir, f), "utf8"));
-            const links = [...text.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename5(l) !== "SKILL.md" && !human(l));
+            const links = [...text.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename6(l) !== "SKILL.md" && !human(l));
             return links.length > 0 ? [`${f} links to ${links[0]}`] : [];
           });
           const out2 = deep.length > 0 ? [`${deep.length} reference file(s) link to another, first: ${deep[0]}; reference files are one level deep`] : [];
@@ -4861,7 +4877,7 @@ var init_find = __esm({
   }
 });
 
-// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js
+// node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
   const len = text.length;
   let pos = 0, value = "", tokenOffset = 0, token = 16, lineNumber = 0, lineStartOffset = 0, tokenLineStartOffset = 0, prevTokenLineStartOffset = 0, scanError = 0;
@@ -5200,7 +5216,7 @@ function isDigit(ch) {
 }
 var CharacterCodes;
 var init_scanner = __esm({
-  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
+  "node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
     "use strict";
     (function(CharacterCodes2) {
       CharacterCodes2[CharacterCodes2["lineFeed"] = 10] = "lineFeed";
@@ -5287,10 +5303,10 @@ var init_scanner = __esm({
   }
 });
 
-// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js
+// node_modules/jsonc-parser/lib/esm/impl/string-intern.js
 var cachedSpaces, maxCachedValues, cachedBreakLinesWithSpaces, supportedEols;
 var init_string_intern = __esm({
-  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
+  "node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
     cachedSpaces = new Array(20).fill(0).map((_, index2) => {
       return " ".repeat(index2);
     });
@@ -5323,7 +5339,7 @@ var init_string_intern = __esm({
   }
 });
 
-// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js
+// node_modules/jsonc-parser/lib/esm/impl/format.js
 function format(documentText, range, options2) {
   let initialIndentLevel;
   let formatText;
@@ -5559,14 +5575,14 @@ function isEOL(text, offset) {
   return "\r\n".indexOf(text.charAt(offset)) !== -1;
 }
 var init_format = __esm({
-  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js"() {
+  "node_modules/jsonc-parser/lib/esm/impl/format.js"() {
     "use strict";
     init_scanner();
     init_string_intern();
   }
 });
 
-// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js
+// node_modules/jsonc-parser/lib/esm/impl/parser.js
 function getLocation(text, position) {
   const segments = [];
   const earlyReturnException = new Object();
@@ -6215,7 +6231,7 @@ function getNodeType(value) {
 }
 var ParseOptions;
 var init_parser = __esm({
-  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
+  "node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
     "use strict";
     init_scanner();
     (function(ParseOptions2) {
@@ -6226,7 +6242,7 @@ var init_parser = __esm({
   }
 });
 
-// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js
+// node_modules/jsonc-parser/lib/esm/impl/edit.js
 function setProperty(text, originalPath, value, options2) {
   const path = originalPath.slice();
   const errors = [];
@@ -6370,14 +6386,14 @@ function applyEdit(text, edit3) {
   return text.substring(0, edit3.offset) + edit3.content + text.substring(edit3.offset + edit3.length);
 }
 var init_edit = __esm({
-  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
+  "node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
     "use strict";
     init_format();
     init_parser();
   }
 });
 
-// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js
+// node_modules/jsonc-parser/lib/esm/main.js
 var main_exports = {};
 __export(main_exports, {
   ParseErrorCode: () => ParseErrorCode,
@@ -6463,7 +6479,7 @@ function applyEdits(text, edits) {
 }
 var createScanner2, ScanError, SyntaxKind, getLocation2, parse3, parseTree2, findNodeAtLocation2, findNodeAtOffset2, getNodePath2, getNodeValue2, visit2, stripComments2, ParseErrorCode;
 var init_main = __esm({
-  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js"() {
+  "node_modules/jsonc-parser/lib/esm/main.js"() {
     "use strict";
     init_format();
     init_edit();
@@ -6529,13 +6545,13 @@ var init_main = __esm({
 });
 
 // src/codemode-config.mjs
-import { spawnSync as spawnSync6 } from "node:child_process";
+import { spawnSync as spawnSync7 } from "node:child_process";
 import { createHash as createHash11, randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync21, mkdirSync as mkdirSync14, readFileSync as readFileSync21, realpathSync as realpathSync12, renameSync as renameSync9, rmSync as rmSync8, statSync as statSync12, writeFileSync as writeFileSync12 } from "node:fs";
 import { homedir as homedir6 } from "node:os";
 import { dirname as dirname11, join as join23, resolve as resolve10 } from "node:path";
 function porter(args2) {
-  const run3 = spawnSync6("mcporter", args2, { encoding: "utf8", timeout: 45e3, maxBuffer: 32 * 1024 * 1024 });
+  const run3 = spawnSync7("mcporter", args2, { encoding: "utf8", timeout: 45e3, maxBuffer: 32 * 1024 * 1024 });
   if (run3.error?.code === "ENOENT") throw Error("Code Mode requires mcporter on PATH");
   if (run3.error || run3.status !== 0) throw Error("mcporter could not read the server configuration or schema");
   if (args2.includes("import") && run3.stdout.trim() === "No entries found.") return { entries: [] };
@@ -6744,7 +6760,7 @@ var codemode_exports = {};
 __export(codemode_exports, {
   codeMode: () => codeMode
 });
-import { spawnSync as spawnSync7 } from "node:child_process";
+import { spawnSync as spawnSync8 } from "node:child_process";
 import { randomUUID as randomUUID5 } from "node:crypto";
 import {
   closeSync as closeSync4,
@@ -6813,7 +6829,7 @@ function callTool({ dir, server, entry: entry3, policy, tools, confirmed, multi 
     const file = outputFile(), fd = openSync4(file, "wx", 384);
     let r;
     try {
-      r = spawnSync7(
+      r = spawnSync8(
         "mcporter",
         ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args2), "--output", "json", "--no-oauth"],
         { stdio: ["ignore", fd, "pipe"], timeout: 45e3, maxBuffer: 1024 * 1024 }
@@ -7052,7 +7068,7 @@ __export(service_exports, {
   service: () => service,
   serviceUnit: () => serviceUnit
 });
-import { spawnSync as spawnSync8 } from "node:child_process";
+import { spawnSync as spawnSync9 } from "node:child_process";
 import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync10 } from "node:fs";
 import { homedir as homedir7 } from "node:os";
 import { join as join25 } from "node:path";
@@ -7081,7 +7097,7 @@ function serviceUnit(platform, port) {
   throw Error("Shared HTTP service installation requires launchd or systemd");
 }
 function manage(bin, args2) {
-  const r = spawnSync8(bin, args2, { stdio: "inherit", timeout: 15e3 });
+  const r = spawnSync9(bin, args2, { stdio: "inherit", timeout: 15e3 });
   if (r.error || r.status !== 0) throw Error(bin + " did not complete");
 }
 function service(args2) {
@@ -7144,7 +7160,7 @@ __export(setup_exports, {
   setup: () => setup,
   tested: () => tested
 });
-import { spawnSync as spawnSync9 } from "node:child_process";
+import { spawnSync as spawnSync10 } from "node:child_process";
 import { createHash as createHash12, randomUUID as randomUUID6 } from "node:crypto";
 import {
   accessSync as accessSync2,
@@ -7201,7 +7217,7 @@ function detected(versions = true) {
     }))
       return [];
     if (!versions) return [{ agent, bin }];
-    const p = spawnSync9(bin, ["--version"], {
+    const p = spawnSync10(bin, ["--version"], {
       encoding: "utf8",
       timeout: 7e3
     });
@@ -7821,7 +7837,7 @@ var init_doctor = __esm({
 
 // src/cli.mjs
 var cli_exports = {};
-import { spawnSync as spawnSync10 } from "node:child_process";
+import { spawnSync as spawnSync11 } from "node:child_process";
 import {
   cpSync as cpSync3,
   existsSync as existsSync26,
@@ -7861,12 +7877,12 @@ function run2(cliArgs, { cwd, quiet }) {
     (a) => windows3 && /\s/.test(a) ? `"${a}"` : a
   );
   if (quiet) {
-    return finished(bin, spawnSync10(bin, argv, { stdio: "ignore", shell: windows3, cwd, timeout: RUNNER_TIMEOUT }));
+    return finished(bin, spawnSync11(bin, argv, { stdio: "ignore", shell: windows3, cwd, timeout: RUNNER_TIMEOUT }));
   }
   if (!out) {
-    return finished(bin, spawnSync10(bin, argv, { stdio: "inherit", shell: windows3, timeout: RUNNER_TIMEOUT }));
+    return finished(bin, spawnSync11(bin, argv, { stdio: "inherit", shell: windows3, timeout: RUNNER_TIMEOUT }));
   }
-  const result = spawnSync10(bin, argv, {
+  const result = spawnSync11(bin, argv, {
     stdio: ["ignore", "pipe", "inherit"],
     shell: windows3,
     maxBuffer: 64 * 1024 * 1024,

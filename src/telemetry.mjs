@@ -13,7 +13,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { basename, join } from "node:path";
 import { canonical, classify, inputs, inventory, key, verdict } from "./classify.mjs";
 import { reconcile } from "./transcript.mjs";
 import { stateDir } from "./paths.ts";
@@ -163,6 +164,12 @@ function sweep() {
   }
 }
 
+// A directory's project is its git repository's folder name, else its own name.
+function projectOf(dir) {
+  const git = spawnSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
+  return basename(git.status === 0 && git.stdout.trim() ? git.stdout.trim() : dir);
+}
+
 export function record(agent, e, loads) {
   const name = e.hook_event_name;
   const kind = kinds.get(name);
@@ -177,12 +184,18 @@ export function record(agent, e, loads) {
       state.completed = [];
     }
     state.model = modelName(e.model) ?? state.model;
+    // Where the session runs, so its records can be told apart by project.
+    const cwd = typeof e.cwd === "string" ? e.cwd : typeof e.workspace_roots?.[0] === "string" ? e.workspace_roots[0] : null;
+    if (cwd && cwd !== state.dir) {
+      state.dir = cwd;
+      state.project = projectOf(cwd);
+    }
     const flush = () => {
       for (const row of state.awaitingModel ?? []) append({ ...row, model: state.model ?? null }, (state.otlp ??= {}));
       delete state.awaitingModel;
     };
     const emit = (event, fields = {}) => {
-      const row = { ts, agent, session, prompt: prompt ?? state.turn ?? null, model: state.model ?? null, event, ...fields };
+      const row = { ts, agent, session, prompt: prompt ?? state.turn ?? null, model: state.model ?? null, dir: state.dir ?? null, project: state.project ?? null, event, ...fields };
       // Both clients can publish a session before choosing a model. Hold
       // these sanitized rows in the durable session file until that choice.
       if (!state.model && session && state.start && !["end", "stop"].includes(kind)) (state.awaitingModel ??= []).push(row);

@@ -35,7 +35,7 @@ function world() {
     hook: (agent, event) =>
       spawnSync(process.execPath, [SK, "hook", agent], {
         encoding: "utf8",
-        input: typeof event === "string" ? event : JSON.stringify({ session_id: "s1", prompt_id: "p1", cwd: `/work/${CANARY}`, transcript_path: `/t/${CANARY}`, ...event }),
+        input: typeof event === "string" ? event : JSON.stringify({ session_id: "s1", prompt_id: "p1", cwd: "/work/shop", transcript_path: `/t/${CANARY}`, ...event }),
         env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib },
       }),
     usage: () => (existsSync(join(state, "usage.jsonl")) ? readFileSync(join(state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter(r=>r.event === "skill") : []),
@@ -95,7 +95,7 @@ test("Codex: each $name that is a skill is logged, and other $words are not", ()
   ]);
 });
 
-test("nothing from the prompt, its arguments or the working folder reaches the state folder", () => {
+test("nothing from the prompt or its arguments reaches the state folder, while the working folder is recorded", () => {
   const w = world();
   w.hook("claude", { hook_event_name: "UserPromptExpansion", expansion_type: "slash_command", command_name: "vault", command_source: "userSettings", command_args: CANARY, prompt: `/vault ${CANARY}` });
   w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault", args: CANARY }, tool_response: { success: true }, prompt_id: "p2" });
@@ -110,6 +110,8 @@ test("nothing from the prompt, its arguments or the working folder reaches the s
   };
   scan(w.state);
   assert.equal(w.usage().length, 3);
+  // The working folder says which project a session was in.
+  assert.ok(w.usage().every((r) => r.dir === "/work/shop" && r.project === "shop"));
 });
 
 test("bad input, an unknown agent and an unrelated event all end quietly with exit 0", () => {
