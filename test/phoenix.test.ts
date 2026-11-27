@@ -141,6 +141,11 @@ test("with a Phoenix sink, hooks send each event to project sk and keep no usage
     assert.equal(s.attributes["sk.project"], project, String(s.name));
   }
   assert.equal(turnRoot.name, "turn: " + project);
+  // Phoenix's input, output and metadata columns carry a summary, never prompt text.
+  assert.equal(start.attributes["input.value"], project + " · " + root);
+  assert.equal(turnRoot.attributes["input.value"], project + " · " + root);
+  assert.equal(turnRoot.attributes["output.value"], "skills: sample · tools: Skill×1, Bash×1 · verdict sample: ships-none");
+  for (const s of received) assert.deepEqual(JSON.parse(String(s.attributes["metadata"])), { project, dir: root, agent: "claude" });
   // Phoenix's Sessions view groups spans by the OpenInference session.id.
   const ids = new Set(received.map((s) => s.attributes["session.id"]));
   assert.equal(ids.size, 1);

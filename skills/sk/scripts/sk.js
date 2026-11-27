@@ -3047,8 +3047,20 @@ function place(row, memory) {
   const close = () => {
     const open2 = memory.turn;
     if (!open2) return;
-    const { traceId, id: id2, start, ...fields } = open2;
-    placed.push({ row: { ...fields, ts: row.ts, event: "turn" }, traceId, spanId: id2, parentId: null, start });
+    const { traceId, id: id2, start, skills: skills2, tools, failures, verdicts, ...fields } = open2;
+    const summary2 = [
+      skills2.length ? "skills: " + [...new Set(skills2)].join(", ") : "",
+      Object.keys(tools).length ? "tools: " + Object.entries(tools).map(([n, c]) => `${n}\xD7${c}`).join(", ") : "",
+      failures ? `${failures} failed` : "",
+      ...verdicts.map((v) => "verdict " + v)
+    ].filter(Boolean);
+    placed.push({
+      row: { ...fields, ts: row.ts, event: "turn", summary: summary2.join(" \xB7 ") || "no tool calls" },
+      traceId,
+      spanId: id2,
+      parentId: null,
+      start
+    });
     delete memory.turn;
     delete memory.skill;
   };
@@ -3064,12 +3076,25 @@ function place(row, memory) {
       prompt: pseudonym(row.prompt),
       model: row.model ?? null,
       dir: row.dir ?? null,
-      project: row.project ?? null
+      project: row.project ?? null,
+      skills: [],
+      tools: {},
+      failures: 0,
+      verdicts: []
     };
   }
   const open = SESSION_EVENTS.has(event) ? void 0 : memory.turn;
   const skill2 = event === "tool" && memory.skill?.traceId === open?.traceId ? memory.skill : void 0;
   if (event === "skill" && open) memory.skill = { traceId: open.traceId, id: spanId };
+  if (open) {
+    const name = (v) => typeof v === "string" ? v : "unknown";
+    if (event === "skill") open.skills.push(name(row.skill));
+    if (event === "tool") {
+      open.tools[name(row.tool)] = (open.tools[name(row.tool)] ?? 0) + 1;
+      if (row.outcome === "failure") open.failures++;
+    }
+    if (event === "verdict") open.verdicts.push(`${name(row.skill)}: ${name(row.verdict)}`);
+  }
   placed.push({
     row: { ...row, event, session: pseudonym(row.session), prompt: pseudonym(row.prompt), call: pseudonym(row.call) },
     traceId: open?.traceId ?? sessionTrace,
@@ -3113,6 +3138,16 @@ function spanFor({ row, traceId, spanId, parentId, tokens, start }, seq = 0) {
   for (const k of ["dir", "project"]) {
     const v = row[k];
     if (typeof v === "string" && v.length <= 1e3) attributes["sk." + k] = v;
+  }
+  const where = [row.project, row.dir].filter((v) => typeof v === "string").join(" \xB7 ");
+  attributes["metadata"] = JSON.stringify({ project: row.project ?? null, dir: row.dir ?? null, agent: row.agent });
+  if ((event === "turn" || event === "session-start") && where) {
+    attributes["input.value"] = where;
+    attributes["input.mime_type"] = "text/plain";
+  }
+  if (event === "turn" && typeof row.summary === "string") {
+    attributes["output.value"] = row.summary;
+    attributes["output.mime_type"] = "text/plain";
   }
   for (const k of COUNTERS) {
     const n = row[k];

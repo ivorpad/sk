@@ -49,6 +49,11 @@ type OpenTurn = {
   model: unknown;
   dir: unknown;
   project: unknown;
+  // What the turn did, for the root's output summary.
+  skills: string[];
+  tools: Record<string, number>;
+  failures: number;
+  verdicts: string[];
 };
 /** What a session remembers between hook processes: its open turn, the turn's last skill load and running token totals. */
 export type Memory = { turn?: OpenTurn; skill?: { traceId: string; id: string }; totals?: Record<string, Tokens> };
@@ -141,8 +146,20 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
   const close = () => {
     const open = memory.turn;
     if (!open) return;
-    const { traceId, id, start, ...fields } = open;
-    placed.push({ row: { ...fields, ts: row.ts, event: "turn" }, traceId, spanId: id, parentId: null, start });
+    const { traceId, id, start, skills, tools, failures, verdicts, ...fields } = open;
+    const summary = [
+      skills.length ? "skills: " + [...new Set(skills)].join(", ") : "",
+      Object.keys(tools).length ? "tools: " + Object.entries(tools).map(([n, c]) => `${n}×${c}`).join(", ") : "",
+      failures ? `${failures} failed` : "",
+      ...verdicts.map((v) => "verdict " + v),
+    ].filter(Boolean);
+    placed.push({
+      row: { ...fields, ts: row.ts, event: "turn", summary: summary.join(" · ") || "no tool calls" },
+      traceId,
+      spanId: id,
+      parentId: null,
+      start,
+    });
     delete memory.turn;
     delete memory.skill;
   };
@@ -159,11 +176,24 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
       model: row.model ?? null,
       dir: row.dir ?? null,
       project: row.project ?? null,
+      skills: [],
+      tools: {},
+      failures: 0,
+      verdicts: [],
     };
   }
   const open = SESSION_EVENTS.has(event) ? undefined : memory.turn;
   const skill = event === "tool" && memory.skill?.traceId === open?.traceId ? memory.skill : undefined;
   if (event === "skill" && open) memory.skill = { traceId: open.traceId, id: spanId };
+  if (open) {
+    const name = (v: unknown) => (typeof v === "string" ? v : "unknown");
+    if (event === "skill") open.skills.push(name(row.skill));
+    if (event === "tool") {
+      open.tools[name(row.tool)] = (open.tools[name(row.tool)] ?? 0) + 1;
+      if (row.outcome === "failure") open.failures++;
+    }
+    if (event === "verdict") open.verdicts.push(`${name(row.skill)}: ${name(row.verdict)}`);
+  }
   placed.push({
     row: { ...row, event, session: pseudonym(row.session), prompt: pseudonym(row.prompt), call: pseudonym(row.call) },
     traceId: open?.traceId ?? sessionTrace,
@@ -218,6 +248,18 @@ export function spanFor({ row, traceId, spanId, parentId, tokens, start }: Place
   for (const k of ["dir", "project"]) {
     const v = row[k];
     if (typeof v === "string" && v.length <= 1000) attributes["sk." + k] = v;
+  }
+  // Phoenix's columns show input, output and metadata. They get where the
+  // session ran and what a turn did, never prompt or reply text.
+  const where = [row.project, row.dir].filter((v) => typeof v === "string").join(" · ");
+  attributes["metadata"] = JSON.stringify({ project: row.project ?? null, dir: row.dir ?? null, agent: row.agent });
+  if ((event === "turn" || event === "session-start") && where) {
+    attributes["input.value"] = where;
+    attributes["input.mime_type"] = "text/plain";
+  }
+  if (event === "turn" && typeof row.summary === "string") {
+    attributes["output.value"] = row.summary;
+    attributes["output.mime_type"] = "text/plain";
   }
   for (const k of COUNTERS) {
     const n = row[k];
