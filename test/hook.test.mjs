@@ -180,13 +180,13 @@ test("Codex: a $name for a library skill Codex does not hold is handed to the mo
   const one = submit(`$vault ${CANARY}`);
   assert.equal(one.status, 0);
   assert.match(one.stdout, /^<skill>\n<name>vault<\/name>\n<path>.*security\/vault\/SKILL\.md<\/path>\n/);
-  assert.match(one.stdout, /Its SKILL\.md, in full:\n---\nname: vault/);
+  assert.match(one.stdout, /Its SKILL\.md follows in full\..*\n\n---\nname: vault/);
   assert.match(one.stdout, /<\/skill>\n$/);
   assert.equal(one.stdout.includes(CANARY), false);
-  // A long skill is named and read from disk: Codex cuts hook output at about 2,500 tokens.
+  // A long skill is given whole too: Codex saves what it cuts to a file it names, and the hook says where to look.
   const long = submit("$long now");
-  assert.match(long.stdout, /Its SKILL\.md is 40\d lines: read all of .*big\/long\/SKILL\.md before you act\./);
-  assert.ok(long.stdout.length < 1200);
+  assert.equal(long.stdout.match(/A line of the long skill\./g).length, 400);
+  assert.match(long.stdout.split("\n").slice(0, 6).join("\n"), /read the rest from the file named after "Full hook output saved to", or from .*big\/long\/SKILL\.md/);
   // A bundle skill by its prefixed name, and two skills in one prompt.
   const two = submit("$pack:mode then $vault");
   assert.equal(two.stdout.match(/<skill>/g).length, 2);

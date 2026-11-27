@@ -126,22 +126,25 @@ function codexHolds(dir, roots) {
   });
 }
 
-// A skill as the context a hook hands Codex for one turn. Codex cuts hook
-// output off at about 2,500 tokens, so a long skill is named and read from
-// disk, and a short one is given whole.
+// A skill as the context a hook hands Codex for one turn: what it is and where
+// it lives first, then its SKILL.md in full, so the model needs no file read
+// (a sandbox may not let it read outside the workspace). Codex keeps about
+// 2,500 tokens of a hook's output and saves the whole of a longer one to a
+// file it names at the end, which is where the rest of a long skill is read.
 function injected(name, dir) {
   const at = real(dir) ?? dir;
   const file = join(at, "SKILL.md");
-  const text = readFileSync(file, "utf8");
-  const head = [
+  return [
     "<skill>",
     `<name>${name}</name>`,
     `<path>${file}</path>`,
     `The user called the skill "${name}" with $${name}. It is not installed in Codex: sk hands it over for this request only.`,
     `Follow it as your instructions for this request. Its other files are in ${at}; read relative paths from there.`,
-  ];
-  const body = text.length <= 6000 ? ["Its SKILL.md, in full:", text.trimEnd()] : [`Its SKILL.md is ${text.split("\n").length} lines: read all of ${file} before you act.`];
-  return [...head, ...body, "</skill>"].join("\n");
+    `Its SKILL.md follows in full. If it is cut short below, read the rest from the file named after "Full hook output saved to", or from ${file}, before you act.`,
+    "",
+    readFileSync(file, "utf8").trimEnd(),
+    "</skill>",
+  ].join("\n");
 }
 
 function codex(event, inject) {
