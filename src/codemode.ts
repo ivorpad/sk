@@ -20,7 +20,8 @@ import { codePolicies, validMcpName as valid, type CodePolicy, type CodeWorkflow
 import { applyMode, discover, hasPorter, porter } from "./codemode-config.mjs";
 
 import type { openMcp, ServerEntry } from "./mcp-client.ts";
-import { npmEntry } from "./codemode-author.ts";
+import { compositions, executeComposition, positional, referencedTools, toolReference, type Composition } from "./composition.ts";
+import { npmEntry, toolResolver } from "./mcp-registrations.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
 type Entry = ServerEntry;
@@ -69,7 +70,17 @@ function show(file: string, inline: boolean) {
   else console.log(summary(file));
 }
 function descriptor(config: string, server: string): McpTool[] {
-  const r = porter(["--config", config, "list", server, "--schema", "--json", "--no-oauth"]);
+  let r;
+  try {
+    r = porter(["--config", config, "list", server, "--schema", "--json", "--no-oauth"]);
+  } catch (error) {
+    const version = spawnSync("mcporter", ["--version"], {encoding:"utf8", timeout:3_000});
+    const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)/.exec(version.stdout ?? "");
+    if (match && Number(match[1]) === 0 && Number(match[2]) < 12) {
+      throw Error("listing tools without opening OAuth needs mcporter 0.12.0 or later");
+    }
+    throw error;
+  }
   if (!Array.isArray(r.tools) || (r.status && r.status !== "ok"))
     throw Error(`could not list ${server}: ${r.status ?? "missing tools"}`);
   return r.tools.filter((t: McpTool) => valid(t.name));
@@ -203,6 +214,7 @@ async function gateway(
   confirmed: Set<string>,
   multi: boolean,
   nativeTransport: boolean,
+  selectedTools?: Set<string>,
 ): Promise<Gateway> {
   if (!entry) throw Error(`unknown MCP server ${server}`);
   const native = nativeTransport ? await (await import("./mcp-client.ts")).openMcp(entry) : undefined;
@@ -213,7 +225,7 @@ async function gateway(
     saveConfig(config, server, entry);
     tools = descriptor(config, server);
   }
-  const selected = policy?.npm && !policy.allow ? new Set(Array.from(policy.workflows?.values() ?? [], w => w.tool)) : undefined;
+  const selected = policy?.npm && !policy.allow ? selectedTools ?? new Set(Array.from(policy.workflows?.values() ?? [], w => w.tool)) : undefined;
   tools = tools.filter(tool => allowed(policy, tool.name) && (!selected || selected.has(tool.name)));
   return { dir, server, entry, policy, tools, confirmed, multi, native };
 }
@@ -224,39 +236,184 @@ function readInput(raw?: string): Record<string, unknown> {
   return input;
 }
 
+async function toolResult(ctx: Gateway, tool: string, value: unknown) {
+  const file = await callTool(ctx, tool, value);
+  if (statSync(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function showResult(result: unknown, inline: boolean) {
+  const file = outputFile();
+  writeFileSync(file, JSON.stringify(result, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  show(file, inline);
+}
+
+async function runComposition(
+  name: string,
+  flow: Composition,
+  input: unknown,
+  confirmed: Set<string>,
+  policies: Map<string, CodePolicy>,
+  gateways: Map<string, Gateway>,
+  dir: string,
+  words?: string[],
+  choice?: string,
+) {
+  const refs = [...new Set(referencedTools(flow))];
+  const resolveTool = toolResolver(policies);
+  const calls = new Map<string, { ctx: Gateway; tool: string }>();
+  let target: string | undefined;
+  if (flow.mode === "tools") {
+    const requested = words?.[0];
+    const matches = requested ? refs.filter((r) => r === requested || toolReference(r).tool === requested) : [];
+    if (matches.length > 1) throw Error("choose a qualified tool: " + matches.join(" or "));
+    target = matches[0];
+    if (target) words = words!.slice(1);
+    if (!target && refs.length === 1) target = refs[0];
+  }
+  const activeRefs = target ? [target] : refs;
+  const schemas = new Map<string, McpTool>();
+  for (const ref of activeRefs) {
+    const { source, server, tool } = toolReference(ref),
+      key = source + ":" + server;
+    const policy = policies.get(server);
+    let ctx = gateways.get(key);
+    if (!ctx) {
+      const { entry, native } = resolveTool(ref);
+      const selected = new Set(
+        refs
+          .map(toolReference)
+          .filter((t) => t.server === server && t.source === source)
+          .map((t) => t.tool),
+      );
+      ctx = await gateway(dir, server, entry, policy, new Set(), true, native, selected);
+      gateways.set(key, ctx);
+    }
+    const schema = ctx.tools.find((t) => t.name === tool);
+    if (!schema) throw Error(`tool unavailable or denied: ${ref}`);
+    schemas.set(ref, schema);
+    const needsCall =
+      flow.mode !== "tools" || !!target || (flow.route === "context7-docs" && (!!words?.length || input !== undefined));
+    if (
+      needsCall &&
+      confirmation(server, schema, ctx.entry) &&
+      !confirmed.has(ref) &&
+      !(refs.length === 1 && confirmed.has(tool))
+    )
+      throw Error(`confirm ${ref} with the user, then pass --confirm ${ref}`);
+    ctx.confirmed.add(server + "." + tool);
+    calls.set(ref, { ctx, tool });
+  }
+  const invoke = async (ref: string, value: unknown) => {
+    const { ctx, tool } = calls.get(ref)!;
+    return toolResult(ctx, tool, value);
+  };
+  if (flow.mode === "tools" && !target && !(flow.route === "context7-docs" && (words?.length || input !== undefined))) {
+    if (words?.length) throw Error("choose one of " + refs.map((r) => toolReference(r).tool).join(", "));
+    console.log(
+      JSON.stringify(
+        [...schemas].map(([ref, t]) => ({
+          tool: toolReference(ref).tool,
+          inputSchema: t.inputSchema,
+          description: t.description,
+        })),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  const docs = flow.route === "context7-docs" && !target;
+  if (words?.length) {
+    if (input !== undefined) throw Error("use positional arguments or --args JSON");
+    if (docs) input = { libraryName: words[0], query: words.slice(1).join(" ") };
+    else {
+      const schema = target ? schemas.get(target)?.inputSchema : undefined;
+      const free = schema?.required?.filter((k) => !Object.hasOwn(flow.defaults ?? {}, k));
+      if (free && free.length > 1) throw Error("supply --args with " + free.join(", "));
+      const key = free?.[0] ?? flow.inputKey;
+      if (schema && !key) throw Error("this tool accepts named arguments via --args");
+      const property = key ? schema?.properties?.[key] : undefined;
+      input = positional(
+        words.join(" "),
+        key,
+        typeof property === "object" && typeof property?.type === "string" ? property.type : flow.inputType,
+      );
+    }
+  }
+  if (flow.defaults) {
+    if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input)))
+      throw Error("expected named arguments");
+    input = { ...(input as object), ...flow.defaults };
+  }
+  if (target) {
+    const required = schemas.get(target)?.inputSchema?.required ?? [];
+    if (required.some((k) => !input || typeof input !== "object" || !Object.hasOwn(input, k)))
+      throw Error("required input: " + required.join(", "));
+  }
+  let result: unknown;
+  if (docs) result = await (await import("./context7-task.ts")).documentation(input, refs, choice, invoke);
+  else if (target) result = await invoke(target, input ?? {});
+  else result = await executeComposition(name, flow, input ?? {}, confirmed, invoke);
+  showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
+}
+
 export async function codeMode(command: string, args: string[]) {
   let dir: string | undefined;
   let pending: { server: string; tool: string } | undefined;
   const gateways = new Map<string, Gateway>();
   const start = Date.now();
   try {
-    if (command === "codemode" && (!args.length || args.includes("--help") || args.includes("-h"))) {
-      console.log([
-        "sk codemode add <npm-package>            Pick a version, tool and workflow name",
-        "sk codemode add mcporter | discovered    Pick a configured server and tool",
-        "sk codemode update --check               Compare saved npm versions with latest",
-        "sk codemode update [package|workflow]    Pick and verify a new version",
-        "sk codemode run <workflow> [--args JSON] [--confirm tool]",
-        "sk codemode run <servers> <file|workflow> [--args JSON] [--confirm server.tool]",
-        "sk codemode list [server] | types <servers> | gen <server> [folder] | apply [--dry-run|--undo]",
-      ].join("\n"));
+    if (command === "codemode" && (!args.length || (args.length <= 2 && ["--help", "-h"].includes(args.at(-1)!)))) {
+      console.log(
+        [
+          "sk add <name> --tool [source:]server.tool [--script file.ts] [--cli command args...]",
+          "sk codemode add [task] [--append] [--from source] [--tool name]... [--set field=value]",
+          "sk run <task> [arguments...] [--args JSON]",
+          "sk codemode update --check               Compare saved npm versions with latest",
+          "sk codemode update [package|workflow]    Pick and verify a new version",
+          "sk codemode run <workflow> [--args JSON] [--confirm tool]",
+          "sk codemode run <servers> <file|workflow> [--args JSON] [--confirm server.tool]",
+          "sk codemode list [server] | types <servers> | gen <server> [folder] | apply [--dry-run|--undo]",
+        ].join("\n"),
+      );
       return 0;
     }
     const policies = codePolicies();
     if (command === "codemode" && (args[0] === "add" || args[0] === "update")) {
       const { author } = await import("./codemode-author.ts");
-      return await author(args, policies, async (server, entry, native) => {
-        mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-        dir ??= mkdtempSync(join(stateDir(), "cm-"));
-        const g = await gateway(dir, server, entry, undefined, new Set(), false, native);
-        try { return g.tools; } finally { await g.native?.close(); }
-      });
+      return await author(
+        args,
+        policies,
+        async (server, entry, native) => {
+          mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+          dir ??= mkdtempSync(join(stateDir(), "cm-"));
+          const g = await gateway(dir, server, entry, undefined, new Set(), false, native);
+          try {
+            return g.tools;
+          } finally {
+            await g.native?.close();
+          }
+        },
+        async (name, flow, input, confirmed, trialPolicies) => {
+          mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+          dir ??= mkdtempSync(join(stateDir(), "cm-"));
+          const connections = new Map<string, Gateway>();
+          try {
+            await runComposition(name, flow, input, confirmed, trialPolicies, connections, dir);
+          } finally {
+            await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
+          }
+        },
+      );
     }
     if (command === "codemode" && args[0] === "list") {
       if (args.length > 2) throw Error("usage: sk codemode list [server]");
+      if (!args[1]) for (const [id, flow] of compositions()) console.log(`${id}  ${flow.steps.length} step(s)`);
       for (const [server, policy] of policies) {
         if (!args[1] || args[1] === server)
-          for (const [workflow, spec] of policy.workflows ?? []) console.log(`${server}.${workflow}  ${spec.file ?? spec.tool}`);
+          for (const [workflow, spec] of policy.workflows ?? [])
+            console.log(`${server}.${workflow}  ${spec.file ?? spec.tool}`);
       }
       return 0;
     }
@@ -267,13 +424,46 @@ export async function codeMode(command: string, args: string[]) {
       const i = rest.indexOf("--confirm"),
         value = rest[i + 1];
       const parts = value?.split(".");
-      if (!parts || parts.length > 2 || !parts.every(valid)) throw Error("--confirm needs a tool name or server.tool");
+      if (value?.includes(":")) toolReference(value);
+      if (!parts || (!value.includes(":") && (parts.length > 2 || !parts.every(valid))))
+        throw Error("--confirm needs a tool name or server.tool");
       confirmed.add(value);
       rest.splice(i, 2);
     }
+    if (
+      (command === "run" || (command === "codemode" && rest[0] === "run")) &&
+      compositions().has(command === "run" ? rest[0] : rest[1])
+    ) {
+      const [name, ...tokens] = command === "run" ? rest : rest.slice(1);
+      const flow = compositions().get(name)!;
+      if ([...policies.values()].some((p) => p.workflows?.has(name))) throw Error("ambiguous workflow " + name);
+      let input: unknown, choice: string | undefined;
+      const words: string[] = [];
+      for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i] === "--args") {
+          if (tokens[i + 1] === undefined) throw Error("--args needs JSON");
+          input = readInput(tokens[++i]);
+        } else if (tokens[i] === "--choice") {
+          choice = tokens[++i];
+          if (!choice) throw Error("--choice needs a library ID");
+        } else words.push(tokens[i]);
+      }
+      mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+      dir = mkdtempSync(join(stateDir(), "cm-"));
+      await runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice);
+      return 0;
+    }
+    if (command === "run") {
+      const [name, ...params] = rest;
+      const match = [...policies.values()].filter((p) => p.workflows?.has(name));
+      if (match.length !== 1) throw Error((match.length ? "ambiguous" : "unknown") + " task " + name);
+      if (params.length && params[0] !== "--args") throw Error("this legacy workflow accepts --args JSON");
+      return await codeMode("codemode", ["run", ...args]);
+    }
     if (command === "codemode" && rest[0] === "run" && (rest.length === 2 || rest[2] === "--args")) {
       const matches = [...policies].filter(([, policy]) => policy.workflows?.has(rest[1]));
-      if (matches.length !== 1) throw Error(matches.length ? "ambiguous workflow, supply its server" : `unknown workflow ${rest[1]}`);
+      if (matches.length !== 1)
+        throw Error(matches.length ? "ambiguous workflow, supply its server" : `unknown workflow ${rest[1]}`);
       rest.splice(1, 0, matches[0][0]);
     }
     const [operation, selector, scriptOrName] = rest;
@@ -285,7 +475,12 @@ export async function codeMode(command: string, args: string[]) {
     let workflow: CodeWorkflow | undefined;
     if (direct) {
       const [server, tool, ...extra] = (operation ?? "").split(".");
-      if (!valid(server) || !valid(tool) || extra.length || !(rest.length === 1 || (rest.length === 3 && selector === "--args")))
+      if (
+        !valid(server) ||
+        !valid(tool) ||
+        extra.length ||
+        !(rest.length === 1 || (rest.length === 3 && selector === "--args"))
+      )
         throw Error(usage);
       pending = { server, tool };
       if (!allowed(policies.get(server), tool)) throw Error(`denied: ${server}.${tool}`);
@@ -315,7 +510,10 @@ export async function codeMode(command: string, args: string[]) {
     if (multi && [...confirmed].some((name) => !name.includes(".")))
       throw Error("multi-server workflows require --confirm server.tool");
     const withPorter = hasPorter();
-    const servers = names.length && names.every(name => policies.get(name)?.npm) ? new Map<string, Entry>() : discover("all", withPorter).servers;
+    const servers =
+      names.length && names.every((name) => policies.get(name)?.npm)
+        ? new Map<string, Entry>()
+        : discover("all", withPorter).servers;
     for (const [name, policy] of policies) if (policy.npm) servers.set(name, npmEntry(policy.npm));
     mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
     dir = mkdtempSync(join(stateDir(), "cm-"));
@@ -323,7 +521,15 @@ export async function codeMode(command: string, args: string[]) {
     for (const server of listing && !names.length ? [...servers.keys()].filter(valid).sort() : names) {
       try {
         const policy = policies.get(server);
-        const context = await gateway(dir, server, servers.get(server), policy, confirmed, multi, !!policy?.npm || !withPorter);
+        const context = await gateway(
+          dir,
+          server,
+          servers.get(server),
+          policy,
+          confirmed,
+          multi,
+          !!policy?.npm || !withPorter,
+        );
         gateways.set(server, context);
         if (listing) console.log(`${server}: ${context.tools.map((t) => t.name).join(", ")}`);
       } catch (error) {
@@ -360,8 +566,9 @@ export async function codeMode(command: string, args: string[]) {
     const input = readInput(rest[4]);
     let code: string | { tool: string };
     if (workflow?.tool) {
-      if (!primary.tools.some(tool => tool.name === workflow.tool)) throw Error(`tool unavailable or denied: ${primary.server}.${workflow.tool}`);
-      providers[0].tools = primary.tools.filter(tool => tool.name === workflow.tool);
+      if (!primary.tools.some((tool) => tool.name === workflow.tool))
+        throw Error(`tool unavailable or denied: ${primary.server}.${workflow.tool}`);
+      providers[0].tools = primary.tools.filter((tool) => tool.name === workflow.tool);
       code = { tool: workflow.tool };
     } else {
       const script = workflow?.file ?? scriptOrName;
@@ -377,16 +584,12 @@ export async function codeMode(command: string, args: string[]) {
       async (server, tool, args) => {
         const context = gateways.get(server);
         if (!context) throw Error(`server unavailable in this workflow: ${server}`);
-        const file = await callTool(context, tool, args);
-        if (statSync(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
-        return JSON.parse(readFileSync(file, "utf8"));
+        return await toolResult(context, tool, args);
       },
       input,
     );
-    const file = outputFile();
-    writeFileSync(file, JSON.stringify(result, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-    show(
-      file,
+    showResult(
+      result,
       [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"),
     );
     return 0;
@@ -404,7 +607,7 @@ export async function codeMode(command: string, args: string[]) {
         bytes: 0,
         durationMs: Date.now() - start,
       });
-    await Promise.allSettled([...gateways.values()].map(gateway => gateway.native?.close()));
+    await Promise.allSettled([...gateways.values()].map((gateway) => gateway.native?.close()));
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }

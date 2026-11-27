@@ -7,7 +7,7 @@ type LayerName = "repository" | "directory" | "user" | "local";
 type LayerFile = [name: LayerName, file: string];
 type ManifestLayer = { name: LayerName; file: string; value: unknown };
 
-export type NpmPin = { package: string; version: string };
+export type NpmPin = { package: string; version: string; executable?: string; args?: string[] };
 export const validPackage = (name: unknown): name is string =>
   typeof name === "string" && name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
 export const validVersion = (value: unknown): value is string =>
@@ -70,7 +70,11 @@ export function codePolicies(layers: Pick<ManifestLayer, "value" | "file">[] = m
           throw Error(`${file}: ${name}.npm needs a package and an exact version`);
         if (npm && (npm.package !== next.npm.package || npm.version !== next.npm.version))
           throw Error(`conflicting npm pins for ${name} in ${file}`);
-        npm = { package: next.npm.package, version: next.npm.version };
+        const { executable, args } = next.npm;
+        if (executable !== undefined && !validMcpName(executable) || args !== undefined && (!Array.isArray(args) || !args.every(v => typeof v === "string")))
+          throw Error(`${file}: invalid npm launch settings for ${name}`);
+        if (npm && (npm.executable !== executable || JSON.stringify(npm.args ?? []) !== JSON.stringify(args ?? []))) throw Error(`conflicting npm launch settings for ${name}`);
+        npm = { package: next.npm.package, version: next.npm.version, ...(executable && { executable }), ...(args && { args }) };
       }
       const workflows = new Map(current.workflows);
       if (next.workflows !== undefined && !isObject(next.workflows))

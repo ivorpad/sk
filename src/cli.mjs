@@ -419,8 +419,18 @@ switch (command) {
     process.exit(index(rest));
   case "init":
     process.exit(init(rest));
-  case "add":
+  case "add": {
+    if (rest.length === 1 && ["--help", "-h"].includes(rest[0])) {
+      console.log("sk add <skill>... [--from <source>] [--tier always-on|core|domain]\nsk add <invocation> [--tool [source:]server.tool] [--script file.ts] [--cli program args...]");
+      break;
+    }
+    if (rest.some(arg => ["--tool", "--script", "--cli"].includes(arg))) {
+      const { codeMode } = await import("./codemode.ts");
+      process.exitCode = await codeMode("codemode", ["add", ...rest]);
+      break;
+    }
     process.exit(add(rest));
+  }
   case "remove":
     process.exit(remove(rest));
   case "lint":
@@ -428,6 +438,7 @@ switch (command) {
   case "eval":
     process.exit(evaluate(rest));
   case "tool":
+  case "run":
   case "codemode": {
     const { codeMode } = await import("./codemode.ts");
     process.exitCode = await codeMode(command, rest);
@@ -454,7 +465,14 @@ switch (command) {
       if (command === "doctor") process.exitCode = await (await import("./doctor.mjs")).doctor(rest);
       else if (command === "telemetry") process.exitCode = await (await import("./ship.ts")).telemetry(rest);
       else if (command === "service") process.exitCode = await (await import("./service.mjs")).service(rest);
-      else process.exitCode = await (await import("./setup.mjs")).setup(command,rest);
+      else {
+        process.exitCode = await (await import("./setup.mjs")).setup(command,rest);
+        if (command==="setup" && process.exitCode===0 && !rest.includes("--dry-run")) {
+          const { codePolicies } = await import("./manifest-layers.ts");
+          const { npmEntry } = await import("./npm-server.ts");
+          for (const p of codePolicies().values()) if (p.npm) npmEntry(p.npm);
+        }
+      }
     } catch (error) { fail(error.message); }
     break;
   }
@@ -472,6 +490,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | codemode add|update|gen|types|run|list|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
+      "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | add <name> --tool [server.tool] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | run <task> [arguments...] | codemode add|update|gen|types|run|list|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
     );
 }

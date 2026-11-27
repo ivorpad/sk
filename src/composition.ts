@@ -1,0 +1,253 @@
+import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { isObject } from "./manifest-data.ts";
+import { manifestLayers, validMcpName } from "./manifest-layers.ts";
+import type { McpTool } from "./codemode-worker.ts";
+
+export type Step = { tool: string } | { script: string } | { cli: string[] };
+export type Binding = string | string[] | Record<string, string>;
+export type Composition = {
+  mode?: "tools";
+  defaults?: Record<string, string>;
+  route?: "context7-docs";
+  inputKey?: string;
+  inputType?: string;
+  bindings?: Record<string, Binding>;
+  steps: Step[];
+  file: string;
+  description?: string;
+  picker?: string | false;
+};
+
+export function toolReference(ref: string) {
+  const match = /^(?:(mcporter|(?:claude|codex)(?:@[a-zA-Z0-9_-]+)?|cursor|opencode):)?([\w-]+)\.([\w-]+)$/.exec(ref);
+  if (!match || !validMcpName(match[2]) || !validMcpName(match[3]))
+    throw Error(`invalid tool reference ${ref}; use server.tool or source:server.tool`);
+  return { source: match[1] ?? "all", server: match[2], tool: match[3] };
+}
+
+function step(value: unknown): Step {
+  if (isObject(value) && Object.keys(value).length === 1) {
+    if (typeof value.tool === "string") {
+      toolReference(value.tool);
+      return { tool: value.tool };
+    }
+    if (typeof value.script === "string" && /\.[cm]?[jt]s(?:#[A-Za-z_$][\w$]*)?$/.test(value.script))
+      return { script: value.script };
+    if (
+      Array.isArray(value.cli) &&
+      value.cli.length &&
+      value.cli.every((v) => typeof v === "string" && !v.includes("\0")) &&
+      value.cli[0]
+    )
+      return { cli: value.cli };
+  }
+  throw Error("expected a tool reference, a JS/TS script, or a CLI argv array");
+}
+
+export function compositions(layers = manifestLayers()) {
+  const result = new Map<string, Composition>();
+  for (const { file, value } of layers) {
+    if (!isObject(value) || value.workflows === undefined) continue;
+    if (!isObject(value.workflows)) throw Error(`${file}: workflows must map names to compositions`);
+    for (const [name, spec] of Object.entries(value.workflows)) {
+      if (!validMcpName(name) || !isObject(spec) || !Array.isArray(spec.steps) || !spec.steps.length)
+        throw Error(`${file}: workflow ${name} needs ordered steps`);
+      const { description, picker } = spec;
+      if (description !== undefined && (typeof description !== "string" || !description.trim()))
+        throw Error(`invalid description for ${name}`);
+      if (picker !== undefined && picker !== false && !validMcpName(picker)) throw Error(`invalid picker for ${name}`);
+      if (result.has(name)) throw Error(`workflow ${name} already declared in ${result.get(name)!.file}`);
+      const steps = spec.steps.map(step);
+      if (spec.mode !== undefined && (spec.mode !== "tools" || steps.some((s) => !("tool" in s))))
+        throw Error(`invalid tool selection for ${name}`);
+      if (
+        (spec.inputKey !== undefined && typeof spec.inputKey !== "string") ||
+        (spec.inputType !== undefined && typeof spec.inputType !== "string")
+      )
+        throw Error("invalid positional input");
+      if (
+        spec.defaults !== undefined &&
+        (!isObject(spec.defaults) || Object.values(spec.defaults).some((v) => typeof v !== "string"))
+      )
+        throw Error("invalid saved arguments");
+      if (spec.route !== undefined && spec.route !== "context7-docs") throw Error("unknown task route");
+      const bindings = validateBindings(spec.bindings ?? {}, steps.length);
+      result.set(name, {
+        file,
+        steps,
+        description,
+        picker,
+        mode: spec.mode,
+        defaults: spec.defaults as Record<string, string> | undefined,
+        route: spec.route,
+        inputKey: spec.inputKey,
+        inputType: spec.inputType,
+        bindings,
+      });
+    }
+  }
+  return result;
+}
+
+export function registrationSteps(args: string[], file: string) {
+  const steps: Step[] = [];
+  const flags = ["--tool", "--script", "--cli"];
+  for (let i = 0; i < args.length;) {
+    const flag = args[i++];
+    if (!flags.includes(flag)) throw Error(`unexpected step ${flag}; use --tool, --script or --cli`);
+    let end = i;
+    while (end < args.length && !flags.includes(args[end])) end++;
+    const values = args.slice(i, end);
+    if (flag !== "--cli" && values.length !== 1) throw Error(`${flag} needs one argument`);
+    if (flag === "--script") {
+      const [part, member, extra] = values[0].split("#");
+      if (extra !== undefined || member === "") throw Error("use path.ts#exportName");
+      const path = resolve(part);
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw Error(`script not found: ${path}`);
+      steps.push(step({ script: relative(dirname(file), path) + (member ? "#" + member : "") }));
+    } else steps.push(step(flag === "--cli" ? { cli: values } : { tool: values[0] }));
+    i = end;
+  }
+  if (!steps.length) throw Error("a workflow needs at least one step");
+  return steps;
+}
+
+export function validateBindings(value: unknown, count: number): Record<string, Binding> {
+  if (!isObject(value)) throw Error("bindings must map step numbers to input paths");
+  for (const [index, binding] of Object.entries(value)) {
+    const n = Number(index);
+    if (!Number.isInteger(n) || n < 1 || n > count) throw Error(`unknown step ${index}`);
+    const refs =
+      typeof binding === "string"
+        ? [binding]
+        : Array.isArray(binding)
+          ? binding
+          : isObject(binding)
+            ? Object.values(binding)
+            : [null];
+    for (const path of refs) {
+      if (typeof path !== "string" || !/^(input|step[1-9]\d*)(?:\.[A-Za-z0-9_-]+)*$/.test(path))
+        throw Error(`invalid binding ${path}`);
+      const src = path.split(".")[0];
+      if (src !== "input" && Number(src.slice(4)) >= n) throw Error(`step ${n} can only bind earlier results`);
+    }
+  }
+  return value as Record<string, Binding>;
+}
+
+function bindingCode(path: string) {
+  const [root, ...keys] = path.split(".");
+  return (
+    (root === "input" ? "input" : "results[" + (Number(root.slice(4)) - 1) + "]") +
+    keys.map((k) => "[" + JSON.stringify(k) + "]").join("")
+  );
+}
+
+export function positional(value: string, key?: string, kind?: string) {
+  if (kind === "number" || kind === "integer") {
+    const n = Number(value);
+    if (!Number.isFinite(n) || (kind === "integer" && !Number.isInteger(n))) throw Error("expected a numeric argument");
+    return key ? { [key]: n } : n;
+  }
+  if (kind === "boolean") {
+    if (!["true", "false"].includes(value)) throw Error("expected true or false");
+    return key ? { [key]: value === "true" } : value === "true";
+  }
+  return key ? { [key]: value } : value;
+}
+
+export function referencedTools(flow: Composition) {
+  return flow.steps.flatMap((s) => ("tool" in s ? [s.tool] : []));
+}
+
+function command(argv: string[], cwd: string, input: unknown) {
+  const r = spawnSync(argv[0], argv.slice(1), {
+    cwd,
+    encoding: "utf8",
+    shell: false,
+    timeout: 25_000,
+    maxBuffer: 16 * 1024 * 1024,
+    input: typeof input === "string" ? input : JSON.stringify(input) + "\n",
+  });
+  if (r.error || r.status !== 0)
+    throw Error(
+      `${argv[0]} failed: ${r.error?.message || r.stderr?.trim().slice(0, 500) || `exit ${r.status ?? r.signal}`}`,
+    );
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    return r.stdout;
+  }
+}
+
+export async function executeComposition(
+  name: string,
+  flow: Composition,
+  input: unknown,
+  confirmed: Set<string>,
+  call: (ref: string, input: unknown) => Promise<unknown>,
+) {
+  const cwd = dirname(flow.file);
+  const methods: McpTool[] = [];
+  const lines = ["async (input) => { let value = input; const results = [];"];
+  const handlers = new Map<string, (value: unknown) => unknown>();
+  for (const [i, s] of flow.steps.entries()) {
+    const key = "step" + (i + 1);
+    const binding = flow.bindings?.[String(i + 1)];
+    let values = "value, input, results";
+    if (Array.isArray(binding)) {
+      if (!("script" in s)) throw Error("positional bindings require a script step");
+      values = binding.map(bindingCode).join(",");
+    } else if (typeof binding === "string") lines.push("value = " + bindingCode(binding) + ";");
+    else if (binding)
+      lines.push(
+        "value = {" +
+          Object.entries(binding)
+            .map(([k, v]) => "[" + JSON.stringify(k) + "]:" + bindingCode(v))
+            .join(",") +
+          "};",
+      );
+    if ("script" in s) {
+      const [module, member = "default"] = s.script.split("#");
+      const path = resolve(cwd, module);
+      const { build } = await import("esbuild");
+      const result = await build({
+        stdin: {
+          contents: `import { ${member} as fn } from ${JSON.stringify(path)}; export default fn;`,
+          resolveDir: cwd,
+        },
+        bundle: true,
+        write: false,
+        format: "iife",
+        globalName: "transformStep",
+        platform: "browser",
+        target: "es2022",
+        logLevel: "silent",
+        legalComments: "none",
+      });
+      lines.push(`{ ${result.outputFiles[0].text}\nvalue = await transformStep.default(${values}); }`);
+    } else {
+      if ("cli" in s && !confirmed.has(name + "." + key))
+        throw Error(`confirm host command ${JSON.stringify(s.cli)} in ${name}, then pass --confirm ${name}.${key}`);
+      handlers.set(key, "tool" in s ? (value) => call(s.tool, value) : (value) => command(s.cli, cwd, value));
+      methods.push({ name: key, inputSchema: { type: "object", properties: { value: {} }, required: ["value"] } });
+      lines.push(`value = await codemode.${key}({value});`);
+    }
+    lines.push("results.push(value);");
+  }
+  lines.push("return value; }");
+  const { runIsolate } = await import("./codemode-runtime.ts");
+  const { result } = await runIsolate(
+    lines.join("\n"),
+    [{ server: name, tools: methods }],
+    (_server, method, args) => {
+      const handler = handlers.get(method);
+      if (!handler || !isObject(args)) throw Error(`unknown step in ${name}`);
+      return handler(args.value);
+    },
+    input,
+  );
+  return result;
+}

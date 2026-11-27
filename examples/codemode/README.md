@@ -2,6 +2,16 @@
 
 Run the commands below from the repository root with Node 24 or later.
 
+## Try the saved tasks
+
+```sh
+sk run ticket-report T-17
+sk run docs OpenSearch 'How do I create an index with an explicit field mapping?'
+sk run opensearch-docs 'How do I create an index with an explicit field mapping?'
+```
+
+The ticket task uses local fixtures and returns `Ada owns this ticket (owner-42).` The docs examples use your registered `mcporter:context7` server. The general task lets you choose the library. The OpenSearch task has the official documentation ID saved. In a fresh session, use the same task name and arguments with `/` in Claude Code, Cursor or OpenCode and `$` in Codex.
+
 ## Run the ticket workflow through sk
 
 Run `sk sync` at the repository root, then open a fresh session. Pick `/ticket-owner` in Claude Code, Cursor or OpenCode, or search the Codex `$` picker for `ticket-owner`. Supply `T-17` to look up Ada or `T-18` to look up Sam. If the gateway asks for confirmation, the two read-only fixture tools are `tickets.lookup` and `directory.lookup`.
@@ -60,4 +70,22 @@ With sk on PATH, the same client can retrieve a prompt from your existing local 
 node examples/codemode/direct-mcp.ts prompt outline
 ```
 
-To register a tool from these fixtures, run `sk codemode add mcporter` from the repository root. Select `tickets`, choose `lookup`, and name it `ticket-lookup`. Then run `sk codemode run ticket-lookup --args '{"id":"T-17"}'`. The picker reads this project's mcporter config even on machines without the mcporter executable.
+To register a fixture tool, run `sk codemode add ticket-lookup --from mcporter:tickets --tool lookup`, then `sk run ticket-lookup T-17`. The checkout also includes `sk run ticket-report T-17`, which calls both fixture servers and formats their results with a named TypeScript export. The SDK reads the project's mcporter registrations even when the mcporter executable is absent.
+
+## Chrome outside sk
+
+Version 1.14.0 ships a CLI and a separate MCP server. The following starts a temporary headless browser, lists its tabs and stops the CLI server.
+
+```sh
+npx --yes --package=chrome-devtools-mcp@1.14.0 chrome-devtools start --headless --isolated --no-usage-statistics --no-performance-crux
+npx --yes --package=chrome-devtools-mcp@1.14.0 chrome-devtools list_pages
+npx --yes --package=chrome-devtools-mcp@1.14.0 chrome-devtools stop
+```
+
+For one call over MCP, mcporter can launch the pinned package directly.
+
+```sh
+mcporter call --stdio 'npx --yes chrome-devtools-mcp@1.14.0 --headless --isolated --no-usage-statistics --no-performance-crux' list_pages
+```
+
+Both routes returned `about:blank [selected]` in a fresh profile on macOS.

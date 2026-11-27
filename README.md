@@ -347,23 +347,68 @@ MIT
 
 ### Code Mode
 
-Turn an MCP tool into a named workflow from a terminal picker.
+Save a task in the project's `.sk.json`. Run it as `/ticket-report T-17` in Claude Code, Cursor or OpenCode, as `$ticket-report T-17` in Codex, or from the terminal. The ticket example in this checkout runs against two local MCP servers.
 
 ```sh
-sk codemode add chrome-devtools-mcp
-sk codemode add mcporter
-sk codemode add discovered
+sk run ticket-report T-17
+# Ada owns this ticket (owner-42).
 ```
 
-For an npm package, press Enter for the version tagged `latest`, or choose an older release. Select a tool by number or name, then accept or edit its workflow name. For example, choose `list_pages` and name it `browser-tabs`. sk saves the exact version and installs the workflow in the enabled harness pickers. In a Git checkout it uses the project manifest. Outside a checkout it uses an existing directory manifest or your personal one.
+#### Add a task
 
 ```sh
-sk codemode run browser-tabs
+sk codemode add
+sk codemode add docs
+sk codemode add docs --from mcporter
+sk codemode add docs --from mcporter:context7
+sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs
+```
+
+With no arguments sk asks for the task name. With a name, choose a registered server, search across servers by tool name, or enter an npm package. Each match includes its source. `claude:server` and `codex:server` follow the active profile. Use `claude@work:server` or `codex@alt:server` to name a particular profile. sk saves the qualified tool reference and reads its transport and credentials from that registration when you run it.
+
+Selecting a server opens its tool list with nothing checked. Type to filter, press Space to toggle, press `a` on the unfiltered list to select all, then Enter to save. Repeat `--tool` to supply the exact selection on the command line. Selecting several tools with `--from` gives the task access to each one. To call a particular one, use `sk run TASK TOOL --args '{"field":"value"}'`.
+
+#### Look up documentation
+
+With `context7` registered in mcporter, the checkout includes both tasks below.
+
+```sh
+sk run docs OpenSearch 'How do I create an index with an explicit field mapping?'
+sk run opensearch-docs 'How do I create an index with an explicit field mapping?'
+```
+
+The first command resolves the library name. Pick the official OpenSearch documentation when prompted, and sk passes the same question to `query-docs`. For automation, supply the chosen ID with `--choice /opensearch-project/documentation-website`. Without a terminal or a saved choice, sk prints the candidates so the harness can ask you. The dedicated task saves the library ID once and makes only the query call. To create it in another project, run
+
+```sh
+sk codemode add opensearch-docs --from mcporter:context7 --tool query-docs \
+  --set libraryId=/opensearch-project/documentation-website
+```
+
+#### Compose an ordered task
+
+```sh
+sk codemode add ticket-lookup --tool tickets.lookup
+sk codemode add ticket-report --tool tickets.lookup --tool directory.lookup \
+  --script './examples/codemode/standup.ts#formatStandup'
+```
+
+In the ticket example, `tickets.lookup` receives the input ID, `directory.lookup` receives `step1.ownerId` as its `id`, and the formatter receives the two results. The terminal shows the proposed bindings before saving. Choose **edit** to change an input or **try** to run a sample. For a scripted registration, `--bindings '{"2":{"id":"step1.ownerId"},"3":["step1","step2"]}'` sets them directly.
+
+Add a step to an existing sequence with `sk codemode add TASK --append --script './format.ts#summarize'`. Append to a task's tool selection with `sk codemode add TASK --append --from mcporter:SERVER --tool TOOL`. TypeScript imports and installed module dependencies resolve from the script's directory. Scripts run in local workerd. For a host executable, use `--cli command arg...` as a step. It receives the bound input on stdin and returns stdout. sk asks for approval before running a host command.
+
+#### Install an npm MCP server
+
+```sh
+sk codemode add browser --from chrome-devtools-mcp
+sk codemode add browser --from chrome-devtools-mcp@1.14.0 --tool list_pages
+sk run browser --confirm list_pages
 sk codemode update --check
-sk codemode update browser-tabs
+sk codemode update browser
 ```
 
-Updates apply to every workflow using that package pin. sk checks the selected tools against the new release and asks before accepting changed input schemas. Runs use the saved version. `add mcporter` lists configured mcporter servers, and `add discovered` lists harness registrations. mcporter is optional. The SDK handles stdio and Streamable HTTP. Install mcporter for its additional transports and authentication settings.
+A bare package name opens a version picker with the exact `latest` release highlighted. An exact pin goes straight to the tools shipped by that version. sk saves the executable, launch arguments and selected names, installs the package under its data directory and reuses one stdio connection during the task. Setup or the first run restores a missing pin. An explicit update shows the available tools and detects removed methods or changed input schemas. Newly shipped tools require selection.
+
+mcporter is optional. The SDK handles stdio and Streamable HTTP. More examples, including how to run Chrome with its own CLI or with mcporter, are in the [MCP example guide](examples/codemode/README.md). The [local QA notes](docs/local-qa.md#measure-task-context) record what each harness exposed before invocation.
 
 With the Code Mode dependencies installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
 

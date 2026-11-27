@@ -12,5 +12,31 @@
       }
     },
     "directory": { "allow": ["lookup"] }
+  },
+  "workflows": {
+    "ticket-report": {
+      "steps": [
+        { "tool": "mcporter:tickets.lookup" },
+        { "tool": "mcporter:directory.lookup" },
+        { "script": "examples/codemode/standup.ts#formatStandup" }
+      ],
+      "inputKey": "id",
+      "inputType": "string",
+      "bindings": { "2": { "id": "step1.ownerId" }, "3": ["step1", "step2"] }
+    },
+    "docs": {
+      "steps": [
+        { "tool": "mcporter:context7.resolve-library-id" },
+        { "tool": "mcporter:context7.query-docs" }
+      ],
+      "mode": "tools",
+      "route": "context7-docs"
+    },
+    "opensearch-docs": {
+      "steps": [{ "tool": "mcporter:context7.query-docs" }],
+      "mode": "tools",
+      "inputKey": "query",
+      "defaults": { "libraryId": "/opensearch-project/documentation-website" }
+    }
   }
 }

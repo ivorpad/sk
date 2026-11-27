@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { layerFiles } from "./manifest-layers.ts";
@@ -70,27 +70,107 @@ function nativeEntries(kind, file) {
 export function discover(source = "all", withPorter = hasPorter()) {
   const servers = new Map(source === "all" ? Object.entries(receipt().servers) : []);
   const imports = [];
+  const origins = new Map([...servers.keys()].map(name => [name, "sk"]));
   if (source !== "mcporter") for (const [kind, file] of profiles()) {
+    if (source !== "all" && source !== "harness" && source !== kind) continue;
     const entries = withPorter ? porter(["config", "import", kind, "--path", file, "--json"]).entries : nativeEntries(kind, file);
-    for (const { name, entry } of entries) if (!servers.has(name)) servers.set(name, entry);
+    for (const { name, entry } of entries) if (!servers.has(name)) {
+      servers.set(name, entry);
+      origins.set(name, kind);
+    }
     imports.push({ kind, file, entries });
   }
-  if (source === "harness") return { servers, imports };
+  if (source !== "all" && source !== "mcporter") return { servers, imports, origins };
   const legacy = join(homedir(), ".mcporter");
   const dirs = process.env.XDG_CONFIG_HOME ? [join(process.env.XDG_CONFIG_HOME, "mcporter"), legacy] : [legacy];
   const homeFile = dirs.flatMap((dir) => ["mcporter.json", "mcporter.jsonc"].map((f) => join(dir, f))).find(existsSync);
   const project = layerFiles().find(([scope]) => scope === "repository");
   const files = process.env.MCPORTER_CONFIG ? [resolve(process.env.MCPORTER_CONFIG)] :
     [...new Set([homeFile, project && join(dirname(project[1]), "config/mcporter.json"), resolve("config/mcporter.json")])];
+  if (withPorter && !process.env.MCPORTER_CONFIG) {
+    const current = porter(["config","list","--json"]).servers;
+    for (const { name, source: provenance, transport, ...entry } of current ?? []) {
+      servers.set(name,entry);
+      origins.set(name,"mcporter");
+    }
+  }
   for (const file of files.filter((f) => f && existsSync(f))) {
     if (withPorter) {
       const entries = porter(["--config", file, "config", "list", "--source", "local", "--json"]).servers;
-      for (const { name, source, transport, ...entry } of entries) servers.set(name, entry);
+      for (const { name, source, transport, ...entry } of entries) {
+        servers.set(name, entry);
+        origins.set(name, "mcporter");
+      }
     } else {
-      for (const { name, entry } of nativeEntries("mcporter", file)) servers.set(name, entry);
+      for (const { name, entry } of nativeEntries("mcporter", file)) {
+        servers.set(name, entry);
+        origins.set(name, "mcporter");
+      }
     }
   }
-  return { servers, imports };
+  return { servers, imports, origins };
+}
+
+// Task authoring also sees named profiles and Claude's project and plugin scopes.
+// Keep these read-only sources separate from the files handled by codemode apply.
+export const appliedServers = () => new Map(Object.entries(receipt().servers));
+
+export function taskSources() {
+  const result = ["claude","codex","mcporter","cursor","opencode"];
+  for (const entry of existsSync(homedir()) ? readdirSync(homedir(),{withFileTypes:true}) : []) {
+    const m = /^\.(claude|codex)-([a-z0-9_-]+)$/i.exec(entry.name);
+    if (m && (entry.isDirectory() || entry.isSymbolicLink()) && existsSync(join(homedir(),entry.name,m[1]==="claude"?".claude.json":"config.toml"))) result.push(m[1]+"@"+m[2]);
+  }
+  return result;
+}
+
+export function taskServers(source, withPorter=hasPorter()) {
+  if (!taskSources().includes(source)) throw Error("unknown MCP source "+source);
+  const [kind,label]=source.split("@");
+  if (!["claude","codex"].includes(kind)) return discover(kind,withPorter).servers;
+  const home=label?join(homedir(),"."+kind+"-"+label):agentHomes()[kind];
+  const registry=kind==="codex"?join(home,"config.toml"):label || process.env.CLAUDE_CONFIG_DIR?join(home,".claude.json"):join(homedir(),".claude.json");
+  const map=new Map();
+  if (existsSync(registry)) {
+    const raw=nativeEntries(kind,registry);
+    const imported=withPorter?porter(["config","import",kind==="claude"?"claude-code":kind,"--path",registry,"--json"]).entries:raw;
+    if(raw.length && !imported.length) console.error("sk: MCP importer returned no entries for "+registry);
+    for(const {name,entry} of raw) map.set(name,entry);
+    for(const {name,entry} of imported) if (map.has(name)) map.set(name,entry);
+  }
+  if (kind!=="claude") return map;
+  const project=layerFiles().find(([scope])=>scope==="repository");
+  const root=project?dirname(project[1]):process.cwd();
+  function add(table,base,pluginRoot) {
+    const expand = value => typeof value==="string" ? value.replaceAll("${CLAUDE_PLUGIN_ROOT}",pluginRoot??base)
+      : Array.isArray(value)?value.map(expand):value && typeof value==="object"?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,expand(v)])):value;
+    for(const [name,entry] of Object.entries(table??{})) if(entry && typeof entry==="object" && !entry.disabled) {
+      const item=expand(entry);
+      if(item.cwd) item.cwd=resolve(base,item.cwd);
+      map.set(name,item);
+    }
+  }
+  const settings=join(home,"settings.json"), plugins=join(home,"plugins","installed_plugins.json");
+  if(existsSync(settings) && existsSync(plugins)){
+    const enabled=JSON.parse(read(settings)).enabledPlugins??{}, installed=JSON.parse(read(plugins)).plugins??{};
+    for(const [id,on] of Object.entries(enabled)) if(on===true) for(const p of installed[id]??[]){
+      if(!p.installPath || p.projectPath && resolve(p.projectPath)!==root) continue;
+      const file=join(p.installPath,".mcp.json"), plugin=join(p.installPath,".claude-plugin","plugin.json");
+      const data=existsSync(file)?JSON.parse(read(file)):undefined;
+      const defs=existsSync(plugin)?JSON.parse(read(plugin)).mcpServers:undefined;
+      for(const table of [data?.mcpServers??data, typeof defs==="object"?defs:undefined]) {
+        if(table && !Array.isArray(table)) add(Object.fromEntries(Object.entries(table).map(([k,v])=>["plugin_"+id.split("@")[0]+"_"+k,v])),p.installPath,p.installPath);
+      }
+    }
+  }
+  const shared=join(root,".mcp.json");
+  if(existsSync(shared)) add(JSON.parse(read(shared)).mcpServers,root);
+  if(existsSync(registry)) {
+    const current=JSON.parse(read(registry)).projects??{};
+    add(current[root]?.mcpServers,root);
+    if(process.cwd()!==root) add(current[process.cwd()]?.mcpServers,process.cwd());
+  }
+  return map;
 }
 
 // Remove complete native tables, including their child tables. Leave any

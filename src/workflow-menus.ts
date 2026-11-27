@@ -19,12 +19,13 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { claudeCommandName, hasClaudeSubcommands } from "./menu.ts";
 import { agentHomes, stateDir } from "./paths.ts";
+import { compositions } from "./composition.ts";
 import { codePolicies, layerFiles, manifestLayers, type CodeWorkflow } from "./manifest-layers.ts";
 
 const clients = ["claude", "codex", "cursor", "opencode"] as const;
 type Client = (typeof clients)[number];
 type Homes = Record<Client, string>;
-type Workflow = { server: string; id: string; spec: CodeWorkflow };
+type Workflow = { server?: string; id: string; spec: Pick<CodeWorkflow, "file" | "tool" | "description"> & { servers?: string[] } };
 type Entry = { kind: "file" | "link"; value: string };
 type Action = { file: string; before?: Entry; after?: Entry };
 type Scope = { receipt: string; before: string[]; after: string[]; actions: Action[] };
@@ -57,7 +58,7 @@ function files(home: Homes, name: string) {
 }
 function content(name: string, workflow: Workflow) {
   const { server, id, spec } = workflow;
-  const description = spec.description ?? `Run the ${id} workflow using ${spec.servers.join(", ")}.`;
+  const description = spec.description ?? (spec.servers ? `Run the ${id} workflow using ${spec.servers.join(", ")}.` : `Run the ${id} workflow.`);
   const body = [
     "---",
     `name: ${JSON.stringify(name)}`,
@@ -67,7 +68,7 @@ function content(name: string, workflow: Workflow) {
     "",
     description,
     "",
-    `Run \`sk codemode run ${server} ${id}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.`,
+    server ? `Run \`sk codemode run ${server} ${id}\` to execute this workflow. Pass the user's inputs as a JSON object with \`--args\`. Omit that flag for an empty input. If a required input is missing, ask for it.` : `Run \`sk run ${id}\` with the user’s arguments. If it returns a tool list, choose from those tools and pass named inputs with --args. If library candidates are returned, choose with the user and call query-docs on this task with the chosen libraryId and original query.`,
     "If sk requires confirmation, ask before passing the exact tool named in the message with --confirm. Report the result of the workflow.",
     "",
   ].join("\n");
@@ -137,21 +138,27 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
   for (const layer of layers) {
     const root = layer.name === "user" ? "user" : resolve(dirname(layer.file));
     const selected = byScope.get(root) ?? new Map<string, Workflow>();
+    const entries: { workflow: Workflow; picker?: string | false }[] = [];
     for (const [server, policy] of codePolicies([layer])) {
-      for (const [id, spec] of policy.workflows ?? []) {
-        byScope.set(root, selected);
-        const picker = merged.get(server)?.workflows?.get(id)?.picker;
-        if (picker === false) continue;
-        const name = (picker ?? id).toLowerCase();
-        const other = names.get(name.toLowerCase());
-        if (other && (other.server !== server || other.id !== id || other.spec.file !== spec.file || other.spec.tool !== spec.tool))
-          throw Error(
-            `workflow picker "${name}" is claimed by ${other.server}.${other.id} and ${server}.${id}; choose a different picker name`,
-          );
-        const workflow = { server, id, spec };
-        selected.set(name, workflow);
-        names.set(name.toLowerCase(), workflow);
-      }
+      for (const [id, spec] of policy.workflows ?? []) entries.push({
+        workflow: { server, id, spec }, picker: merged.get(server)?.workflows?.get(id)?.picker,
+      });
+    }
+    for (const [id, spec] of compositions([layer])) {
+      if ([...merged.values()].some(policy => policy.workflows?.has(id)))
+        throw Error(`workflow name ${id} is already registered on an MCP server`);
+      entries.push({ workflow: { id, spec }, picker: spec.picker });
+    }
+    for (const { workflow, picker } of entries) {
+      byScope.set(root, selected);
+      if (picker === false) continue;
+      const { id, spec, server } = workflow;
+      const name = (picker ?? id).toLowerCase();
+      const other = names.get(name);
+      if (other && (other.server !== server || other.id !== id || other.spec.file !== spec.file || other.spec.tool !== spec.tool))
+        throw Error(`workflow picker "${name}" is claimed by ${other.server ? other.server + "." : ""}${other.id} and ${server ? server + "." : ""}${id}; choose a different picker name`);
+      selected.set(name, workflow);
+      names.set(name, workflow);
     }
   }
   const plans: Scope[] = [];

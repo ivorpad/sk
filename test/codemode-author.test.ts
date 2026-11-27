@@ -18,10 +18,17 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   const latest = join(root, "latest");
   writeFileSync(latest, "1.1.0");
   const program = (name: string, code: string) => writeFileSync(join(bin, name), "#!" + process.execPath + "\n" + code, { mode: 0o755 });
-  program("npm", `const tag = require('fs').readFileSync(${JSON.stringify(latest)}, 'utf8');
-    console.log(JSON.stringify({"dist-tags": {latest:tag}, versions:["1.0.0","1.1.0","2.0.0","3.0.0"]}));`);
-  program("npx", `const spec = process.argv[3];
-    if (process.argv[2] !== '--yes' || !/^example-mcp@[123]\\.[01]\\.0$/.test(spec)) process.exit(1);
+  program("npm", `const fs=require('node:fs'), path=require('node:path');
+    if (process.argv[2]==='view') {
+      const latest=fs.readFileSync(${JSON.stringify(latest)},'utf8');
+      console.log(JSON.stringify({"dist-tags": {latest},versions:["1.0.0","1.1.0","2.0.0","3.0.0"]}));
+    } else {
+      const name='example-mcp', version=process.argv.at(-1).split('@')[1];
+      const dir=path.join(process.argv[process.argv.indexOf('--prefix')+1],'node_modules',name);
+      fs.mkdirSync(dir,{recursive:true}); fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version,bin:{'example-mcp':'bin.cjs'}}));
+      fs.copyFileSync(${JSON.stringify(join(bin,"server"))},path.join(dir,'bin.cjs'));
+    }`);
+  program("server", `const spec = 'example-mcp@'+require('./package.json').version;
     const name = spec.includes('@3.') ? 'renamed' : 'find-item';
     const schema = spec.includes('@2.') ? {type:'object',required:['id'],properties:{id:{type:'string'}}} : {type:'object'};
     require('readline').createInterface({input:process.stdin}).on('line', line => {
@@ -34,21 +41,25 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
       console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
     });`);
   const env = { PATH: bin, HOME: home, USERPROFILE: home, SK_MANIFEST: join(home, "manifest.json"), SK_STATE: join(root, "state") };
-  const run = (args: string[], input = "", success = true) => {
-    const r = spawnSync(process.execPath, [cli, "codemode", ...args], { cwd: project, env, input, encoding: "utf8", timeout: 30_000 });
+  const cliRun = (args: string[], input = "", success = true, cwd = project) => {
+    const r = spawnSync(process.execPath, [cli, ...args], { cwd, env, input, encoding: "utf8", timeout: 30_000 });
     assert.equal(r.status, success ? 0 : 2, String(r.error ?? "") + r.stdout + r.stderr);
     return r.stdout + r.stderr;
   };
+  const run = (args: string[], input = "", success = true) => cliRun(["codemode", ...args], input, success);
   const manifest = join(project, ".sk.json");
   assert.match(run(["add", "example-mcp"], "", false), /cancelled/);
   assert.equal(existsSync(manifest), false);
-  assert.match(run(["add", "npx", "example-mcp"], "1.0.0\nfind-item\n\n"), /1\.1\.0  latest \(recommended\)/);
+  assert.match(
+    run(["add", "find-item", "--from", "example-mcp"], "1.0.0\nfind-item\n"),
+    /1\.1\.0  latest \(recommended\)/,
+  );
   assert.equal(existsSync(join(project, ".agents", "skills", "find-item", "SKILL.md")), true);
   const saved = () => readFileSync(manifest, "utf8");
-  const pin = () => JSON.parse(saved()).codeMode["npm-example-mcp"].npm.version;
+  const pin = () => JSON.parse(saved()).codeMode["npm-find-item"].npm.version;
   const initial = saved();
   assert.equal(pin(), "1.0.0");
-  assert.match(run(["run", "find-item"], "", false), /--confirm find-item/);
+  assert.match(run(["run", "find-item"], "", false), /--confirm npm-find-item.find-item/);
   assert.match(run(["run", "find-item", "--confirm", "find-item"]), /example-mcp@1.0.0/);
   assert.match(run(["update", "--check"]), /1\.0\.0  latest 1\.1\.0/);
   assert.equal(saved(), initial);
@@ -64,11 +75,134 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   assert.equal(pin(), "2.0.0");
 
   mkdirSync(join(project, "config"));
-  writeFileSync(join(project, "config", "mcporter.json"), JSON.stringify({ mcpServers: { tickets: { command: process.execPath, args: [fixture, "tickets"] } } }));
-  assert.match(run(["add", "mcporter"], "tickets\nlookup\nticket-lookup\n"), /mcporter servers/);
+  writeFileSync(
+    join(project, "config", "mcporter.json"),
+    JSON.stringify({ mcpServers: { tickets: { command: process.execPath, args: [fixture, "tickets"] } } }),
+  );
+  assert.match(run(["add", "ticket-lookup", "--from", "mcporter"], "mcporter:tickets\nlookup\n"), /mcporter servers/);
   assert.match(run(["run", "ticket-lookup", "--args", '{"id":"T-17"}']), /owner-42/);
   mkdirSync(join(home, ".codex"));
-  writeFileSync(join(home, ".codex", "config.toml"), `[mcp_servers.people]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(fixture)},"directory"]\n`);
-  assert.match(run(["add", "discovered"], "people\nlookup\nperson\n"), /Discovered servers/);
+  writeFileSync(
+    join(home, ".codex", "config.toml"),
+    `[mcp_servers.people]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(fixture)},"directory"]\n`,
+  );
+  assert.match(run(["add"], "person\ncodex:people\nlookup\n"), /codex:people/);
   assert.match(run(["run", "person", "--args", '{"id":"owner-42"}']), /Ada/);
+  cliRun(["add", "ticket-id", "--tool", "tickets.lookup"]);
+  assert.equal(JSON.parse(saved()).workflows["ticket-id"].steps[0].tool, "mcporter:tickets.lookup");
+  assert.match(run(["run", "ticket-id", "--args", '{"id":"T-18"}']), /owner-81/);
+  for (const path of [
+    ".claude/commands/ticket-id/SKILL.md",
+    ".agents/skills/ticket-id/SKILL.md",
+    ".opencode/commands/ticket-id.md",
+  ]) {
+    assert.match(readFileSync(join(project, path), "utf8"), /sk run ticket-id/);
+  }
+  const registered = saved();
+  assert.match(cliRun(["add", "unknown-lookup", "--tool", "tickets.absent"], "", false), /unavailable or denied/);
+  assert.equal(saved(), registered);
+  cliRun(["add", "contact", "--tool"], "codex:people\nlookup\n");
+  assert.match(run(["run", "contact", "--args", '{"id":"owner-42"}']), /Ada/);
+
+  assert.match(
+    run(["add", "ambiguous-tool", "--tool", "lookup"], "", false),
+    /codex:people.lookup.*mcporter:tickets.lookup/,
+  );
+  run(["add", "tool-search"], "Search tools\nlook\nmcporter:tickets.lookup\nlookup\n");
+  assert.equal(JSON.parse(saved()).workflows["tool-search"].steps[0].tool, "mcporter:tickets.lookup");
+  mkdirSync(join(home, ".codex-alt"));
+  writeFileSync(join(home, ".codex-alt", "config.toml"), readFileSync(join(home, ".codex", "config.toml")));
+  run(["add", "named-profile", "--from", "codex@alt:people", "--tool", "lookup"]);
+  assert.match(cliRun(["run", "named-profile", "owner-42"]), /Ada/);
+
+  // The two registries intentionally use the same server and tool names.
+  writeFileSync(
+    join(home, ".codex", "config.toml"),
+    readFileSync(join(home, ".codex-alt", "config.toml"), "utf8") +
+      `[mcp_servers.tickets]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(fixture)},"directory"]\n`,
+  );
+  writeFileSync(join(project, "normalize.ts"), "export const clean = (id: string) => id.trim();");
+  writeFileSync(
+    join(project, "owner.ts"),
+    'import { clean } from "./normalize.ts"; export default (row: {ownerId:string}) => ({id:clean(row.ownerId)});',
+  );
+  assert.match(
+    cliRun(["add", "bad-source", "--tool", "tickets.lookup"], "", false),
+    /multiple registrations.*codex:tickets.lookup.*mcporter:tickets.lookup/,
+  );
+  const register = [
+    "add",
+    "ticket-report",
+    "--tool",
+    "mcporter:tickets.lookup",
+    "--script",
+    "./owner.ts",
+    "--tool",
+    "codex:tickets.lookup",
+    "--cli",
+    process.execPath,
+    "-e",
+    'let s="";process.stdin.on("data", x=>s+=x).on("end",()=>console.log(JSON.stringify({owner:JSON.parse(s).name})))',
+  ];
+  cliRun(register);
+  const registeredFlow = JSON.parse(saved()).workflows["ticket-report"];
+  assert.deepEqual(registeredFlow.steps.slice(0, 3), [
+    { tool: "mcporter:tickets.lookup" },
+    { script: "owner.ts" },
+    { tool: "codex:tickets.lookup" },
+  ]);
+  const once = saved();
+  cliRun(register);
+  assert.equal(saved(), once);
+  assert.match(run(["run", "ticket-report", "--args", '{"id":"T-17"}'], "", false), /confirm ticket-report.step4/);
+  assert.match(
+    run(["run", "ticket-report", "--args", '{"id":"T-17"}', "--confirm", "ticket-report.step4"]),
+    /"owner": "Ada"/,
+  );
+  assert.match(
+    run(["run", "ticket-report", "--args", '{"id":"T-18"}', "--confirm", "ticket-report.step4"]),
+    /"owner": "Sam"/,
+  );
+  run(["add", "append-owner", "--tool", "mcporter:tickets.lookup"]);
+  run(["add", "append-owner", "--append", "--tool", "codex:tickets.lookup"]);
+  assert.match(cliRun(["run", "append-owner", "T-18"]), /Sam/);
+  run(["add", "contact", "--append", "--from", "mcporter:tickets", "--tool", "lookup"]);
+  assert.match(cliRun(["run", "contact", "lookup"], "", false), /qualified tool/);
+  assert.match(cliRun(["run", "contact", "mcporter:tickets.lookup", "T-17"]), /owner-42/);
+  cliRun(["add", "pure", "--script", "owner.ts"]);
+  assert.match(run(["run", "pure", "--args", '{"ownerId":" x "}']), /"id": "x"/);
+  writeFileSync(
+    join(project, "format.ts"),
+    'import { clean } from "./normalize.ts"; export const format=(ticket:{ownerId:string}, person:{name:string}) => clean(ticket.ownerId)+"/"+person.name;',
+  );
+  run([
+    "add",
+    "standup",
+    "--tool",
+    "mcporter:tickets.lookup",
+    "--tool",
+    "codex:tickets.lookup",
+    "--script",
+    "./format.ts#format",
+  ]);
+  assert.match(cliRun(["run", "standup", "T-17"]), /owner-42\/Ada/);
+
+  const modules = join(project, "modules"),
+    dep = join(modules, "node_modules", "person-label");
+  mkdirSync(dep, { recursive: true });
+  writeFileSync(
+    join(dep, "package.json"),
+    JSON.stringify({ name: "person-label", type: "module", exports: "./label.js" }),
+  );
+  writeFileSync(join(dep, "label.js"), "export default id => 'person ' + id;");
+  writeFileSync(
+    join(modules, "report.ts"),
+    'import label from "person-label"; export const render = (id: string) => label(id);',
+  );
+  run(["add", "render-person", "--script", "./modules/report.ts#render"]);
+  const nested = join(project, "nested");
+  mkdirSync(nested);
+  assert.match(cliRun(["run", "render-person", "42"], "", true, nested), /person 42/);
+  assert.match(cliRun(["add", "absent", "--tool", "cursor:tickets.lookup"], "", false), /unknown MCP server/);
+
 });

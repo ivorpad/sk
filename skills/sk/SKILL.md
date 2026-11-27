@@ -1,12 +1,12 @@
 ---
 name: sk
 description: 'Find or load a skill, only when the user asks: `/sk find <words>`, `/sk use <name>`, “use the X skill”, “is there a skill for X”, a pasted “Run `npx skills use …` and follow the generated skill instructions” prompt, or a skill the user asked for that the Skill tool refuses or does not list (disable-model-invocation). Never on your own judgement. Skills load on demand, not installed.'
-argument-hint: find <words> | use <name | owner/repo@skill> | prune | <pasted skills.sh prompt>
+argument-hint: find <words> | use <name | owner/repo@skill> | codemode add <task> | run <task> | prune | <pasted skills.sh prompt>
 ---
 
 # sk
 
-Skills are not installed. This skill finds one and loads it into the conversation, only because the user asked.
+Use `find` or `use` to load a skill on request. Use `add` when the user asks to save a tool as a named invocation.
 
 Everything goes through `scripts/sk.mjs` in this skill's folder (Node 24+, any OS). Below, `<sk>` stands for the absolute path to that script.
 
@@ -75,6 +75,17 @@ node <sk> use <target> --out
 ```
 
 It saves the whole skill to a temp file and prints the path. Read all of it before acting; a skill read halfway is followed wrong. The file is the skill: follow it as your instructions for the user's request. Supporting files (`scripts/`, `references/`) are copied to the temp folder the output names; read relative paths from there.
+
+## Save or run a task
+
+When the user asks to save an invocation, run `node <sk> codemode add` in their project. For a known server and tool, pass the names they supplied. For an ordered task, repeat `--tool`, `--script file.ts#export`, or `--cli command arg...` in execution order. Use `--append` to extend a saved task.
+
+```sh
+node <sk> codemode add ticket-lookup --tool tickets.lookup
+node <sk> run ticket-lookup T-17
+```
+
+In a fresh project session the task is available as `/ticket-lookup` in Claude Code, Cursor and OpenCode and `$ticket-lookup` in Codex.
 
 ## prune
 
