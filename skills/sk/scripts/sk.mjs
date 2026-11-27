@@ -40,6 +40,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { library, localSkills } from "./library.mjs";
 import { skill } from "./skill.mjs";
 import { mcp } from "./mcp.mjs";
@@ -291,7 +292,8 @@ function link(target, extra) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
   console.log(`Linked ${name} from ${dir}`);
   if (invocable !== text) console.log("Removed disable-model-invocation from the copy, so the Skill tool takes it");
-  console.log(`Call the Skill tool with "${name}", then run: node sk.mjs unlink ${name}`);
+  // The full path: an agent runs this line as it is, from whatever folder it is in.
+  console.log(`Call the Skill tool with "${name}", then run: node "${fileURLToPath(import.meta.url)}" unlink ${name}`);
   return 0;
 }
 

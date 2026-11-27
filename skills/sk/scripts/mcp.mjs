@@ -76,10 +76,11 @@ export function mcp(flags) {
         // "link", not "use": a model that follows the word would otherwise run
         // `use --out` and read the skill as a file, which is not a loaded skill.
         const text =
-          `Load the library skill "${s.target}" with the sk skill. Call the Skill tool with skill "sk" (or "sk:sk" if it is listed that way) and args "link ${s.target}". ` +
-          `With a Skill tool, which Claude Code has, that means three steps: run the sk script's link command for "${s.target}", call the Skill tool with the name it prints, then run its unlink command. ` +
+          `Load the library skill "${s.target}". ` +
+          `Step 1: call the Skill tool with skill "sk" (or "sk:sk" if it is listed that way) and args "link ${s.target}". ` +
+          `Step 2: do what sk's instructions say for an agent with a Skill tool, which Claude Code has: run its link command for "${s.target}", call the Skill tool with the name that command prints, then run the unlink command it prints. ` +
           `Only an agent with no Skill tool, or a link that fails, takes the text path (use ${s.target} --out). ` +
-          `Text typed after this command (the <command-args> tag) is the user's request for that skill.`;
+          `Text typed after this command (the <command-args> tag) is the user's request for the loaded skill; act on it after these steps.`;
         return { description: brief(s), messages: [{ role: "user", content: { type: "text", text } }] };
       },
     };

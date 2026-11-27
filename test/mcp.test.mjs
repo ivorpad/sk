@@ -33,7 +33,7 @@ test("over stdio: every library skill but sk is a prompt, a bundle skill under i
   assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
   const text = get.result.messages[0].content.text;
   assert.match(text, /args "link pack:mode"/);
-  assert.match(text, /call the Skill tool with the name it prints, then run its unlink command/);
+  assert.match(text, /call the Skill tool with the name that command prints, then run the unlink command it prints/);
   assert.doesNotMatch(text, /args "use /);
   assert.equal(resources.error.code, -32601);
 });
