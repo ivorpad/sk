@@ -366,7 +366,9 @@ sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool q
 
 With no arguments sk asks for the task name. With a name, choose a registered server, search across servers by tool name, or enter an npm package. Each match includes its source. `claude:server` and `codex:server` follow the active profile. Use `claude@work:server` or `codex@alt:server` to name a particular profile. sk saves the qualified tool reference and reads its transport and credentials from that registration when you run it.
 
-Selecting a server opens its tool list with nothing checked. Type to filter, press Space to toggle, press `a` on the unfiltered list to select all, then Enter to save. Repeat `--tool` to supply the exact selection on the command line. Selecting several tools with `--from` gives the task access to each one. To call a particular one, use `sk run TASK TOOL --args '{"field":"value"}'`.
+Selecting a server opens its live tool list with nothing checked. Type to filter and press Space to toggle a tool. Ctrl+A toggles all matches. Space on the Select All row toggles the whole list. Enter confirms the selection. Repeat `--tool` to skip this screen. Selecting several tools with `--from` gives the task access to each one. To call a particular one, use `sk run TASK TOOL --args '{"field":"value"}'`.
+
+After saving, sk prints the equivalent command with flags. You can run it from the same directory in a script. Without a terminal, a missing choice prints the available values and the flag to supply, then exits with status 2. For a docs task, pass `--library OpenSearch --choice /opensearch-project/documentation-website` to reproduce the saved choice.
 
 #### Look up documentation
 

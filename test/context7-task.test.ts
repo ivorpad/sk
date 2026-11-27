@@ -110,9 +110,11 @@ test("add remembers a non-first choice in the project; run needs only the saved 
     /during setup/,
   );
   assert.equal(readFileSync(calls, "utf8"), "");
-  assert.match(run(["codemode", "add", "manual", "--library", "Foo"], "", 2), /cancelled/);
+  const choices = run(["codemode", "add", "manual", "--library", "Foo"], "2\n", 2);
+  assert.match(choices, /\/example\/client[\s\S]*\/example\/docs[\s\S]*--choice/);
+  assert.ok(!choices.includes("\x1b"));
   assert.equal(manifest(), before);
-  run(["codemode", "add", "manual", "--library", "Foo"], "2\n");
+  assert.match(run(["codemode", "add", "manual", "--library", "Foo", "--choice", "/example/docs"]), /sk codemode add manual --library Foo --choice \/example\/docs/);
   assert.deepEqual(JSON.parse(manifest()).workflows.manual.libraries, { Foo: "/example/docs" });
   run(register); // Repeating the original setup preserves the user's choice.
   const configured = manifest();

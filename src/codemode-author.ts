@@ -10,9 +10,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, relative, resolve } from "node:path";
 import { draftBindings, missingBindings, positionalField } from "./task-bindings.ts";
-import { taskPicker as picker, type Choice } from "./task-picker.ts";
+import { PickerCancelled, shellArg, taskPicker as picker, type Choice } from "./task-picker.ts";
 import { libraryKey, libraryMatches } from "./context7-task.ts";
 import { npmExecutables } from "./npm-server.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -271,12 +271,15 @@ type Trial = (
 ) => Promise<unknown>;
 
 function sourceChoices(scope?: string): Choice[] {
-  const result: Choice[] = [];
-  for (const kind of scope ? [scope] : taskSources()) {
-    for (const name of taskServers(kind).keys())
-      if (validMcpName(name)) result.push({ value: kind + ":" + name, label: name + "  " + kind });
-  }
-  return result;
+  const rows = (scope ? [scope] : taskSources()).flatMap((kind) =>
+    [...taskServers(kind)].filter(([name]) => validMcpName(name)).map(([name, entry]) => ({ kind, name, entry })),
+  );
+  return rows.map(({ kind, name, entry }) => ({
+    value: kind + ":" + name,
+    label: rows.some((row) => row.name === name && !isDeepStrictEqual(row.entry, entry))
+      ? "another " + name + " registration differs"
+      : undefined,
+  }));
 }
 
 // List schemas only when the user asks to search by tool. Opening the server
@@ -312,7 +315,7 @@ async function findTool(
   if (!matches.length) throw Error("no available tool matches " + query);
   if (matches.length === 1 && !unavailable.length) return matches[0].value;
   if (exact && !ui.tty) throw Error("specify a qualified tool: " + matches.map((m) => m.value).join(" or "));
-  return ui.choose("Choose the tool and source", matches);
+  return ui.choose("Choose the tool and source", matches, "Use --tool with a qualified name from this list.");
 }
 
 async function selectSource(
@@ -321,44 +324,66 @@ async function selectSource(
   task: string,
   policies: Map<string, CodePolicy>,
   inspect: Inspect,
+  executable?: string,
 ) {
+  let searchedTool: string | undefined;
   if (!value || taskSources().includes(value)) {
-    const choices = sourceChoices(value);
-    if (!value) choices.push({ value: "Search tools", label: "Find a tool across configured servers" });
-    value = await ui.choose(
-      value ? value + " servers" : "Configured servers, tool search, or npm package name",
-      choices,
-      !value,
+    ui.start();
+    const scope = value;
+    const choices = await ui.lookup(
+      "Reading MCP servers…",
+      async () => sourceChoices(scope),
+      (rows) => "Found " + rows.length + " MCP servers",
     );
+    if (!value)
+      choices.push(
+        { value: "Search tools", label: "Find a tool across configured servers" },
+        { value: "npm package…", label: "Pin a package to an exact version" },
+      );
+    value = await ui.choose(
+      value ? value + " servers" : "Where do " + task + "'s tools come from?",
+      choices,
+      "Supply --from <source:server> or --from <package@version>.",
+    );
+    if (value === "npm package…") value = await ui.ask("npm package", "", "chrome-devtools-mcp");
     if (value === "Search tools") {
       const ref = await findTool(await ui.ask("Tool name"), ui, inspect, policies, false);
       value = ref.slice(0, ref.lastIndexOf("."));
+      searchedTool = toolReference(ref).tool;
     }
   }
   if (value.includes(":")) {
+    if (executable) throw Error("--executable requires an npm package");
     const [kind, name, extra] = value.split(":");
     if (extra !== undefined || !taskSources().includes(kind) || !validMcpName(name))
       throw Error("invalid server source " + value);
     const server = taskServers(kind).get(name);
     if (!server) throw Error("unknown registered server " + value);
-    return { name, prefix: value + ".", entry: server as ServerEntry, native: !hasPorter() };
+    return { name, prefix: value + ".", entry: server as ServerEntry, native: !hasPorter(), searchedTool };
   }
   const at = value.lastIndexOf("@");
   const pkg = at > 0 ? value.slice(0, at) : value;
   const exact = at > 0 ? value.slice(at + 1) : undefined;
   if (!validPackage(pkg) || (exact !== undefined && !validVersion(exact)))
     throw Error("expected package or package@exact.version");
-  const version = exact ?? (await ui.choose("Version of " + pkg, releases(pkg).choices));
+  const version =
+    exact ?? (await ui.choose("Version of " + pkg, releases(pkg).choices, "Supply --from " + pkg + "@<version>."));
   const pin: NpmPin = { package: pkg, version };
   const bins = npmExecutables(pin);
-  pin.executable = bins.includes(basename(pkg))
-    ? basename(pkg)
-    : bins.length === 1
-      ? bins[0]
-      : await ui.choose(
-          "Server executable",
-          bins.map((value) => ({ value })),
-        );
+  if (!bins.length) throw Error(pkg + "@" + version + " does not publish a server executable");
+  if (executable && !bins.includes(executable))
+    throw Error("unknown executable " + executable + "; choose from " + bins.join(", "));
+  pin.executable =
+    executable ??
+    (bins.includes(basename(pkg))
+      ? basename(pkg)
+      : bins.length === 1
+        ? bins[0]
+        : await ui.choose(
+            "Server executable",
+            bins.map((value) => ({ value })),
+            "Supply --executable <name>.",
+          ));
   pin.args = [];
   const name = "npm-" + task;
   if (!validMcpName(name) || (policies.has(name) && !isDeepStrictEqual(policies.get(name)?.npm, pin)))
@@ -373,6 +398,8 @@ function flags(args: string[]) {
     bindings: string | undefined,
     library: string | undefined,
     choice: string | undefined,
+    executable: string | undefined,
+    confirm: string | undefined,
     append = false,
     yes = false;
   for (let i = 0; i < args.length; i++) {
@@ -394,7 +421,7 @@ function flags(args: string[]) {
         steps.push(args[++i]);
       continue;
     }
-    if (!["--from", "--set", "--bindings", "--library", "--choice"].includes(k)) {
+    if (!["--from", "--set", "--bindings", "--library", "--choice", "--executable", "--confirm"].includes(k)) {
       steps.push(k);
       continue;
     }
@@ -410,6 +437,8 @@ function flags(args: string[]) {
       library = v.trim();
     }
     if (k === "--choice") choice = v;
+    if (k === "--executable") executable = v;
+    if (k === "--confirm") confirm = v;
     if (k === "--set") {
       const at = v.indexOf("=");
       if (at <= 0 || !validMcpName(v.slice(0, at))) throw Error("--set expects field=value");
@@ -417,7 +446,9 @@ function flags(args: string[]) {
     }
   }
   if (choice && !library) throw Error("--choice needs --library during setup");
-  return { steps, from, bindings, defaults, yes, append, library, choice };
+  if (confirm && !library) throw Error("--confirm requires --library");
+  if (executable && !from) throw Error("--executable requires --from <package@version>");
+  return { steps, from, bindings, defaults, yes, append, library, choice, executable, confirm };
 }
 
 async function chooseLibrary(
@@ -428,27 +459,34 @@ async function chooseLibrary(
   ui: Options,
   trial: Trial,
   policies: Map<string, CodePolicy>,
+  confirm?: string,
 ) {
   const ref = referencedTools(flow).find((ref) => ref.endsWith(".resolve-library-id"));
   if (flow.route !== "context7-docs" || !ref)
     throw Error("--library requires a docs task with resolve-library-id and query-docs");
   const resolver: Composition = { file: flow.file, mode: "tools", steps: [{ tool: ref }] };
   const input = { libraryName: library, query: library + " documentation" };
-  const approved = new Set<string>();
-  let result;
+  if (confirm && confirm !== ref) throw Error("--confirm expects " + ref);
+  const question = "Allow the library lookup using " + ref + "?";
+  const asked = !choice && ui.tty && !confirm;
+  if (asked) await ui.confirm(question);
+  const lookup = () =>
+    ui.lookup(
+      "Looking up " + library + "…",
+      async () =>
+        libraryMatches(await trial(name, resolver, input, new Set(confirm ? [confirm] : []), policies, false)),
+      (rows) => "Found " + rows.length + (rows.length === 1 ? " library" : " libraries"),
+    );
+  let matches;
   try {
-    result = await trial(name, resolver, input, approved, policies, false);
+    matches = await lookup();
   } catch (error) {
-    if (!(error instanceof Error) || !error.message.endsWith("then pass --confirm " + ref)) throw error;
-    if (
-      (await ui.choose("Allow the library lookup using " + ref + "?", [{ value: "cancel" }, { value: "allow" }])) !==
-      "allow"
-    )
-      throw Error("selection cancelled");
-    approved.add(ref);
-    result = await trial(name, resolver, input, approved, policies, false);
+    if (!ui.tty || confirm || !(error instanceof Error) || !error.message.endsWith("then pass --confirm " + ref))
+      throw error;
+    if (!asked) await ui.confirm(question);
+    confirm = ref;
+    matches = await lookup();
   }
-  const matches = libraryMatches(result);
   if (!matches.length) throw Error("Context7 returned no recognizable library IDs for " + library);
   if (choice && !matches.some((m) => m.id === choice))
     throw Error("library ID is absent from this resolver result: " + choice);
@@ -465,20 +503,34 @@ async function chooseLibrary(
             value: m.id,
             label: [m.id === current ? "(saved)" : "", m.title, m.description].filter(Boolean).join("  "),
           })),
+          "Supply --choice <library-id> from this list.",
+          8,
         ));
-  return { ...flow.libraries, [key]: id };
+  return {
+    libraries: { ...flow.libraries, [key]: id },
+    flags: ["--library", library, "--choice", id, ...(confirm ? ["--confirm", confirm] : [])],
+  };
 }
 
 export async function author(args: string[], policies: Map<string, CodePolicy>, inspect: Inspect, trial: Trial) {
-  const ui = picker();
+  const ui = picker(args[0] === "update");
   try {
     if (args[0] === "update") {
       await update(args.slice(1), ui, inspect, policies);
       return 0;
     }
-    const name = args[1] ?? (await ui.ask("Task name"));
+    const suppliedName = args[1] && !args[1].startsWith("--");
+    const name = suppliedName
+      ? args[1]
+      : await ui.ask(
+          "Task name",
+          "",
+          "docs",
+          "Use sk codemode add <task> --from <source:server> --tool <tool>.",
+          (value) => (validMcpName(value) ? undefined : "Use letters, digits, underscores or dashes"),
+        );
     if (!validMcpName(name)) throw Error("expected a task name");
-    const options = flags(args.slice(2)),
+    const options = flags(args.slice(suppliedName ? 2 : 1)),
       file = destination(),
       previous = read(file);
     const manifest = JSON.parse(previous ?? "{}");
@@ -487,10 +539,22 @@ export async function author(args: string[], policies: Map<string, CodePolicy>, 
       if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
       if (options.bindings || Object.keys(options.defaults).length)
         throw Error("configure the library separately from step bindings or defaults");
-      const libraries = await chooseLibrary(name, existing, options.library, options.choice, ui, trial, policies);
+      const { libraries, flags } = await chooseLibrary(
+        name,
+        existing,
+        options.library,
+        options.choice,
+        ui,
+        trial,
+        policies,
+        options.confirm,
+      );
       manifest.workflows[name].libraries = libraries;
       commitManifest(file, previous, manifest);
-      console.log(`Saved ${options.library} → ${libraries[libraryKey(libraries, options.library)!]} in ${file}`);
+      ui.saved(`Saved ${options.library} → ${libraries[libraryKey(libraries, options.library)!]} in ${file}`, [
+        name,
+        ...flags,
+      ]);
       return 0;
     }
     const base = options.append ? existing : undefined;
@@ -498,16 +562,24 @@ export async function author(args: string[], policies: Map<string, CodePolicy>, 
     if (base?.defaults) options.defaults = { ...base.defaults, ...options.defaults };
     const catalog = new Map<string, McpTool>(),
       resolved = new Map<string, McpTool[]>();
+    const replay = [name, ...(options.append ? ["--append"] : [])];
     let steps: Step[], mode: "tools" | undefined, route: "context7-docs" | undefined;
     if (options.from || !options.steps.length || options.steps.join(" ") === "--tool") {
       mode = "tools";
-      const src = await selectSource(options.from, ui, name, policies, inspect);
+      const src = await selectSource(options.from, ui, name, policies, inspect, options.executable);
+      const source = src.pin ? src.pin.package + "@" + src.pin.version : src.prefix.slice(0, -1);
       if (base && base.mode !== "tools")
         throw Error("append to a sequence with --tool source:server.tool, --script, or --cli");
       const otherLayers = "pin" in src && base ? manifestLayers().filter((layer) => layer.file !== file) : undefined;
       const policy = otherLayers ? codePolicies(otherLayers).get(src.name) : policies.get(src.name);
-      const tools = (await inspect(src.name, src.entry, src.native)).filter(
-        (t) => !policy?.deny.includes(t.name) && (!policy?.allow || policy.allow.includes(t.name)),
+      if (options.steps.length < 2) ui.start();
+      const tools = await ui.lookup(
+        "Reading tools from " + source + "…",
+        async () =>
+          (await inspect(src.name, src.entry, src.native)).filter(
+            (t) => !policy?.deny.includes(t.name) && (!policy?.allow || policy.allow.includes(t.name)),
+          ),
+        (rows) => "Found " + rows.length + (rows.length === 1 ? " tool" : " tools"),
       );
       const explicit =
         options.steps.length > 1
@@ -520,10 +592,22 @@ export async function author(args: string[], policies: Map<string, CodePolicy>, 
         throw Error("--from selects tools; use qualified --tool references in a sequence");
       const selected = explicit.length
         ? explicit.map((s) => (s as { tool: string }).tool.slice(src.prefix.length))
-        : await ui.many(
-            "Pick tools from " + src.name,
-            tools.map((t) => ({ value: t.name, label: t.description?.split("\n")[0] })),
-          );
+        : src.searchedTool
+          ? [src.searchedTool]
+          : await ui.many(
+              "Select tools from " + source,
+              tools.map((t) => ({ value: t.name, label: t.description })),
+              [],
+              "Use sk codemode add " +
+                name +
+                " --from " +
+                shellArg(source) +
+                " --tool <name>. Repeat --tool to select several.",
+            );
+      replay.push("--from", source);
+      if (src.pin?.executable && src.pin.executable !== basename(src.pin.package))
+        replay.push("--executable", src.pin.executable);
+      for (const tool of selected) replay.push("--tool", tool);
       const oldRefs = base ? referencedTools(base) : [];
       const names = [
         ...new Set([...oldRefs.filter((r) => r.startsWith(src.prefix)).map((r) => toolReference(r).tool), ...selected]),
@@ -617,7 +701,7 @@ export async function author(args: string[], policies: Map<string, CodePolicy>, 
     if (Object.keys(bindingOptions).length) flow.bindings = bindingOptions;
     let unresolved = missingBindings(steps, catalog, bindingOptions, draft.unresolved);
     if (mode !== "tools" && steps.length > 1) {
-      console.error(draft.notes.join("\n"));
+      ui.note(draft.notes.join("\n"), "How " + name + " chains its steps");
       if (unresolved.length) console.error(unresolved.join("\n"));
       if (ui.tty && !options.yes)
         for (;;) {
@@ -675,23 +759,56 @@ export async function author(args: string[], policies: Map<string, CodePolicy>, 
         }
       if (unresolved.length) throw Error(unresolved.join("\n") + "; supply --bindings");
     }
+    if (mode === "tools" && steps.length > 1 && ui.started) {
+      const summary =
+        flow.route === "context7-docs"
+          ? "At setup: resolve-library-id finds libraries to save.\nAt run: query-docs receives the saved library ID and the question."
+          : referencedTools(flow).join("\n");
+      ui.note(summary, flow.route ? "How " + name + " looks up docs" : "Tools available to " + name);
+    }
+    if (!mode) {
+      for (const step of steps.slice(base?.steps.length ?? 0)) {
+        if ("tool" in step) replay.push("--tool", step.tool);
+        else if ("script" in step) {
+          const [path, member] = step.script.split("#");
+          replay.push("--script", relative(process.cwd(), resolve(dirname(file), path)) + (member ? "#" + member : ""));
+        } else replay.push("--cli", ...step.cli);
+      }
+      if (flow.bindings) replay.push("--bindings", JSON.stringify(flow.bindings));
+      if (steps.length > 1) replay.push("--yes");
+    } else if (options.bindings) replay.push("--bindings", options.bindings);
+    for (const [field, value] of Object.entries(options.defaults)) replay.push("--set", field + "=" + value);
     let library = options.library;
-    if (!library && flow.route === "context7-docs" && !existing && ui.tty && !options.yes && options.steps.length < 2)
-      library = await ui.ask("Library to remember (Enter to finish)");
+    if (!library && flow.route === "context7-docs" && ui.started && !options.yes)
+      library = await ui.ask("Library to remember (Enter to finish)", "", "OpenSearch");
     if (library) {
       const draftPolicies = codePolicies([
         ...manifestLayers().filter((layer) => layer.file !== file),
         { file, value: manifest },
       ]);
-      flow.libraries = await chooseLibrary(name, flow, library, options.choice, ui, trial, draftPolicies);
+      const result = await chooseLibrary(
+        name,
+        flow,
+        library,
+        options.choice,
+        ui,
+        trial,
+        draftPolicies,
+        options.confirm,
+      );
+      flow.libraries = result.libraries;
+      replay.push(...result.flags);
     }
     const { file: unused, ...definition } = flow;
     if (!base && existing && (existing.file !== file || !isDeepStrictEqual(manifest.workflows?.[name], definition)))
       throw Error(`task ${name} already exists; use --append or edit ${existing.file}`);
     manifest.workflows = { ...manifest.workflows, [name]: definition };
     commitManifest(file, previous, manifest);
-    console.log(`Saved ${name} in ${file}\nRun: sk run ${name}`);
+    ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, replay);
     return 0;
+  } catch (err) {
+    if (err instanceof PickerCancelled) return 0;
+    throw err;
   } finally {
     ui.close();
   }

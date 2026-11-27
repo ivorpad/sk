@@ -380,7 +380,8 @@ export async function codeMode(command: string, args: string[]) {
         [
           "sk add <name> --tool [source:]server.tool [--script file.ts] [--cli command args...]",
           "sk codemode add [task] [--append] [--from source] [--tool name]... [--set field=value]",
-          "sk codemode add <docs-task> --library <name> [--choice /owner/library]    Save a library choice",
+          "sk codemode add <task> --from <package@version> [--executable name] --tool <name>",
+          "sk codemode add <docs-task> --library <name> [--choice /owner/library] [--confirm resolver]",
           "sk run <task> [arguments...] [--args JSON]",
           "sk codemode update --check               Compare saved npm versions with latest",
           "sk codemode update [package|workflow]    Pick and verify a new version",

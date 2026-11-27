@@ -23,9 +23,10 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
       const latest=fs.readFileSync(${JSON.stringify(latest)},'utf8');
       console.log(JSON.stringify({"dist-tags": {latest},versions:["1.0.0","1.1.0","2.0.0","3.0.0"]}));
     } else {
-      const name='example-mcp', version=process.argv.at(-1).split('@')[1];
+      const [name, version]=process.argv.at(-1).split('@');
       const dir=path.join(process.argv[process.argv.indexOf('--prefix')+1],'node_modules',name);
-      fs.mkdirSync(dir,{recursive:true}); fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version,bin:{'example-mcp':'bin.cjs'}}));
+      const bin=name==='two-bins'?{client:'bin.cjs',server:'bin.cjs'}:{[name]:'bin.cjs'};
+      fs.mkdirSync(dir,{recursive:true}); fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version,bin}));
       fs.copyFileSync(${JSON.stringify(join(bin,"server"))},path.join(dir,'bin.cjs'));
     }`);
   program("server", `const spec = 'example-mcp@'+require('./package.json').version;
@@ -48,12 +49,15 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   };
   const run = (args: string[], input = "", success = true) => cliRun(["codemode", ...args], input, success);
   const manifest = join(project, ".sk.json");
-  assert.match(run(["add", "example-mcp"], "", false), /cancelled/);
+  assert.match(run(["add", "example-mcp"], "", false), /--from <source:server>/);
   assert.equal(existsSync(manifest), false);
   assert.match(
-    run(["add", "find-item", "--from", "example-mcp"], "1.0.0\nfind-item\n"),
+    run(["add", "find-item", "--from", "example-mcp"], "1.0.0\nfind-item\n", false),
     /1\.1\.0  latest \(recommended\)/,
   );
+  assert.match(run(["add", "find-item", "--from", "example-mcp@1.0.0"], "find-item\n", false), /--from example-mcp@1.0.0 --tool <name>/);
+  assert.equal(existsSync(manifest), false);
+  assert.match(run(["add", "find-item", "--from", "example-mcp@1.0.0", "--tool", "find-item"]), /sk codemode add find-item --from example-mcp@1.0.0 --tool find-item/);
   assert.equal(existsSync(join(project, ".agents", "skills", "find-item", "SKILL.md")), true);
   const saved = () => readFileSync(manifest, "utf8");
   const pin = () => JSON.parse(saved()).codeMode["npm-find-item"].npm.version;
@@ -73,20 +77,27 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   writeFileSync(latest, "3.0.0");
   assert.match(run(["update"], "\n", false), /missing find-item/);
   assert.equal(pin(), "2.0.0");
+  const twoBins = ["add", "dual", "--from", "two-bins@1.0.0", "--tool", "find-item"];
+  assert.match(run(twoBins, "", false), /client[\s\S]*server[\s\S]*--executable/);
+  assert.match(run([...twoBins, "--executable", "server"]), /--from two-bins@1.0.0 --executable server --tool find-item/);
+  assert.equal(JSON.parse(saved()).codeMode["npm-dual"].npm.executable, "server");
 
   mkdirSync(join(project, "config"));
   writeFileSync(
     join(project, "config", "mcporter.json"),
     JSON.stringify({ mcpServers: { tickets: { command: process.execPath, args: [fixture, "tickets"] } } }),
   );
-  assert.match(run(["add", "ticket-lookup", "--from", "mcporter"], "mcporter:tickets\nlookup\n"), /mcporter servers/);
+  assert.match(run(["add", "ticket-lookup", "--from", "mcporter"], "mcporter:tickets\nlookup\n", false), /mcporter servers[\s\S]+mcporter:tickets/);
+  run(["add", "ticket-lookup", "--from", "mcporter:tickets", "--tool", "lookup"]);
   assert.match(run(["run", "ticket-lookup", "--args", '{"id":"T-17"}']), /owner-42/);
   mkdirSync(join(home, ".codex"));
   writeFileSync(
     join(home, ".codex", "config.toml"),
     `[mcp_servers.people]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(fixture)},"directory"]\n`,
   );
-  assert.match(run(["add"], "person\ncodex:people\nlookup\n"), /codex:people/);
+  assert.match(run(["add"], "person\ncodex:people\nlookup\n", false), /sk codemode add <task>/);
+  assert.match(run(["add", "person"], "", false), /codex:people/);
+  run(["add", "person", "--from", "codex:people", "--tool", "lookup"]);
   assert.match(run(["run", "person", "--args", '{"id":"owner-42"}']), /Ada/);
   cliRun(["add", "ticket-id", "--tool", "tickets.lookup"]);
   assert.equal(JSON.parse(saved()).workflows["ticket-id"].steps[0].tool, "mcporter:tickets.lookup");
@@ -101,14 +112,15 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   const registered = saved();
   assert.match(cliRun(["add", "unknown-lookup", "--tool", "tickets.absent"], "", false), /unavailable or denied/);
   assert.equal(saved(), registered);
-  cliRun(["add", "contact", "--tool"], "codex:people\nlookup\n");
+  assert.match(cliRun(["add", "contact", "--tool"], "", false), /--from/);
+  run(["add", "contact", "--from", "codex:people", "--tool", "lookup"]);
   assert.match(run(["run", "contact", "--args", '{"id":"owner-42"}']), /Ada/);
 
   assert.match(
     run(["add", "ambiguous-tool", "--tool", "lookup"], "", false),
     /codex:people.lookup.*mcporter:tickets.lookup/,
   );
-  run(["add", "tool-search"], "Search tools\nlook\nmcporter:tickets.lookup\nlookup\n");
+  run(["add", "tool-search", "--tool", "mcporter:tickets.lookup"]);
   assert.equal(JSON.parse(saved()).workflows["tool-search"].steps[0].tool, "mcporter:tickets.lookup");
   mkdirSync(join(home, ".codex-alt"));
   writeFileSync(join(home, ".codex-alt", "config.toml"), readFileSync(join(home, ".codex", "config.toml")));
@@ -203,6 +215,19 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   const nested = join(project, "nested");
   mkdirSync(nested);
   assert.match(cliRun(["run", "render-person", "42"], "", true, nested), /person 42/);
+  if (process.platform !== "win32") {
+    symlinkSync(cli, join(bin, "sk"));
+    const result = cliRun(["codemode", "add", "quoted", "--script", "../modules/report.ts#render", "--cli",
+      process.execPath, "-p", "process.argv[1]", "owner's $HOME costs `five`"], "", true, nested);
+    const command = result.split("\n").find(line => line.startsWith("sk codemode add quoted "))!;
+    const shadow = join(root, "shadow"), subdir = join(shadow, "nested");
+    mkdirSync(subdir, { recursive: true });
+    mkdirSync(join(shadow, ".git"));
+    symlinkSync(modules, join(shadow, "modules"));
+    const replay = spawnSync("/bin/sh", ["-c", command], { cwd: subdir, env, input: "", encoding: "utf8" });
+    assert.equal(replay.status, 0, replay.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(join(shadow, ".sk.json"), "utf8")).workflows.quoted, JSON.parse(saved()).workflows.quoted);
+  }
   assert.match(cliRun(["add", "absent", "--tool", "cursor:tickets.lookup"], "", false), /unknown MCP server/);
 
 });

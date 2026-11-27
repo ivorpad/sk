@@ -39,8 +39,10 @@
     "miniflare": "4.20260730.0"
   },
   "devDependencies": {
+    "@clack/prompts": "1.9.0",
     "@types/node": "^24.19.4",
     "jsonc-parser": "3.3.1",
+    "picocolors": "1.1.1",
     "smol-toml": "1.9.1",
     "typescript": "~5.9.3"
   },
