@@ -353,8 +353,10 @@ Install mcporter on PATH. With the optional Code Mode packages installed, `sk to
 sk tool --list context7
 sk codemode gen context7
 sk tool context7.resolve-library-id --args '{"libraryName":"SQLite","query":"SQLite transaction syntax"}'
-sk codemode run context7 lookup.ts
+sk codemode run context7 ./examples/codemode/library-id.ts --args '{"libraryName":"SQLite","query":"SQLite transaction syntax"}'
 ```
+
+The [runnable MCP examples](examples/codemode/README.md) include direct mcporter calls and a TypeScript SDK client for machines without mcporter.
 
 Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write a TypeScript or JavaScript async arrow function. sk strips TypeScript annotations before isolated execution. It can pass results between typed methods such as `codemode.resolve_library_id` and `codemode.query_docs` and return selected fields. Cloudflare’s DynamicWorkerExecutor runs it in a local workerd isolate. The host invokes mcporter and holds the MCP credentials. Each call writes its full result to a private file and prints the path, byte count and up to 20 lines. The usage log records the server, method, exit status, size and elapsed time. For tools with unconfirmed side effects, obtain approval and pass `--confirm <tool>` for each approved method. [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/)
 
