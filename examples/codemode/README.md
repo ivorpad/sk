@@ -1,6 +1,8 @@
 # Run a two-server Code Mode workflow
 
-In a fresh Claude Code session in this checkout, enter `/ticket-owner T-17`. In Codex, type `$`, choose the project's `ticket-owner` skill, and enter `T-17`. The skill returns the ticket owner after both lookups.
+Run `sk sync` at the repository root, then open a fresh session. Pick `/ticket-owner` in Claude Code, Cursor or OpenCode, or search the Codex `$` picker for `ticket-owner`. Supply `T-17` to look up Ada or `T-18` to look up Sam. If the gateway asks for confirmation, the two read-only fixture tools are `tickets.lookup` and `directory.lookup`.
+
+The [project manifest](../../.sk.json) declares the workflow and its picker name. The [MCP configuration](../../config/mcporter.json) registers the two local fixture processes. The workflow has no hand-written skill file.
 
 To check the same workflow directly, run this from the repository root with Node 24 or later, sk with Code Mode installed, and mcporter on PATH.
 

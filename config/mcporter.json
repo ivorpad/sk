@@ -1,0 +1,7 @@
+{
+  "imports": [],
+  "mcpServers": {
+    "tickets": { "command": "node", "args": ["server.ts", "tickets"], "cwd": "../examples/codemode" },
+    "directory": { "command": "node", "args": ["server.ts", "directory"], "cwd": "../examples/codemode" }
+  }
+}

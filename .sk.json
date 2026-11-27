@@ -1,0 +1,16 @@
+{
+  "codeMode": {
+    "tickets": {
+      "allow": ["lookup"],
+      "workflows": {
+        "owner": {
+          "file": "./examples/codemode/owner.ts",
+          "servers": ["directory"],
+          "picker": "ticket-owner",
+          "description": "Look up the owner of sample ticket T-17 or T-18. Pass the ticket as the id argument."
+        }
+      }
+    },
+    "directory": { "allow": ["lookup"] }
+  }
+}

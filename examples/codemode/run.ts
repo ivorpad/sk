@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,19 +12,15 @@ if (process.argv.length > 3 || !owners.has(id)) {
 }
 const folder = mkdtempSync(join(tmpdir(), "sk-codemode-example-"));
 try {
-  const fixture = join(import.meta.dirname, "server.ts");
-  const config = join(folder, "mcporter.json");
+  const root = join(import.meta.dirname, "../..");
+  const config = join(root, "config/mcporter.json");
   const state = join(folder, "state");
-  const mcpServers = Object.fromEntries(["tickets", "directory"].map(server => [
-    server, { command: process.execPath, args: [fixture, server] },
-  ]));
-  writeFileSync(config, JSON.stringify({ imports: [], mcpServers }));
   const output = execFileSync("sk", [
     "codemode", "run", "tickets", "owner", "--args", JSON.stringify({ id }),
     "--confirm", "tickets.lookup", "--confirm", "directory.lookup",
   ], {
     cwd: folder,
-    env: { ...process.env, SK_MANIFEST: join(import.meta.dirname, ".sk.json"), SK_STATE: state, MCPORTER_CONFIG: config },
+    env: { ...process.env, SK_MANIFEST: join(root, ".sk.json"), SK_STATE: state, MCPORTER_CONFIG: config },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
   });
