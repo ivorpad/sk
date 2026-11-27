@@ -1,6 +1,8 @@
 # Run a two-server Code Mode workflow
 
-Run this from the repository root with Node 24 or later, sk with Code Mode installed, and mcporter on PATH.
+In a fresh Claude Code session in this checkout, enter `/ticket-owner T-17`. In Codex, type `$`, choose the project's `ticket-owner` skill, and enter `T-17`. The skill returns the ticket owner after both lookups.
+
+To check the same workflow directly, run this from the repository root with Node 24 or later, sk with Code Mode installed, and mcporter on PATH.
 
 ```sh
 node examples/codemode/run.ts
