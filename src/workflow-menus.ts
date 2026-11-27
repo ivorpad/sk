@@ -130,8 +130,7 @@ export function hasWorkflowMenuReceipt(manifest: string) {
   return workflowScopes(manifest).some(({ receipt }) => existsSync(receipt));
 }
 
-export function planWorkflowMenus(manifest: string, allowed: readonly string[] = clients, remove = false) {
-  const layers = remove ? [] : manifestLayers(manifest);
+export function planWorkflowMenus(manifest: string, allowed: readonly string[] = clients, remove = false, layers = remove ? [] : manifestLayers(manifest)) {
   const merged = codePolicies(layers);
   const byScope = new Map<string, Map<string, Workflow>>();
   const names = new Map<string, Workflow>();
@@ -145,7 +144,7 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
         if (picker === false) continue;
         const name = (picker ?? id).toLowerCase();
         const other = names.get(name.toLowerCase());
-        if (other && (other.server !== server || other.id !== id || other.spec.file !== spec.file))
+        if (other && (other.server !== server || other.id !== id || other.spec.file !== spec.file || other.spec.tool !== spec.tool))
           throw Error(
             `workflow picker "${name}" is claimed by ${other.server}.${other.id} and ${server}.${id}; choose a different picker name`,
           );

@@ -9,7 +9,7 @@ export default {
   async fetch(request: Request, env: Environment) {
     if (request.headers.get("Authorization") !== env.ACCESS) return new Response(null, { status: 403 });
     const { code, providers, input } = (await request.json()) as {
-      code: string | null;
+      code: string | { tool: string } | null;
       providers: ServerTools[];
       input: unknown;
     };
@@ -53,7 +53,8 @@ export default {
       const executor = new DynamicWorkerExecutor({ loader: env.LOADER, timeout: 30_000, globalOutbound: null });
       const inputProvider = providers.length === 1 ? "workflow" : "__sk_input";
       bindings.push({ name: inputProvider, fns: { input: async () => input } });
-      const fn = normalizeCode(code.trimEnd().replace(/;$/, ""));
+      const fn = typeof code === "string" ? normalizeCode(code.trimEnd().replace(/;$/, ""))
+        : `async (input) => codemode[${JSON.stringify(sanitizeToolName(code.tool))}](input)`;
       const { result, error } = await executor.execute(`async () => (${fn})(await ${inputProvider}.input())`, bindings);
       return Response.json(error ? { error } : { result: result ?? null });
     } catch (error) {

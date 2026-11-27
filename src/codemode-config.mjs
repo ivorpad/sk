@@ -1,14 +1,24 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { layerFiles } from "./manifest-layers.ts";
 import { agentHomes, stateDir } from "./paths.ts";
 
+import { parse as parseJsonc } from "jsonc-parser";
+import { parse as parseToml } from "smol-toml";
+
+export function hasPorter() {
+  return (process.env.PATH ?? "").split(delimiter).some(dir => {
+    try { accessSync(join(dir, process.platform === "win32" ? "mcporter.cmd" : "mcporter"), constants.X_OK); return true; }
+    catch { return false; }
+  });
+}
+
 export function porter(args) {
   const run = spawnSync("mcporter", args, { encoding: "utf8", timeout: 45_000, maxBuffer: 32 * 1024 * 1024 });
-  if (run.error?.code === "ENOENT") throw Error("Code Mode requires mcporter on PATH");
+  if (run.error?.code === "ENOENT") throw Error("mcporter is unavailable on PATH");
   if (run.error || run.status !== 0) throw Error("mcporter could not read the server configuration or schema");
   if (args.includes("import") && run.stdout.trim() === "No entries found.") return { entries: [] };
   return JSON.parse(run.stdout);
@@ -40,14 +50,32 @@ function profiles() {
     ...(process.env.OPENCODE_CONFIG ? [["opencode", resolve(process.env.OPENCODE_CONFIG)]] : []),
   ].filter(([, file], i, all) => existsSync(file) && all.findIndex((row) => row[1] === file) === i);
 }
-export function discover() {
-  const servers = new Map(Object.entries(receipt().servers));
+function nativeEntries(kind, file) {
+  const errors = [];
+  const value = kind === "codex" ? parseToml(read(file)) : parseJsonc(read(file), errors, { allowTrailingComma: true });
+  if (errors.length) throw Error(`invalid MCP configuration: ${file}`);
+  const table = value?.[kind === "codex" ? "mcp_servers" : kind === "opencode" ? "mcp" : "mcpServers"];
+  const entries = [];
+  for (const [name, raw] of Object.entries(table ?? {})) {
+    if (!raw || typeof raw !== "object" || raw.enabled === false || raw.disabled === true) continue;
+    const entry = { ...raw };
+    if (Array.isArray(entry.command)) [entry.command, ...entry.args] = entry.command;
+    if (entry.environment) entry.env = entry.environment;
+    if (entry.cwd) entry.cwd = resolve(dirname(file), entry.cwd);
+    entries.push({ name, entry });
+  }
+  return entries;
+}
+
+export function discover(source = "all", withPorter = hasPorter()) {
+  const servers = new Map(source === "all" ? Object.entries(receipt().servers) : []);
   const imports = [];
-  for (const [kind, file] of profiles()) {
-    const entries = porter(["config", "import", kind, "--path", file, "--json"]).entries;
+  if (source !== "mcporter") for (const [kind, file] of profiles()) {
+    const entries = withPorter ? porter(["config", "import", kind, "--path", file, "--json"]).entries : nativeEntries(kind, file);
     for (const { name, entry } of entries) if (!servers.has(name)) servers.set(name, entry);
     imports.push({ kind, file, entries });
   }
+  if (source === "harness") return { servers, imports };
   const legacy = join(homedir(), ".mcporter");
   const dirs = process.env.XDG_CONFIG_HOME ? [join(process.env.XDG_CONFIG_HOME, "mcporter"), legacy] : [legacy];
   const homeFile = dirs.flatMap((dir) => ["mcporter.json", "mcporter.jsonc"].map((f) => join(dir, f))).find(existsSync);
@@ -55,8 +83,12 @@ export function discover() {
   const files = process.env.MCPORTER_CONFIG ? [resolve(process.env.MCPORTER_CONFIG)] :
     [...new Set([homeFile, project && join(dirname(project[1]), "config/mcporter.json"), resolve("config/mcporter.json")])];
   for (const file of files.filter((f) => f && existsSync(f))) {
-    const entries = porter(["--config", file, "config", "list", "--source", "local", "--json"]).servers;
-    for (const { name, source, transport, ...entry } of entries) servers.set(name, entry);
+    if (withPorter) {
+      const entries = porter(["--config", file, "config", "list", "--source", "local", "--json"]).servers;
+      for (const { name, source, transport, ...entry } of entries) servers.set(name, entry);
+    } else {
+      for (const { name, entry } of nativeEntries("mcporter", file)) servers.set(name, entry);
+    }
   }
   return { servers, imports };
 }

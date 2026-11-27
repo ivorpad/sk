@@ -33,6 +33,7 @@
   },
   "optionalDependencies": {
     "@cloudflare/codemode": "0.5.6",
+    "@modelcontextprotocol/sdk": "1.26.0",
     "@opentelemetry/otlp-transformer": "0.209.0",
     "esbuild": "0.28.2",
     "miniflare": "4.20260730.0"
@@ -40,6 +41,7 @@
   "devDependencies": {
     "@types/node": "^24.19.4",
     "jsonc-parser": "3.3.1",
+    "smol-toml": "1.9.1",
     "typescript": "~5.9.3"
   },
   "type": "module",

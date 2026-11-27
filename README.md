@@ -347,7 +347,25 @@ MIT
 
 ### Code Mode
 
-Install mcporter on PATH. With the optional Code Mode packages installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
+Turn an MCP tool into a named workflow from a terminal picker.
+
+```sh
+sk codemode add chrome-devtools-mcp
+sk codemode add mcporter
+sk codemode add discovered
+```
+
+For an npm package, press Enter for the version tagged `latest`, or choose an older release. Select a tool by number or name, then accept or edit its workflow name. For example, choose `list_pages` and name it `browser-tabs`. sk saves the exact version and installs the workflow in the enabled harness pickers. In a Git checkout it uses the project manifest. Outside a checkout it uses an existing directory manifest or your personal one.
+
+```sh
+sk codemode run browser-tabs
+sk codemode update --check
+sk codemode update browser-tabs
+```
+
+Updates apply to every workflow using that package pin. sk checks the selected tools against the new release and asks before accepting changed input schemas. Runs use the saved version. `add mcporter` lists configured mcporter servers, and `add discovered` lists harness registrations. mcporter is optional. The SDK handles stdio and Streamable HTTP. Install mcporter for its additional transports and authentication settings.
+
+With the Code Mode dependencies installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
 
 ```sh
 sk tool --list context7
@@ -358,7 +376,7 @@ sk codemode run context7 ./examples/codemode/library-id.ts --args '{"libraryName
 
 The [runnable MCP examples](examples/codemode/README.md) include direct mcporter calls and a TypeScript SDK client for machines without mcporter.
 
-Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write a TypeScript or JavaScript async arrow function. sk strips TypeScript annotations before isolated execution. It can pass results between typed methods such as `codemode.resolve_library_id` and `codemode.query_docs` and return selected fields. Cloudflare’s DynamicWorkerExecutor runs it in a local workerd isolate. The host invokes mcporter and holds the MCP credentials. Each call writes its full result to a private file and prints the path, byte count and up to 20 lines. The usage log records the server, method, exit status, size and elapsed time. For tools with unconfirmed side effects, obtain approval and pass `--confirm <tool>` for each approved method. [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/)
+Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write a TypeScript or JavaScript async arrow function. sk strips TypeScript annotations before isolated execution. It can pass results between typed methods such as `codemode.resolve_library_id` and `codemode.query_docs` and return selected fields. Cloudflare’s DynamicWorkerExecutor runs it in a local workerd isolate. The host holds MCP credentials and calls the selected transport. Each call writes its full result to a private file and prints the path, byte count and up to 20 lines. The usage log records the server, method, exit status, size and elapsed time. For tools with unconfirmed side effects, obtain approval and pass `--confirm <tool>` for each approved method. [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/)
 
 For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Apply saves a timestamped backup alongside each config and retains the transport privately in sk state. `sk codemode apply --undo` restores the original bytes and reports conflicts if a file changed after apply.
 

@@ -7,13 +7,19 @@ type LayerName = "repository" | "directory" | "user" | "local";
 type LayerFile = [name: LayerName, file: string];
 type ManifestLayer = { name: LayerName; file: string; value: unknown };
 
-export type CodeWorkflow = { file: string; servers: string[]; picker?: string | false; description?: string };
+export type NpmPin = { package: string; version: string };
+export const validPackage = (name: unknown): name is string =>
+  typeof name === "string" && name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
+export const validVersion = (value: unknown): value is string =>
+  typeof value === "string" && /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/.test(value);
+export type CodeWorkflow = ({ file: string; tool?: never } | { file?: never; tool: string }) & { servers: string[]; picker?: string | false; description?: string };
 
 export function validMcpName(name: unknown): name is string {
   return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
 }
 
 export type CodePolicy = {
+  npm?: NpmPin;
   allow?: string[];
   deny: string[];
   mode?: "mcp" | "code";
@@ -58,13 +64,23 @@ export function codePolicies(layers: Pick<ManifestLayer, "value" | "file">[] = m
       if (next.mode !== undefined && next.mode !== "mcp" && next.mode !== "code") throw Error(`${file}: unknown mode for ${name}`);
       if (next.output !== undefined && next.output !== "inline" && next.output !== "file") throw Error(`${file}: unknown output for ${name}`);
       const current = policies.get(name) ?? { deny: [], output: "file" };
+      let npm = current.npm;
+      if (next.npm !== undefined) {
+        if (!isObject(next.npm) || !validPackage(next.npm.package) || !validVersion(next.npm.version))
+          throw Error(`${file}: ${name}.npm needs a package and an exact version`);
+        if (npm && (npm.package !== next.npm.package || npm.version !== next.npm.version))
+          throw Error(`conflicting npm pins for ${name} in ${file}`);
+        npm = { package: next.npm.package, version: next.npm.version };
+      }
       const workflows = new Map(current.workflows);
       if (next.workflows !== undefined && !isObject(next.workflows))
         throw Error(`${file}: ${name}.workflows must map names to script files`);
       for (const [id, workflow] of Object.entries(next.workflows ?? {})) {
         const path = isObject(workflow) ? workflow.file : workflow;
-        if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id) || typeof path !== "string" || !/\.[cm]?[jt]s$/.test(path))
-          throw Error(`${file}: invalid workflow ${id}, expected a .ts or .js file`);
+        const tool = isObject(workflow) ? workflow.tool : undefined;
+        const script = typeof path === "string" && /\.[cm]?[jt]s$/.test(path) ? resolve(dirname(file), path) : undefined;
+        if (!validMcpName(id) || !(tool === undefined ? script : validMcpName(tool) && path === undefined))
+          throw Error(`${file}: invalid workflow ${id}, expected a script file or MCP tool`);
         const others = isObject(workflow) ? workflow.servers : undefined;
         if (others !== undefined && (!Array.isArray(others) || !others.every(validMcpName)))
           throw Error(`${file}: workflow ${id}.servers must be a list of MCP server names`);
@@ -75,13 +91,14 @@ export function codePolicies(layers: Pick<ManifestLayer, "value" | "file">[] = m
         if (description !== undefined && (typeof description !== "string" || !description.trim()))
           throw Error(`${file}: invalid description for ${name}.${id}`);
         if (!validMcpName(name)) throw Error(`${file}: invalid MCP server name ${name}`);
-        const script = resolve(dirname(file), path);
+        if (tool !== undefined && servers.length > 1) throw Error(`${file}: a tool workflow uses a single server`);
         const previous = workflows.get(id);
-        if (previous && (previous.file !== script || (picker !== undefined && (previous.picker ?? id) !== picker) || previous.servers.length !== servers.length || servers.some(s => !previous.servers.includes(s))))
+        if (previous && (previous.file !== script || previous.tool !== tool || (picker !== undefined && (previous.picker ?? id) !== picker) || previous.servers.length !== servers.length || servers.some(s => !previous.servers.includes(s))))
           throw Error(`workflow ${name}.${id} is already declared at ${previous.file} with servers ${previous.servers.join(",")}`);
-        workflows.set(id, { ...previous, file: script, servers, ...(picker !== undefined && { picker }), ...(description && { description }) });
+        workflows.set(id, { ...previous, ...(script ? { file: script, tool: undefined } : { tool: tool as string, file: undefined }), servers, ...(picker !== undefined && { picker }), ...(description && { description }) });
       }
       policies.set(name, {
+        ...(npm && { npm }),
         allow: current.allow === undefined ? allow : current.allow.filter((tool) => !allow || allow.includes(tool)),
         deny: [...new Set([...current.deny, ...(deny ?? [])])],
         mode: current.mode ?? next.mode,

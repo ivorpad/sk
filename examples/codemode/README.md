@@ -8,7 +8,7 @@ Run `sk sync` at the repository root, then open a fresh session. Pick `/ticket-o
 
 The [project manifest](../../.sk.json) declares the workflow and its picker name. The [MCP configuration](../../config/mcporter.json) registers the two local fixture processes. The workflow has no hand-written skill file.
 
-To check the same workflow directly, run this from the repository root with Node 24 or later, sk with Code Mode installed, and mcporter on PATH.
+To check the same workflow directly, run this from the repository root with Node 24 or later, and sk with Code Mode installed.
 
 ```sh
 node examples/codemode/run.ts
@@ -60,4 +60,4 @@ With sk on PATH, the same client can retrieve a prompt from your existing local 
 node examples/codemode/direct-mcp.ts prompt outline
 ```
 
-**Dependency check on macOS.** With mcporter 0.17.1 available, `sk codemode run tickets owner` called both servers. Hiding mcporter from PATH made the same invocation exit 2 with `Code Mode requires mcporter on PATH`. Restoring it returned Ada again. The direct SDK client ran the ticket lookup, searched OpenAI Docs and fetched the local outline prompt while mcporter was hidden. It calls the servers itself, outside the sk gateway and its confirmation policy.
+To register a tool from these fixtures, run `sk codemode add mcporter` from the repository root. Select `tickets`, choose `lookup`, and name it `ticket-lookup`. Then run `sk codemode run ticket-lookup --args '{"id":"T-17"}'`. The picker reads this project's mcporter config even on machines without the mcporter executable.

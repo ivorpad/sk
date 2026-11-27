@@ -3,7 +3,7 @@ import { scriptAsset } from "./distribution.ts";
 import type { ServerTools } from "./codemode-worker.ts";
 
 export async function runIsolate(
-  code: string | null,
+  code: string | { tool: string } | null,
   providers: ServerTools[],
   call?: (server: string, tool: string, args: unknown) => unknown,
   input: unknown = {},

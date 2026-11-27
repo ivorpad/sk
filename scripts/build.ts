@@ -4,6 +4,7 @@ import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = "skills/sk/scripts";
+const tomlNotice = readFileSync(new URL("../node_modules/smol-toml/LICENSE", import.meta.url), "utf8").trim();
 const notice = readFileSync(new URL(import.meta.resolve("jsonc-parser/LICENSE.md")), "utf8").trim().replaceAll("\r\n", "\n");
 
 await build({
@@ -15,8 +16,8 @@ await build({
   target: "node24",
   format: "esm",
   mainFields: ["module", "main"],
-  external: ["miniflare", "esbuild", "@opentelemetry/otlp-transformer"],
-  footer: { js: `/* Bundled jsonc-parser license\n${notice}\n*/` },
+  external: ["miniflare", "esbuild", "@modelcontextprotocol/sdk/*", "@opentelemetry/otlp-transformer"],
+  footer: { js: `/* Bundled jsonc-parser license\n${notice}\nBundled smol-toml license\n${tomlNotice}\n*/` },
 });
 chmodSync(new URL("../skills/sk/scripts/sk.js", import.meta.url), 0o755);
 

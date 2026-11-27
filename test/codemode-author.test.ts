@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const fixture = fileURLToPath(new URL("../examples/codemode/server.ts", import.meta.url));
+
+test("pick, run and update an npm tool without mcporter, preserving its pin when it disappears or changes", t => {
+  const root = mkdtempSync(join(tmpdir(), "sk-picker-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "bin"), project = join(root, "project"), home = join(root, "home");
+  mkdirSync(bin); mkdirSync(join(project, ".git"), { recursive: true }); mkdirSync(home);
+  symlinkSync(process.execPath, join(bin, "node"));
+  const latest = join(root, "latest");
+  writeFileSync(latest, "1.1.0");
+  const program = (name: string, code: string) => writeFileSync(join(bin, name), "#!" + process.execPath + "\n" + code, { mode: 0o755 });
+  program("npm", `const tag = require('fs').readFileSync(${JSON.stringify(latest)}, 'utf8');
+    console.log(JSON.stringify({"dist-tags": {latest:tag}, versions:["1.0.0","1.1.0","2.0.0","3.0.0"]}));`);
+  program("npx", `const spec = process.argv[3];
+    if (process.argv[2] !== '--yes' || !/^example-mcp@[123]\\.[01]\\.0$/.test(spec)) process.exit(1);
+    const name = spec.includes('@3.') ? 'renamed' : 'find-item';
+    const schema = spec.includes('@2.') ? {type:'object',required:['id'],properties:{id:{type:'string'}}} : {type:'object'};
+    require('readline').createInterface({input:process.stdin}).on('line', line => {
+      const {id,method,params} = JSON.parse(line);
+      if(id===undefined) return;
+      let result = {};
+      if(method==='initialize') result={protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'example',version:'1'}};
+      if(method==='tools/list') result={tools:[{name,inputSchema:schema}]};
+      if(method==='tools/call') result={content:[{type:'text',text:spec}],structuredContent:{spec}};
+      console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+    });`);
+  const env = { PATH: bin, HOME: home, USERPROFILE: home, SK_MANIFEST: join(home, "manifest.json"), SK_STATE: join(root, "state") };
+  const run = (args: string[], input = "", success = true) => {
+    const r = spawnSync(process.execPath, [cli, "codemode", ...args], { cwd: project, env, input, encoding: "utf8", timeout: 30_000 });
+    assert.equal(r.status, success ? 0 : 2, String(r.error ?? "") + r.stdout + r.stderr);
+    return r.stdout + r.stderr;
+  };
+  const manifest = join(project, ".sk.json");
+  assert.match(run(["add", "example-mcp"], "", false), /cancelled/);
+  assert.equal(existsSync(manifest), false);
+  assert.match(run(["add", "npx", "example-mcp"], "1.0.0\nfind-item\n\n"), /1\.1\.0  latest \(recommended\)/);
+  assert.equal(existsSync(join(project, ".agents", "skills", "find-item", "SKILL.md")), true);
+  const saved = () => readFileSync(manifest, "utf8");
+  const pin = () => JSON.parse(saved()).codeMode["npm-example-mcp"].npm.version;
+  const initial = saved();
+  assert.equal(pin(), "1.0.0");
+  assert.match(run(["run", "find-item"], "", false), /--confirm find-item/);
+  assert.match(run(["run", "find-item", "--confirm", "find-item"]), /example-mcp@1.0.0/);
+  assert.match(run(["update", "--check"]), /1\.0\.0  latest 1\.1\.0/);
+  assert.equal(saved(), initial);
+  run(["update", "find-item"], "\n");
+  assert.equal(pin(), "1.1.0");
+  writeFileSync(latest, "2.0.0");
+  assert.match(run(["update", "example-mcp"], "\n\n"), /Changed input schemas: find-item/);
+  assert.equal(pin(), "1.1.0");
+  run(["update"], "\nupdate\n");
+  assert.equal(pin(), "2.0.0");
+  writeFileSync(latest, "3.0.0");
+  assert.match(run(["update"], "\n", false), /missing find-item/);
+  assert.equal(pin(), "2.0.0");
+
+  mkdirSync(join(project, "config"));
+  writeFileSync(join(project, "config", "mcporter.json"), JSON.stringify({ mcpServers: { tickets: { command: process.execPath, args: [fixture, "tickets"] } } }));
+  assert.match(run(["add", "mcporter"], "tickets\nlookup\nticket-lookup\n"), /mcporter servers/);
+  assert.match(run(["run", "ticket-lookup", "--args", '{"id":"T-17"}']), /owner-42/);
+  mkdirSync(join(home, ".codex"));
+  writeFileSync(join(home, ".codex", "config.toml"), `[mcp_servers.people]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(fixture)},"directory"]\n`);
+  assert.match(run(["add", "discovered"], "people\nlookup\nperson\n"), /Discovered servers/);
+  assert.match(run(["run", "person", "--args", '{"id":"owner-42"}']), /Ada/);
+});
