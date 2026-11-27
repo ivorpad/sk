@@ -70,7 +70,9 @@ const STAMP = ["source", "path", "version", "dirty", "digest"];
 // Read folders: each agent's skills docs, checked 26 Nov 2026.
 export function agents(only) {
   const homes = agentHomes();
-  const at = (name) => join(homes[name], "skills");
+  // The folder itself, not a link to it: a second profile whose skills folder
+  // links to the first one's must find the links sync recorded under the first.
+  const at = (name) => real(join(homes[name], "skills")) ?? join(homes[name], "skills");
   const table = [
     { name: "claude", write: at("claude"), reads: [] },
     { name: "codex", write: at("codex"), reads: [at("shared")] },

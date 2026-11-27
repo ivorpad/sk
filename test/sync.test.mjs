@@ -74,6 +74,18 @@ function tree(dir) {
   return hash.digest("hex");
 }
 
+test("a profile whose skills folder links to another's finds the links sync made there, and removes them when the manifest drops the skill", () => {
+  const w = world();
+  w.write(["vault", "commit"]);
+  assert.equal(w.sk("sync").status, 0);
+  mkdirSync(join(w.home, ".claude-work"));
+  symlinkSync(join(w.home, ".claude", "skills"), join(w.home, ".claude-work", "skills"));
+  w.write(["vault"]);
+  const other = spawnSync(process.execPath, [SK, "sync"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib, CLAUDE_CONFIG_DIR: join(w.home, ".claude-work") } });
+  assert.equal(other.status, 0, other.stdout + other.stderr);
+  assert.deepEqual(readdirSync(join(w.home, ".claude", "skills")), ["vault"]);
+});
+
 test("a dry run writes nothing", () => {
   const w = world();
   w.write(["vault", "commit"]);
