@@ -40,38 +40,21 @@ export function libraryMatches(result: unknown) {
   return [...unique.values()];
 }
 
-export async function documentation(
-  task: string,
-  input: unknown,
-  refs: string[],
-  savedId: string | undefined,
-  choice: string | undefined,
-  call: (ref: string, args: unknown) => Promise<unknown>,
-) {
-  if (
-    !isObject(input) ||
-    typeof input.libraryName !== "string" ||
-    typeof input.query !== "string" ||
-    !input.libraryName ||
-    !input.query
-  )
-    throw Error("supply a library name followed by a question");
-  const resolver = refs.find((r) => r.endsWith(".resolve-library-id")),
-    query = refs.find((r) => r.endsWith(".query-docs"));
-  if (!resolver || !query) throw Error("the docs route needs both resolve-library-id and query-docs");
-  if (savedId && (!choice || choice === savedId)) return call(query, { libraryId: savedId, query: input.query });
-  const found = await call(resolver, { libraryName: input.libraryName, query: input.query });
-  const ids = libraryMatches(found).map((match) => match.id);
-  if (!ids.length) throw Error("Context7 returned no recognizable library IDs for " + input.libraryName);
-  if (choice) {
-    if (!ids.includes(choice)) throw Error("library ID is absent from this resolver result: " + choice);
-    return call(query, { libraryId: choice, query: input.query });
+export function savedDocsQuery(task: string, libraries: Record<string, string> = {}, input: unknown, choice?: string) {
+  const { libraryName, libraryId, query } = isObject(input) ? input : {};
+  const name = typeof libraryName === "string" ? libraryName.trim() : undefined;
+  const key = name ? libraryKey(libraries, name) : Object.keys(libraries).find((key) => libraries[key] === libraryId);
+  const label = name || key;
+  const arg = label && (/^[a-z0-9_@./-]+$/i.test(label) ? label : "'" + label.replaceAll("'", "'\\''") + "'");
+  const add = `sk codemode add ${task} --library ${arg || "<name>"}`;
+  if (key === undefined) {
+    if (name) throw Error(`${name} hasn't been added to ${task}. Add it with ${add}`);
+    if (libraryId !== undefined) throw Error(`That library ID hasn't been added to ${task}. Choose it with ${add}`);
+    throw Error(`usage: sk run ${task} <saved-library> <question>`);
   }
-  if (ids.length === 1) {
-    const [onlyId] = ids;
-    return call(query, { libraryId: onlyId, query: input.query });
-  }
-  const name = input.libraryName;
-  const arg = /^[a-z0-9_@./-]+$/i.test(name) ? name : "'" + name.replaceAll("'", "'\\''") + "'";
-  throw Error(`Several Context7 libraries match ${name}. Choose once with sk codemode add ${task} --library ${arg}`);
+  const savedId = libraries[key];
+  if ((choice !== undefined && choice !== savedId) || (libraryId !== undefined && libraryId !== savedId))
+    throw Error(`${key} is configured as ${savedId}. Change the saved choice with ${add}`);
+  if (typeof query !== "string" || !query.trim()) throw Error(`supply a question for ${key}`);
+  return { libraryId: savedId, query };
 }

@@ -370,16 +370,14 @@ Selecting a server opens its tool list with nothing checked. Type to filter, pre
 
 #### Look up documentation
 
-With `context7` registered in mcporter, the checkout includes both tasks below.
+In a new project, add the task and choose the OpenSearch library during setup. This example uses a Context7 server registered in mcporter.
 
 ```sh
+sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs --library OpenSearch
 sk run docs OpenSearch 'How do I create an index with an explicit field mapping?'
-sk run opensearch-docs 'How do I create an index with an explicit field mapping?'
 ```
 
-This project maps `OpenSearch` to the official documentation. To choose a source once for another library, run `sk codemode add docs --library React`. Interactive setup also offers to remember a library when you select the two docs tools. The library picker shows each source ID alongside its title and description. The selection is saved under `workflows.docs.libraries` in `.sk.json`. Future runs query that exact ID directly, even if Context7 changes its ranking.
-
-For an unconfigured name with one match, the task queries it immediately. If several IDs match, it prints the setup command and exits. To change a saved source, repeat setup for that name. A one-off `--choice /owner/library` applies only to that run.
+This checkout already saves the official OpenSearch documentation under `workflows.docs.libraries` in `.sk.json`. Each run sends the question straight to that ID. Add another library with `sk codemode add docs --library React`. Repeat that command to change its saved source. For an unconfigured library, `run` prints the add command and exits before connecting to Context7.
 
 The dedicated task saves the library ID once and makes only the query call. To create it in another project, run
 

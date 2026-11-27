@@ -1,46 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { documentation, libraryMatches } from "../src/context7-task.ts";
+import { savedDocsQuery, libraryMatches } from "../src/context7-task.ts";
 
-test("docs uses the saved ID even when resolver order changes or the resolver is offline", async () => {
-  const refs = ["context7.resolve-library-id", "context7.query-docs"];
-  const input = { libraryName: "OpenSearch", query: "How do I set a field mapping?" };
-  const ids = ["/example/client", "/example/docs"];
-  let matches = ids.map((id) => "- Title: OpenSearch\n- Context7-compatible library ID: " + id).join("\n");
-  const calls: { ref: string; args: unknown }[] = [];
-  const call = async (ref: string, args: unknown) => {
-    calls.push({ ref, args });
-    return ref === refs[0] ? { content: [{ type: "text", text: matches }] } : "mapping example";
-  };
-  const run = (pin?: string, choice?: string) => documentation("manuals", input, refs, pin, choice, call);
-
-  await assert.rejects(run(), /sk codemode add manuals --library OpenSearch/);
-  assert.deepEqual(calls, [{ ref: refs[0], args: input }]);
-  calls.length = 0;
-  assert.equal(await run(ids[1]), "mapping example");
-  assert.deepEqual(calls, [{ ref: refs[1], args: { libraryId: ids[1], query: input.query } }]);
-
-  calls.length = 0;
-  assert.equal(await run(ids[1], ids[0]), "mapping example");
-  assert.deepEqual(calls, [
-    { ref: refs[0], args: input },
-    { ref: refs[1], args: { libraryId: ids[0], query: input.query } },
+test("docs binds only IDs saved in the task, by library name or explicit ID", () => {
+  const libraryId = "/example/docs",
+    query = "How do I set a field mapping?";
+  const pins = { OpenSearch: libraryId };
+  const args = { libraryName: "opensearch", query };
+  assert.deepEqual(savedDocsQuery("manuals", pins, args), { libraryId, query });
+  assert.deepEqual(savedDocsQuery("manuals", pins, { libraryId, query }, libraryId), { libraryId, query });
+  assert.throws(() => savedDocsQuery("manuals", {}, args), /sk codemode add manuals --library opensearch/);
+  assert.throws(() => savedDocsQuery("manuals", pins, { ...args, libraryId: "/other/id" }), /Change the saved choice/);
+  assert.throws(() => savedDocsQuery("manuals", pins, args, "/other/id"), /Change the saved choice/);
+  assert.throws(() => savedDocsQuery("manuals", pins, { ...args, query: "  " }), /supply a question/);
+  const match = "- Title: OpenSearch\n- Context7-compatible library ID: /example/docs\n- Description: Documentation";
+  assert.deepEqual(libraryMatches(match + "\n" + match), [
+    { id: libraryId, title: "OpenSearch", description: "Documentation" },
   ]);
-  await assert.rejects(run(undefined, "/missing/id"), /absent from this resolver result/);
-
-  matches = "- Title: OpenSearch\n- Context7-compatible library ID: /example/docs\n- Description: Documentation";
-  assert.equal(await run(), "mapping example");
-  assert.deepEqual(libraryMatches(matches + "\n" + matches), [
-    { id: ids[1], title: "OpenSearch", description: "Documentation" },
-  ]);
-  matches = "No matches";
-  await assert.rejects(run(), /no recognizable library IDs/);
-  assert.equal(await run(ids[1]), "mapping example");
 });
 
 test("add remembers a non-first choice in the project; run needs only the saved query tool", (t) => {
@@ -61,6 +42,7 @@ test("add remembers a non-first choice in the project; run needs only the saved 
     require("node:readline").createInterface({input:process.stdin}).on("line", line => {
       const {id, method, params} = JSON.parse(line);
       if (id === undefined) return;
+      if (method === "initialize") fs.appendFileSync(log, "connect\\n");
       let result = {};
       if (method === "initialize") result={protocolVersion:params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:"fixture",version:"1"}};
       if (method === "tools/list") result={tools:[
@@ -110,10 +92,24 @@ test("add remembers a non-first choice in the project; run needs only the saved 
     "--tool",
     "query-docs",
   ];
+  assert.match(run(["run", "manual", "Foo", "question"], "", 2), /unknown task manual.*sk codemode add manual/);
+  assert.equal(existsSync(calls), false);
+  assert.equal(existsSync(join(root, ".sk.json")), false);
   run(register);
   const manifest = () => readFileSync(join(root, ".sk.json"), "utf8");
   const before = manifest();
+  writeFileSync(calls, "");
   assert.match(run(["run", "manual", "Foo", "question"], "", 2), /sk codemode add manual --library Foo/);
+  assert.match(run(["run", "manual", "Foo", "question", "--choice", "/example/docs"], "", 2), /hasn.t been added/);
+  assert.match(
+    run(["run", "manual", "query-docs", "--args", JSON.stringify({ libraryId: "/example/docs", query: "q" })], "", 2),
+    /hasn.t been added/,
+  );
+  assert.match(
+    run(["run", "manual", "resolve-library-id", "--args", JSON.stringify({ libraryName: "Foo", query: "q" })], "", 2),
+    /during setup/,
+  );
+  assert.equal(readFileSync(calls, "utf8"), "");
   assert.match(run(["codemode", "add", "manual", "--library", "Foo"], "", 2), /cancelled/);
   assert.equal(manifest(), before);
   run(["codemode", "add", "manual", "--library", "Foo"], "2\n");
@@ -125,6 +121,13 @@ test("add remembers a non-first choice in the project; run needs only the saved 
   writeFileSync(offline, "");
   writeFileSync(calls, "");
   assert.match(run(["run", "manual", "foo", "second question"]), /\/example\/docs second question/);
-  assert.equal(readFileSync(calls, "utf8"), "query-docs\n");
+  assert.equal(readFileSync(calls, "utf8"), "connect\nquery-docs\n");
+  writeFileSync(calls, "");
+  assert.match(run(["run", "manual", "Other", "question"], "", 2), /sk codemode add manual --library Other/);
+  assert.match(
+    run(["run", "manual", "Foo", "question", "--choice", "/example/client"], "", 2),
+    /Change the saved choice/,
+  );
+  assert.equal(readFileSync(calls, "utf8"), "");
   assert.equal(manifest(), configured);
 });

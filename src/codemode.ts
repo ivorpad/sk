@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { documentation, libraryKey } from "./context7-task.ts";
+import { savedDocsQuery } from "./context7-task.ts";
 import { isObject } from "./manifest-data.ts";
 import { library } from "./library.ts";
 import { stateDir } from "./paths.ts";
@@ -274,16 +274,22 @@ async function runComposition(
     if (target) words = words!.slice(1);
     if (!target && refs.length === 1) target = refs[0];
   }
-  const docs = flow.route === "context7-docs" && !target;
-  if (docs && words?.length) {
-    if (input !== undefined) throw Error("use positional arguments or --args JSON");
-    input = { libraryName: words[0], query: words.slice(1).join(" ") };
-    words = [];
+  const docsTask = flow.route === "context7-docs";
+  const method = target && toolReference(target).tool;
+  if (docsTask && method === "resolve-library-id")
+    throw Error(`Choose a library during setup with sk codemode add ${name} --library <name>`);
+  const docsQuery = docsTask && (!target || method === "query-docs");
+  if (docsQuery) {
+    if (words?.length) {
+      if (input !== undefined) throw Error("use positional arguments or --args JSON");
+      input = { libraryName: words[0], query: words.slice(1).join(" ") };
+      words = [];
+    }
+    input = savedDocsQuery(name, flow.libraries, isObject(input) ? { ...flow.defaults, ...input } : input, choice);
+    target ??= refs.find(ref => toolReference(ref).tool === "query-docs");
+    if (!target) throw Error("the docs task needs query-docs");
   }
-  const key = docs && isObject(input) && typeof input.libraryName === "string" ? libraryKey(flow.libraries, input.libraryName) : undefined;
-  const savedId = key === undefined ? undefined : flow.libraries?.[key];
-  const activeRefs = target ? [target] : savedId && (!choice || choice === savedId)
-    ? refs.filter(ref => ref.endsWith(".query-docs")) : refs;
+  const activeRefs = target ? [target] : refs;
   const schemas = new Map<string, McpTool>();
   for (const ref of activeRefs) {
     const { source, server, tool } = toolReference(ref),
@@ -304,8 +310,7 @@ async function runComposition(
     const schema = ctx.tools.find((t) => t.name === tool);
     if (!schema) throw Error(`tool unavailable or denied: ${ref}`);
     schemas.set(ref, schema);
-    const needsCall =
-      flow.mode !== "tools" || !!target || (flow.route === "context7-docs" && (!!words?.length || input !== undefined));
+    const needsCall = flow.mode !== "tools" || !!target;
     if (
       needsCall &&
       confirmation(server, schema, ctx.entry) &&
@@ -320,7 +325,7 @@ async function runComposition(
     const { ctx, tool } = calls.get(ref)!;
     return toolResult(ctx, tool, value);
   };
-  if (flow.mode === "tools" && !target && !(flow.route === "context7-docs" && (words?.length || input !== undefined))) {
+  if (flow.mode === "tools" && !target) {
     if (words?.length) throw Error("choose one of " + refs.map((r) => toolReference(r).tool).join(", "));
     console.log(
       JSON.stringify(
@@ -349,7 +354,7 @@ async function runComposition(
       typeof property === "object" && typeof property?.type === "string" ? property.type : flow.inputType,
     );
   }
-  if (flow.defaults) {
+  if (flow.defaults && !docsQuery) {
     if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input)))
       throw Error("expected named arguments");
     input = { ...(input as object), ...flow.defaults };
@@ -359,10 +364,7 @@ async function runComposition(
     if (required.some((k) => !input || typeof input !== "object" || !Object.hasOwn(input, k)))
       throw Error("required input: " + required.join(", "));
   }
-  let result: unknown;
-  if (docs) result = await documentation(name, input, refs, savedId, choice, invoke);
-  else if (target) result = await invoke(target, input ?? {});
-  else result = await executeComposition(name, flow, input ?? {}, confirmed, invoke);
+  const result = target ? await invoke(target, input ?? {}) : await executeComposition(name, flow, input ?? {}, confirmed, invoke);
   if (displayResult) showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
   return result;
 }
@@ -466,7 +468,9 @@ export async function codeMode(command: string, args: string[]) {
     if (command === "run") {
       const [name, ...params] = rest;
       const match = [...policies.values()].filter((p) => p.workflows?.has(name));
-      if (match.length !== 1) throw Error((match.length ? "ambiguous" : "unknown") + " task " + name);
+      if (!name) throw Error("usage: sk run <task> [arguments...]");
+      if (!match.length) throw Error(`unknown task ${name}` + (valid(name) ? `. Add it first with sk codemode add ${name}` : ""));
+      if (match.length > 1) throw Error("ambiguous task " + name);
       if (params.length && params[0] !== "--args") throw Error("this legacy workflow accepts --args JSON");
       return await codeMode("codemode", ["run", ...args]);
     }

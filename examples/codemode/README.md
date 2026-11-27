@@ -2,6 +2,14 @@
 
 Run the commands below from the repository root with Node 24 or later.
 
+## Add docs in a new project
+
+With a Context7 server registered in mcporter, run the following once and select the OpenSearch documentation source.
+
+```sh
+sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs --library OpenSearch
+```
+
 ## Try the saved tasks
 
 ```sh

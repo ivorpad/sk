@@ -1343,26 +1343,23 @@ function libraryMatches(result) {
   }
   return [...unique2.values()];
 }
-async function documentation(task, input, refs, savedId, choice2, call) {
-  if (!isObject(input) || typeof input.libraryName !== "string" || typeof input.query !== "string" || !input.libraryName || !input.query)
-    throw Error("supply a library name followed by a question");
-  const resolver = refs.find((r) => r.endsWith(".resolve-library-id")), query = refs.find((r) => r.endsWith(".query-docs"));
-  if (!resolver || !query) throw Error("the docs route needs both resolve-library-id and query-docs");
-  if (savedId && (!choice2 || choice2 === savedId)) return call(query, { libraryId: savedId, query: input.query });
-  const found = await call(resolver, { libraryName: input.libraryName, query: input.query });
-  const ids = libraryMatches(found).map((match) => match.id);
-  if (!ids.length) throw Error("Context7 returned no recognizable library IDs for " + input.libraryName);
-  if (choice2) {
-    if (!ids.includes(choice2)) throw Error("library ID is absent from this resolver result: " + choice2);
-    return call(query, { libraryId: choice2, query: input.query });
+function savedDocsQuery(task, libraries2 = {}, input, choice2) {
+  const { libraryName, libraryId, query } = isObject(input) ? input : {};
+  const name = typeof libraryName === "string" ? libraryName.trim() : void 0;
+  const key2 = name ? libraryKey(libraries2, name) : Object.keys(libraries2).find((key3) => libraries2[key3] === libraryId);
+  const label = name || key2;
+  const arg = label && (/^[a-z0-9_@./-]+$/i.test(label) ? label : "'" + label.replaceAll("'", "'\\''") + "'");
+  const add2 = `sk codemode add ${task} --library ${arg || "<name>"}`;
+  if (key2 === void 0) {
+    if (name) throw Error(`${name} hasn't been added to ${task}. Add it with ${add2}`);
+    if (libraryId !== void 0) throw Error(`That library ID hasn't been added to ${task}. Choose it with ${add2}`);
+    throw Error(`usage: sk run ${task} <saved-library> <question>`);
   }
-  if (ids.length === 1) {
-    const [onlyId] = ids;
-    return call(query, { libraryId: onlyId, query: input.query });
-  }
-  const name = input.libraryName;
-  const arg = /^[a-z0-9_@./-]+$/i.test(name) ? name : "'" + name.replaceAll("'", "'\\''") + "'";
-  throw Error(`Several Context7 libraries match ${name}. Choose once with sk codemode add ${task} --library ${arg}`);
+  const savedId = libraries2[key2];
+  if (choice2 !== void 0 && choice2 !== savedId || libraryId !== void 0 && libraryId !== savedId)
+    throw Error(`${key2} is configured as ${savedId}. Change the saved choice with ${add2}`);
+  if (typeof query !== "string" || !query.trim()) throw Error(`supply a question for ${key2}`);
+  return { libraryId: savedId, query };
 }
 var validLibraryId;
 var init_context7_task = __esm({
@@ -9282,32 +9279,39 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     if (target2) words = words.slice(1);
     if (!target2 && refs.length === 1) target2 = refs[0];
   }
-  const docs = flow.route === "context7-docs" && !target2;
-  if (docs && words?.length) {
-    if (input !== void 0) throw Error("use positional arguments or --args JSON");
-    input = { libraryName: words[0], query: words.slice(1).join(" ") };
-    words = [];
+  const docsTask = flow.route === "context7-docs";
+  const method = target2 && toolReference(target2).tool;
+  if (docsTask && method === "resolve-library-id")
+    throw Error(`Choose a library during setup with sk codemode add ${name} --library <name>`);
+  const docsQuery = docsTask && (!target2 || method === "query-docs");
+  if (docsQuery) {
+    if (words?.length) {
+      if (input !== void 0) throw Error("use positional arguments or --args JSON");
+      input = { libraryName: words[0], query: words.slice(1).join(" ") };
+      words = [];
+    }
+    input = savedDocsQuery(name, flow.libraries, isObject(input) ? { ...flow.defaults, ...input } : input, choice2);
+    target2 ??= refs.find((ref) => toolReference(ref).tool === "query-docs");
+    if (!target2) throw Error("the docs task needs query-docs");
   }
-  const key2 = docs && isObject(input) && typeof input.libraryName === "string" ? libraryKey(flow.libraries, input.libraryName) : void 0;
-  const savedId = key2 === void 0 ? void 0 : flow.libraries?.[key2];
-  const activeRefs = target2 ? [target2] : savedId && (!choice2 || choice2 === savedId) ? refs.filter((ref) => ref.endsWith(".query-docs")) : refs;
+  const activeRefs = target2 ? [target2] : refs;
   const schemas = /* @__PURE__ */ new Map();
   for (const ref of activeRefs) {
-    const { source, server, tool } = toolReference(ref), key3 = source + ":" + server;
+    const { source, server, tool } = toolReference(ref), key2 = source + ":" + server;
     const policy = policies.get(server);
-    let ctx = gateways.get(key3);
+    let ctx = gateways.get(key2);
     if (!ctx) {
       const { entry: entry3, native: native2 } = resolveTool(ref);
       const selected = new Set(
         refs.map(toolReference).filter((t) => t.server === server && t.source === source).map((t) => t.tool)
       );
       ctx = await gateway(dir, server, entry3, policy, /* @__PURE__ */ new Set(), true, native2, selected);
-      gateways.set(key3, ctx);
+      gateways.set(key2, ctx);
     }
     const schema = ctx.tools.find((t) => t.name === tool);
     if (!schema) throw Error(`tool unavailable or denied: ${ref}`);
     schemas.set(ref, schema);
-    const needsCall = flow.mode !== "tools" || !!target2 || flow.route === "context7-docs" && (!!words?.length || input !== void 0);
+    const needsCall = flow.mode !== "tools" || !!target2;
     if (needsCall && confirmation(server, schema, ctx.entry) && !confirmed.has(ref) && !(refs.length === 1 && confirmed.has(tool)))
       throw Error(`confirm ${ref} with the user, then pass --confirm ${ref}`);
     ctx.confirmed.add(server + "." + tool);
@@ -9317,7 +9321,7 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     const { ctx, tool } = calls.get(ref);
     return toolResult(ctx, tool, value);
   };
-  if (flow.mode === "tools" && !target2 && !(flow.route === "context7-docs" && (words?.length || input !== void 0))) {
+  if (flow.mode === "tools" && !target2) {
     if (words?.length) throw Error("choose one of " + refs.map((r) => toolReference(r).tool).join(", "));
     console.log(
       JSON.stringify(
@@ -9337,16 +9341,16 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     const schema = target2 ? schemas.get(target2)?.inputSchema : void 0;
     const free = schema?.required?.filter((k) => !Object.hasOwn(flow.defaults ?? {}, k));
     if (free && free.length > 1) throw Error("supply --args with " + free.join(", "));
-    const key3 = free?.[0] ?? flow.inputKey;
-    if (schema && !key3) throw Error("this tool accepts named arguments via --args");
-    const property = key3 ? schema?.properties?.[key3] : void 0;
+    const key2 = free?.[0] ?? flow.inputKey;
+    if (schema && !key2) throw Error("this tool accepts named arguments via --args");
+    const property = key2 ? schema?.properties?.[key2] : void 0;
     input = positional(
       words.join(" "),
-      key3,
+      key2,
       typeof property === "object" && typeof property?.type === "string" ? property.type : flow.inputType
     );
   }
-  if (flow.defaults) {
+  if (flow.defaults && !docsQuery) {
     if (input !== void 0 && (!input || typeof input !== "object" || Array.isArray(input)))
       throw Error("expected named arguments");
     input = { ...input, ...flow.defaults };
@@ -9356,10 +9360,7 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     if (required.some((k) => !input || typeof input !== "object" || !Object.hasOwn(input, k)))
       throw Error("required input: " + required.join(", "));
   }
-  let result;
-  if (docs) result = await documentation(name, input, refs, savedId, choice2, invoke);
-  else if (target2) result = await invoke(target2, input ?? {});
-  else result = await executeComposition(name, flow, input ?? {}, confirmed, invoke);
+  const result = target2 ? await invoke(target2, input ?? {}) : await executeComposition(name, flow, input ?? {}, confirmed, invoke);
   if (displayResult) showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
   return result;
 }
@@ -9458,7 +9459,9 @@ async function codeMode(command3, args2) {
     if (command3 === "run") {
       const [name, ...params] = rest2;
       const match = [...policies.values()].filter((p) => p.workflows?.has(name));
-      if (match.length !== 1) throw Error((match.length ? "ambiguous" : "unknown") + " task " + name);
+      if (!name) throw Error("usage: sk run <task> [arguments...]");
+      if (!match.length) throw Error(`unknown task ${name}` + (validMcpName(name) ? `. Add it first with sk codemode add ${name}` : ""));
+      if (match.length > 1) throw Error("ambiguous task " + name);
       if (params.length && params[0] !== "--args") throw Error("this legacy workflow accepts --args JSON");
       return await codeMode("codemode", ["run", ...args2]);
     }
