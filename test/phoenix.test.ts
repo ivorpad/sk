@@ -109,7 +109,9 @@ test("with a Phoenix sink, hooks send each event to project sk and keep no usage
   hook({ ...base, hook_event_name: "PostToolUse", tool_name: "Skill", tool_use_id: "t1", tool_input: { skill: "sample" }, tool_response: { success: true } });
   hook({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: "t2", tool_input: { command: "ls" } });
   hook({ ...base, hook_event_name: "Stop" });
-  await until(() => received.some((s) => s.attributes["sk.event"] === "turn-end"));
+  // Each hook sends from its own detached process, so spans can arrive in any order.
+  const expected = ["session-start", "prompt", "skill", "tool", "tool", "verdict", "turn-end", "turn"];
+  await until(() => received.length >= expected.length);
 
   assert.equal(existsSync(join(state, "usage.jsonl")), false);
   assert.ok(auth.every((h) => h === "Bearer kc-token"));

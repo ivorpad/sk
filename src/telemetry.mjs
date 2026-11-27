@@ -104,7 +104,9 @@ function withSession(agent, session, fn) {
     // Completed call ids suppress late asynchronous deliveries. Retain this
     // small tombstone briefly, then sweep it when another session starts.
     if (state.endedAt) {
-      for (const prop of Object.keys(state)) if (!["endedAt", "completed", "model"].includes(prop)) delete state[prop];
+      // A resumed session reads on from where its transcript left off and keeps
+      // its running token totals, so nothing it already reported is counted twice.
+      for (const prop of Object.keys(state)) if (!["endedAt", "completed", "model", "transcript", "otlp"].includes(prop)) delete state[prop];
     }
     const tmp = file + "." + process.pid;
     writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });

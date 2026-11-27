@@ -299,3 +299,27 @@ test("native patch paths and ordinary data-file operands", async () => {
     );
   }
 });
+
+test("a resumed Claude session continues its token totals instead of counting the transcript again", async () => {
+  const { record } = await import("../src/telemetry.mjs");
+  const sid = "resumed-session";
+  const transcript = join(root, "resumed.jsonl");
+  const message = (id, input, output) =>
+    JSON.stringify({ type: "assistant", sessionId: sid, message: { id, model: "m1", usage: { input_tokens: input, output_tokens: output } } }) + "\n";
+  const hook = (name) => record("claude", { session_id: sid, prompt_id: "p", transcript_path: transcript, hook_event_name: name }, []);
+  writeFileSync(transcript, message("a", 10, 1) + message("b", 20, 2));
+  hook("SessionStart");
+  hook("Stop");
+  hook("SessionEnd");
+  writeFileSync(transcript, message("c", 40, 4), { flag: "a" });
+  hook("SessionStart");
+  hook("Stop");
+  const readings = readFileSync(join(state, "usage.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .filter((r) => r.session === sid && r.event === "reading")
+    .map((r) => [r.input, r.output]);
+  // One running total per new message; message c continues from a and b.
+  assert.deepEqual(readings, [[10, 1], [30, 3], [70, 7]]);
+});

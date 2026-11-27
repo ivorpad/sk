@@ -2810,10 +2810,7 @@ function place(row, memory) {
     delete memory.turn;
     delete memory.skill;
   };
-  if (event === "session-start" || event === "session-end") {
-    delete memory.totals?.[sessionTrace];
-    close();
-  }
+  if (event === "session-start" || event === "session-end") close();
   if (event === "prompt") {
     close();
     memory.turn = {
@@ -3113,7 +3110,7 @@ function withSession(agent, session, fn) {
     const state2 = existsSync13(file) ? JSON.parse(readFileSync13(file, "utf8")) : {};
     fn(state2);
     if (state2.endedAt) {
-      for (const prop of Object.keys(state2)) if (!["endedAt", "completed", "model"].includes(prop)) delete state2[prop];
+      for (const prop of Object.keys(state2)) if (!["endedAt", "completed", "model", "transcript", "otlp"].includes(prop)) delete state2[prop];
     }
     const tmp = file + "." + process.pid;
     writeFileSync7(tmp, JSON.stringify(state2), { mode: 384 });

@@ -134,10 +134,7 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
     delete memory.turn;
     delete memory.skill;
   };
-  if (event === "session-start" || event === "session-end") {
-    delete memory.totals?.[sessionTrace];
-    close();
-  }
+  if (event === "session-start" || event === "session-end") close();
   if (event === "prompt") {
     close();
     memory.turn = {
