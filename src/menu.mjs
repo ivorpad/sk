@@ -5,7 +5,7 @@
 //   "menu": ["codex", "cursor"]   only these
 //
 // Claude Code and OpenCode list an MCP server's prompts in their / menu, so
-// the lib server (`sk mcp`) is their menu and nothing is written for them.
+// Claude also reads user-level command files for short, explicit-only names.
 // Codex and Cursor list only what they find on disk, so sync writes one small
 // entry per skill where that agent alone looks, marked so the agent never
 // offers it to the model:
@@ -26,8 +26,9 @@
 // the next sync, which Claude Code's and Codex's SessionStart hooks run.
 // .sk-menu.json in each folder lists the entries sync wrote there. It removes
 // only the files it writes in them, and a folder only once it is empty.
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { version } from "./distribution.ts";
 import { agentHomes } from "./paths.ts";
@@ -99,9 +100,9 @@ const TARGETS = {
 };
 
 // The agents that take the library from the lib MCP server instead.
-const SERVED = ["claude", "opencode"];
+const SERVED = ["opencode"];
 
-export const menuAgents = () => Object.keys(TARGETS);
+export const menuAgents = () => [...Object.keys(TARGETS), "claude"];
 
 // What "menu" asks for, checked before anything is written.
 export function wanted(manifest) {
@@ -315,11 +316,88 @@ function clear(agent, target, { dry, unattended }) {
   return said;
 }
 
+// Claude treats a commands directory containing SKILL.md as a single command.
+// Keep that filename and the native commands from the tested Claude release free.
+const claudeReserved = new Set(
+  ("skill help exit quit __remote-workflow agents auto-mode-setup autocompact batch claude-api clear code-review color compact config context dataviz debug deep-research design design-consent design-revoke design-sync doctor effort fast fewer-permission-prompts focus goal heapdump init insights list-agents loop mcp model output-style plugin-authoring recap reload-plugins reload-skills rename run run-skill-generator security-review simplify team-onboarding update-config usage verify workflow-authoring workflow-launch-exec").split(" "),
+);
+export function claudeCommandName(id) {
+  const short = folder(id);
+  return claudeReserved.has(short.toLowerCase()) ? "sk-" + short : short;
+}
+const commandHash = (text) => createHash("sha256").update(text).digest("hex");
+const claudeMarker = /^---\nsk-menu-sha256: ([a-f0-9]{64})\n/;
+function ownedCommand(text) {
+  const mark = claudeMarker.exec(text ?? "");
+  return !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
+}
+
+// The commands folder is shared with the user. A checksum distinguishes an
+// untouched generated file from an independently created or edited command.
+function claudeCommands(home, skills, enabled, { dry, unattended }) {
+  if ((!enabled && unattended) || (enabled && !skills.length)) return [];
+  const root = join(home, "commands");
+  const directory = existsSync(root) ? readdirSync(root, { withFileTypes: true }) : [];
+  const existing = new Map(directory.filter((f) => /\.md$/i.test(f.name)).map((f) => [f.name.toLowerCase(), f]));
+  const own = new Map();
+  for (const [key, f] of existing) {
+    if (!f.isFile()) continue;
+    const text = readFileSync(join(root, f.name), "utf8");
+    if (ownedCommand(text)) own.set(key, text);
+  }
+  const used = new Set();
+  const notes = [];
+  let written = 0, removed = 0;
+  for (const s of enabled ? skills : []) {
+    const name = claudeCommandName(s.id);
+    if (!name || name.startsWith(".")) continue;
+    const filename = name + ".md", key = filename.toLowerCase();
+    if (used.has(key)) {
+      notes.push("Claude command /" + name + " already represents another library skill; use the lib menu for " + s.id);
+      continue;
+    }
+    if (existsSync(join(home, "skills", name, "SKILL.md")) || (existing.has(key) && !own.has(key))) {
+      notes.push("Kept existing Claude command /" + name + "; use the lib menu for " + s.id);
+      continue;
+    }
+    used.add(key);
+    const body = entry(s, { name, "disable-model-invocation": "true", "sk-library-id": quote(s.id) });
+    const text = body.replace(/^---\n/, "---\nsk-menu-sha256: " + commandHash(body) + "\n");
+    if (own.get(key) === text) continue;
+    written++;
+    if (dry) continue;
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const file = join(root, existing.get(key)?.name ?? filename);
+    if (!own.has(key)) writeFileSync(file, text, { flag: "wx", mode: 0o600 });
+    else rewrite(file, text);
+  }
+  for (const [key, before] of own) {
+    if (used.has(key)) continue;
+    const file = join(root, existing.get(key).name);
+    if (read(file) !== before) continue;
+    if (!dry) rmSync(file);
+    removed++;
+  }
+  if (written || removed) notes.push((dry ? "would" : "did") + " update Claude short commands: " + written + " written, " + removed + " removed");
+  return notes;
+}
+
+export function claudeCommandId(home, name) {
+  if (!/^[a-z0-9_-][a-z0-9._-]*$/i.test(name)) return;
+  const file = join(home, "commands", name + ".md");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const text = read(file);
+  if (!ownedCommand(text)) return;
+  const id = /^sk-library-id: (".*")$/m.exec(text)?.[1];
+  if (id) return JSON.parse(id);
+}
+
 // Called by sync once the sources are in place. `skills` is the catalog.
 export function menus(manifest, skills, { dry, unattended, sourceRoot }) {
   const { agents } = wanted(manifest);
   const homes = agentHomes();
   return menuAgents().flatMap((agent) => {
+    if (agent === "claude") return claudeCommands(homes.claude, skills, agents.includes(agent), { dry, unattended });
     const target = TARGETS[agent](homes);
     return agents.includes(agent) ? build(agent, target, skills, { dry, unattended, sourceRoot }) : clear(agent, target, { dry, unattended });
   });

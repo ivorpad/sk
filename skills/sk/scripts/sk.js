@@ -1018,8 +1018,9 @@ var init_manifest_layers = __esm({
 });
 
 // src/menu.mjs
+import { createHash as createHash3 } from "node:crypto";
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync as existsSync8, mkdirSync as mkdirSync4, readdirSync as readdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5, renameSync as renameSync2, rmdirSync, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync3 } from "node:fs";
+import { chmodSync, copyFileSync, existsSync as existsSync8, lstatSync, mkdirSync as mkdirSync4, readdirSync as readdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5, renameSync as renameSync2, rmdirSync, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname5, join as join9, sep } from "node:path";
 function wanted(manifest) {
   const menu2 = manifest.menu;
@@ -1183,15 +1184,80 @@ function clear(agent, target, { dry, unattended }) {
   }
   return said;
 }
+function claudeCommandName(id2) {
+  const short = folder(id2);
+  return claudeReserved.has(short.toLowerCase()) ? "sk-" + short : short;
+}
+function ownedCommand(text) {
+  const mark = claudeMarker.exec(text ?? "");
+  return !!mark && commandHash("---\n" + text.slice(mark[0].length)) === mark[1];
+}
+function claudeCommands(home, skills2, enabled, { dry, unattended }) {
+  if (!enabled && unattended || enabled && !skills2.length) return [];
+  const root = join9(home, "commands");
+  const directory = existsSync8(root) ? readdirSync4(root, { withFileTypes: true }) : [];
+  const existing = new Map(directory.filter((f) => /\.md$/i.test(f.name)).map((f) => [f.name.toLowerCase(), f]));
+  const own = /* @__PURE__ */ new Map();
+  for (const [key2, f] of existing) {
+    if (!f.isFile()) continue;
+    const text = readFileSync8(join9(root, f.name), "utf8");
+    if (ownedCommand(text)) own.set(key2, text);
+  }
+  const used = /* @__PURE__ */ new Set();
+  const notes = [];
+  let written = 0, removed = 0;
+  for (const s of enabled ? skills2 : []) {
+    const name = claudeCommandName(s.id);
+    if (!name || name.startsWith(".")) continue;
+    const filename = name + ".md", key2 = filename.toLowerCase();
+    if (used.has(key2)) {
+      notes.push("Claude command /" + name + " already represents another library skill; use the lib menu for " + s.id);
+      continue;
+    }
+    if (existsSync8(join9(home, "skills", name, "SKILL.md")) || existing.has(key2) && !own.has(key2)) {
+      notes.push("Kept existing Claude command /" + name + "; use the lib menu for " + s.id);
+      continue;
+    }
+    used.add(key2);
+    const body = entry(s, { name, "disable-model-invocation": "true", "sk-library-id": quote(s.id) });
+    const text = body.replace(/^---\n/, "---\nsk-menu-sha256: " + commandHash(body) + "\n");
+    if (own.get(key2) === text) continue;
+    written++;
+    if (dry) continue;
+    mkdirSync4(root, { recursive: true, mode: 448 });
+    const file = join9(root, existing.get(key2)?.name ?? filename);
+    if (!own.has(key2)) writeFileSync3(file, text, { flag: "wx", mode: 384 });
+    else rewrite(file, text);
+  }
+  for (const [key2, before] of own) {
+    if (used.has(key2)) continue;
+    const file = join9(root, existing.get(key2).name);
+    if (read(file) !== before) continue;
+    if (!dry) rmSync3(file);
+    removed++;
+  }
+  if (written || removed) notes.push((dry ? "would" : "did") + " update Claude short commands: " + written + " written, " + removed + " removed");
+  return notes;
+}
+function claudeCommandId(home, name) {
+  if (!/^[a-z0-9_-][a-z0-9._-]*$/i.test(name)) return;
+  const file = join9(home, "commands", name + ".md");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const text = read(file);
+  if (!ownedCommand(text)) return;
+  const id2 = /^sk-library-id: (".*")$/m.exec(text)?.[1];
+  if (id2) return JSON.parse(id2);
+}
 function menus(manifest, skills2, { dry, unattended, sourceRoot }) {
   const { agents: agents2 } = wanted(manifest);
   const homes = agentHomes();
   return menuAgents().flatMap((agent) => {
+    if (agent === "claude") return claudeCommands(homes.claude, skills2, agents2.includes(agent), { dry, unattended });
     const target = TARGETS[agent](homes);
     return agents2.includes(agent) ? build(agent, target, skills2, { dry, unattended, sourceRoot }) : clear(agent, target, { dry, unattended });
   });
 }
-var MARK2, CODEX_FOLDERS, shard, codexEntry, real, TARGETS, SERVED, menuAgents, folder, wellFormed, quote, plain2, read;
+var MARK2, CODEX_FOLDERS, shard, codexEntry, real, TARGETS, SERVED, menuAgents, folder, wellFormed, quote, plain2, read, claudeReserved, commandHash, claudeMarker;
 var init_menu = __esm({
   "src/menu.mjs"() {
     "use strict";
@@ -1256,8 +1322,8 @@ var init_menu = __esm({
         entry: (s) => ({ "SKILL.md": entry(s, { name: folder(s.id), "disable-model-invocation": "true" }) })
       })
     };
-    SERVED = ["claude", "opencode"];
-    menuAgents = () => Object.keys(TARGETS);
+    SERVED = ["opencode"];
+    menuAgents = () => [...Object.keys(TARGETS), "claude"];
     folder = (id2) => id2.replace(/[^A-Za-z0-9._-]/g, "-");
     wellFormed = (value) => String(value).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\uFFFD");
     quote = (value) => JSON.stringify(wellFormed(value)).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
@@ -1269,6 +1335,11 @@ var init_menu = __esm({
         return void 0;
       }
     };
+    claudeReserved = new Set(
+      "skill help exit quit __remote-workflow agents auto-mode-setup autocompact batch claude-api clear code-review color compact config context dataviz debug deep-research design design-consent design-revoke design-sync doctor effort fast fewer-permission-prompts focus goal heapdump init insights list-agents loop mcp model output-style plugin-authoring recap reload-plugins reload-skills rename run run-skill-generator security-review simplify team-onboarding update-config usage verify workflow-authoring workflow-launch-exec".split(" ")
+    );
+    commandHash = (text) => createHash3("sha256").update(text).digest("hex");
+    claudeMarker = /^---\nsk-menu-sha256: ([a-f0-9]{64})\n/;
   }
 });
 
@@ -1278,7 +1349,7 @@ import {
   appendFileSync,
   constants,
   existsSync as existsSync9,
-  lstatSync,
+  lstatSync as lstatSync2,
   mkdirSync as mkdirSync5,
   readdirSync as readdirSync5,
   readFileSync as readFileSync9,
@@ -1291,7 +1362,7 @@ import {
   symlinkSync,
   writeFileSync as writeFileSync4
 } from "node:fs";
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { dirname as dirname6, isAbsolute, join as join10, relative, resolve as resolve3 } from "node:path";
 function agents(only) {
   const homes = agentHomes();
@@ -1320,7 +1391,7 @@ function canonicalFolder(path) {
 }
 function linkText(path) {
   try {
-    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : void 0;
+    return lstatSync2(path).isSymbolicLink() ? readlinkSync(path) : void 0;
   } catch {
     return void 0;
   }
@@ -1708,7 +1779,7 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, json, say, 
       groups.set(root, byRoot);
     }
     for (const [root, configs] of groups) {
-      const scopeDir = join10(stateDir2, "scopes", createHash3("sha256").update(root).digest("hex"));
+      const scopeDir = join10(stateDir2, "scopes", createHash4("sha256").update(root).digest("hex"));
       const localState = join10(scopeDir, "sync.json"), lockFile = join10(scopeDir, "lock.json");
       if (!configs.length && !existsSync9(localState)) continue;
       const selected = /* @__PURE__ */ new Map();
@@ -2012,11 +2083,11 @@ var init_eval = __esm({
 });
 
 // src/hook-install.mjs
-import { createHash as createHash4, randomUUID } from "node:crypto";
+import { createHash as createHash5, randomUUID } from "node:crypto";
 import {
   chmodSync as chmodSync2,
   existsSync as existsSync11,
-  lstatSync as lstatSync2,
+  lstatSync as lstatSync3,
   mkdirSync as mkdirSync7,
   readFileSync as readFileSync11,
   realpathSync as realpathSync7,
@@ -2197,7 +2268,7 @@ function installHooks(remove2 = false, only) {
         if (!remove2) console.log("Skipped " + agent + " (no profile at " + homes[agent] + ")");
         continue;
       }
-      if (lstatSync2(file, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync11(file)) throw Error(file + " is a broken symlink");
+      if (lstatSync3(file, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync11(file)) throw Error(file + " is a broken symlink");
       const before = read2(file);
       if (remove2 && !saved) continue;
       const priorBackup = file + ".bak-sk";
@@ -2274,7 +2345,7 @@ var init_hook_install = __esm({
     "use strict";
     init_distribution();
     init_paths();
-    hash = (s) => createHash4("sha256").update(s).digest("hex");
+    hash = (s) => createHash5("sha256").update(s).digest("hex");
     read2 = (f) => existsSync11(f) ? readFileSync11(f, "utf8") : null;
     fingerprint = (s) => s === null ? null : hash(s);
     quote2 = (s) => /^[\w./:-]+$/.test(s) ? s : process.platform === "win32" ? '"' + s.replaceAll('"', '""') + '"' : "'" + s.replaceAll("'", "'\\''") + "'";
@@ -2302,7 +2373,7 @@ var init_hook_install = __esm({
 });
 
 // src/classify.mjs
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 import { closeSync, openSync, readSync, realpathSync as realpathSync8, statSync as statSync8 } from "node:fs";
 import { basename as basename3, join as join13, resolve as resolve6 } from "node:path";
 function canonical2(path) {
@@ -2314,7 +2385,7 @@ function canonical2(path) {
 }
 function fingerprint2(path) {
   const fd = openSync(path, "r");
-  const hash3 = createHash5("sha256");
+  const hash3 = createHash6("sha256");
   const buffer = Buffer.allocUnsafe(65536);
   let shebang = false, first = true;
   try {
@@ -2477,7 +2548,7 @@ var init_classify = __esm({
   "src/classify.mjs"() {
     "use strict";
     init_stamp();
-    key = (word2) => createHash5("sha256").update(word2).digest("hex");
+    key = (word2) => createHash6("sha256").update(word2).digest("hex");
     fileReaders = /* @__PURE__ */ new Set(["cat", "head", "tail", "more", "less", "bat", "rg", "grep"]);
     fileOperations = /* @__PURE__ */ new Set([
       "git",
@@ -2514,7 +2585,7 @@ var init_classify = __esm({
 
 // src/transcript.mjs
 import { closeSync as closeSync2, fstatSync, openSync as openSync2, readSync as readSync2, statSync as statSync9 } from "node:fs";
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 function* rows(file, state2) {
   let fd;
   try {
@@ -2586,7 +2657,7 @@ function claudeUsage(row, state2) {
   const m = row.message;
   if (row.type !== "assistant" || typeof m?.id !== "string" || count(m.usage?.input_tokens) === null || count(m.usage?.output_tokens) === null)
     return;
-  const id2 = createHash6("sha256").update(m.id).digest("hex");
+  const id2 = createHash7("sha256").update(m.id).digest("hex");
   const reading = {
     input: m.usage.input_tokens,
     output: m.usage.output_tokens,
@@ -2908,7 +2979,7 @@ __export(ship_exports, {
   telemetry: () => telemetry
 });
 import { spawn, spawnSync as spawnSync5 } from "node:child_process";
-import { createHash as createHash7, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash8, randomUUID as randomUUID2 } from "node:crypto";
 import {
   createReadStream,
   existsSync as existsSync13,
@@ -3128,7 +3199,7 @@ var init_ship = __esm({
     "use strict";
     init_distribution();
     init_paths();
-    hash2 = (...parts) => createHash7("sha256").update(JSON.stringify(parts)).digest("hex");
+    hash2 = (...parts) => createHash8("sha256").update(JSON.stringify(parts)).digest("hex");
     events2 = /* @__PURE__ */ new Set([
       "skill",
       "tool",
@@ -3225,6 +3296,11 @@ function claude(event) {
       return dir ? [{ ...identify(dir), trigger: "user", via: "lib" }] : [];
     }
     if (event.command_source === "plugin") return [unresolved(name, "user", "slash")];
+    if (event.command_source === "userSettings") {
+      const id2 = claudeCommandId(agentHomes().claude, name);
+      const skill2 = id2 && catalog().find((s) => s.id === id2);
+      if (skill2) return [{ ...identify(skill2.dir), trigger: "user", via: "slash" }];
+    }
     const found = claudeFolder(name, event.cwd);
     return found ? [{ ...identify(found.dir), trigger: "user", via: "slash" }] : [];
   }
@@ -3461,14 +3537,14 @@ var init_index = __esm({
 
 // src/launch.mjs
 import { spawn as spawn2 } from "node:child_process";
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 import { existsSync as existsSync16, mkdirSync as mkdirSync11, readFileSync as readFileSync16, writeFileSync as writeFileSync10 } from "node:fs";
 import { join as join18 } from "node:path";
 function refresh2() {
   const manifest = manifestPath();
   if (!existsSync16(manifest)) return;
   const key2 = () => {
-    const hash3 = createHash8("sha256");
+    const hash3 = createHash9("sha256");
     for (const [, file2] of layerFiles(manifest)) hash3.update(file2).update("\0").update(read3(file2)).update("\0");
     return hash3.update(read3(lockPath(manifest))).digest("hex");
   };
@@ -4432,7 +4508,7 @@ var init_find = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/scanner.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
   const len = text.length;
   let pos = 0, value = "", tokenOffset = 0, token = 16, lineNumber = 0, lineStartOffset = 0, tokenLineStartOffset = 0, prevTokenLineStartOffset = 0, scanError = 0;
@@ -4771,7 +4847,7 @@ function isDigit(ch) {
 }
 var CharacterCodes;
 var init_scanner = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
     "use strict";
     (function(CharacterCodes2) {
       CharacterCodes2[CharacterCodes2["lineFeed"] = 10] = "lineFeed";
@@ -4858,10 +4934,10 @@ var init_scanner = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/string-intern.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js
 var cachedSpaces, maxCachedValues, cachedBreakLinesWithSpaces, supportedEols;
 var init_string_intern = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
     cachedSpaces = new Array(20).fill(0).map((_, index2) => {
       return " ".repeat(index2);
     });
@@ -4894,7 +4970,7 @@ var init_string_intern = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/format.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js
 function format(documentText, range, options2) {
   let initialIndentLevel;
   let formatText;
@@ -5130,14 +5206,14 @@ function isEOL(text, offset) {
   return "\r\n".indexOf(text.charAt(offset)) !== -1;
 }
 var init_format = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/format.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js"() {
     "use strict";
     init_scanner();
     init_string_intern();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/parser.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js
 function getLocation(text, position) {
   const segments = [];
   const earlyReturnException = new Object();
@@ -5786,7 +5862,7 @@ function getNodeType(value) {
 }
 var ParseOptions;
 var init_parser = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
     "use strict";
     init_scanner();
     (function(ParseOptions2) {
@@ -5797,7 +5873,7 @@ var init_parser = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/edit.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js
 function setProperty(text, originalPath, value, options2) {
   const path = originalPath.slice();
   const errors = [];
@@ -5941,14 +6017,14 @@ function applyEdit(text, edit3) {
   return text.substring(0, edit3.offset) + edit3.content + text.substring(edit3.offset + edit3.length);
 }
 var init_edit = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
     "use strict";
     init_format();
     init_parser();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/main.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js
 var main_exports = {};
 __export(main_exports, {
   ParseErrorCode: () => ParseErrorCode,
@@ -6034,7 +6110,7 @@ function applyEdits(text, edits) {
 }
 var createScanner2, ScanError, SyntaxKind, getLocation2, parse3, parseTree2, findNodeAtLocation2, findNodeAtOffset2, getNodePath2, getNodeValue2, visit2, stripComments2, ParseErrorCode;
 var init_main = __esm({
-  "node_modules/jsonc-parser/lib/esm/main.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js"() {
     "use strict";
     init_format();
     init_edit();
@@ -6101,7 +6177,7 @@ var init_main = __esm({
 
 // src/codemode-config.mjs
 import { spawnSync as spawnSync6 } from "node:child_process";
-import { createHash as createHash9, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash10, randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync20, mkdirSync as mkdirSync13, readFileSync as readFileSync20, realpathSync as realpathSync11, renameSync as renameSync9, rmSync as rmSync8, statSync as statSync13, writeFileSync as writeFileSync12 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
 import { dirname as dirname10, join as join22, resolve as resolve9 } from "node:path";
@@ -6242,7 +6318,7 @@ var init_codemode_config = __esm({
     "use strict";
     init_paths();
     read4 = (file) => readFileSync20(file, "utf8");
-    digest2 = (text) => createHash9("sha256").update(text).digest("hex");
+    digest2 = (text) => createHash10("sha256").update(text).digest("hex");
     ledger = () => join22(stateDir(), "codemode", "applied.json");
     receipt = () => existsSync20(ledger()) ? JSON.parse(read4(ledger())) : { files: [], servers: {} };
   }
@@ -6642,13 +6718,13 @@ __export(setup_exports, {
   tested: () => tested
 });
 import { spawnSync as spawnSync9 } from "node:child_process";
-import { createHash as createHash10, randomUUID as randomUUID6 } from "node:crypto";
+import { createHash as createHash11, randomUUID as randomUUID6 } from "node:crypto";
 import {
   accessSync as accessSync2,
   constants as constants2,
   cpSync as cpSync2,
   existsSync as existsSync23,
-  lstatSync as lstatSync3,
+  lstatSync as lstatSync4,
   mkdirSync as mkdirSync15,
   readFileSync as readFileSync23,
   readdirSync as readdirSync9,
@@ -6730,13 +6806,13 @@ function mcpRegistration(agent) {
   };
 }
 function treeDigest(dir) {
-  const hash3 = createHash10("sha256");
+  const hash3 = createHash11("sha256");
   function visit3(path, rel) {
-    const st = lstatSync3(path);
+    const st = lstatSync4(path);
     hash3.update(JSON.stringify([rel, st.mode & 511, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
     if (st.isDirectory()) for (const n of readdirSync9(path).sort()) visit3(join25(path, n), join25(rel, n));
     else if (st.isSymbolicLink()) hash3.update(readlinkSync2(path));
-    else if (st.isFile()) hash3.update(createHash10("sha256").update(readFileSync23(path)).digest());
+    else if (st.isFile()) hash3.update(createHash11("sha256").update(readFileSync23(path)).digest());
     else throw Error("Unsupported file in skill: " + path);
   }
   visit3(dir, ".");
@@ -7073,7 +7149,7 @@ var init_setup = __esm({
     skillDir = dirname11(dirname11(cli));
     receipt2 = () => join25(stateDir(), "setup.json");
     read5 = (file) => existsSync23(file) ? readFileSync23(file, "utf8") : null;
-    entry2 = (file) => lstatSync3(file, { throwIfNoEntry: false });
+    entry2 = (file) => lstatSync4(file, { throwIfNoEntry: false });
     same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     save = (r) => put3(receipt2(), JSON.stringify(r));
     tested = {
@@ -7202,10 +7278,10 @@ async function menu(agent, bin, s, rows2) {
         return {};
       }
     }).find((x) => x.subtype === "init");
-    return {
-      ok: init2?.slash_commands?.includes("mcp__lib__" + s.id) ?? false,
-      detail: "Claude session command list"
-    };
+    const name = claudeCommandName(s.id);
+    const short = init2?.slash_commands?.includes(name) && claudeCommandId(agentHomes().claude, name) === s.id;
+    const mcp2 = init2?.slash_commands?.includes("mcp__lib__" + s.id) ?? false;
+    return { ok: !!short || mcp2, detail: short ? "Claude session command /" + name : "Claude session command list" };
   }
   if (agent === "codex") {
     const result = await native(bin, ["app-server", "--stdio"], (send, msg) => {

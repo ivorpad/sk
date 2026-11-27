@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve } from "node:path";
 import { skillsIn } from "./library.ts";
-import { codexEntry, folder } from "./menu.mjs";
+import { claudeCommandId, codexEntry, folder } from "./menu.mjs";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.mjs";
 import { inputs } from "./classify.mjs";
@@ -104,6 +104,11 @@ function claude(event) {
       return dir ? [{ ...identify(dir), trigger: "user", via: "lib" }] : [];
     }
     if (event.command_source === "plugin") return [unresolved(name, "user", "slash")];
+    if (event.command_source === "userSettings") {
+      const id = claudeCommandId(agentHomes().claude, name);
+      const skill = id && catalog().find((s) => s.id === id);
+      if (skill) return [{ ...identify(skill.dir), trigger: "user", via: "slash" }];
+    }
     const found = claudeFolder(name, event.cwd);
     return found ? [{ ...identify(found.dir), trigger: "user", via: "slash" }] : [];
   }

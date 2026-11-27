@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.mjs";
 import { stateDir, agentHomes } from "./paths.ts";
 import { catalog } from "./sources.mjs";
-import { folder } from "./menu.mjs";
+import { claudeCommandId, claudeCommandName, folder } from "./menu.mjs";
 import { readUsage } from "./stats.mjs";
 
 async function native(bin, args, conversation, env = process.env) {
@@ -113,10 +113,10 @@ async function menu(agent, bin, s, rows) {
         }
       })
       .find((x) => x.subtype === "init");
-    return {
-      ok: init?.slash_commands?.includes("mcp__lib__" + s.id) ?? false,
-      detail: "Claude session command list",
-    };
+    const name = claudeCommandName(s.id);
+    const short = init?.slash_commands?.includes(name) && claudeCommandId(agentHomes().claude, name) === s.id;
+    const mcp = init?.slash_commands?.includes("mcp__lib__" + s.id) ?? false;
+    return { ok: !!short || mcp, detail: short ? "Claude session command /" + name : "Claude session command list" };
   }
   if (agent === "codex") {
     const result = await native(bin, ["app-server", "--stdio"], (send, msg) => {

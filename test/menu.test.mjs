@@ -74,7 +74,8 @@ test("menu writes one entry per library skill where Codex and Cursor alone look,
   // Nothing in a folder another agent reads.
   assert.equal(existsSync(join(w.home, ".codex", "skills")), false);
   assert.equal(existsSync(join(w.home, ".agents")), false);
-  assert.equal(existsSync(join(w.home, ".claude")), false);
+  assert.equal(existsSync(join(w.home, ".claude", "skills")), false);
+  assert.match(readFileSync(join(w.home, ".claude", "commands", "vault.md"), "utf8"), /\ndisable-model-invocation: true\n/);
 
   // Cursor: its own folder, the entry's name is its folder's, and the model is not offered it.
   assert.deepEqual(readdirSync(w.cursor).filter((n) => !n.startsWith(".")).sort(), NAMES);
@@ -259,7 +260,7 @@ test("Codex: the config line is added once, kept when the user switches the plug
 
 test("what menu asks for is checked before anything is written, and a folder sync did not make is left alone", () => {
   const w = world();
-  for (const [bad, said] of [[["emacs"], /"menu" names emacs; sync writes a menu for codex and cursor/], [["claude"], /"menu" names claude, which lists the library from the lib MCP server/], ["codex", /"menu" is true, false, or a list of agents/], [{ codex: true }, /"menu" is true, false, or a list/]]) {
+  for (const [bad, said] of [[["emacs"], /"menu" names emacs; sync writes a menu for codex and cursor and claude/], [["opencode"], /"menu" names opencode, which lists the library from the lib MCP server/], ["codex", /"menu" is true, false, or a list of agents/], [{ codex: true }, /"menu" is true, false, or a list/]]) {
     w.write({ menu: bad });
     const run = w.sk("sync");
     assert.equal(run.status, 2);
@@ -315,4 +316,44 @@ test("a description the skill wrote as a quoted YAML string is read as the text 
   for (const [name, , want] of cases) assert.equal(readFileSync(join(w.cursor, name, "SKILL.md"), "utf8").split("\n")[2], `description: ${want}`, name);
   // The same text in sk's own search output.
   assert.match(w.sk("find", "quoted", "--runner", "none").stdout + "", /Use for "how", and it's C:\\x\./);
+});
+
+test("Claude short commands keep foreign files and edited commands, including on removal", () => {
+  const w = world();
+  const commands = join(w.home, ".claude", "commands");
+  mkdirSync(commands, { recursive: true });
+  writeFileSync(join(commands, "vault.md"), "user command");
+  symlinkSync(join(w.root, "missing"), join(commands, "odd.md"));
+  for (const name of ["skill", "debug"]) {
+    mkdirSync(join(w.lib, "notes", name));
+    writeFileSync(join(w.lib, "notes", name, "SKILL.md"), "# " + name);
+  }
+  w.write({ menu: ["claude"] });
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(readFileSync(join(commands, "vault.md"), "utf8"), "user command");
+  assert.equal(lstatSync(join(commands, "odd.md")).isSymbolicLink(), true);
+  for (const name of ["skill", "debug"]) {
+    assert.equal(existsSync(join(commands, name + ".md")), false);
+    assert.equal(existsSync(join(commands, "sk-" + name + ".md")), true);
+  }
+  const event = {
+    hook_event_name: "UserPromptExpansion", command_name: "pack-mode",
+    command_source: "userSettings", expansion_type: "slash_command",
+    session_id: "alias-test", cwd: w.root,
+  };
+  const hooked = spawnSync(process.execPath, [SK, "hook", "claude"], {
+    input: JSON.stringify(event), encoding: "utf8",
+    env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib },
+  });
+  assert.equal(hooked.status, 0);
+  const usage = readFileSync(join(w.home, ".local/state/sk/usage.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));
+  const own = join(commands, "deploy.md");
+  const edited = readFileSync(own, "utf8") + "A personal edit.\n";
+  writeFileSync(own, edited);
+  w.write({});
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(readFileSync(own, "utf8"), edited);
+  assert.equal(readFileSync(join(commands, "vault.md"), "utf8"), "user command");
+  assert.equal(existsSync(join(commands, "plain.md")), false);
 });

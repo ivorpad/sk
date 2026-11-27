@@ -98,7 +98,7 @@ Each agent's picker reads something different, so each gets the library by the d
 
 | Agent | You type | What fills the picker | What a pick puts in front of the model |
 |---|---|---|---|
-| Claude Code | `/vau` | the `lib` MCP server's prompts | `sk link`, the Skill tool, `sk unlink` |
+| Claude Code | `/vault` | user-level commands written by `sk sync` | Claude expands the selected command for this turn |
 | OpenCode | `/vau` | the same server's prompts, from its `/mcp/text` endpoint (`sk mcp --text` over stdio) | the SKILL.md in full and the skill's folder, as the message |
 | Codex | `$vau` | a plugin named `lib` that `sk sync` writes | Codex's own skill load: `$lib:vault` |
 | Cursor | `/vau` | a folder of entries that `sk sync` writes | Cursor's own skill load: `/vault` |
@@ -110,6 +110,8 @@ OpenCode lists MCP prompts in its `/` menu as `/lib:<name>`, with a `:` in a nam
 ```
 
 or, with no shared server running, `{ "type": "local", "command": ["sk", "mcp", "--text"], "enabled": true }`. Text typed after the command is dropped, as in Claude Code, so the request goes in the next message.
+
+In Claude Code, `"menu": true` and `sk sync` make short commands such as `/outline` available from any directory. Start a fresh session with plain `claude`. Each generated file in `~/.claude/commands/` has `disable-model-invocation: true`. Claude loads the instructions when you select the command. The MCP spelling remains available. Existing personal commands keep their names. Built-in names receive an `sk-` prefix, as does `/sk-skill` because Claude treats a file named `SKILL.md` as a directory-level instruction.
 
 Codex and Cursor list only what is on disk. Put `"menu": true` in sk's manifest (or `"menu": ["codex"]`) and `sk sync` writes one small entry per library skill where that agent alone looks:
 
@@ -213,7 +215,7 @@ sk writes only its own symlinks, in each agent's own skill folder, and keeps the
 - It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
 - A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
 - A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
-- With `"menu"`, the two folders named under [the same menu in Codex, OpenCode and Cursor](#the-same-menu-in-codex-opencode-and-cursor), and one table in Codex's `config.toml`.
+- With `"menu"`, Claude’s commands folder, the two folders named under [the same menu in Codex, OpenCode and Cursor](#the-same-menu-in-codex-opencode-and-cursor), and one table in Codex's `config.toml`.
 - Dangling links that aren't sk's stay unless you run `sk sync --prune`, which prints where each pointed. `"keep": ["name"]` protects one even then.
 - A link of sk's that you repointed is yours from then on.
 
