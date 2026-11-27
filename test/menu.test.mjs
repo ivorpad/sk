@@ -176,7 +176,7 @@ test("two skills whose names differ only in case share one entry, and a descript
   // It settles: the second run writes nothing.
   assert.match(w.sk("sync").stdout, /: 0 change\(s\)/);
   const line = readFileSync(join(w.cursor, "ctl", "SKILL.md"), "utf8").split("\n")[2];
-  assert.equal(line, 'description: "\\"a\\u007fb\\u0085c\\u2028d # e: f\\""');
+  assert.equal(line, 'description: "a\\u007fb\\u0085c\\u2028d # e: f"');
 });
 
 test("Codex: the config line is added once, kept when the user switches the plugin off, and taken back with the menu", () => {
@@ -293,4 +293,18 @@ test("two skills that would share an entry: the first keeps it and the other is 
   assert.equal(run.status, 0);
   assert.match(run.stdout, /a:b and a-b would share the menu entry a-b; a:b is left out of cursor's menu/);
   assert.match(readFileSync(join(w.cursor, "a-b", "SKILL.md"), "utf8"), /This is "a-b" from/);
+});
+
+test("a description the skill wrote as a quoted YAML string is read as the text it stands for, so a menu does not show its escapes", () => {
+  const w = world();
+  mkdirSync(join(w.lib, "cloud", "quoted"), { recursive: true });
+  writeFileSync(join(w.lib, "cloud", "quoted", "SKILL.md"), '---\nname: quoted\ndescription: "Use for \\"how\\", and it\'s C:\\\\x."\n---\n# Q\n');
+  mkdirSync(join(w.lib, "cloud", "single"), { recursive: true });
+  writeFileSync(join(w.lib, "cloud", "single", "SKILL.md"), "---\nname: single\ndescription: 'It''s \"fine\": yes'\n---\n# S\n");
+  w.write({ menu: ["cursor"] });
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(readFileSync(join(w.cursor, "quoted", "SKILL.md"), "utf8").split("\n")[2], 'description: "Use for \\"how\\", and it\'s C:\\\\x."');
+  assert.equal(readFileSync(join(w.cursor, "single", "SKILL.md"), "utf8").split("\n")[2], 'description: "It\'s \\"fine\\": yes"');
+  // The same text in sk's own search output.
+  assert.match(w.sk("find", "quoted", "--runner", "none").stdout + "", /Use for "how", and it's C:\\x\./);
 });

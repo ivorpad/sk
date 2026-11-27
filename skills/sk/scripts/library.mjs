@@ -23,7 +23,22 @@ function field(file, key) {
     }
     value = block.join(" ");
   }
-  return value.replace(/^(["'])(.*)\1$/, "$2").trim();
+  return unquote(value).trim();
+}
+
+// A quoted YAML value as the text it stands for: "..." with its escapes read
+// (\" and \\, as JSON reads them), '...' with '' as one quote.
+function unquote(value) {
+  const double = /^"(.*)"$/s.exec(value);
+  if (double) {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return double[1].replace(/\\(["\\])/g, "$1");
+    }
+  }
+  const single = /^'(.*)'$/s.exec(value);
+  return single ? single[1].replace(/''/g, "'") : value;
 }
 
 // Every skill in the library, read fresh from disk each call: a folder holding
