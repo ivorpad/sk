@@ -130,7 +130,9 @@ Why these routes, from each agent's source or bundle:
 - Cursor's `/` menu does not list MCP prompts. It does list a skill marked `disable-model-invocation: true`, and leaves that skill out of the model's list.
 - OpenCode 2.2.5 lists skills under `@` and in `/skills`, and MCP prompts and commands under `/`.
 
-Measured on 27 Nov 2026 with 651 library skills, in fresh sessions from an empty folder, first turn, runs taken back to back: Codex CLI 0.172.0 18,530 input tokens with the plugin on and with it off, 0 skills listed to the model, and 0 of the plugin's among 141 with `include_instructions = true`. cursor-agent 2026.11.22 18,049 tokens with the entries, with them moved away, and with them back. OpenCode 2.2.5 28,830 with the server on and 28,834 with it off (the 4 are the folder's name; on some runs it reports about 2,300 of those as read from cache, so add the two figures). Claude Code 2.1.332 `/context` unchanged.
+On 27 Nov 2026 all four Mac pickers listed 656 library skills. We compared the first model turn with zero, 656, then zero entries visible. Claude Code 2.1.332 sent identical system text, messages and tool definitions. OpenCode 2.4.2 sent identical messages and tools. Cursor Agent 2026.11.22 counted 17,782 input tokens including cache reads in each run.
+
+With other plugins already enabled, Codex CLI 0.172.0 sent identical first-turn input after removing request-specific IDs. In a separate profile where sk was the first plugin, Codex added 1,014 bytes of generic plugin instructions. That block contained no library skill names or bodies.
 
 ## A few skills installed everywhere: the `sk` CLI
 
