@@ -119,6 +119,10 @@ test("with a Phoenix sink, hooks send each event to project sk and keep no usage
   assert.equal(skill.attributes["sk.skill"], "sample");
   assert.equal(bash.parent_id, skill.context.span_id);
   assert.equal(new Set(received.map((s) => s.context.trace_id)).size, 1);
+  // Phoenix's Sessions view groups spans by the OpenInference session.id.
+  const ids = new Set(received.map((s) => s.attributes["session.id"]));
+  assert.equal(ids.size, 1);
+  assert.match(String([...ids][0]), /^[0-9a-f]{32}$/);
   assert.doesNotMatch(JSON.stringify(received), /private-session|private-prompt|PROMPT-CANARY/);
 
   // stats and doctor read the same rows back from Phoenix.

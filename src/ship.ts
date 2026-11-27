@@ -110,6 +110,8 @@ export function spanFor({ row, traceId, spanId, parentId }: Placed, seq = 0) {
     "sk.row": JSON.stringify(row),
     "openinference.span.kind": event === "tool" ? "TOOL" : "CHAIN",
   };
+  // Phoenix's Sessions view groups spans by this OpenInference attribute.
+  if (typeof row.session === "string") attributes["session.id"] = row.session;
   for (const k of NAMES) if (safeName(row[k])) attributes["sk." + k] = row[k];
   for (const k of COUNTERS) {
     const n = row[k];
