@@ -99,7 +99,10 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$deploy the thing" });
   for (const run of [chosen, typed]) assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
   const usage = readFileSync(join(home, ".local", "state", "sk", "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(usage.map((r) => [r.agent, r.skill, r.path, r.version, r.trigger]), [
+  assert.deepEqual(usage.filter(r => r.event === "install").map(r => [r.action, r.skill]), [
+    ["add", "tone"], ["add", "deploy"], ["add", "rollback"], ["remove", "rollback"],
+  ]);
+  assert.deepEqual(usage.filter(r => r.event === "skill").map((r) => [r.agent, r.skill, r.path, r.version, r.trigger]), [
     ["claude", "tone", "writing/tone", head, "agent"],
     ["codex", "deploy", "ops/deploy", head, "user"],
   ]);

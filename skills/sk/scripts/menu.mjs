@@ -26,6 +26,7 @@
 // the next sync, which Claude Code's and Codex's SessionStart hooks run.
 // .sk-menu.json in each folder lists the entries sync wrote there. It removes
 // only the files it writes in them, and a folder only once it is empty.
+import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,9 +61,16 @@ const TARGETS = {
   codex: (homes) => ({
     root: join(homes.codex, "plugins", "cache", "sk", "lib", "local"),
     place: (name) => join("skills", shard(name), name),
-    extra: (names) => ({
-      ".codex-plugin/plugin.json": `${JSON.stringify({ name: "lib", version: version(), description: "The sk skill library: one entry per skill, loaded when called by name.", skills: [...new Set(names.map(shard))].sort().map((c) => `./skills/${c}`) }, null, 2)}\n`,
-    }),
+    extra: (names, sourceRoot) => {
+      const commit = sourceRoot && spawnSync("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3000 });
+      const manifest = {
+        name: "lib",
+        version: commit?.status === 0 ? commit.stdout.trim() : "unversioned",
+        description: "The sk skill library: one entry per skill, loaded when called by name.",
+        skills: [...new Set(names.map(shard))].sort().map((c) => `./skills/${c}`),
+      };
+      return { ".codex-plugin/plugin.json": JSON.stringify(manifest, null, 2) + "\n" };
+    },
     entry: (s) => ({ "SKILL.md": entry(s, { name: s.id }), "agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n" }),
     files: ["SKILL.md", "agents/openai.yaml"],
     own: [".codex-plugin/plugin.json"],
@@ -215,7 +223,7 @@ function rewrite(link, text) {
 }
 
 // One agent's menu brought in line with the catalog. Returns what it did, as lines.
-function build(agent, target, skills, { dry, unattended }) {
+function build(agent, target, skills, { dry, unattended, sourceRoot }) {
   const said = [];
   const verb = dry ? "would" : "did";
   const { root } = target;
@@ -241,7 +249,7 @@ function build(agent, target, skills, { dry, unattended }) {
 
   let written = 0;
   const files = new Set();
-  for (const [file, text] of Object.entries(target.extra([...names.keys()]))) if (put(join(root, file), text, dry)) written++;
+  for (const [file, text] of Object.entries(target.extra([...names.keys()],sourceRoot))) if (put(join(root, file), text, dry)) written++;
   for (const [name, s] of names) {
     let changed = false;
     for (const [file, text] of Object.entries(target.entry(s))) {
@@ -316,11 +324,11 @@ function clear(agent, target, { dry, unattended }) {
 }
 
 // Called by sync once the sources are in place. `skills` is the catalog.
-export function menus(manifest, skills, { dry, unattended }) {
+export function menus(manifest, skills, { dry, unattended, sourceRoot }) {
   const { agents } = wanted(manifest);
   const homes = agentHomes();
   return menuAgents().flatMap((agent) => {
     const target = TARGETS[agent](homes);
-    return agents.includes(agent) ? build(agent, target, skills, { dry, unattended }) : clear(agent, target, { dry, unattended });
+    return agents.includes(agent) ? build(agent, target, skills, { dry, unattended, sourceRoot }) : clear(agent, target, { dry, unattended });
   });
 }

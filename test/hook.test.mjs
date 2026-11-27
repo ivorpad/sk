@@ -3,7 +3,7 @@
 // Code 2.1.332 and Codex 0.171.0) in its own home folder and library.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, statSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -38,7 +38,7 @@ function world() {
         input: typeof event === "string" ? event : JSON.stringify({ session_id: "s1", prompt_id: "p1", cwd: `/work/${CANARY}`, transcript_path: `/t/${CANARY}`, ...event }),
         env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib },
       }),
-    usage: () => (existsSync(join(state, "usage.jsonl")) ? readFileSync(join(state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []),
+    usage: () => (existsSync(join(state, "usage.jsonl")) ? readFileSync(join(state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter(r=>r.event === "skill") : []),
   };
 }
 
@@ -101,9 +101,14 @@ test("nothing from the prompt, its arguments or the working folder reaches the s
   w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault", args: CANARY }, tool_response: { success: true }, prompt_id: "p2" });
   w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, prompt: `$vault ${CANARY}` });
   w.hook("claude", `{"prompt": "${CANARY}", broken`);
-  const files = readdirSync(w.state);
-  assert.deepEqual(files.sort(), ["hook-errors.log", "usage.jsonl"]);
-  for (const f of files) assert.equal(readFileSync(join(w.state, f), "utf8").includes(CANARY), false, f);
+  const scan = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const file = join(dir,name);
+      if (statSync(file).isDirectory()) scan(file);
+      else assert.equal(readFileSync(file,"utf8").includes(CANARY), false, name);
+    }
+  };
+  scan(w.state);
   assert.equal(w.usage().length, 3);
 });
 

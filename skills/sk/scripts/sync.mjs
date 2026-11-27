@@ -571,7 +571,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   try {
     if (!dry) receipts = apply(p, manifestFile, stateFile, stateDir);
     p.notes = expose(p.manifest, sources, { dry });
-    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended }));
+    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }));
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {

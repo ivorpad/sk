@@ -1,0 +1,108 @@
+import { spawn } from "node:child_process";
+
+const types = [
+  "session.created",
+  "session.deleted",
+  "session.idle",
+  "session.inbox.enqueued",
+  "session.skill.activated",
+  "session.step.started",
+  "session.step.ended",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.usage.updated",
+  "session.tool.input.started",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.execution.interrupted",
+];
+
+// Consume the event stream outside the request handler. A single consumer
+// preserves the order of calls with their inputs and their completions.
+export default {
+  id: "sk.telemetry",
+  setup(ctx) {
+    const controller = new AbortController();
+    const sessions = new Map();
+    const stream = ctx.event.subscribe({ types, signal: controller.signal });
+    let worker;
+    let retryAfter=0;
+    const forward = async (e) => {
+      if (!worker) {
+        if (Date.now()<retryAfter) return;
+        const child = spawn(argv[0],[...argv.slice(1),"hook","opencode","--stream"],{stdio:["pipe","ignore","ignore"]});
+        worker=child;
+        const lost = () => {
+          if (worker === child) {worker=undefined; retryAfter=Date.now()+1000;}
+        };
+        child.on("error",lost);
+        child.on("exit",lost);
+        child.stdin.on("error",lost);
+      }
+      // Backpressure suspends this subscriber only. A closed pipe also
+      // completes the write callback, so later events can restart the worker.
+      await new Promise(resolve => worker.stdin.write(JSON.stringify(e)+"\n",resolve));
+    };
+    const drain = (async () => {
+      for await (const { type, data, created, location } of stream) {
+        const id = data.sessionID;
+        if (!sessions.has(id)) {
+          sessions.set(id, { calls: new Map() });
+          if (type !== "session.created")
+            await forward({ session_id: id, hook_event_name: "session.created", observedVia: "first-event", timestamp: created });
+        }
+        const session = sessions.get(id);
+        if (data.model?.id) session.model = data.model.id;
+        const item = data.item;
+        if (item?.type === "user") session.turn = data.inboxID;
+        const event = {
+          hook_event_name: type,
+          session_id: id,
+          turn_id: session.turn,
+          model: session.model,
+          timestamp: created,
+          cwd: location?.directory ?? ctx.location.directory,
+        };
+        if (type === "session.tool.input.started") {
+          session.calls.set(data.id, { tool_name: data.name, started: created });
+          continue;
+        }
+        if (type === "session.tool.called") {
+          const call = session.calls.get(data.id);
+          if (call) call.tool_input = data.input;
+          continue;
+        }
+        if (type === "session.tool.success" || type === "session.tool.failed") {
+          const call = session.calls.get(data.id);
+          Object.assign(event, call, { tool_use_id: data.id, duration: call && created - call.started, exit_code: data.metadata?.exit });
+          event.skill_name = data.metadata?.name;
+          session.calls.delete(data.id);
+        }
+        if (type === "session.inbox.enqueued") {
+          if (item?.type !== "user") continue;
+          event.skill_names = item.payload.skills?.map((s) => s.name);
+          event.prompt = item.payload.text;
+        }
+        if (type === "session.skill.activated") event.skill_name = data.name;
+        if (data.tokens) Object.assign(event, { tokens: data.tokens, cost: data.cost });
+        if (["session.deleted", "session.idle", "session.execution.succeeded", "session.execution.failed"].includes(type)) {
+          if (type.startsWith("session.execution.")) {
+            event.hook_event_name = "session.idle";
+            event.observedVia = type;
+          }
+          if (session.ended && type !== "session.deleted") continue;
+          session.ended = true;
+        } else if (type === "session.inbox.enqueued") session.ended = false;
+        if (type === "session.deleted") sessions.delete(id);
+        await forward(event);
+      }
+    })()
+      .catch(() => {})
+      .finally(() => worker?.stdin.end());
+    return () => {
+      controller.abort();
+      return drain;
+    };
+  },
+};

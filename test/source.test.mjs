@@ -240,11 +240,12 @@ test("the usage hook names a skill linked from the checkout by its path in the s
   const event = { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault" }, tool_response: { success: true }, session_id: "s", prompt_id: "p" };
   const run = spawnSync(process.execPath, [SK, "hook", "claude"], { encoding: "utf8", input: JSON.stringify(event), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library") } });
   assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
-  const r = JSON.parse(readFileSync(join(w.state, "usage.jsonl"), "utf8"));
+  const loads = () => readFileSync(join(w.state,"usage.jsonl"),"utf8").trim().split("\n").map(JSON.parse).filter(r=>r.event==="skill");
+  const [r] = loads();
   assert.deepEqual([r.skill, r.path, r.source, r.version, r.dirty], ["vault", "security/vault", "library", w.first, false]);
   const codex = spawnSync(process.execPath, [SK, "hook", "codex"], { encoding: "utf8", input: JSON.stringify({ hook_event_name: "UserPromptSubmit", turn_id: "t", prompt: "$commit go" }), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library") } });
   assert.equal(codex.status, 0);
-  assert.equal(readFileSync(join(w.state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))[1].path, "git/commit");
+  assert.equal(loads()[1].path, "git/commit");
 });
 
 test("a commit the manifest cannot be satisfied from leaves the checkout, the links and the manifest where they were", () => {

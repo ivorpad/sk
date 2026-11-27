@@ -1,7 +1,7 @@
 // A skill folder's identity: its commit, whether it has uncommitted changes, and a hash of its files.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 // The last commit that touched the skill, whether its files differ from that
@@ -14,30 +14,42 @@ export function stamp(dir) {
   const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 30_000 });
   const version = git("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
   const dirty = version === null || git("status", "--porcelain", "--", ".").stdout.trim() !== "";
-  const listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".");
-  const files = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean) : walk(dir, "");
   const hash = createHash("sha256");
-  for (const name of files.flatMap((f) => expand(dir, f)).sort()) {
-    hash.update(`${name}\0`).update(readFileSync(join(dir, name))).update("\0");
+  for (const name of shippedPaths(dir)) {
+    hash
+      .update(`${name}\0`)
+      .update(readFileSync(join(dir, name)))
+      .update("\0");
   }
   return { version, dirty, digest: hash.digest("hex").slice(0, 16) };
 }
 
-// Every file under dir/rel, for a library that is not a git checkout.
-function walk(dir, rel) {
-  return readdirSync(join(dir, rel))
-    .filter((n) => ![".git", "node_modules", ".DS_Store"].includes(n))
-    .flatMap((n) => expand(dir, rel ? `${rel}/${n}` : n));
-}
-
-// A listed path as the files it holds: itself, the files of a folder (git
-// lists a link to a folder as one entry), or nothing when it is gone.
-function expand(dir, rel) {
-  let st;
-  try {
-    st = statSync(join(dir, rel));
-  } catch {
-    return [];
+// Use the same inventory for the version digest and telemetry. A symlink
+// may point into another checkout, or back to a parent already being visited.
+export function shippedPaths(dir) {
+  const listed = spawnSync("git", ["-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."], {
+    encoding: "utf8",
+    timeout: 30000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const parents = new Set();
+  function visit(rel) {
+    const file = join(dir, rel);
+    const st = statSync(file, { throwIfNoEntry: false });
+    if (!st) return [];
+    if (st.isFile()) return [rel];
+    if (!st.isDirectory()) return [];
+    const target = realpathSync(file);
+    if (parents.has(target)) return [];
+    parents.add(target);
+    try {
+      return readdirSync(file)
+        .filter((n) => ![".git", "node_modules", ".DS_Store"].includes(n))
+        .flatMap((n) => visit(rel ? rel + "/" + n : n));
+    } finally {
+      parents.delete(target);
+    }
   }
-  return st.isDirectory() ? walk(dir, rel) : st.isFile() ? [rel] : [];
+  const paths = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean).flatMap(visit) : visit("");
+  return [...new Set(paths)].sort();
 }

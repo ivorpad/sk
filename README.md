@@ -263,38 +263,26 @@ Wording inside code fences and code spans isn't read as wording. A skill that is
 
 A golden case runs one of the skill's own scripts and compares the output exactly, so no model is involved. A trajectory case checks what an agent did with a prompt: that the skill loaded, what it ran or read, what it must not have run, and its final answer. `--replay <folder>` grades saved transcripts (`<id>.<agent>.jsonl`) and starts nothing. Without it, sk starts the installed agent (`--agent claude` or `codex`) on this machine with your settings and sign-in, so the skill has to be installed, the run costs what a prompt costs, and it is not a clean room. `--record <folder>` keeps the transcripts, which hold the prompt and the output. Judged cases are listed for the author and never graded. A case ends as pass, fail, pending or unknown, and only a fail exits 1. An empty transcript is unknown, never a pass. A cases file with a misspelt key or a case without an id stops the run with exit 2. Codex doesn't report that a skill loaded, so that check is unknown there.
 
-## Which skills get used: `sk hook`
+## Local usage records
 
-Off unless you add it: `sk init --hooks` does, or use the snippets below. `sk hook` is what an agent's hook runs to log a skill load: one line in `usage.jsonl` in sk's state folder with the skill, its version and whether you typed it or the agent chose it.
+Run `sk init --hooks` to instrument the Claude Code, Codex, Cursor and OpenCode profiles on this machine. It merges entries into each existing hooks file and writes an event subscriber into OpenCode's `plugins` folder. Open `/hooks` in Codex to review the commands. Cursor also needs a trusted workspace. Restart existing sessions to pick up the configuration.
 
-```json
-{"ts":"2026-11-26T18:58:07.412Z","agent":"claude","skill":"uncomplect","path":"review/uncomplect","source":"library","version":"e4e6dcef…","dirty":false,"digest":"a75f58f08580d94d","trigger":"agent","via":"skill-tool","session":"…","prompt":"…"}
-```
+The four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` (see the paths table above). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
 
-`trigger` is `user` or `agent`. `via` says how it arrived: `slash` (you typed `/name`), `lib` (you picked it from the `lib` menu), `sk` (`/sk use name` linked it), `skill-tool` (the model called the Skill tool) or `dollar` (`$name` in Codex). `version`, `dirty` and `digest` are read from the skill's folder at that moment, the same way `sync` stamps them. `source` is `library`, `user` (a skill folder outside the library, such as a project's `.claude/skills`, whose version is that project's commit), `plugin` or `unknown` (built into the agent). The last two are logged by name with no version. `session` and `prompt` are the agent's own ids, and a skill is logged once per prompt, unless two hooks for the same prompt run at the same instant.
+| Event | Recorded fields |
+|---|---|
+| Skill load | Name, library-relative path, source, commit, dirty flag, digest, trigger and delivery route. The inventory lists relative filenames and which files appear runnable. |
+| Tool call | Name, call ID, outcome, reported exit code, elapsed milliseconds when available and classified file use. Codex shell outcomes come from completed commands in its local transcript. |
+| Reading | Available input, output, cache and reasoning tokens, cost if supplied, and whether the harness supplied a total or an increment. Claude usage comes from its local transcript. |
+| Session or turn boundary | Start, prompt submission, turn end or session end. OpenCode also records which event established the boundary when the subscriber joined a running session. |
+| Verdict | Whether a load used a shipped runnable, appeared to use agent-written code, ran nothing recognizable or shipped no runnable files. |
+| Install | A successful change of membership by `sk add` or `sk remove`. |
 
-The hook reads the prompt to find `$name` in Codex and reads the working folder to find a project skill. Neither is written anywhere, nor are the arguments you typed after the name. It prints nothing and always exits 0, so it can't block or change a session. A failure adds a line with the time, agent, event and error code to `hook-errors.log` beside the usage file.
+The hook examines tool input locally. It matches filenames against the skill and its session copy, compares the digest of a newly made file against shipped files, and checks for multiline commands, heredocs or quoted arguments longer than 200 characters. A program invoked indirectly through a task runner can escape detection. A shell command that names a file gives weaker evidence than a process trace. A `session-file` observation means the command named a file created during the session. An unfamiliar utility that takes that file as input can look identical to a runner, so this evidence alone cannot establish that the agent executed its own code. File creation time depends on the filesystem. Windows shell quoting has not been measured.
 
-Claude Code, in `~/.claude/settings.json` (merge into the `hooks` you have):
+The log excludes prompts, commands, tool output, file contents and paths outside the skill. OpenCode marks idle as the end of a turn and reports a session end on deletion or when its plugin disconnects. Private session files under `$SK_STATE/sessions` hold hashed path identities and numeric readings for correlating events across hook processes. The hook sends no network requests. Bare Codex `$name` delivery still runs synchronously when it needs to supply the skill text to that turn.
 
-```json
-{
-  "hooks": {
-    "PostToolUse": [{ "matcher": "Skill", "hooks": [{ "type": "command", "command": "sk hook claude" }] }],
-    "UserPromptExpansion": [{ "hooks": [{ "type": "command", "command": "sk hook claude" }] }]
-  }
-}
-```
-
-`init --hooks` writes the same entries with full paths, `/path/to/node /path/to/bin/sk hook claude`, because an agent started from a dock often has neither on its `PATH`. The `sk` it names is the one in your package manager's bin folder, which stays put across upgrades. It keeps any `VAR=value` you put in front of an older sk entry, and changes no file if one of them isn't plain JSON.
-
-Codex, in `~/.codex/hooks.json`, then open `/hooks` in Codex and trust it, since Codex skips a hook it hasn't seen you approve:
-
-```json
-{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "sk hook codex" }] }] } }
-```
-
-In Codex the prompt is all a hook gets, so every `$name` that is a skill's folder or frontmatter name counts as a load, including a `$commit` in pasted shell text when you have a skill called `commit`. What it can't see: a skill Codex's model picks without a `$name` (Codex has no event for it), a skill that arrives as text through `sk use --out`, a Skill call Claude Code refuses, and anything in Cursor or OpenCode. A pick from Codex's `lib` plugin (`$lib:vault`) is logged with `via: "lib"`. Checked with Claude Code 2.1.332 and Codex CLI 0.172.0.
+Run `sk uninstall --hooks` to restore the files from setup. An untouched config returns byte for byte. After an ordinary settings edit, sk removes its own hooks and keeps the new settings. The local usage history remains available.
 
 ## Why not just `npx skills use`
 

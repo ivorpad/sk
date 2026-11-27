@@ -13,7 +13,7 @@
 //   node sk.mjs sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook]   install the manifest's skills in every agent
 //   node sk.mjs lint [<folder or name>...] [--all] [--json] [--strict]   check skills against the authoring rules
 //   node sk.mjs eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]   run the skill's eval cases
-//   node sk.mjs hook claude|codex               from an agent's hook: log a skill load to usage.jsonl
+//   node sk.mjs hook claude|codex|cursor|opencode               from an agent's hook: log a skill load to usage.jsonl
 //   node sk.mjs skill write <folder>            sk's own skill as a generated entry that runs the installed sk
 //   node sk.mjs mcp [--resources] [--text]      MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's and OpenCode's / menu
@@ -46,7 +46,8 @@ import { skill } from "./skill.mjs";
 import { mcp } from "./mcp.mjs";
 import { sync } from "./sync.mjs";
 import { evaluate } from "./eval.mjs";
-import { hook } from "./hook.mjs";
+import { installHooks } from "./hook-install.mjs";
+import { hook, openCodeStream } from "./hook.mjs";
 import { index } from "./index.mjs";
 import { AGENTS, launch } from "./launch.mjs";
 import { lint } from "./lint.mjs";
@@ -454,7 +455,15 @@ switch (command) {
     process.exit(evaluate(rest));
   case "sync":
     process.exit(sync(rest));
+  case "uninstall":
+    if (rest.length !== 1 || rest[0] !== "--hooks") fail("usage: sk uninstall --hooks");
+    process.exit(installHooks(true));
   case "hook":
+    if (rest[0] === "opencode" && rest[1] === "--stream") {
+      const { createInterface } = await import("node:readline");
+      await openCodeStream(createInterface({input:process.stdin,crlfDelay:Infinity}));
+      break;
+    }
     process.exit(hook(rest[0]));
   case "skill":
     process.exit(skill(rest));
@@ -463,6 +472,6 @@ switch (command) {
     break;
   default:
     fail(
-      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | hook claude|codex | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
+      "usage: node sk.mjs find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
     );
 }
