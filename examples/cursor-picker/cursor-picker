@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Run a private copy of the installed Cursor Agent with a manifest-backed picker."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+REPO = Path(subprocess.check_output(["git", "-C", str(HERE), "rev-parse", "--show-toplevel"], text=True).strip())
+SK_COMMIT = "07e2733b9c4a5b754a025665677852d7f6203883"
+CHUNK = "8587.index.js"
+EXPECTED = "6839ae78aac1078837c436b5eac18614b2f6946509094196194485f46fac2e7f"
+CACHE = Path(os.environ.get("SK_CURSOR_PICKER_CACHE", Path.home() / "Library/Caches/sk/cursor-picker"))
+
+
+def command_path(name):
+    value = shutil.which(name)
+    if not value:
+        sys.exit(f"{name} is required on PATH")
+    return Path(value).resolve()
+
+
+def git_file(name):
+    return subprocess.check_output(["git", "-C", str(REPO), "show", f"{SK_COMMIT}:{name}"])
+
+
+def prepare():
+    installed = command_path("cursor-agent").parent
+    chunk = installed / CHUNK
+    if not chunk.exists() or hashlib.sha256(chunk.read_bytes()).hexdigest() != EXPECTED:
+        sys.exit(f"Cursor build differs from the verified 2026.11.22-e9042b2 build: {installed}")
+    version = hashlib.sha256(Path(__file__).read_bytes() + (HERE / "manifest-picker.ts").read_bytes()).hexdigest()[:16]
+    CACHE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    runtime = CACHE / f"{installed.name}-{version}"
+    if runtime.is_dir():
+        return runtime
+
+    esbuild = REPO / "node_modules/.bin/esbuild"
+    if not esbuild.is_file():
+        sys.exit(f"The local esbuild executable is missing: {esbuild}")
+    with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+        stage = Path(folder)
+        copy = stage / "runtime"
+        subprocess.run(["/bin/cp", "-cR", str(installed), str(copy)], check=True)
+        (stage / "src").mkdir()
+        for src in ["manifest-layers.ts", "manifest-data.ts", "paths.ts"]:
+            (stage / "src" / src).write_bytes(git_file("src/" + src))
+        adapter = stage / "examples/cursor-picker/manifest-picker.ts"
+        adapter.parent.mkdir(parents=True)
+        shutil.copyfile(HERE / "manifest-picker.ts", adapter)
+        subprocess.run([esbuild, adapter, "--bundle", "--platform=node", "--format=cjs",
+                        "--log-level=warning", f"--outfile={copy}/sk-manifest-picker.cjs"], check=True)
+        edits = [
+            ('Ke=(pe&&pe.length>0?pe:[me??process.cwd()]).join("\\n");',
+             'const skPicker=require("./sk-manifest-picker.cjs"),skRows=skPicker.useCommands(l,Ke);', True),
+            ('commands:Ve,findSkillReferences:', 'commands:skPicker.merge(Ve,skRows),findSkillReferences:', False),
+            ('})),[Ve,Re])', '})),[Ve,Re,skRows])', False),
+            ('e.parentCommandId!==y[t]?.parentCommandId',
+             '||e.label!==y[t]?.label||e.description!==y[t]?.description', True),
+        ]
+        contents = (copy / CHUNK).read_bytes()
+        for anchor, change, append in edits:
+            old = anchor.encode()
+            if contents.count(old) != 1:
+                sys.exit(f"Cursor picker anchor missing or ambiguous: {anchor}")
+            contents = contents.replace(old, (old if append else b"") + change.encode())
+        (copy / CHUNK).write_bytes(contents)
+        subprocess.run([copy / "node", "--check", copy / CHUNK], check=True)
+        try:
+            copy.rename(runtime)
+        except OSError:
+            if not runtime.is_dir():
+                raise
+    return runtime
+
+
+def demo():
+    project = CACHE / "demo"
+    if not project.exists():
+        with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+            stage = Path(folder) / "demo"
+            for name in [".sk.json", "config/mcporter.json", "examples/codemode/owner.ts",
+                         "examples/codemode/server.ts", "examples/codemode/package.json"]:
+                target = stage / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(git_file(name))
+            try:
+                stage.rename(project)
+            except OSError:
+                if not project.is_dir():
+                    raise
+    os.chdir(project)
+    personal = CACHE / "demo-personal.json"
+    try:
+        with personal.open("x") as stream:
+            stream.write("{}\n")
+    except FileExistsError:
+        pass
+    os.environ.update(SK_MANIFEST=str(personal), SK_STATE=str(CACHE / "demo-state"))
+
+
+if __name__ == "__main__":
+    runtime = prepare()
+    args = sys.argv[1:]
+    use_demo = args[:1] == ["--demo"]
+    if use_demo:
+        demo()
+        args = args[1:]
+    sk = command_path("sk")
+    os.environ.update(SK_CURSOR_PICKER_BINARY=str(sk), NODE_COMPILE_CACHE=str(CACHE / "compile-cache"))
+    binary = str(runtime / "cursor-agent")
+    default_args = ["--model", "auto", "--force", "--trust"] if use_demo else []
+    os.execv(binary, [binary, *(args or default_args)])

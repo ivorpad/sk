@@ -1,0 +1,102 @@
+{
+  "cursorAgent": "2026.11.22-e9042b2",
+  "skManifestReaderRevision": "07e2733",
+  "platform": "macOS arm64",
+  "installedPickerSHA256": "6839ae78aac1078837c436b5eac18614b2f6946509094196194485f46fac2e7f",
+  "privatePickerSHA256": "21cfdd0f8bbca5eeac9b4294d95c9a4a377545671f5b3895bbd1af4460d6b6d5",
+  "adapterSHA256": "b4d5f769d03f99610f6c02a7614f9619c9a10704c9d9987a8c0c1467d4e247fe",
+  "pickerCaptures": {
+    "stock": [
+      "No matches"
+    ],
+    "final": [
+      "→ /ticket-owner [argument…  Look up the owner of sample ticket T-17 or T-18. Pass the ticket as the id argument."
+    ],
+    "descriptionEdit": [
+      "→ /ticket-owner [argument…  Edited description from the manifest"
+    ],
+    "oldNameAfterRename": [
+      "No matches"
+    ],
+    "newNameAfterRename": [
+      "→ /qa-ticket-assignee [ar…  Edited description from the manifest"
+    ],
+    "disabled": [
+      "No matches"
+    ],
+    "restored": [
+      "→ /ticket-owner [argument…  Look up the owner of sample ticket T-17 or T-18. Pass the ticket as the id argument."
+    ],
+    "noConfirmation": [
+      "sk: confirm tickets.lookup with the user, then pass --confirm tickets.lookup"
+    ],
+    "T-17": [
+      "\"owner\": \"Ada\""
+    ],
+    "T-18": [
+      "\"owner\": \"Sam\""
+    ],
+    "projectMarkdownFiles": []
+  },
+  "workflowResults": [
+    {
+      "ticket": "T-17",
+      "owner": "Ada"
+    },
+    {
+      "ticket": "T-18",
+      "owner": "Sam"
+    }
+  ],
+  "successfulGatewayOrder": [
+    "tickets.lookup",
+    "directory.lookup",
+    "tickets.lookup",
+    "directory.lookup"
+  ],
+  "contextTest": {
+    "prompt": "Reply OK without using any tools.",
+    "modelSetting": "auto",
+    "surface": "interactive TUI",
+    "counter": "raw turn-ended inputTokens, inclusive of cache reads",
+    "trials": [
+      {
+        "trial": "off",
+        "visibleEntries": 0,
+        "pickerControl": "No matches",
+        "interactiveUsage": {
+          "inputTokens": 16526,
+          "outputTokens": 33,
+          "cacheReadTokens": 4224,
+          "cacheWriteTokens": 0
+        },
+        "replyOK": true
+      },
+      {
+        "trial": "on",
+        "visibleEntries": 656,
+        "pickerControl": "Synthetic picker entry 0655.",
+        "interactiveUsage": {
+          "inputTokens": 16526,
+          "outputTokens": 32,
+          "cacheReadTokens": 12416,
+          "cacheWriteTokens": 0
+        },
+        "replyOK": true
+      },
+      {
+        "trial": "off2",
+        "visibleEntries": 0,
+        "pickerControl": "No matches",
+        "interactiveUsage": {
+          "inputTokens": 16526,
+          "outputTokens": 32,
+          "cacheReadTokens": 4224,
+          "cacheWriteTokens": 0
+        },
+        "replyOK": true
+      }
+    ],
+    "inputTokenDelta": 0
+  }
+}
