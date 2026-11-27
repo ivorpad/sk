@@ -1,7 +1,7 @@
 // The manifest's sources, and the folders they put skills in.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { library } from "./library.mjs";
+import { library, skillsIn } from "./library.mjs";
 import { manifestPath } from "./paths.mjs";
 import { checkoutPath, prepare, Refusal } from "./source.mjs";
 
@@ -25,15 +25,30 @@ export function libraries() {
   try {
     roots = declared(JSON.parse(readFileSync(manifestPath(), "utf8"))).map((s) => (s.dir ? tilde(s.dir) : checkoutPath(s)));
   } catch {}
-  // One folder once, whatever it is called: ~/.skills is often a link to a source's folder.
+  return unique([...roots, library]);
+}
+
+// One folder once, whatever it is called: ~/.skills is often a link to a source's folder.
+export function unique(roots) {
   const seen = new Set();
-  return [...roots, library].filter((root) => {
+  return roots.filter((root) => {
     let key = root;
     try {
       key = realpathSync(root);
     } catch {}
     return !seen.has(key) && seen.add(key);
   });
+}
+
+// Every library skill once, under the id a menu shows for it: its name, or
+// <category>-<name> when two categories hold a skill of that name. `target` is
+// what `use` and `link` take for it. sk's own skill is left out, since /sk is
+// already the way in.
+export function catalog(roots = libraries()) {
+  const all = roots.flatMap((root) => skillsIn(root)).filter((s) => s.name !== "sk");
+  const count = new Map();
+  for (const s of all) count.set(s.name, (count.get(s.name) ?? 0) + 1);
+  return all.map((s) => (count.get(s.name) > 1 ? { ...s, id: s.category ? `${s.category}-${s.name}` : s.name, target: s.path } : { ...s, id: s.name, target: s.name }));
 }
 
 // Each source as a layer: `root` is the folder to read skills from for this

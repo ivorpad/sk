@@ -10,6 +10,7 @@
 //     "skills": { "vault": { "tier": "core" }, "notes": { "tier": "domain", "from": "mine" } },
 //     "agents": ["claude", "codex"], "keep": ["terminal-browser"],
 //     "exposeLibrary": { "codex": "/etc/codex/skills/library" },
+//     "menu": true,
 //     "launch": { "cursor": "cursor-agent" } }
 //
 // Sources are layers, in order. A git source (source.mjs) is kept as a checkout
@@ -31,6 +32,9 @@
 // not shown (Codex with `[skills] include_instructions = false`). sync keeps
 // <data>/library pointing at the sources and checks that the named path leads
 // there. `false` removes a whole-library link from the agents' own folders.
+// "menu" puts every library skill in the picker of an agent that lists only
+// what is on disk (Codex, Cursor), as one small entry per skill that the agent
+// never shows its model (menu.mjs).
 // State (paths.mjs): receipts.jsonl gets a line per skill and agent whenever a
 // skill arrives or its version changes, and sync.json lists the links sync
 // made, the only links it ever removes unless `--prune` is given.
@@ -59,7 +63,8 @@ import { library, skillsIn } from "./library.mjs";
 import { agentHomes, dataDir, manifestPath, stateDir as stateFolder } from "./paths.mjs";
 import { refresh } from "./skill.mjs";
 import { Refusal } from "./source.mjs";
-import { layers, tilde } from "./sources.mjs";
+import { catalog, layers, tilde, unique } from "./sources.mjs";
+import { menus, wanted as menuWanted } from "./menu.mjs";
 
 const TIERS = ["always-on", "core", "domain"];
 const STAMP = ["source", "path", "version", "dirty", "digest"];
@@ -164,7 +169,7 @@ function plan(manifest, state, lock, sources, { unattended, prune }) {
     return [{ name, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, alone, ...stamp(s.dir) }];
   });
   const exposes = exposure(manifest, sources);
-  problems.push(...exposes.problems);
+  problems.push(...exposes.problems, ...menuWanted(manifest).problems);
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
 
   const table = agents(manifest.agents);
@@ -566,6 +571,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
   try {
     if (!dry) receipts = apply(p, manifestFile, stateFile, stateDir);
     p.notes = expose(p.manifest, sources, { dry });
+    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended }));
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {

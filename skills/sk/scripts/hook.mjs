@@ -15,11 +15,16 @@
 // turn. So the hook prints the skill. Nothing of the library is installed, and
 // nothing is in context until the skill is called.
 //
+// With "menu" in the manifest, sync gives Codex the library as a plugin named
+// lib, and the $ picker inserts $lib:<name>. Codex loads that one itself, so
+// the hook only writes it down.
+//
 // Otherwise a hook must never hold up or change the session: no output, exit
 // code 0, and a failure leaves one line in hook-errors.log.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { skillsIn } from "./library.mjs";
+import { codexEntry } from "./menu.mjs";
 import { agentHomes, stateDir as stateFolder } from "./paths.mjs";
 import { libraries } from "./sources.mjs";
 import { stamp } from "./stamp.mjs";
@@ -154,13 +159,20 @@ function codex(event, inject) {
   // Pasted shell text with a $variable that is also a skill's name counts too:
   // the prompt is all Codex shows a hook, so it cannot be told apart from a pick.
   const prompt = typeof event.prompt === "string" ? event.prompt : "";
-  // A bundle skill carries its prefix: $pstack:poteto-mode.
-  const names = new Set([...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-z0-9][a-z0-9-]*(?::[a-z0-9][a-z0-9-]*)?)/g)].map((m) => m[1]));
+  // A bundle skill carries its prefix ($pstack:poteto-mode), and a pick from
+  // the lib plugin carries that one's too ($lib:vault, $lib:pstack:poteto-mode).
+  const names = new Set([...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-z0-9][a-z0-9-]*(?::[a-z0-9][a-z0-9-]*){0,2})/g)].map((m) => m[1]));
   const roots = [join(homes.codex, "skills"), join(homes.shared, "skills")];
   const records = [];
   for (const name of names) {
     const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
-    const dir = own ?? inLibrary(name);
+    let dir = own ?? inLibrary(name);
+    // $lib:<name>, when sync wrote that entry of the plugin: Codex holds it.
+    const picked = !dir && name.startsWith("lib:") && existsSync(codexEntry(homes.codex, name.slice(4))) ? inLibrary(name.slice(4)) : undefined;
+    if (picked) {
+      records.push({ ...identify(picked), trigger: "user", via: "lib" });
+      continue;
+    }
     if (!dir) continue;
     const held = Boolean(own) || codexHolds(dir, roots);
     records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });

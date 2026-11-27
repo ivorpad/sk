@@ -84,20 +84,41 @@ The server reads the library folders, not `INDEX.json`, and checks them every 5 
 
 `mcp --resources` also lists the library in the `@` menu, where `/sk use @lib:vau` offers `@lib:vault`. You have to type the `lib:`. Claude Code ranks files by their position in the file list (the best file scores 0) and resources by a separate fuzzy score with 0.15 added, so with a bare `@vault` the files that fuzzy-match sort above the skills and Tab picks the first of them. File matching needs every typed character in the path, and paths have no `:`, so `@lib:vau` returns the library only. It's off by default. While a server that lists resources is connected, Claude Code adds three resource tools to every session (`ListMcpResourcesTool`, `ReadMcpResourceTool`, `ReadMcpResourceDirTool`), and the skill names start turning up in plain `@` searches too.
 
-### Autocomplete in Codex
+### The same menu in Codex, OpenCode and Cursor
 
-Codex's desktop app and terminal CLI complete native skills after `$`. Link the library into `<codex home>/skills/library`, then set this in `<codex home>/config.toml` (`<codex home>` is `$CODEX_HOME`, else `~/.codex`):
+Each agent's picker reads something different, so each gets the library by the door it has. None of them costs anything in the model's context until you call a skill.
 
-```toml
-[skills]
-include_instructions = false
+| Agent | You type | What fills the picker | What a pick puts in front of the model |
+|---|---|---|---|
+| Claude Code | `/vau` | the `lib` MCP server's prompts | `sk link`, the Skill tool, `sk unlink` |
+| OpenCode | `/vau` | the same server's prompts, from its `/mcp/text` endpoint (`sk mcp --text` over stdio) | the SKILL.md in full and the skill's folder, as the message |
+| Codex | `$vau` | a plugin named `lib` that `sk sync` writes | Codex's own skill load: `$lib:vault` |
+| Cursor | `/vau` | a folder of entries that `sk sync` writes | Cursor's own skill load: `/vault` |
+
+OpenCode lists MCP prompts in its `/` menu as `/lib:<name>`, with a `:` in a name turned into `_` (`/lib:pstack_poteto-mode`). Add the server to `opencode.json`:
+
+```json
+"mcp": { "lib": { "type": "remote", "url": "http://127.0.0.1:7339/mcp/text", "enabled": true } }
 ```
 
-The picker still lists the library, but the setting suppresses the automatic model-visible skills catalog. Type `$vault`, select Vault, and add your request in the same message. Codex loads the selected skill directly from the library; this path does not run `sk use` or need the MCP server. For search and registry skills, keep using sk.
+or, with no shared server running, `{ "type": "local", "command": ["sk", "mcp", "--text"], "enabled": true }`. Text typed after the command is dropped, as in Claude Code, so the request goes in the next message.
 
-Turning off the catalog also hides sk's description from the model. The [Codex install steps](INSTALL.md#codex-autocomplete) add a one-line pointer to sk in your global `AGENTS.md` so worded requests still work. They also cover preserving config, checking both pickers and verifying catalog suppression in a fresh conversation. Earlier catalog messages stay in existing conversation history.
+Codex and Cursor list only what is on disk. Put `"menu": true` in sk's manifest (or `"menu": ["codex"]`) and `sk sync` writes one small entry per library skill where that agent alone looks:
 
-The pickers were checked on macOS with CLI 0.163.0 and desktop backend 0.163.0-alpha.11.1. Codex scans deeper than sk's library search, so nested examples and duplicate names may also appear. Check the path when choosing between them.
+- Codex: `<codex home>/plugins/cache/sk/lib/local`, and `[plugins."lib@sk"]` with `enabled = true` at the end of `config.toml` (the file as it was is kept as `config.toml.bak-sk-menu`). Each entry has `agents/openai.yaml` with `allow_implicit_invocation: false`, so Codex never offers it to the model, whatever `[skills] include_instructions` says.
+- Cursor: `~/.cursor/skills/sk-library/<name>`, each with `disable-model-invocation: true`. A `:` in a name becomes `-` (`/pstack-poteto-mode`).
+
+An entry is the skill's text under a frontmatter sk writes (name, description, the flag), plus one line naming the folder the skill's other files are in. It is a copy, so an edited skill reaches these two menus on the next `sk sync`, which the `SessionStart` hooks from `init --hooks` run. `.sk-menu.json` in each folder lists what sync wrote, and it removes nothing else. Take `"menu"` out of the manifest and the next sync removes both folders and its own lines in `config.toml`.
+
+Typing `$vault` in full without the picker still works in Codex: the `UserPromptSubmit` hook hands the skill over (see `sk hook`).
+
+Why these routes, from each agent's source or bundle:
+
+- Codex resolves `$name` only against skills it loaded from its roots, and Cursor reads `~/.codex/skills` and `~/.agents/skills`, so anything put there shows up in Cursor too. A plugin's skills are scanned from the plugin cache, which only Codex reads. The manifest is `.codex-plugin/plugin.json` because Codex cuts a skill from the other kind of plugin (a `plugin.json` at the root) at 8,000 bytes. Codex stops at 2,000 folders per skills root, so the entries sit in one root per first character.
+- Cursor's `/` menu does not list MCP prompts. It does list a skill marked `disable-model-invocation: true`, and leaves that skill out of the model's list.
+- OpenCode 2.2.5 lists skills under `@` and in `/skills`, and MCP prompts and commands under `/`.
+
+Measured on 27 Nov 2026 with 651 library skills, in fresh sessions from an empty folder, first turn, before and after: Codex CLI 0.172.0 18,521 input tokens both times and 0 skills listed to the model. cursor-agent 2026.11.22 18,041 tokens with the entries and with them moved away. OpenCode 2.2.5 26,519 with the server on and 26,521 with it off (its count moves by about 2,000 between runs in one folder, so compare pairs taken back to back). Claude Code 2.1.332 `/context` unchanged.
 
 ## A few skills installed everywhere: the `sk` CLI
 
@@ -177,11 +198,12 @@ A skill that asks for nothing is a symlink in each agent's folder. One that asks
 
 ### What it touches
 
-sk writes only its own symlinks, in each agent's own skill folder, and keeps the list in `sync.json`.
+sk writes only its own symlinks, in each agent's own skill folder, and keeps the list in `sync.json`. `"menu"` is the one thing that writes elsewhere, and it is off unless the manifest asks.
 
 - It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
 - A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
 - A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
+- With `"menu"`, the two folders named under [the same menu in Codex, OpenCode and Cursor](#the-same-menu-in-codex-opencode-and-cursor), and one table in Codex's `config.toml`.
 - Dangling links that aren't sk's stay unless you run `sk sync --prune`, which prints where each pointed. `"keep": ["name"]` protects one even then.
 - A link of sk's that you repointed is yours from then on.
 
@@ -270,7 +292,7 @@ Codex, in `~/.codex/hooks.json`, then open `/hooks` in Codex and trust it, since
 { "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "sk hook codex" }] }] } }
 ```
 
-In Codex the prompt is all a hook gets, so every `$name` that is a skill's folder or frontmatter name counts as a load, including a `$commit` in pasted shell text when you have a skill called `commit`. What it can't see: a skill Codex's model picks without a `$name` (Codex has no event for it), a skill that arrives as text through `sk use --out`, a Skill call Claude Code refuses, and anything in Cursor or OpenCode. Checked with Claude Code 2.1.332 and Codex CLI 0.171.0.
+In Codex the prompt is all a hook gets, so every `$name` that is a skill's folder or frontmatter name counts as a load, including a `$commit` in pasted shell text when you have a skill called `commit`. What it can't see: a skill Codex's model picks without a `$name` (Codex has no event for it), a skill that arrives as text through `sk use --out`, a Skill call Claude Code refuses, and anything in Cursor or OpenCode. A pick from Codex's `lib` plugin (`$lib:vault`) is logged with `via: "lib"`. Checked with Claude Code 2.1.332 and Codex CLI 0.172.0.
 
 ## Why not just `npx skills use`
 
@@ -301,7 +323,7 @@ The temp folder a registry skill is fetched into is deleted as soon as `link` ha
 
 - On Claude Code, `sk` loads skills natively. It copies the skill into `~/.claude/skills`, which Claude Code watches, calls the Skill tool, then deletes the copy's `SKILL.md`. You see the usual `Skill(name)` launch and nothing stays listed, while `scripts/` and `references/` stay reachable for the session. That the Skill tool accepts a skill added mid-session is observed behavior (Claude Code 2.1.299), not documented. If it stops working, `sk` falls back to the text load.
 - As a plugin, the skill is `/sk:sk`, since Claude Code prefixes plugin skills with the plugin name. Asking in words ("use the pdf skill") works either way.
-- When Codex or another agent loads through sk, the skill arrives as tool output. With Codex's optional native autocomplete, picking `$<name>` loads the library skill directly instead.
+- When Codex, Cursor or OpenCode loads through sk in words ("use the pdf skill"), the skill arrives as tool output. A pick from the agent's own menu loads it as that agent loads any skill.
 - A skill installed with `disable-model-invocation: true` is one the Skill tool refuses unless you type `/<name>`. Ask for it in words ("use the deploy skill") and `sk` loads it anyway, since you asked: a bare name resolves from the library, then `./.claude/skills`, then `~/.claude/skills`, and the linked copy drops the flag. A plugin's skill needs its folder path.
 - A skill that hands off to another one ("call the Skill tool with X") can't reach X through the native loader, because X isn't installed. `sk` tells the agent to load X the same way.
 - Registry skills are other people's instructions. `sk` names the source repo before following one and asks before running any script it ships.

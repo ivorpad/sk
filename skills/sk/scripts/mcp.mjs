@@ -1,9 +1,9 @@
 // `sk mcp`: the library as an MCP server, for autocomplete in Claude Code.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { folders, skillsIn } from "./library.mjs";
-import { libraries } from "./sources.mjs";
+import { folders } from "./library.mjs";
+import { catalog, libraries } from "./sources.mjs";
 
 // A minimal MCP server (JSON-RPC 2.0) that lists each library skill as a prompt
 // named after its folder. Claude Code shows prompts in its / menu as
@@ -18,35 +18,46 @@ import { libraries } from "./sources.mjs";
 // It is checked every few seconds; a change sends list_changed so
 // Claude Code fetches the list again mid-session.
 //
+// Two kinds of pick. Claude Code has a Skill tool, so its pick is two steps:
+// link the skill, then load it with that tool. An agent whose / menu also
+// lists MCP prompts but which loads no skill that way (OpenCode) gets the
+// skill itself: --text over stdio, or the /mcp/text endpoint, answers a pick
+// with the SKILL.md in full and the folder its other files are in.
+//
 // Two transports:
 // - stdio (default), one message per line: every agent session starts its own
 //   copy. Added with: claude mcp add -s user lib -- node <sk> mcp
 // - --http [host:]port, Streamable HTTP: one shared copy for every session.
-//   /mcp serves prompts, /mcp/resources serves prompts and resources, so clients
-//   that want different listings still share the process. Stateless (no session
+//   /mcp serves prompts, /mcp/resources serves prompts and resources, /mcp/text
+//   serves prompts that carry the skill, so clients that want different
+//   listings still share the process. Stateless (no session
 //   IDs); list_changed goes out on each client's GET event stream. Binds
 //   127.0.0.1 unless a host is given, and refuses browser requests whose Origin
 //   is not localhost. Added with:
 //   claude mcp add -s user --transport http lib http://127.0.0.1:<port>/mcp
 export function mcp(flags) {
   const brief = (s) => (s.description.length > 200 ? `${s.description.slice(0, 199)}…` : s.description);
-  // /sk is already the way in, so the library's own copy of sk isn't offered.
-  // A folder name two categories share is told apart by its category.
-  const listed = () => {
-    const all = libraries()
-      .flatMap((root) => skillsIn(root))
-      .filter((s) => s.name !== "sk");
-    const count = new Map();
-    for (const s of all) count.set(s.name, (count.get(s.name) ?? 0) + 1);
-    return all.map((s) =>
-      count.get(s.name) > 1
-        ? { ...s, id: s.category ? `${s.category}-${s.name}` : s.name, target: s.path }
-        : { ...s, id: s.name, target: s.name },
-    );
-  };
+  const listed = () => catalog();
   const find = (id) => listed().find((s) => s.id === id);
 
-  const makeHandlers = (withResources) => {
+  // The skill as the message a pick puts in front of the model.
+  const handedOver = (s) => {
+    let dir = s.dir;
+    try {
+      dir = realpathSync(s.dir);
+    } catch {}
+    return [
+      `The user called the skill "${s.id}" from the sk library. It is not installed in this agent: sk hands it over for this request.`,
+      `Follow the SKILL.md below as your instructions. Its other files are in ${dir}; read relative paths from there.`,
+      "The user's request for it is what they typed with this command, or their next message. With no request yet, say the skill is loaded and wait for one.",
+      "",
+      `<SKILL.md path="${join(dir, "SKILL.md")}">`,
+      readFileSync(join(dir, "SKILL.md"), "utf8").trimEnd(),
+      "</SKILL.md>",
+    ].join("\n");
+  };
+
+  const makeHandlers = (withResources, whole = false) => {
     const handlers = {
       initialize: (p) => ({
         protocolVersion: p?.protocolVersion ?? "2025-06-18",
@@ -73,6 +84,7 @@ export function mcp(flags) {
       "prompts/get": (p) => {
         const s = find(p?.name);
         if (!s) throw { code: -32602, message: `no skill named ${p?.name} in ${libraries().join(", ")}` };
+        if (whole) return { description: brief(s), messages: [{ role: "user", content: { type: "text", text: handedOver(s) } }] };
         // "link", not "use": a model that follows the word would otherwise run
         // `use --out` and read the skill as a file, which is not a loaded skill.
         const text =
@@ -149,7 +161,7 @@ export function mcp(flags) {
   if (at !== -1) return serveHttp(flags[at + 1], makeHandlers, answer, watch);
 
   const withResources = flags.includes("--resources");
-  const handlers = makeHandlers(withResources);
+  const handlers = makeHandlers(withResources, flags.includes("--text"));
   const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
   let buffer = "";
   process.stdin.setEncoding("utf8");
@@ -192,7 +204,7 @@ function serveHttp(spec, makeHandlers, answer, watch) {
     console.error("usage: node sk.mjs mcp --http [host:]port");
     process.exit(2);
   }
-  const endpoints = { "/mcp": makeHandlers(false), "/mcp/resources": makeHandlers(true) };
+  const endpoints = { "/mcp": makeHandlers(false), "/mcp/resources": makeHandlers(true), "/mcp/text": makeHandlers(false, true) };
   const streams = new Set(); // { res, withResources }
   const json = (res, status, body) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -203,7 +215,7 @@ function serveHttp(spec, makeHandlers, answer, watch) {
     // The path as text: a request target such as "//" is not a URL, and must not end the server.
     const path = String(req.url ?? "").split(/[?#]/)[0].replace(/\/+$/, "");
     const handlers = endpoints[path];
-    if (!handlers) return json(res, 404, { error: "not found; use /mcp or /mcp/resources" });
+    if (!handlers) return json(res, 404, { error: "not found; use /mcp, /mcp/resources or /mcp/text" });
     if (req.headers.origin && !LOCAL_ORIGIN.test(req.headers.origin)) return json(res, 403, { error: "origin not allowed" });
 
     if (req.method === "GET") {
@@ -264,5 +276,5 @@ function serveHttp(spec, makeHandlers, answer, watch) {
     }
   });
   // Port 0 asks the system for a free one; the line below says which it gave.
-  server.listen(Number(port), host, () => console.error(`sk mcp: http://${host}:${server.address().port}/mcp and /mcp/resources`));
+  server.listen(Number(port), host, () => console.error(`sk mcp: http://${host}:${server.address().port}/mcp, /mcp/resources and /mcp/text`));
 }

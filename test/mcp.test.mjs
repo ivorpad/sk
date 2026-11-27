@@ -70,6 +70,39 @@ test("over HTTP: /mcp serves prompts, /mcp/resources adds resources, and a forei
   }
 });
 
+test("--text and /mcp/text answer a pick with the skill itself: its SKILL.md in full and its folder", async () => {
+  const w = world();
+  writeFileSync(join(w.root, "library", "security", "vault", "SKILL.md"), "---\nname: vault\ndescription: vault skill. Use when asked.\n---\n\n# Vault\n\nRead scripts/vault.sh first.\n");
+  const dir = join(w.root, "library", "security", "vault");
+  const expected = new RegExp(`^The user called the skill "vault" from the sk library\\..*\\nFollow the SKILL\\.md below as your instructions\\. Its other files are in ${dir}; read relative paths from there\\.\\n[^\\n]*\\n\\n<SKILL\\.md path="${dir}/SKILL\\.md">\\n---\\nname: vault\\n[\\s\\S]*Read scripts/vault\\.sh first\\.\\n</SKILL\\.md>$`);
+  const run = spawnSync(process.execPath, [SK, "mcp", "--text"], { encoding: "utf8", env: w.env, input: `${rpc(1, "prompts/list")}\n${rpc(2, "prompts/get", { name: "vault" })}\n${rpc(3, "prompts/get", { name: "nope" })}\n` });
+  const [list, get, missing] = run.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
+  assert.match(get.result.messages[0].content.text, expected);
+  assert.doesNotMatch(get.result.messages[0].content.text, /Skill tool/);
+  assert.equal(missing.error.code, -32602);
+
+  const server = spawn(process.execPath, [SK, "mcp", "--http", "0"], { env: w.env, stdio: ["ignore", "ignore", "pipe"] });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let err = "";
+      server.stderr.on("data", (d) => {
+        err += d;
+        const m = /127\.0\.0\.1:(\d+)\/mcp/.exec(err);
+        if (m) resolve(m[1]);
+      });
+      server.on("exit", () => reject(new Error(`server ended: ${err}`)));
+    });
+    const post = (path, body) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body }).then((r) => r.json());
+    assert.match((await post("/mcp/text", rpc(1, "prompts/get", { name: "vault" }))).result.messages[0].content.text, expected);
+    assert.deepEqual((await post("/mcp/text", rpc(2, "prompts/list"))).result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
+    // The same server still answers Claude Code's endpoint with the two steps.
+    assert.match((await post("/mcp", rpc(3, "prompts/get", { name: "vault" }))).result.messages[0].content.text, /args "link vault"/);
+  } finally {
+    server.kill();
+  }
+});
+
 test("a library reached under two names is listed once", () => {
   const w = world();
   mkdirSync(join(w.root, "home", ".config", "sk"), { recursive: true });
