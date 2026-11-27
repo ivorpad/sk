@@ -118,7 +118,20 @@ test("with a Phoenix sink, hooks send each event to project sk and keep no usage
   const bash = received.find((s) => s.attributes["sk.tool"] === "Bash")!;
   assert.equal(skill.attributes["sk.skill"], "sample");
   assert.equal(bash.parent_id, skill.context.span_id);
-  assert.equal(new Set(received.map((s) => s.context.trace_id)).size, 1);
+  // Each prompt opens a trace whose AGENT root spans the turn; the session's
+  // start and end sit in a trace of their own.
+  const turnRoot = received.find((s) => s.name === "turn")!;
+  assert.equal(turnRoot.parent_id, null);
+  assert.equal(turnRoot.attributes["openinference.span.kind"], "AGENT");
+  assert.equal(turnRoot.attributes["sk.row"], undefined);
+  const inTurn = received.filter((s) => s.context.trace_id === turnRoot.context.trace_id && s !== turnRoot);
+  assert.deepEqual(inTurn.map((s) => s.attributes["sk.event"]).sort(), ["prompt", "skill", "tool", "tool", "turn-end", "verdict"]);
+  // Tool calls after the skill load, the Skill call included, hang from it.
+  for (const s of inTurn)
+    assert.equal(s.parent_id, s.attributes["sk.event"] === "tool" ? skill.context.span_id : turnRoot.context.span_id, String(s.name));
+  const start = received.find((s) => s.attributes["sk.event"] === "session-start")!;
+  assert.notEqual(start.context.trace_id, turnRoot.context.trace_id);
+  assert.equal(received.find((s) => s.attributes["sk.event"] === "verdict")!.name, "verdict: sample");
   // Phoenix's Sessions view groups spans by the OpenInference session.id.
   const ids = new Set(received.map((s) => s.attributes["session.id"]));
   assert.equal(ids.size, 1);
@@ -169,7 +182,7 @@ test("token readings become per-step llm.token_count attributes Phoenix can add 
   const memory = {};
   const at = (n: number) => new Date(Date.UTC(2026, 10, 27, 12, 0, n)).toISOString();
   const reading = (n: number, basis: string, input: number, output: number, cached = 0) =>
-    place({ ts: at(n), agent: "claude", session: "s1", prompt: "p", event: "reading", basis, input, output, cached }, memory)!;
+    place({ ts: at(n), agent: "claude", session: "s1", prompt: "p", event: "reading", basis, input, output, cached }, memory).at(-1)!;
   const counts = (p: ReturnType<typeof reading>) => {
     const a = spanFor(p).attributes;
     return [a["llm.token_count.prompt"], a["llm.token_count.completion"], a["llm.token_count.total"], a["llm.token_count.prompt_details.cache_read"]];

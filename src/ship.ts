@@ -36,14 +36,14 @@ export type UsageRow = {
   call?: string | null;
   [field: string]: unknown;
 };
-/** The last skill load in each trace, so later tool calls in its turn can name it as their parent. */
-export type Parents = Record<string, { turn: string | null; id: string }>;
 /** Token counts one span adds, in OpenInference terms, so Phoenix can sum them per session. */
 export type Tokens = { prompt: number; completion: number; cacheRead: number; cacheWrite: number };
-/** What a session remembers between hook processes: parent links and the last running token totals. */
-export type Memory = { parents?: Parents; totals?: Record<string, Tokens> };
+/** A prompt's trace while its turn is open. Its AGENT root span is sent when the turn closes. */
+type OpenTurn = { traceId: string; id: string; start: string; agent: string; session: string | null; prompt: string | null; model: unknown };
+/** What a session remembers between hook processes: its open turn, the turn's last skill load and running token totals. */
+export type Memory = { turn?: OpenTurn; skill?: { traceId: string; id: string }; totals?: Record<string, Tokens> };
 /** A record with its place in a trace, ready to become a span in another process. */
-export type Placed = { row: UsageRow; traceId: string; spanId: string; parentId: string | null; tokens?: Tokens };
+export type Placed = { row: UsageRow; traceId: string; spanId: string; parentId: string | null; tokens?: Tokens; start?: string };
 type Sink = { endpoint: string; credential?: string };
 
 const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -112,39 +112,70 @@ function stepTokens(row: UsageRow, traceId: string, memory: Memory): Tokens | un
   return step.prompt || step.completion ? step : undefined;
 }
 
-// Give a record its place in the session's trace. A tool call in the same turn
-// as a skill load becomes that load's child. Session, turn and call ids leave
-// the machine only as pseudonyms, which still group a session's records.
-export function place(row: UsageRow, memory: Memory): Placed | undefined {
+// Records outside any turn: they go in the session's own trace.
+const SESSION_EVENTS = new Set(["session-start", "session-end", "install", "gateway"]);
+
+// Give a record its place. Each prompt opens a trace whose AGENT root spans the
+// turn, sent once the turn ends or the next prompt or session end closes it.
+// Skill loads, readings and the verdict hang from the root, and a tool call
+// from the turn's last skill load. Session, turn and call ids leave the
+// machine only as pseudonyms, which still group a session's records.
+export function place(row: UsageRow, memory: Memory): Placed[] {
   const event = row.event ?? (row.skill ? "skill" : "");
-  if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return;
+  if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return [];
   const spanId = randomBytes(8).toString("hex");
-  const traceId = hash("session", row.agent, row.session ?? spanId).slice(0, 32);
-  const turn = pseudonym(row.prompt);
-  const parents = (memory.parents ??= {});
-  if (event === "session-start" || event === "session-end") delete memory.totals?.[traceId];
-  if (event === "session-start" || event === "session-end") delete parents[traceId];
-  const parent = parents[traceId];
-  if (event === "skill") parents[traceId] = { turn, id: spanId };
-  if (event === "turn-end") delete parents[traceId];
-  return {
-    row: { ...row, event, session: pseudonym(row.session), prompt: turn, call: pseudonym(row.call) },
-    traceId,
-    spanId,
-    parentId: event === "tool" && parent?.turn === turn ? parent.id : null,
-    ...(event === "reading" && { tokens: stepTokens(row, traceId, memory) }),
+  const sessionTrace = hash("session", row.agent, row.session ?? spanId).slice(0, 32);
+  const placed: Placed[] = [];
+  const close = () => {
+    const open = memory.turn;
+    if (!open) return;
+    const { traceId, id, start, ...fields } = open;
+    placed.push({ row: { ...fields, ts: row.ts, event: "turn" }, traceId, spanId: id, parentId: null, start });
+    delete memory.turn;
+    delete memory.skill;
   };
+  if (event === "session-start" || event === "session-end") {
+    delete memory.totals?.[sessionTrace];
+    close();
+  }
+  if (event === "prompt") {
+    close();
+    memory.turn = {
+      traceId: hash("turn", sessionTrace, spanId).slice(0, 32),
+      id: randomBytes(8).toString("hex"),
+      start: row.ts,
+      agent: row.agent,
+      session: pseudonym(row.session),
+      prompt: pseudonym(row.prompt),
+      model: row.model ?? null,
+    };
+  }
+  const open = SESSION_EVENTS.has(event) ? undefined : memory.turn;
+  const skill = event === "tool" && memory.skill?.traceId === open?.traceId ? memory.skill : undefined;
+  if (event === "skill" && open) memory.skill = { traceId: open.traceId, id: spanId };
+  placed.push({
+    row: { ...row, event, session: pseudonym(row.session), prompt: pseudonym(row.prompt), call: pseudonym(row.call) },
+    traceId: open?.traceId ?? sessionTrace,
+    spanId,
+    parentId: skill?.id ?? open?.id ?? null,
+    ...(event === "reading" && { tokens: stepTokens(row, sessionTrace, memory) }),
+  });
+  if (event === "turn-end") close();
+  return placed;
 }
 
-export function spanFor({ row, traceId, spanId, parentId, tokens }: Placed, seq = 0) {
+const KINDS: Record<string, string> = { tool: "TOOL", reading: "LLM", turn: "AGENT" };
+
+export function spanFor({ row, traceId, spanId, parentId, tokens, start }: Placed, seq = 0) {
   const event = row.event ?? "";
   const attributes: Record<string, string | number> = {
     "sk.agent": row.agent,
     "sk.event": event,
     "sk.seq": seq,
-    "sk.row": JSON.stringify(row),
-    "openinference.span.kind": event === "tool" ? "TOOL" : event === "reading" ? "LLM" : "CHAIN",
+    "openinference.span.kind": KINDS[event] ?? "CHAIN",
   };
+  // A turn root is a container, not a usage record, so stats never counts it.
+  if (event !== "turn") attributes["sk.row"] = JSON.stringify(row);
   if (tokens) {
     attributes["llm.token_count.prompt"] = tokens.prompt;
     attributes["llm.token_count.completion"] = tokens.completion;
@@ -162,13 +193,13 @@ export function spanFor({ row, traceId, spanId, parentId, tokens }: Placed, seq 
   const at = Date.parse(row.ts);
   const duration = typeof row.durationMs === "number" && Number.isFinite(row.durationMs) ? Math.max(0, row.durationMs) : 0;
   return {
-    name: String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
+    name: event === "verdict" ? `verdict: ${attributes["sk.skill"] ?? "unknown"}` : String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
     kind: 0,
     spanContext: () => ({ traceId, spanId, traceFlags: 1 }),
     ...(parentId && { parentSpanContext: { traceId, spanId: parentId, traceFlags: 1 } }),
     resource,
     instrumentationScope: { name: "sk" },
-    startTime: clock(Math.max(0, at - duration)),
+    startTime: clock(start ? Date.parse(start) : Math.max(0, at - duration)),
     endTime: clock(at),
     status: { code: row.outcome === "failure" ? 2 : 0 },
     attributes,
@@ -300,6 +331,7 @@ export async function remoteUsage(since?: Date): Promise<{ rows: UsageRow[]; ski
       try {
         row = JSON.parse(String(span.attributes?.["sk.row"]));
       } catch {}
+      if (span.attributes?.["sk.event"] === "turn") continue;
       if (row && typeof row.agent === "string" && Number.isFinite(Date.parse(row.ts)))
         found.push({ row, seq: Number(span.attributes?.["sk.seq"]) || 0 });
       else skipped++;

@@ -40,7 +40,7 @@ let outbox = null;
 function append(record, memory = {}) {
   if (sink()) {
     const placed = place(record, memory);
-    if (!placed) return;
+    if (!placed.length) return;
     if (!outbox) {
       outbox = [];
       const send = () => {
@@ -51,7 +51,7 @@ function append(record, memory = {}) {
       process.once("exit", send);
       setImmediate(send);
     }
-    outbox.push(placed);
+    outbox.push(...placed);
     return;
   }
   const dir = stateDir();

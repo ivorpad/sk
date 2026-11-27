@@ -2798,33 +2798,56 @@ function stepTokens(row, traceId, memory) {
 }
 function place(row, memory) {
   const event = row.event ?? (row.skill ? "skill" : "");
-  if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return;
+  if (!EVENTS.has(event) || !Number.isFinite(Date.parse(row.ts)) || !AGENTS.has(row.agent)) return [];
   const spanId = randomBytes(8).toString("hex");
-  const traceId = hash2("session", row.agent, row.session ?? spanId).slice(0, 32);
-  const turn = pseudonym(row.prompt);
-  const parents = memory.parents ??= {};
-  if (event === "session-start" || event === "session-end") delete memory.totals?.[traceId];
-  if (event === "session-start" || event === "session-end") delete parents[traceId];
-  const parent = parents[traceId];
-  if (event === "skill") parents[traceId] = { turn, id: spanId };
-  if (event === "turn-end") delete parents[traceId];
-  return {
-    row: { ...row, event, session: pseudonym(row.session), prompt: turn, call: pseudonym(row.call) },
-    traceId,
-    spanId,
-    parentId: event === "tool" && parent?.turn === turn ? parent.id : null,
-    ...event === "reading" && { tokens: stepTokens(row, traceId, memory) }
+  const sessionTrace = hash2("session", row.agent, row.session ?? spanId).slice(0, 32);
+  const placed = [];
+  const close = () => {
+    const open2 = memory.turn;
+    if (!open2) return;
+    const { traceId, id: id2, start, ...fields } = open2;
+    placed.push({ row: { ...fields, ts: row.ts, event: "turn" }, traceId, spanId: id2, parentId: null, start });
+    delete memory.turn;
+    delete memory.skill;
   };
+  if (event === "session-start" || event === "session-end") {
+    delete memory.totals?.[sessionTrace];
+    close();
+  }
+  if (event === "prompt") {
+    close();
+    memory.turn = {
+      traceId: hash2("turn", sessionTrace, spanId).slice(0, 32),
+      id: randomBytes(8).toString("hex"),
+      start: row.ts,
+      agent: row.agent,
+      session: pseudonym(row.session),
+      prompt: pseudonym(row.prompt),
+      model: row.model ?? null
+    };
+  }
+  const open = SESSION_EVENTS.has(event) ? void 0 : memory.turn;
+  const skill2 = event === "tool" && memory.skill?.traceId === open?.traceId ? memory.skill : void 0;
+  if (event === "skill" && open) memory.skill = { traceId: open.traceId, id: spanId };
+  placed.push({
+    row: { ...row, event, session: pseudonym(row.session), prompt: pseudonym(row.prompt), call: pseudonym(row.call) },
+    traceId: open?.traceId ?? sessionTrace,
+    spanId,
+    parentId: skill2?.id ?? open?.id ?? null,
+    ...event === "reading" && { tokens: stepTokens(row, sessionTrace, memory) }
+  });
+  if (event === "turn-end") close();
+  return placed;
 }
-function spanFor({ row, traceId, spanId, parentId, tokens }, seq = 0) {
+function spanFor({ row, traceId, spanId, parentId, tokens, start }, seq = 0) {
   const event = row.event ?? "";
   const attributes = {
     "sk.agent": row.agent,
     "sk.event": event,
     "sk.seq": seq,
-    "sk.row": JSON.stringify(row),
-    "openinference.span.kind": event === "tool" ? "TOOL" : event === "reading" ? "LLM" : "CHAIN"
+    "openinference.span.kind": KINDS[event] ?? "CHAIN"
   };
+  if (event !== "turn") attributes["sk.row"] = JSON.stringify(row);
   if (tokens) {
     attributes["llm.token_count.prompt"] = tokens.prompt;
     attributes["llm.token_count.completion"] = tokens.completion;
@@ -2841,13 +2864,13 @@ function spanFor({ row, traceId, spanId, parentId, tokens }, seq = 0) {
   const at = Date.parse(row.ts);
   const duration = typeof row.durationMs === "number" && Number.isFinite(row.durationMs) ? Math.max(0, row.durationMs) : 0;
   return {
-    name: String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
+    name: event === "verdict" ? `verdict: ${attributes["sk.skill"] ?? "unknown"}` : String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
     kind: 0,
     spanContext: () => ({ traceId, spanId, traceFlags: 1 }),
     ...parentId && { parentSpanContext: { traceId, spanId: parentId, traceFlags: 1 } },
     resource,
     instrumentationScope: { name: "sk" },
-    startTime: clock(Math.max(0, at - duration)),
+    startTime: clock(start ? Date.parse(start) : Math.max(0, at - duration)),
     endTime: clock(at),
     status: { code: row.outcome === "failure" ? 2 : 0 },
     attributes,
@@ -2967,6 +2990,7 @@ async function remoteUsage(since) {
         row = JSON.parse(String(span.attributes?.["sk.row"]));
       } catch {
       }
+      if (span.attributes?.["sk.event"] === "turn") continue;
       if (row && typeof row.agent === "string" && Number.isFinite(Date.parse(row.ts)))
         found.push({ row, seq: Number(span.attributes?.["sk.seq"]) || 0 });
       else skipped++;
@@ -2976,7 +3000,7 @@ async function remoteUsage(since) {
   found.sort((a, b) => Date.parse(a.row.ts) - Date.parse(b.row.ts) || a.seq - b.seq);
   return { rows: found.map((f) => f.row), skipped };
 }
-var PROJECT, EVENTS, AGENTS, NAMES, COUNTERS, hash2, pseudonym, safeName, clock, resource, cached, CACHE_IN_INPUT, count2;
+var PROJECT, EVENTS, AGENTS, NAMES, COUNTERS, hash2, pseudonym, safeName, clock, resource, cached, CACHE_IN_INPUT, count2, SESSION_EVENTS, KINDS;
 var init_ship = __esm({
   "src/ship.ts"() {
     "use strict";
@@ -3005,6 +3029,8 @@ var init_ship = __esm({
     resource = { attributes: { "service.name": "sk", "openinference.project.name": PROJECT } };
     CACHE_IN_INPUT = { codex: true };
     count2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
+    SESSION_EVENTS = /* @__PURE__ */ new Set(["session-start", "session-end", "install", "gateway"]);
+    KINDS = { tool: "TOOL", reading: "LLM", turn: "AGENT" };
   }
 });
 
@@ -3028,7 +3054,7 @@ import { join as join15 } from "node:path";
 function append(record2, memory = {}) {
   if (sink()) {
     const placed = place(record2, memory);
-    if (!placed) return;
+    if (!placed.length) return;
     if (!outbox) {
       outbox = [];
       const send2 = () => {
@@ -3039,7 +3065,7 @@ function append(record2, memory = {}) {
       process.once("exit", send2);
       setImmediate(send2);
     }
-    outbox.push(placed);
+    outbox.push(...placed);
     return;
   }
   const dir = stateDir();
