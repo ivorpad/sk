@@ -29,7 +29,7 @@ It installs `sk` only where it's missing, moves your other skills into one libra
 
 By hand: `npx skills add ivorpad/sk -g`, then move your skills into `~/.skills/<name>/SKILL.md`, or `~/.skills/<category>/<name>/SKILL.md` to group them (or the folder `SKILLS_HOME` points at). With no library at all, `sk` searches the [skills.sh](https://skills.sh) registry only.
 
-Needs Node 18 or later, which you already have if `npx` works. macOS, Linux and Windows.
+Requires Node.js 24 or later on macOS, Linux or Windows.
 
 ## Use
 
@@ -134,7 +134,7 @@ Measured on 27 Nov 2026 with 651 library skills, in fresh sessions from an empty
 
 Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk` put the same skills in every agent, on every machine.
 
-Install the CLI (Node 18 or later for the core CLI):
+Install the CLI with npm.
 
 ```
 npm install -g github:ivorpad/sk
@@ -343,7 +343,7 @@ MIT
 
 ### Code Mode
 
-Install mcporter on PATH. With Node 22.12 or later and the optional Code Mode packages installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
+Install mcporter on PATH. With the optional Code Mode packages installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
 
 ```sh
 sk tool --list context7

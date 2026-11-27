@@ -8,7 +8,7 @@ argument-hint: find <words> | use <name | owner/repo@skill> | prune | <pasted sk
 
 Skills are not installed. This skill finds one and loads it into the conversation, only because the user asked.
 
-Everything goes through `scripts/sk.mjs` in this skill's folder (Node 18+, any OS). Below, `<sk>` stands for the absolute path to that script.
+Everything goes through `scripts/sk.mjs` in this skill's folder (Node 24+, any OS). Below, `<sk>` stands for the absolute path to that script.
 
 Two sources:
 
