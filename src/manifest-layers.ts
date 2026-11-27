@@ -7,12 +7,18 @@ type LayerName = "repository" | "directory" | "user" | "local";
 type LayerFile = [name: LayerName, file: string];
 type ManifestLayer = { name: LayerName; file: string; value: unknown };
 
+export type CodeWorkflow = { file: string; servers: string[] };
+
+export function validMcpName(name: unknown): name is string {
+  return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
+}
+
 export type CodePolicy = {
   allow?: string[];
   deny: string[];
   mode?: "mcp" | "code";
   output: "inline" | "file";
-  workflows?: Map<string, string>;
+  workflows?: Map<string, CodeWorkflow>;
 };
 
 export function layerFiles(user = manifestPath(), cwd = process.cwd()) {
@@ -55,13 +61,19 @@ export function codePolicies(layers: Pick<ManifestLayer, "value" | "file">[] = m
       const workflows = new Map(current.workflows);
       if (next.workflows !== undefined && !isObject(next.workflows))
         throw Error(`${file}: ${name}.workflows must map names to script files`);
-      for (const [id, path] of Object.entries(next.workflows ?? {})) {
+      for (const [id, workflow] of Object.entries(next.workflows ?? {})) {
+        const path = isObject(workflow) ? workflow.file : workflow;
         if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id) || typeof path !== "string" || !/\.[cm]?[jt]s$/.test(path))
           throw Error(`${file}: invalid workflow ${id}, expected a .ts or .js file`);
+        const others = isObject(workflow) ? workflow.servers : undefined;
+        if (others !== undefined && (!Array.isArray(others) || !others.every(validMcpName)))
+          throw Error(`${file}: workflow ${id}.servers must be a list of MCP server names`);
+        const servers = [...new Set<string>([name, ...(others ?? [])])];
         const script = resolve(dirname(file), path);
-        if (workflows.has(id) && workflows.get(id) !== script)
-          throw Error(`workflow ${name}.${id} is already declared at ${workflows.get(id)}`);
-        workflows.set(id, script);
+        const previous = workflows.get(id);
+        if (previous && (previous.file !== script || previous.servers.length !== servers.length || servers.some(s => !previous.servers.includes(s))))
+          throw Error(`workflow ${name}.${id} is already declared at ${previous.file} with servers ${previous.servers.join(",")}`);
+        workflows.set(id, { file: script, servers });
       }
       policies.set(name, {
         allow: current.allow === undefined ? allow : current.allow.filter((tool) => !allow || allow.includes(tool)),

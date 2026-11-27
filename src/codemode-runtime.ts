@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { scriptAsset } from "./distribution.ts";
+import type { ServerTools } from "./codemode-worker.ts";
 
-export async function runIsolate(code, tools, call, input = {}) {
+export async function runIsolate(
+  code: string | null,
+  providers: ServerTools[],
+  call?: (server: string, tool: string, args: unknown) => unknown,
+  input: unknown = {},
+): Promise<{ types?: string; result?: unknown }> {
   const [{ Miniflare }, { build }] = await Promise.all([import("miniflare"), import("esbuild")]);
   const worker = scriptAsset("codemode-worker.js");
   const bundle = await build({
@@ -23,12 +29,13 @@ export async function runIsolate(code, tools, call, input = {}) {
     workerLoaders: { LOADER: {} },
     bindings: { ACCESS: access },
     serviceBindings: {
-      GATEWAY: async (request) => {
+      GATEWAY: async (request: { json(): Promise<unknown> }) => {
         try {
-          const { tool, args } = await request.json();
-          return Response.json(await call(tool, args));
+          const { server, tool, args } = (await request.json()) as { server: string; tool: string; args: unknown };
+          if (!call) throw Error("no gateway supplied");
+          return Response.json(await call(server, tool, args));
         } catch (e) {
-          return new Response(e.message, { status: 400 });
+          return new Response(e instanceof Error ? e.message : String(e), { status: 400 });
         }
       },
     },
@@ -37,10 +44,10 @@ export async function runIsolate(code, tools, call, input = {}) {
     const response = await runtime.dispatchFetch("http://sk.invalid/", {
       method: "POST",
       headers: { Authorization: access },
-      body: JSON.stringify({ code, tools, input }),
+      body: JSON.stringify({ code, providers, input }),
     });
     if (!response.ok) throw Error(`Code Mode runtime returned ${response.status}`);
-    const value = await response.json();
+    const value = (await response.json()) as { types?: string; result?: unknown; error?: string };
     if (value.error) throw Error(value.error);
     return value;
   } finally {

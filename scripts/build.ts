@@ -23,7 +23,7 @@ chmodSync(new URL("../skills/sk/scripts/sk.js", import.meta.url), 0o755);
 // Code Mode bundles the Cloudflare imports for workerd when it starts.
 await build({
   absWorkingDir: root,
-  entryPoints: ["src/codemode-worker.mjs"],
+  entryPoints: ["src/codemode-worker.ts"],
   outfile: `${output}/codemode-worker.js`,
   format: "esm",
   target: "es2022",

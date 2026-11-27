@@ -392,6 +392,39 @@ sk codemode run context7 library-id --args '{"libraryName":"SQLite","query":"SQL
 
 Another skill can call the same workflow by name. Run `sk codemode gen context7` to include registered workflows in the generated skill.
 
+#### Call several MCP servers in one workflow
+
+Pass the server names to `run`. Each gets its own namespace in the same Cloudflare isolate. For example, if your configured `tickets` and `directory` servers both have a `lookup` tool, a workflow can pass the ticket's owner ID to the directory and return just the name.
+
+```ts
+export default async ({ id }: { id: string }) => {
+  const ticket = await tickets.lookup({ id })
+  const owner = await directory.lookup({ id: ticket.ownerId })
+  return owner.name
+}
+```
+
+```sh
+sk codemode types tickets,directory > tools.d.ts
+sk codemode run tickets,directory ./workflows/owner.ts --args '{"id":"T-17"}'
+```
+
+To share it by name, add this to the project’s `.sk.json`. The enclosing server is automatically included. Other skills can run `sk codemode run tickets owner --args '{"id":"T-17"}'`.
+
+```json
+{
+  "codeMode": {
+    "tickets": {
+      "workflows": {
+        "owner": { "file": "./workflows/owner.ts", "servers": ["directory"] }
+      }
+    }
+  }
+}
+```
+
+Each server keeps its own tool permissions. A tool that needs confirmation takes a qualified name such as `--confirm directory.update`. Multi-server runs print a bounded preview unless every selected server has `"output": "inline"`. Single-server scripts continue to use `codemode.tool_name`. In multi-server scripts a server named `team-tickets` becomes `team_tickets`. The `types` command shows the names and signatures for your servers.
+
 ### Bundles and project manifests
 
 `sk add matt` and `sk add pstack` install each bundle as one choice. `sk remove matt` drops that choice. A plugin can declare its name in `plugin.json` and ship ordinary skills under `skills/`. Existing Claude and Cursor plugin manifests and namespaced skills also work. On sync, a bundle picks up new members from the pinned source.

@@ -955,6 +955,9 @@ var init_bundles = __esm({
 // src/manifest-layers.ts
 import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
 import { dirname as dirname4, join as join8, resolve as resolve2 } from "node:path";
+function validMcpName(name) {
+  return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
+}
 function layerFiles(user = manifestPath(), cwd = process.cwd()) {
   let root = cwd;
   while (!existsSync7(join8(root, ".git")) && dirname4(root) !== root) root = dirname4(root);
@@ -990,13 +993,19 @@ function codePolicies(layers2 = manifestLayers()) {
       const workflows = new Map(current.workflows);
       if (next.workflows !== void 0 && !isObject(next.workflows))
         throw Error(`${file}: ${name}.workflows must map names to script files`);
-      for (const [id2, path] of Object.entries(next.workflows ?? {})) {
+      for (const [id2, workflow] of Object.entries(next.workflows ?? {})) {
+        const path = isObject(workflow) ? workflow.file : workflow;
         if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id2) || typeof path !== "string" || !/\.[cm]?[jt]s$/.test(path))
           throw Error(`${file}: invalid workflow ${id2}, expected a .ts or .js file`);
+        const others = isObject(workflow) ? workflow.servers : void 0;
+        if (others !== void 0 && (!Array.isArray(others) || !others.every(validMcpName)))
+          throw Error(`${file}: workflow ${id2}.servers must be a list of MCP server names`);
+        const servers = [.../* @__PURE__ */ new Set([name, ...others ?? []])];
         const script = resolve2(dirname4(file), path);
-        if (workflows.has(id2) && workflows.get(id2) !== script)
-          throw Error(`workflow ${name}.${id2} is already declared at ${workflows.get(id2)}`);
-        workflows.set(id2, script);
+        const previous = workflows.get(id2);
+        if (previous && (previous.file !== script || previous.servers.length !== servers.length || servers.some((s) => !previous.servers.includes(s))))
+          throw Error(`workflow ${name}.${id2} is already declared at ${previous.file} with servers ${previous.servers.join(",")}`);
+        workflows.set(id2, { file: script, servers });
       }
       policies.set(name, {
         allow: current.allow === void 0 ? allow : current.allow.filter((tool) => !allow || allow.includes(tool)),
@@ -4538,7 +4547,7 @@ var init_find = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/scanner.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
   const len = text.length;
   let pos = 0, value = "", tokenOffset = 0, token = 16, lineNumber = 0, lineStartOffset = 0, tokenLineStartOffset = 0, prevTokenLineStartOffset = 0, scanError = 0;
@@ -4877,7 +4886,7 @@ function isDigit(ch) {
 }
 var CharacterCodes;
 var init_scanner = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/scanner.js"() {
     "use strict";
     (function(CharacterCodes2) {
       CharacterCodes2[CharacterCodes2["lineFeed"] = 10] = "lineFeed";
@@ -4964,10 +4973,10 @@ var init_scanner = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/string-intern.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js
 var cachedSpaces, maxCachedValues, cachedBreakLinesWithSpaces, supportedEols;
 var init_string_intern = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/string-intern.js"() {
     cachedSpaces = new Array(20).fill(0).map((_, index2) => {
       return " ".repeat(index2);
     });
@@ -5000,7 +5009,7 @@ var init_string_intern = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/format.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js
 function format(documentText, range, options2) {
   let initialIndentLevel;
   let formatText;
@@ -5236,14 +5245,14 @@ function isEOL(text, offset) {
   return "\r\n".indexOf(text.charAt(offset)) !== -1;
 }
 var init_format = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/format.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/format.js"() {
     "use strict";
     init_scanner();
     init_string_intern();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/parser.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js
 function getLocation(text, position) {
   const segments = [];
   const earlyReturnException = new Object();
@@ -5892,7 +5901,7 @@ function getNodeType(value) {
 }
 var ParseOptions;
 var init_parser = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/parser.js"() {
     "use strict";
     init_scanner();
     (function(ParseOptions2) {
@@ -5903,7 +5912,7 @@ var init_parser = __esm({
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/impl/edit.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js
 function setProperty(text, originalPath, value, options2) {
   const path = originalPath.slice();
   const errors = [];
@@ -6047,14 +6056,14 @@ function applyEdit(text, edit3) {
   return text.substring(0, edit3.offset) + edit3.content + text.substring(edit3.offset + edit3.length);
 }
 var init_edit = __esm({
-  "node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/impl/edit.js"() {
     "use strict";
     init_format();
     init_parser();
   }
 });
 
-// node_modules/jsonc-parser/lib/esm/main.js
+// ../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js
 var main_exports = {};
 __export(main_exports, {
   ParseErrorCode: () => ParseErrorCode,
@@ -6140,7 +6149,7 @@ function applyEdits(text, edits) {
 }
 var createScanner2, ScanError, SyntaxKind, getLocation2, parse3, parseTree2, findNodeAtLocation2, findNodeAtOffset2, getNodePath2, getNodeValue2, visit2, stripComments2, ParseErrorCode;
 var init_main = __esm({
-  "node_modules/jsonc-parser/lib/esm/main.js"() {
+  "../../../../Users/ivor/src/tries/2026-10-14-sk-typescript/node_modules/jsonc-parser/lib/esm/main.js"() {
     "use strict";
     init_format();
     init_edit();
@@ -6354,13 +6363,13 @@ var init_codemode_config = __esm({
   }
 });
 
-// src/codemode-runtime.mjs
+// src/codemode-runtime.ts
 var codemode_runtime_exports = {};
 __export(codemode_runtime_exports, {
   runIsolate: () => runIsolate
 });
 import { randomUUID as randomUUID3 } from "node:crypto";
-async function runIsolate(code, tools, call, input = {}) {
+async function runIsolate(code, providers, call, input = {}) {
   const [{ Miniflare }, { build: build2 }] = await Promise.all([import("miniflare"), import("esbuild")]);
   const worker = scriptAsset("codemode-worker.js");
   const bundle = await build2({
@@ -6384,10 +6393,11 @@ async function runIsolate(code, tools, call, input = {}) {
     serviceBindings: {
       GATEWAY: async (request) => {
         try {
-          const { tool, args: args2 } = await request.json();
-          return Response.json(await call(tool, args2));
+          const { server, tool, args: args2 } = await request.json();
+          if (!call) throw Error("no gateway supplied");
+          return Response.json(await call(server, tool, args2));
         } catch (e) {
-          return new Response(e.message, { status: 400 });
+          return new Response(e instanceof Error ? e.message : String(e), { status: 400 });
         }
       }
     }
@@ -6396,7 +6406,7 @@ async function runIsolate(code, tools, call, input = {}) {
     const response = await runtime.dispatchFetch("http://sk.invalid/", {
       method: "POST",
       headers: { Authorization: access },
-      body: JSON.stringify({ code, tools, input })
+      body: JSON.stringify({ code, providers, input })
     });
     if (!response.ok) throw Error(`Code Mode runtime returned ${response.status}`);
     const value = await response.json();
@@ -6407,20 +6417,31 @@ async function runIsolate(code, tools, call, input = {}) {
   }
 }
 var init_codemode_runtime = __esm({
-  "src/codemode-runtime.mjs"() {
+  "src/codemode-runtime.ts"() {
     "use strict";
     init_distribution();
   }
 });
 
-// src/codemode.mjs
+// src/codemode.ts
 var codemode_exports = {};
 __export(codemode_exports, {
   codeMode: () => codeMode
 });
 import { spawnSync as spawnSync7 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { closeSync as closeSync4, existsSync as existsSync21, mkdirSync as mkdirSync14, mkdtempSync as mkdtempSync2, openSync as openSync4, readFileSync as readFileSync21, readSync as readSync3, rmSync as rmSync8, statSync as statSync13, writeFileSync as writeFileSync12 } from "node:fs";
+import {
+  closeSync as closeSync4,
+  existsSync as existsSync21,
+  mkdirSync as mkdirSync14,
+  mkdtempSync as mkdtempSync2,
+  openSync as openSync4,
+  readFileSync as readFileSync21,
+  readSync as readSync3,
+  rmSync as rmSync8,
+  statSync as statSync13,
+  writeFileSync as writeFileSync12
+} from "node:fs";
 import { join as join23, resolve as resolve10 } from "node:path";
 function outputFile() {
   mkdirSync14(resultDir(), { recursive: true, mode: 448 });
@@ -6449,8 +6470,9 @@ function show(file, inline) {
 }
 function descriptor(config, server) {
   const r = porter(["--config", config, "list", server, "--schema", "--json", "--no-oauth"]);
-  if (!Array.isArray(r.tools) || r.status && r.status !== "ok") throw Error(`could not list ${server}: ${r.status ?? "missing tools"}`);
-  return r.tools.filter((t) => valid(t.name));
+  if (!Array.isArray(r.tools) || r.status && r.status !== "ok")
+    throw Error(`could not list ${server}: ${r.status ?? "missing tools"}`);
+  return r.tools.filter((t) => validMcpName(t.name));
 }
 function confirmation(server, tool, entry3) {
   if (tool.annotations?.readOnlyHint === true) return false;
@@ -6459,15 +6481,16 @@ function confirmation(server, tool, entry3) {
 function saveConfig(file, server, entry3) {
   writeFileSync12(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry3 } }), { mode: 384, flag: "wx" });
 }
-function callTool({ dir, server, entry: entry3, policy, tools, confirmed }, tool, args2) {
+function callTool({ dir, server, entry: entry3, policy, tools, confirmed, multi }, tool, args2) {
   const ts = (/* @__PURE__ */ new Date()).toISOString(), start = performance.now();
   let exit = 2, bytes = 0;
   try {
     const schema = tools.find((t) => t.name === tool);
     if (!allowed(policy, tool) || !schema) throw Error(`tool unavailable or denied: ${server}.${tool}`);
     if (!args2 || typeof args2 !== "object" || Array.isArray(args2)) throw Error("--args needs a JSON object");
-    if (confirmation(server, schema, entry3) && !confirmed.has(tool))
-      throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${tool}`);
+    const qualified = `${server}.${tool}`;
+    if (confirmation(server, schema, entry3) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
+      throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${multi ? qualified : tool}`);
     const config = join23(dir, randomUUID4() + ".json");
     const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest2 } = entry3;
     saveConfig(config, server, { ...rest2, allowedTools: [tool] });
@@ -6486,10 +6509,21 @@ function callTool({ dir, server, entry: entry3, policy, tools, confirmed }, tool
     bytes = statSync13(file).size;
     exit = r.status ?? 1;
     if (exit !== 0)
-      throw Error(`${server}.${tool} failed (${file}): ${summary(file) || String(r.stderr ?? r.error?.message ?? "").slice(0, 500)}`);
+      throw Error(
+        `${server}.${tool} failed (${file}): ${summary(file) || String(r.stderr ?? r.error?.message ?? "").slice(0, 500)}`
+      );
     return file;
   } finally {
-    append({ ts, event: "gateway", agent: "sk", server, tool, exit, bytes, durationMs: Math.round(performance.now() - start) });
+    append({
+      ts,
+      event: "gateway",
+      agent: "sk",
+      server,
+      tool,
+      exit,
+      bytes,
+      durationMs: Math.round(performance.now() - start)
+    });
   }
 }
 function printSkill(server, tools, types, root, workflows) {
@@ -6497,10 +6531,13 @@ function printSkill(server, tools, types, root, workflows) {
   const path = join23(root, name);
   const skill2 = join23(path, "SKILL.md"), definitions = join23(path, "tools.d.ts");
   const marker = "<!-- Generated by sk codemode gen -->";
-  if (existsSync21(path) && (!existsSync21(skill2) || !readFileSync21(skill2, "utf8").includes(marker))) throw Error(`existing skill at ${path}`);
+  if (existsSync21(path) && (!existsSync21(skill2) || !readFileSync21(skill2, "utf8").includes(marker)))
+    throw Error(`existing skill at ${path}`);
   mkdirSync14(path, { recursive: true });
   const lines = tools.map(
-    (t) => `- \`${t.name}\` \u2014 \`sk tool ${server}.${t.name} --args '<JSON object>'\`; arguments: ${Object.entries(t.inputSchema?.properties ?? {}).map(([k, v]) => `${k}${t.inputSchema?.required?.includes(k) ? "" : "?"} (${v.type ?? "value"})`).join(", ") || "none"}.`
+    (t) => `- \`${t.name}\` \u2014 \`sk tool ${server}.${t.name} --args '<JSON object>'\`; arguments: ${Object.entries(t.inputSchema?.properties ?? {}).map(
+      ([k, v]) => `${k}${t.inputSchema?.required?.includes(k) ? "" : "?"} (${typeof v === "object" ? v.type ?? "value" : "value"})`
+    ).join(", ") || "none"}.`
   );
   const body = [
     "---",
@@ -6515,110 +6552,155 @@ function printSkill(server, tools, types, root, workflows) {
     `For one call, use the matching command below. For several calls, read \`tools.d.ts\` and run \`sk codemode run ${server} <script.ts>\`. The script is an async arrow function. Return only the fields you need. The CLI prints a result file and its size. Ask the user before any operation that changes external state.`,
     "",
     ...lines,
-    ...Array.from(
-      workflows?.keys() ?? [],
-      (id2) => `- Run workflow \`${id2}\` with \`sk codemode run ${server} ${id2} --args '<JSON object>'\`.`
-    ),
+    ...Array.from(workflows ?? [], ([id2, workflow]) => {
+      const run3 = `- Run workflow \`${id2}\` with \`sk codemode run ${server} ${id2} --args '<JSON object>'\`.`;
+      return workflow.servers.length === 1 ? run3 : run3 + ` See the namespaces and signatures with \`sk codemode types ${workflow.servers.join(",")}\`.`;
+    }),
     ""
   ].join("\n");
   writeFileSync12(definitions, types + "\n");
   writeFileSync12(skill2, body);
   console.log(skill2);
 }
+function gateway(dir, server, entry3, policy, confirmed, multi) {
+  if (!entry3) throw Error(`unknown MCP server ${server}`);
+  const config = join23(dir, randomUUID4() + ".json");
+  saveConfig(config, server, entry3);
+  const tools = descriptor(config, server).filter((tool) => allowed(policy, tool.name));
+  return { dir, server, entry: entry3, policy, tools, confirmed, multi };
+}
+function readInput(raw) {
+  const input = raw === void 0 ? {} : JSON.parse(raw);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("--args needs a JSON object");
+  return input;
+}
 async function codeMode(command2, args2) {
-  let dir, pending;
+  let dir;
+  let pending;
   const start = Date.now();
   try {
     const policies = codePolicies();
     if (command2 === "codemode" && args2[0] === "list") {
       if (args2.length > 2) throw Error("usage: sk codemode list [server]");
-      for (const [server2, policy] of policies) {
-        if (!args2[1] || args2[1] === server2)
-          for (const [workflow, file] of policy.workflows ?? []) console.log(`${server2}.${workflow}  ${file}`);
+      for (const [server, policy] of policies) {
+        if (!args2[1] || args2[1] === server)
+          for (const [workflow2, spec] of policy.workflows ?? []) console.log(`${server}.${workflow2}  ${spec.file}`);
       }
       return 0;
     }
     if (command2 === "codemode" && args2[0] === "apply") return await applyMode(args2.slice(1), policies);
-    const rest2 = [...args2], confirmed = /* @__PURE__ */ new Set();
+    const rest2 = [...args2];
+    const confirmed = /* @__PURE__ */ new Set();
     while (rest2.includes("--confirm")) {
       const i = rest2.indexOf("--confirm"), value = rest2[i + 1];
-      if (!valid(value)) throw Error("--confirm needs the exact tool name");
+      const parts = value?.split(".");
+      if (!parts || parts.length > 2 || !parts.every(validMcpName)) throw Error("--confirm needs a tool name or server.tool");
       confirmed.add(value);
       rest2.splice(i, 2);
     }
-    const [operation, second, third] = rest2;
+    const [operation, selector, scriptOrName] = rest2;
     const listing = command2 === "tool" && operation === "--list";
     const direct = command2 === "tool" && !listing;
-    const [server, tool, ...bad] = direct ? (operation ?? "").split(".") : [second];
-    if (!listing && (!valid(server) || direct && (!valid(tool) || bad.length))) throw Error("specify a server and a valid tool name");
-    if (direct) pending = { server, tool };
-    if (direct && !allowed(policies.get(server), tool)) throw Error(`denied: ${server}.${tool}`);
-    if (listing && (rest2.length > 2 || second && !valid(second)) || direct && !(rest2.length === 1 || rest2.length === 3 && second === "--args") || !direct && !listing && !(operation === "gen" && [2, 3].includes(rest2.length) || operation === "run" && (rest2.length === 3 || rest2.length === 5 && rest2[3] === "--args")))
-      throw Error(
-        "usage: sk tool --list [server] | tool server.tool [--args JSON] | codemode gen <server> [folder] | codemode run <server> <script.ts>"
-      );
-    const { servers } = discover();
-    const names = listing && !second ? [...servers.keys()].sort() : [server];
-    mkdirSync14(stateDir(), { recursive: true, mode: 448 });
-    dir = mkdtempSync2(join23(stateDir(), "cm-"));
-    let failures = 0;
-    for (const name of names) {
-      if (!valid(name)) continue;
-      const entry3 = servers.get(name), policy = policies.get(name);
-      if (!entry3) throw Error(`unknown MCP server ${name}`);
-      const config = join23(dir, randomUUID4() + ".json");
-      saveConfig(config, name, entry3);
-      let tools;
-      try {
-        tools = descriptor(config, name).filter((t) => allowed(policy, t.name));
-      } catch (e) {
-        if (!listing) throw e;
-        console.error(`${name}: ${e.message}`);
-        failures++;
-        continue;
-      }
-      if (listing) {
-        console.log(`${name}: ${tools.map((t) => t.name).join(", ")}`);
-        continue;
-      }
-      const context = { dir, server: name, entry: entry3, policy, tools, confirmed };
-      if (direct) {
-        const input = second ? JSON.parse(third) : {};
-        pending = null;
-        show(callTool(context, tool, input), policy?.output === "inline");
-      } else {
-        const { runIsolate: runIsolate2 } = await Promise.resolve().then(() => (init_codemode_runtime(), codemode_runtime_exports));
-        if (operation === "gen") {
-          const { types } = await runIsolate2(null, tools);
-          printSkill(name, tools, types, third ? resolve10(third) : library, policy?.workflows);
-        } else {
-          const script = policy?.workflows?.get(third) ?? third;
-          const input = rest2[4] === void 0 ? {} : JSON.parse(rest2[4]);
-          if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("--args needs a JSON object");
-          let code = readFileSync21(script, "utf8").replace(/^\s*export\s+default\s+/, "");
-          if (/\.[cm]?ts$/.test(script)) {
-            const { transform } = await import("esbuild");
-            code = (await transform(code, { loader: "ts", target: "es2022" })).code;
-          }
-          const { result } = await runIsolate2(
-            code,
-            tools,
-            (t, args3) => {
-              const file2 = callTool(context, t, args3);
-              if (statSync13(file2).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file2}`);
-              return JSON.parse(readFileSync21(file2, "utf8"));
-            },
-            input
-          );
-          const file = outputFile();
-          writeFileSync12(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
-          show(file, policy?.output === "inline");
+    const usage2 = "usage: sk tool --list [server] | tool server.tool [--args JSON] | codemode gen <server> [folder] | codemode types <servers> | codemode run <server[,server...]> <script.ts|workflow> [--args JSON]";
+    let names;
+    let workflow;
+    if (direct) {
+      const [server, tool, ...extra] = (operation ?? "").split(".");
+      if (!validMcpName(server) || !validMcpName(tool) || extra.length || !(rest2.length === 1 || rest2.length === 3 && selector === "--args"))
+        throw Error(usage2);
+      pending = { server, tool };
+      if (!allowed(policies.get(server), tool)) throw Error(`denied: ${server}.${tool}`);
+      names = [server];
+    } else if (listing) {
+      if (rest2.length > 2 || selector !== void 0 && !validMcpName(selector)) throw Error(usage2);
+      names = selector ? [selector] : [];
+    } else {
+      names = selector?.split(",") ?? [];
+      if (!names.length || !names.every(validMcpName) || new Set(names).size !== names.length) throw Error(usage2);
+      if (operation === "run" && (rest2.length === 3 || rest2.length === 5 && rest2[3] === "--args")) {
+        workflow = policies.get(names[0])?.workflows?.get(scriptOrName);
+        if (workflow) {
+          const declared = workflow.servers;
+          if (names.length > 1 && (names.length !== declared.length || names.some((name) => !declared.includes(name))))
+            throw Error(`workflow ${scriptOrName} declares servers ${declared.join(",")}`);
+          names = declared;
         }
+      } else if (!(operation === "types" && rest2.length === 2) && !(operation === "gen" && names.length === 1 && [2, 3].includes(rest2.length))) {
+        throw Error(usage2);
       }
     }
-    return failures ? 1 : 0;
-  } catch (e) {
-    console.error("sk: " + e.message);
+    const multi = names.length > 1;
+    if (multi && [...confirmed].some((name) => !name.includes(".")))
+      throw Error("multi-server workflows require --confirm server.tool");
+    const { servers } = discover();
+    mkdirSync14(stateDir(), { recursive: true, mode: 448 });
+    dir = mkdtempSync2(join23(stateDir(), "cm-"));
+    const gateways = /* @__PURE__ */ new Map();
+    let failures = 0;
+    for (const server of listing && !names.length ? [...servers.keys()].filter(validMcpName).sort() : names) {
+      try {
+        const context = gateway(dir, server, servers.get(server), policies.get(server), confirmed, multi);
+        gateways.set(server, context);
+        if (listing) console.log(`${server}: ${context.tools.map((t) => t.name).join(", ")}`);
+      } catch (error) {
+        if (!listing) throw error;
+        console.error(`${server}: ${error instanceof Error ? error.message : String(error)}`);
+        failures++;
+      }
+    }
+    if (listing) return failures ? 1 : 0;
+    const primary = gateways.get(names[0]);
+    if (direct && pending) {
+      const input2 = readInput(scriptOrName);
+      const { tool } = pending;
+      pending = void 0;
+      show(callTool(primary, tool, input2), primary.policy?.output === "inline");
+      return 0;
+    }
+    const { runIsolate: runIsolate2 } = await Promise.resolve().then(() => (init_codemode_runtime(), codemode_runtime_exports));
+    const providers = [...gateways.values()].map(({ server, tools }) => ({ server, tools }));
+    if (operation !== "run") {
+      const { types } = await runIsolate2(null, providers);
+      if (typeof types !== "string") throw Error("Code Mode did not return tool declarations");
+      if (operation === "types") console.log(types);
+      else
+        printSkill(
+          primary.server,
+          primary.tools,
+          types,
+          scriptOrName ? resolve10(scriptOrName) : library,
+          primary.policy?.workflows
+        );
+      return 0;
+    }
+    const script = workflow?.file ?? scriptOrName;
+    const input = readInput(rest2[4]);
+    let code = readFileSync21(script, "utf8").replace(/^\s*export\s+default\s+/, "");
+    if (/\.[cm]?ts$/.test(script)) {
+      const { transform } = await import("esbuild");
+      code = (await transform(code, { loader: "ts", target: "es2022" })).code;
+    }
+    const { result } = await runIsolate2(
+      code,
+      providers,
+      (server, tool, args3) => {
+        const context = gateways.get(server);
+        if (!context) throw Error(`server unavailable in this workflow: ${server}`);
+        const file2 = callTool(context, tool, args3);
+        if (statSync13(file2).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file2}`);
+        return JSON.parse(readFileSync21(file2, "utf8"));
+      },
+      input
+    );
+    const file = outputFile();
+    writeFileSync12(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
+    show(
+      file,
+      [...gateways.values()].every((ctx) => ctx.policy?.output === "inline")
+    );
+    return 0;
+  } catch (error) {
+    console.error("sk: " + (error instanceof Error ? error.message : String(error)));
     return 2;
   } finally {
     if (pending)
@@ -6634,16 +6716,15 @@ async function codeMode(command2, args2) {
     if (dir) rmSync8(dir, { recursive: true, force: true });
   }
 }
-var valid, allowed, resultDir;
+var allowed, resultDir;
 var init_codemode = __esm({
-  "src/codemode.mjs"() {
+  "src/codemode.ts"() {
     "use strict";
     init_library();
     init_paths();
     init_telemetry();
     init_manifest_layers();
     init_codemode_config();
-    valid = (name) => typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
     allowed = (policy, tool) => !policy?.deny.includes(tool) && (!policy?.allow || policy.allow.includes(tool));
     resultDir = () => join23(stateDir(), "tool-results");
   }
@@ -7807,7 +7888,7 @@ var init_cli = __esm({
         break;
       default:
         fail3(
-          "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | codemode gen|run|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]"
+          "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | codemode gen|types|run|list|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]"
         );
     }
   }

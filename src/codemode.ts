@@ -1,0 +1,354 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { library } from "./library.ts";
+import { stateDir } from "./paths.ts";
+import { appendUsage } from "./telemetry.mjs";
+import { codePolicies, validMcpName as valid, type CodePolicy, type CodeWorkflow } from "./manifest-layers.ts";
+import { applyMode, discover, porter } from "./codemode-config.mjs";
+
+import type { McpTool } from "./codemode-worker.ts";
+
+type Entry = Record<string, unknown> & { baseUrl?: string; url?: string };
+type Gateway = {
+  dir: string;
+  server: string;
+  entry: Entry;
+  policy?: CodePolicy;
+  tools: McpTool[];
+  confirmed: Set<string>;
+  multi: boolean;
+};
+const allowed = (policy: CodePolicy | undefined, tool: string) =>
+  !policy?.deny.includes(tool) && (!policy?.allow || policy.allow.includes(tool));
+const resultDir = () => join(stateDir(), "tool-results");
+function outputFile() {
+  mkdirSync(resultDir(), { recursive: true, mode: 0o700 });
+  return join(resultDir(), randomUUID() + ".json");
+}
+function summary(file: string) {
+  if (statSync(file).size <= 256 * 1024) {
+    try {
+      const result = JSON.parse(readFileSync(file, "utf8"));
+      const content = result?.content?.find((item: { type?: string }) => item.type === "text")?.text;
+      if (typeof content === "string") return content.slice(0, 2048).split(/\r?\n/).slice(0, 20).join("\n").trimEnd();
+    } catch {}
+  }
+  const fd = openSync(file, "r"),
+    buf = Buffer.alloc(2048);
+  try {
+    return buf
+      .subarray(0, readSync(fd, buf, 0, buf.length, 0))
+      .toString()
+      .split(/\r?\n/)
+      .slice(0, 20)
+      .join("\n")
+      .trimEnd();
+  } finally {
+    closeSync(fd);
+  }
+}
+function show(file: string, inline: boolean) {
+  console.log(`${file} (${statSync(file).size} bytes)`);
+  if (inline) process.stdout.write(readFileSync(file));
+  else console.log(summary(file));
+}
+function descriptor(config: string, server: string): McpTool[] {
+  const r = porter(["--config", config, "list", server, "--schema", "--json", "--no-oauth"]);
+  if (!Array.isArray(r.tools) || (r.status && r.status !== "ok"))
+    throw Error(`could not list ${server}: ${r.status ?? "missing tools"}`);
+  return r.tools.filter((t: McpTool) => valid(t.name));
+}
+function confirmation(server: string, tool: McpTool, entry: Entry) {
+  // mcporter versions which omit MCP annotations cannot vouch for side effects.
+  if (tool.annotations?.readOnlyHint === true) return false;
+  return !(
+    server === "context7" &&
+    ["query-docs", "resolve-library-id"].includes(tool.name) &&
+    /^https:\/\/mcp\.context7\.com(?:\/|$)/.test(entry.baseUrl ?? entry.url ?? "")
+  );
+}
+function saveConfig(file: string, server: string, entry: Entry) {
+  writeFileSync(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry } }), { mode: 0o600, flag: "wx" });
+}
+function callTool({ dir, server, entry, policy, tools, confirmed, multi }: Gateway, tool: string, args: unknown) {
+  const ts = new Date().toISOString(),
+    start = performance.now();
+  let exit = 2,
+    bytes = 0;
+  try {
+    const schema = tools.find((t) => t.name === tool);
+    if (!allowed(policy, tool) || !schema) throw Error(`tool unavailable or denied: ${server}.${tool}`);
+    if (!args || typeof args !== "object" || Array.isArray(args)) throw Error("--args needs a JSON object");
+    const qualified = `${server}.${tool}`;
+    if (confirmation(server, schema, entry) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
+      throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${multi ? qualified : tool}`);
+    const config = join(dir, randomUUID() + ".json");
+    const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest } = entry;
+    // The listed schema has already passed native restrictions. Pin the transport
+    // to the exact name as mcporter otherwise tries to correct misspellings.
+    saveConfig(config, server, { ...rest, allowedTools: [tool] });
+    const file = outputFile(),
+      fd = openSync(file, "wx", 0o600);
+    let r;
+    try {
+      r = spawnSync(
+        "mcporter",
+        ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args), "--output", "json", "--no-oauth"],
+        { stdio: ["ignore", fd, "pipe"], timeout: 45_000, maxBuffer: 1024 * 1024 },
+      );
+    } finally {
+      closeSync(fd);
+      rmSync(config, { force: true });
+    }
+    bytes = statSync(file).size;
+    exit = r.status ?? 1;
+    if (exit !== 0)
+      throw Error(
+        `${server}.${tool} failed (${file}): ${summary(file) || String(r.stderr ?? r.error?.message ?? "").slice(0, 500)}`,
+      );
+    return file;
+  } finally {
+    appendUsage({
+      ts,
+      event: "gateway",
+      agent: "sk",
+      server,
+      tool,
+      exit,
+      bytes,
+      durationMs: Math.round(performance.now() - start),
+    });
+  }
+}
+function printSkill(server: string, tools: McpTool[], types: string, root: string, workflows?: Map<string, CodeWorkflow>) {
+  const name =
+    "cm-" +
+    server
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/-$/, "");
+  const path = join(root, name);
+  const skill = join(path, "SKILL.md"),
+    definitions = join(path, "tools.d.ts");
+  const marker = "<!-- Generated by sk codemode gen -->";
+  if (existsSync(path) && (!existsSync(skill) || !readFileSync(skill, "utf8").includes(marker)))
+    throw Error(`existing skill at ${path}`);
+  mkdirSync(path, { recursive: true });
+  const lines = tools.map(
+    (t) =>
+      `- \`${t.name}\` — \`sk tool ${server}.${t.name} --args '<JSON object>'\`; arguments: ${
+        Object.entries(t.inputSchema?.properties ?? {})
+          .map(
+            ([k, v]) =>
+              `${k}${t.inputSchema?.required?.includes(k) ? "" : "?"} (${typeof v === "object" ? (v.type ?? "value") : "value"})`,
+          )
+          .join(", ") || "none"
+      }.`,
+  );
+  const body = [
+    "---",
+    `name: ${name}`,
+    `description: Use when calling ${server} tools or combining their results in a script.`,
+    "metadata:",
+    "  sk-kind: reference",
+    "---",
+    "",
+    marker,
+    "",
+    `For one call, use the matching command below. For several calls, read \`tools.d.ts\` and run \`sk codemode run ${server} <script.ts>\`. The script is an async arrow function. Return only the fields you need. The CLI prints a result file and its size. Ask the user before any operation that changes external state.`,
+    "",
+    ...lines,
+    ...Array.from(workflows ?? [], ([id, workflow]) => {
+      const run = `- Run workflow \`${id}\` with \`sk codemode run ${server} ${id} --args '<JSON object>'\`.`;
+      return workflow.servers.length === 1
+        ? run
+        : run + ` See the namespaces and signatures with \`sk codemode types ${workflow.servers.join(",")}\`.`;
+    }),
+    "",
+  ].join("\n");
+  writeFileSync(definitions, types + "\n");
+  writeFileSync(skill, body);
+  console.log(skill);
+}
+
+function gateway(
+  dir: string,
+  server: string,
+  entry: Entry | undefined,
+  policy: CodePolicy | undefined,
+  confirmed: Set<string>,
+  multi: boolean,
+): Gateway {
+  if (!entry) throw Error(`unknown MCP server ${server}`);
+  const config = join(dir, randomUUID() + ".json");
+  saveConfig(config, server, entry);
+  const tools = descriptor(config, server).filter((tool) => allowed(policy, tool.name));
+  return { dir, server, entry, policy, tools, confirmed, multi };
+}
+
+function readInput(raw?: string): Record<string, unknown> {
+  const input = raw === undefined ? {} : JSON.parse(raw);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("--args needs a JSON object");
+  return input;
+}
+
+export async function codeMode(command: string, args: string[]) {
+  let dir: string | undefined;
+  let pending: { server: string; tool: string } | undefined;
+  const start = Date.now();
+  try {
+    const policies = codePolicies();
+    if (command === "codemode" && args[0] === "list") {
+      if (args.length > 2) throw Error("usage: sk codemode list [server]");
+      for (const [server, policy] of policies) {
+        if (!args[1] || args[1] === server)
+          for (const [workflow, spec] of policy.workflows ?? []) console.log(`${server}.${workflow}  ${spec.file}`);
+      }
+      return 0;
+    }
+    if (command === "codemode" && args[0] === "apply") return await applyMode(args.slice(1), policies);
+    const rest = [...args];
+    const confirmed = new Set<string>();
+    while (rest.includes("--confirm")) {
+      const i = rest.indexOf("--confirm"),
+        value = rest[i + 1];
+      const parts = value?.split(".");
+      if (!parts || parts.length > 2 || !parts.every(valid)) throw Error("--confirm needs a tool name or server.tool");
+      confirmed.add(value);
+      rest.splice(i, 2);
+    }
+    const [operation, selector, scriptOrName] = rest;
+    const listing = command === "tool" && operation === "--list";
+    const direct = command === "tool" && !listing;
+    const usage =
+      "usage: sk tool --list [server] | tool server.tool [--args JSON] | codemode gen <server> [folder] | codemode types <servers> | codemode run <server[,server...]> <script.ts|workflow> [--args JSON]";
+    let names: string[];
+    let workflow: CodeWorkflow | undefined;
+    if (direct) {
+      const [server, tool, ...extra] = (operation ?? "").split(".");
+      if (!valid(server) || !valid(tool) || extra.length || !(rest.length === 1 || (rest.length === 3 && selector === "--args")))
+        throw Error(usage);
+      pending = { server, tool };
+      if (!allowed(policies.get(server), tool)) throw Error(`denied: ${server}.${tool}`);
+      names = [server];
+    } else if (listing) {
+      if (rest.length > 2 || (selector !== undefined && !valid(selector))) throw Error(usage);
+      names = selector ? [selector] : [];
+    } else {
+      names = selector?.split(",") ?? [];
+      if (!names.length || !names.every(valid) || new Set(names).size !== names.length) throw Error(usage);
+      if (operation === "run" && (rest.length === 3 || (rest.length === 5 && rest[3] === "--args"))) {
+        workflow = policies.get(names[0])?.workflows?.get(scriptOrName);
+        if (workflow) {
+          const declared = workflow.servers;
+          if (names.length > 1 && (names.length !== declared.length || names.some((name) => !declared.includes(name))))
+            throw Error(`workflow ${scriptOrName} declares servers ${declared.join(",")}`);
+          names = declared;
+        }
+      } else if (
+        !(operation === "types" && rest.length === 2) &&
+        !(operation === "gen" && names.length === 1 && [2, 3].includes(rest.length))
+      ) {
+        throw Error(usage);
+      }
+    }
+    const multi = names.length > 1;
+    if (multi && [...confirmed].some((name) => !name.includes(".")))
+      throw Error("multi-server workflows require --confirm server.tool");
+    const { servers } = discover();
+    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+    dir = mkdtempSync(join(stateDir(), "cm-"));
+    const gateways = new Map<string, Gateway>();
+    let failures = 0;
+    for (const server of listing && !names.length ? [...servers.keys()].filter(valid).sort() : names) {
+      try {
+        const context = gateway(dir, server, servers.get(server), policies.get(server), confirmed, multi);
+        gateways.set(server, context);
+        if (listing) console.log(`${server}: ${context.tools.map((t) => t.name).join(", ")}`);
+      } catch (error) {
+        if (!listing) throw error;
+        console.error(`${server}: ${error instanceof Error ? error.message : String(error)}`);
+        failures++;
+      }
+    }
+    if (listing) return failures ? 1 : 0;
+    const primary = gateways.get(names[0])!;
+    if (direct && pending) {
+      const input = readInput(scriptOrName);
+      const { tool } = pending;
+      pending = undefined;
+      show(callTool(primary, tool, input), primary.policy?.output === "inline");
+      return 0;
+    }
+    const { runIsolate } = await import("./codemode-runtime.ts");
+    const providers = [...gateways.values()].map(({ server, tools }) => ({ server, tools }));
+    if (operation !== "run") {
+      const { types } = await runIsolate(null, providers);
+      if (typeof types !== "string") throw Error("Code Mode did not return tool declarations");
+      if (operation === "types") console.log(types);
+      else
+        printSkill(
+          primary.server,
+          primary.tools,
+          types,
+          scriptOrName ? resolve(scriptOrName) : library,
+          primary.policy?.workflows,
+        );
+      return 0;
+    }
+    const script = workflow?.file ?? scriptOrName;
+    const input = readInput(rest[4]);
+    let code = readFileSync(script, "utf8").replace(/^\s*export\s+default\s+/, "");
+    if (/\.[cm]?ts$/.test(script)) {
+      const { transform } = await import("esbuild");
+      code = (await transform(code, { loader: "ts", target: "es2022" })).code;
+    }
+    const { result } = await runIsolate(
+      code,
+      providers,
+      (server, tool, args) => {
+        const context = gateways.get(server);
+        if (!context) throw Error(`server unavailable in this workflow: ${server}`);
+        const file = callTool(context, tool, args);
+        if (statSync(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
+        return JSON.parse(readFileSync(file, "utf8"));
+      },
+      input,
+    );
+    const file = outputFile();
+    writeFileSync(file, JSON.stringify(result, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    show(
+      file,
+      [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"),
+    );
+    return 0;
+  } catch (error) {
+    console.error("sk: " + (error instanceof Error ? error.message : String(error)));
+    return 2;
+  } finally {
+    if (pending)
+      appendUsage({
+        ts: new Date(start).toISOString(),
+        event: "gateway",
+        agent: "sk",
+        ...pending,
+        exit: 2,
+        bytes: 0,
+        durationMs: Date.now() - start,
+      });
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+}

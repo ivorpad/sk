@@ -1,24 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codePolicies } from "../src/manifest-layers.ts";
-import { runIsolate } from "../src/codemode-runtime.mjs";
+import type { McpTool } from "../src/codemode-worker.ts";
+import { runIsolate } from "../src/codemode-runtime.ts";
 
 const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
 test("Cloudflare executes two tool calls and keeps intermediate data inside workerd", async () => {
-  const tools = [
+  const tools: McpTool[] = [
     { name: "read-one", inputSchema: { type: "object" } },
     { name: "count", inputSchema: { type: "object" } },
   ];
-  const calls = [];
-  const { result } = await runIsolate("async () => codemode.count({text:await codemode.read_one({})})", tools, (tool, args) => {
-    calls.push(tool);
-    return tool === "read-one" ? "intermediate" : args.text.length;
-  });
+  const calls: string[] = [];
+  const { result } = await runIsolate(
+    "async () => codemode.count({text:await codemode.read_one({})})",
+    [{ server: "fixture", tools }],
+    (_server, tool, args) => {
+      calls.push(tool);
+      return tool === "read-one" ? "intermediate" : (args as { text: string }).text.length;
+    },
+  );
   assert.deepEqual(calls, ["read-one", "count"]);
   assert.equal(result, 12);
   const { result: access } = await runIsolate("async () => [Object.keys(process.env),typeof require,typeof env]", [], () => {
@@ -27,27 +42,32 @@ test("Cloudflare executes two tool calls and keeps intermediate data inside work
   assert.deepEqual(access, [[], "undefined", "undefined"]);
 });
 
+test("ambiguous namespaces fail before running the script", async () => {
+  const providers = ["data-api", "data_api"].map((server) => ({ server, tools: [] }));
+  await assert.rejects(runIsolate("async () => 5", providers), /same JavaScript namespace/);
+});
+
 test("Code Mode intersects permissions across all manifest layers", () => {
   const layers = [
     { s: { mode: "code", allow: ["a", "b"], deny: ["a"] } },
     { s: { allow: ["b", "c"], deny: ["d"] }, newServer: { mode: "mcp" } },
   ];
-  const p = codePolicies(layers.map((codeMode) => ({ value: { codeMode } })));
+  const p = codePolicies(layers.map((codeMode) => ({ file: "fixture", value: { codeMode } })));
   assert.deepEqual(p.get("s"), { mode: "code", output: "file", allow: ["b"], deny: ["a", "d"] });
-  assert.equal(p.get("newServer").mode, "mcp");
-  assert.throws(() => codePolicies([{ value: { codeMode: { s: { allow: "foo" } } } }]), /list/);
+  assert.equal(p.get("newServer")?.mode, "mcp");
+  assert.throws(() => codePolicies([{ file: "fixture", value: { codeMode: { s: { allow: "foo" } } } }]), /list/);
 });
 
 test("native discovery, filtered generation, bounded result files, apply and byte-exact undo", (t) => {
   const h = mkdtempSync(join(tmpdir(), "sk-cm-"));
   t.after(() => rmSync(h, { recursive: true, force: true }));
-  const write = (f, s) => {
+  const write = (f: string, s: string) => {
     mkdirSync(dirname(f), { recursive: true });
     writeFileSync(f, s);
   };
   const state = join(h, "state"),
     manifest = join(h, "manifest.json");
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: h,
     USERPROFILE: h,
@@ -61,8 +81,8 @@ test("native discovery, filtered generation, bounded result files, apply and byt
     PATH: h + ":" + process.env.PATH,
   };
   delete env.OPENCODE_CONFIG;
-  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: h, env, encoding: "utf8" });
-  const ok = (...args) => {
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: h, env, encoding: "utf8" });
+  const ok = (...args: string[]) => {
     const r = run(...args);
     assert.equal(r.status, 0, r.stderr);
     return r.stdout;
@@ -96,10 +116,11 @@ if(a.includes("import")){
   const present=kind==="codex"?txt.includes("[mcp_servers.codex]"):txt.includes('"'+kind+'":');
   emit({entries:present?[{name:kind,entry:{command:"test"}}]:[]});
 }else if(a.includes("config"))emit({servers:[{name:"own",command:"test"}]});
-else if(a.includes("list"))emit({status:"ok",tools:["lookup","excluded","fail"].map(name=>({name,inputSchema:{type:"object",properties:{needle:{type:"string"}}},annotations:{readOnlyHint:true}}))});
+else if(a.includes("list"))emit({status:"ok",tools:["lookup","excluded","fail","change"].map(name=>({name,inputSchema:{type:"object",properties:{needle:{type:"string"}}},annotations:{readOnlyHint:name!=="change"}}))});
 else {
   fs.appendFileSync(process.env.HOME+"/calls","call\\n");
   const s=a[a.indexOf("call")+1];
+  if(s==="codex.lookup") { emit({received:JSON.parse(a[a.indexOf("--args")+1]).needle});process.exit(0) }
   if(s.endsWith(".fail")){console.error("fixture error");process.exit(7)}
   console.log(JSON.stringify({lines:Array(100).fill("RESULT-CANARY")},null,2));
 }`,
@@ -110,7 +131,12 @@ else {
     manifest,
     JSON.stringify({
       codeMode: {
-        claude: { mode: "code", allow: ["lookup", "excluded", "fail"], deny: ["excluded"], workflows: { count: "work/count.ts" } },
+        claude: {
+          mode: "code",
+          allow: ["lookup", "excluded", "fail"],
+          deny: ["excluded"],
+          workflows: { count: "work/count.ts", transfer: { file: "work/transfer.ts", servers: ["codex"] } },
+        },
         codex: { mode: "code" },
         opencode: { mode: "code" },
         cursor: { mode: "mcp" },
@@ -148,6 +174,38 @@ else {
   assert.match(skill, /codemode run claude count/);
   const named = ok("codemode", "run", "claude", "count", "--args", JSON.stringify({ value: "custom-input" }));
   assert.deepEqual(JSON.parse(readFileSync(named.split(" (")[0], "utf8")), { value: "custom-input", rows: 100 });
+  write(
+    join(h, "work/transfer.ts"),
+    `export default async ({ tag }: { tag: string }) => {
+    const first = await claude.lookup({});
+    const second = await codex.lookup({needle: tag + first.lines.length});
+    return second.received;
+  };`,
+  );
+  for (const [servers, script] of [
+    ["claude", "transfer"],
+    ["claude,codex", "work/transfer.ts"],
+  ]) {
+    const response = ok("codemode", "run", servers, script, "--args", '{"tag":"v"}');
+    assert.equal(JSON.parse(readFileSync(response.split(" (")[0], "utf8")), "v100");
+    assert.doesNotMatch(response, /RESULT-CANARY/);
+  }
+  const calls = () => readFileSync(join(h, "calls"), "utf8");
+  const beforeApproval = calls();
+  write(join(h, "work/change.ts"), "async () => codex.change({})");
+  assert.match(run("codemode", "run", "claude,codex", "work/change.ts", "--confirm", "change").stderr, /server.tool/);
+  assert.match(
+    run("codemode", "run", "claude,codex", "work/change.ts", "--confirm", "claude.change").stderr,
+    /--confirm codex.change/,
+  );
+  write(join(h, "work/deny.ts"), "async () => claude.excluded({})");
+  assert.notEqual(run("codemode", "run", "claude,codex", "work/deny.ts").status, 0);
+  assert.equal(calls(), beforeApproval);
+  ok("codemode", "run", "claude,codex", "work/change.ts", "--confirm", "codex.change");
+  const declarations = ok("codemode", "types", "claude,codex");
+  assert.match(declarations, /declare const claude:/);
+  assert.match(declarations, /declare const codex:/);
+  assert.equal(declarations.match(/type LookupInput/g)?.length, 2);
   const dry = ok("codemode", "apply", "--dry-run");
   assert.match(dry, /config.toml codex/);
   assert.doesNotMatch(dry, /mcp.json cursor/);
