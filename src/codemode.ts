@@ -396,6 +396,8 @@ export async function codeMode(command: string, args: string[]) {
           "sk codemode add <task> --from <package@version> [--executable name] --tool <name>",
           "sk codemode add <docs-task> --library <name> [--choice /owner/library] [--confirm resolver]",
           "sk run <task> [arguments...] [--args JSON]",
+          "sk codemode remove <task>               Remove a project task and its picker entries",
+          "sk codemode clean                       Clean stale project picker entries",
           "sk codemode update --check               Compare saved npm versions with latest",
           "sk codemode update [package|workflow]    Pick and verify a new version",
           "sk codemode run <workflow> [--args JSON] [--confirm tool]",
@@ -406,7 +408,7 @@ export async function codeMode(command: string, args: string[]) {
       return 0;
     }
     const policies = codePolicies();
-    if (command === "codemode" && (args[0] === "add" || args[0] === "update")) {
+    if (command === "codemode" && ["add", "update", "remove", "clean"].includes(args[0])) {
       const { author } = await import("./codemode-author.ts");
       return await author(
         args,

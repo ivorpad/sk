@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -42,7 +43,8 @@ import {
 import type { McpTool } from "./codemode-worker.ts";
 import type { ServerEntry } from "./mcp-client.ts";
 import { manifestPath } from "./paths.ts";
-import { applyWorkflowMenus, planWorkflowMenus } from "./workflow-menus.ts";
+import { isObject } from "./manifest-data.ts";
+import { applyWorkflowMenus, planWorkflowMenus, type PickerCleanup } from "./workflow-menus.ts";
 
 type Inspect = (name: string, entry: ServerEntry, native: boolean) => Promise<McpTool[]>;
 type Options = ReturnType<typeof picker>;
@@ -88,7 +90,7 @@ function destination() {
   );
 }
 
-function commitManifest(file: string, previous: string | undefined, value: object) {
+function commitManifest(file: string, previous: string | undefined, value: object | undefined, cleanup?: PickerCleanup) {
   mkdirSync(dirname(file), { recursive: true });
   const target = existsSync(file) ? realpathSync(file) : file;
   const tmp = target + "." + randomUUID() + ".tmp",
@@ -97,29 +99,69 @@ function commitManifest(file: string, previous: string | undefined, value: objec
   try {
     if (read(file) !== previous) throw Error(`manifest changed during the picker, retry: ${file}`);
     const layers = layerFiles()
-      .filter(([, path]) => path === file || existsSync(path))
+      .filter(([, path]) => (path === file && value !== undefined) || existsSync(path))
       .map(([name, path]) => ({
         name,
         file: path,
-        value: path === file ? value : JSON.parse(readFileSync(path, "utf8")),
+        value: path === file && value !== undefined ? value : JSON.parse(readFileSync(path, "utf8")),
       }));
     codePolicies(layers);
     const agents = layers.find((l) => l.name === "user")?.value.agents;
-    const plans = planWorkflowMenus(manifestPath(), agents, false, layers);
-    writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", {
-      mode: previous === undefined ? 0o600 : statSync(file).mode,
-      flag: "wx",
-    });
-    renameSync(tmp, target);
-    try {
-      applyWorkflowMenus(plans, false);
-    } catch (error) {
-      throw Error(`saved ${file}; run sk sync to finish updating pickers: ${error}`);
+    const plans = planWorkflowMenus(manifestPath(), agents, false, layers, cleanup);
+    const dropEmpty = cleanup && value && !Object.keys(value).length && !lstatSync(file).isSymbolicLink();
+    if (value && !dropEmpty)
+      writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", {
+        mode: previous === undefined ? 0o600 : statSync(file).mode,
+        flag: "wx",
+      });
+    // Keep the old definition available for retry until its picker files have been pruned.
+    if (cleanup) applyWorkflowMenus(plans, false);
+    if (dropEmpty) rmSync(target);
+    else if (value) renameSync(tmp, target);
+    if (!cleanup) {
+      try {
+        applyWorkflowMenus(plans, false);
+      } catch (error) {
+        throw Error(`saved ${file}; run sk sync to finish updating pickers: ${error}`);
+      }
     }
+    return plans.reduce((total, plan) => total + plan.actions.length, 0);
   } finally {
     rmSync(tmp, { force: true });
     rmSync(lock, { recursive: true, force: true });
   }
+}
+
+function removeTask(id: string) {
+  const parts = id.split(".");
+  if (parts.length > 2 || !parts.every(validMcpName)) throw Error("usage: sk codemode remove <task>");
+  const name = parts.at(-1)!;
+  const matches = layerFiles().filter(([scope]) => scope !== "user").flatMap(([, file]) => {
+    const previous = read(file);
+    if (previous === undefined) return [];
+    const manifest = JSON.parse(previous);
+    const owner = parts.length === 2 ? manifest.codeMode?.[parts[0]] : manifest;
+    if (!isObject(owner?.workflows) || !Object.hasOwn(owner.workflows, name)) return [];
+    return [{ file, previous, manifest, owner }];
+  });
+  if (!matches.length) throw Error(`no saved task ${id} in this project`);
+  if (matches.length > 1) throw Error(`task ${id} is declared in multiple manifests: ${matches.map(m => m.file).join(", ")}`);
+  const { file, previous, manifest, owner } = matches[0];
+  const alias = owner.workflows[name]?.picker ?? name;
+  if (alias !== false && !validMcpName(alias)) throw Error(`invalid picker name for ${id}`);
+  delete owner.workflows[name];
+  if (!Object.keys(owner.workflows).length) delete owner.workflows;
+  commitManifest(file, previous, manifest, { root: dirname(file), names: alias === false ? [] : [alias.toLowerCase()] });
+  console.log(`Removed ${id} from ${file}`);
+}
+
+function cleanTasks() {
+  let removed = 0;
+  for (const [scope, file] of layerFiles()) {
+    if (scope === "directory" || scope === "repository")
+      removed += commitManifest(file, read(file), undefined, { root: dirname(file) });
+  }
+  console.log(removed ? `Cleaned ${removed} stale workflow picker file(s).` : "No stale workflow picker files.");
 }
 
 function pinnedLayers() {
@@ -546,6 +588,16 @@ export async function author(
   trial: Trial,
   openResolver: OpenResolver,
 ) {
+  if (args[0] === "remove") {
+    if (args.length !== 2) throw Error("usage: sk codemode remove <task>");
+    removeTask(args[1]);
+    return 0;
+  }
+  if (args[0] === "clean") {
+    if (args.length !== 1) throw Error("usage: sk codemode clean");
+    cleanTasks();
+    return 0;
+  }
   const ui = picker(args[0] === "update");
   try {
     if (args[0] === "update") {

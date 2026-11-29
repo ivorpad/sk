@@ -401,6 +401,8 @@ In the ticket example, `tickets.lookup` receives the input ID, `directory.lookup
 
 Add a step to an existing sequence with `sk codemode add TASK --append --script './format.ts#summarize'`. Append to a task's tool selection with `sk codemode add TASK --append --from mcporter:SERVER --tool TOOL`. TypeScript imports and installed module dependencies resolve from the script's directory. Scripts run in local workerd. For a host executable, use `--cli command arg...` as a step. It receives the bound input on stdin and returns stdout. sk asks for approval before running a host command.
 
+Run `sk codemode remove <task>` to delete a project task and its generated harness commands. If you removed tasks by editing the manifest, run `sk codemode clean` to clear their stale commands.
+
 #### Install an npm MCP server
 
 ```sh

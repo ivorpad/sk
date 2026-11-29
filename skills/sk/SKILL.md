@@ -87,6 +87,8 @@ node <sk> run ticket-lookup T-17
 
 In a fresh project session the task is available as `/ticket-lookup` in Claude Code, Cursor and OpenCode and `$ticket-lookup` in Codex.
 
+Use `node <sk> codemode remove <task>` to remove a project task and its generated commands. After a manual manifest edit, use `node <sk> codemode clean` to remove stale commands.
+
 ## prune
 
 `/sk prune`, or the user asks to clean up after loaded skills.

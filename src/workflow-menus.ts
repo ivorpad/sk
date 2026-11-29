@@ -28,7 +28,8 @@ type Homes = Record<Client, string>;
 type Workflow = { server?: string; id: string; spec: Pick<CodeWorkflow, "file" | "tool" | "description"> & { servers?: string[] } };
 type Entry = { kind: "file" | "link"; value: string };
 type Action = { file: string; before?: Entry; after?: Entry };
-type Scope = { receipt: string; before: string[]; after: string[]; actions: Action[] };
+type Scope = { receipt: string; before: string[]; after: string[]; actions: Action[]; pruneRoot?: string };
+export type PickerCleanup = { root: string; names?: string[] };
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const read = (file: string) => readFileSync(file, "utf8");
@@ -131,7 +132,7 @@ export function hasWorkflowMenuReceipt(manifest: string) {
   return workflowScopes(manifest).some(({ receipt }) => existsSync(receipt));
 }
 
-export function planWorkflowMenus(manifest: string, allowed: readonly string[] = clients, remove = false, layers = remove ? [] : manifestLayers(manifest)) {
+export function planWorkflowMenus(manifest: string, allowed: readonly string[] = clients, remove = false, layers = remove ? [] : manifestLayers(manifest), cleanup?: PickerCleanup) {
   const merged = codePolicies(layers);
   const byScope = new Map<string, Map<string, Workflow>>();
   const names = new Map<string, Workflow>();
@@ -163,15 +164,18 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
   }
   const plans: Scope[] = [];
   for (const { key, root, h, receipt } of workflowScopes(manifest)) {
+    if (cleanup && root !== cleanup.root) continue;
     const before: string[] = existsSync(receipt) ? JSON.parse(read(receipt)) : [];
     if (!Array.isArray(before) || !before.every((n) => typeof n === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n)))
       throw Error(`invalid workflow picker receipt: ${receipt}`);
     const selected = byScope.get(key) ?? new Map<string, Workflow>();
-    const after = [...selected.keys()].sort(),
-      actions: Action[] = [];
-    if (!before.length && !byScope.has(key)) continue;
+    const active = [...selected.keys()].sort();
+    const candidates = new Set(cleanup ? cleanup.names ?? before : [...before, ...active]);
+    const after = cleanup ? before.filter(name => !candidates.has(name) || selected.has(name)) : active;
+    const actions: Action[] = [];
+    if (!before.length && !byScope.has(key) && !cleanup?.names?.length) continue;
     const destinations = new Map<string, string>();
-    for (const name of after) {
+    for (const name of active) {
       for (const { client, file } of files(h, name)) {
         if (!allowed.includes(client)) continue;
         const other = destinations.get(file);
@@ -179,8 +183,10 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
         destinations.set(file, name);
       }
     }
-    for (const name of new Set([...before, ...after])) {
+    for (const name of candidates) {
       const workflow = selected.get(name);
+      if (cleanup && workflow) continue;
+      const tracked = before.includes(name) || !!cleanup?.names?.includes(name);
       const paths = files(h, name);
       // The first enabled client owns the one body. Cursor already indexes both the
       // project's .agents/skills and the default personal ~/.codex/skills.
@@ -192,7 +198,7 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
       for (const { client, file } of knownPaths) {
         // A personal skill directory can link outside the managed home. Only
         // inspect an alternate that could contain an earlier managed entry.
-        if (file === alternate && (!before.includes(name) || !lstatSync(dirname(file), { throwIfNoEntry: false })?.isDirectory())) continue;
+        if (file === alternate && (!tracked || !lstatSync(dirname(file), { throwIfNoEntry: false })?.isDirectory())) continue;
         const install = workflow && allowed.includes(client) && primary !== undefined && file !== alternate;
         const redundant = client === "cursor" && cursorReadsCodex;
         if (root) inside(root, file);
@@ -209,7 +215,7 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
         }
         if (same(old, next)) continue;
         const managed = old?.kind === "link"
-          ? before.includes(name) && knownPaths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative(dirname(file), p.file))
+          ? tracked && knownPaths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative(dirname(file), p.file))
           : old && owned(old.value);
         if (old && !managed) {
           if (install)
@@ -221,14 +227,14 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
         actions.push({ file, before: old, after: next });
       }
     }
-    plans.push({ receipt, before, after, actions });
+    plans.push({ receipt, before, after, actions, pruneRoot: cleanup?.root });
   }
   return plans;
 }
 
 export function applyWorkflowMenus(plans: Scope[], dry: boolean) {
   const notes: string[] = [];
-  for (const { receipt, before, after, actions } of plans) {
+  for (const { receipt, before, after, actions, pruneRoot } of plans) {
     if (actions.length)
       notes.push(
         `${dry ? "would update" : "updated"} ${actions.length} workflow picker file(s) for ${[...new Set([...before, ...after])].join(", ")}`,
@@ -245,14 +251,12 @@ export function applyWorkflowMenus(plans: Scope[], dry: boolean) {
       if (next !== undefined) replace(file, next, old !== undefined);
       else {
         rmSync(file, { force: true });
-        if (file.endsWith("openai.yaml") || file.endsWith("SKILL.md")) {
-          for (const parent of file.endsWith("openai.yaml") ? [dirname(file), dirname(dirname(file))] : [dirname(file)]) {
-            try {
-              rmdirSync(parent);
-            } catch {
-              /* A skill can have other files. */
-            }
-          }
+        const parent = dirname(file);
+        const stop = pruneRoot ?? (file.endsWith("openai.yaml") ? dirname(dirname(parent))
+          : file.endsWith("SKILL.md") ? dirname(parent) : parent);
+        for (let dir = parent; dir !== stop; dir = dirname(dir)) {
+          try { rmdirSync(dir); }
+          catch { break; } // A user file or another workflow still needs this directory.
         }
       }
     }

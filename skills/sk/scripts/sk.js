@@ -1995,7 +1995,7 @@ function workflowScopes(manifest) {
 function hasWorkflowMenuReceipt(manifest) {
   return workflowScopes(manifest).some(({ receipt: receipt3 }) => existsSync9(receipt3));
 }
-function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers2 = remove2 ? [] : manifestLayers(manifest)) {
+function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers2 = remove2 ? [] : manifestLayers(manifest), cleanup) {
   const merged = codePolicies(layers2);
   const byScope = /* @__PURE__ */ new Map();
   const names = /* @__PURE__ */ new Map();
@@ -2028,14 +2028,18 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers
   }
   const plans = [];
   for (const { key: key2, root, h: h2, receipt: receipt3 } of workflowScopes(manifest)) {
+    if (cleanup && root !== cleanup.root) continue;
     const before = existsSync9(receipt3) ? JSON.parse(read2(receipt3)) : [];
     if (!Array.isArray(before) || !before.every((n3) => typeof n3 === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n3)))
       throw Error(`invalid workflow picker receipt: ${receipt3}`);
     const selected = byScope.get(key2) ?? /* @__PURE__ */ new Map();
-    const after = [...selected.keys()].sort(), actions = [];
-    if (!before.length && !byScope.has(key2)) continue;
+    const active = [...selected.keys()].sort();
+    const candidates = new Set(cleanup ? cleanup.names ?? before : [...before, ...active]);
+    const after = cleanup ? before.filter((name) => !candidates.has(name) || selected.has(name)) : active;
+    const actions = [];
+    if (!before.length && !byScope.has(key2) && !cleanup?.names?.length) continue;
     const destinations = /* @__PURE__ */ new Map();
-    for (const name of after) {
+    for (const name of active) {
       for (const { client, file } of files2(h2, name)) {
         if (!allowed2.includes(client)) continue;
         const other = destinations.get(file);
@@ -2043,15 +2047,17 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers
         destinations.set(file, name);
       }
     }
-    for (const name of /* @__PURE__ */ new Set([...before, ...after])) {
+    for (const name of candidates) {
       const workflow = selected.get(name);
+      if (cleanup && workflow) continue;
+      const tracked = before.includes(name) || !!cleanup?.names?.includes(name);
       const paths = files2(h2, name);
       const primary = paths.find(({ client }) => allowed2.includes(client))?.file;
       const cursorReadsCodex = allowed2.includes("codex") && (root !== void 0 || resolve4(h2.codex) === join10(homedir5(), ".codex"));
       const { legacy, alternate } = claudePaths(h2.claude, name);
       const knownPaths = [...paths, ...[legacy, alternate].map((file) => ({ client: "claude", file }))];
       for (const { client, file } of knownPaths) {
-        if (file === alternate && (!before.includes(name) || !lstatSync2(dirname7(file), { throwIfNoEntry: false })?.isDirectory())) continue;
+        if (file === alternate && (!tracked || !lstatSync2(dirname7(file), { throwIfNoEntry: false })?.isDirectory())) continue;
         const install = workflow && allowed2.includes(client) && primary !== void 0 && file !== alternate;
         const redundant = client === "cursor" && cursorReadsCodex;
         if (root) inside(root, file);
@@ -2067,7 +2073,7 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers
           else next = { kind: "link", value: relative2(dirname7(file), primary) };
         }
         if (same(old, next)) continue;
-        const managed = old?.kind === "link" ? before.includes(name) && knownPaths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative2(dirname7(file), p.file)) : old && owned(old.value);
+        const managed = old?.kind === "link" ? tracked && knownPaths.some((p) => p.file !== file && !p.file.endsWith(".yaml") && old.value === relative2(dirname7(file), p.file)) : old && owned(old.value);
         if (old && !managed) {
           if (install)
             throw Error(
@@ -2078,13 +2084,13 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers
         actions.push({ file, before: old, after: next });
       }
     }
-    plans.push({ receipt: receipt3, before, after, actions });
+    plans.push({ receipt: receipt3, before, after, actions, pruneRoot: cleanup?.root });
   }
   return plans;
 }
 function applyWorkflowMenus(plans, dry) {
   const notes = [];
-  for (const { receipt: receipt3, before, after, actions } of plans) {
+  for (const { receipt: receipt3, before, after, actions, pruneRoot } of plans) {
     if (actions.length)
       notes.push(
         `${dry ? "would update" : "updated"} ${actions.length} workflow picker file(s) for ${[.../* @__PURE__ */ new Set([...before, ...after])].join(", ")}`
@@ -2100,12 +2106,13 @@ function applyWorkflowMenus(plans, dry) {
       if (next !== void 0) replace(file, next, old !== void 0);
       else {
         rmSync4(file, { force: true });
-        if (file.endsWith("openai.yaml") || file.endsWith("SKILL.md")) {
-          for (const parent of file.endsWith("openai.yaml") ? [dirname7(file), dirname7(dirname7(file))] : [dirname7(file)]) {
-            try {
-              rmdirSync2(parent);
-            } catch {
-            }
+        const parent = dirname7(file);
+        const stop = pruneRoot ?? (file.endsWith("openai.yaml") ? dirname7(dirname7(parent)) : file.endsWith("SKILL.md") ? dirname7(parent) : parent);
+        for (let dir = parent; dir !== stop; dir = dirname7(dir)) {
+          try {
+            rmdirSync2(dir);
+          } catch {
+            break;
           }
         }
       }
@@ -11106,6 +11113,7 @@ import { spawnSync as spawnSync10 } from "node:child_process";
 import { randomUUID as randomUUID5 } from "node:crypto";
 import {
   existsSync as existsSync23,
+  lstatSync as lstatSync5,
   mkdirSync as mkdirSync16,
   readFileSync as readFileSync24,
   realpathSync as realpathSync13,
@@ -11142,35 +11150,72 @@ function destination() {
   const files4 = layerFiles();
   return files4.find(([scope, path]) => scope === "directory" && existsSync23(path))?.[1] ?? files4.find(([scope]) => scope === "repository")?.[1] ?? resolve14(".sk.json");
 }
-function commitManifest(file, previous, value) {
+function commitManifest(file, previous, value, cleanup) {
   mkdirSync16(dirname14(file), { recursive: true });
   const target2 = existsSync23(file) ? realpathSync13(file) : file;
   const tmp = target2 + "." + randomUUID5() + ".tmp", lock = target2 + ".codemode-lock";
   mkdirSync16(lock, { mode: 448 });
   try {
     if (read6(file) !== previous) throw Error(`manifest changed during the picker, retry: ${file}`);
-    const layers2 = layerFiles().filter(([, path]) => path === file || existsSync23(path)).map(([name, path]) => ({
+    const layers2 = layerFiles().filter(([, path]) => path === file && value !== void 0 || existsSync23(path)).map(([name, path]) => ({
       name,
       file: path,
-      value: path === file ? value : JSON.parse(readFileSync24(path, "utf8"))
+      value: path === file && value !== void 0 ? value : JSON.parse(readFileSync24(path, "utf8"))
     }));
     codePolicies(layers2);
     const agents2 = layers2.find((l) => l.name === "user")?.value.agents;
-    const plans = planWorkflowMenus(manifestPath(), agents2, false, layers2);
-    writeFileSync13(tmp, JSON.stringify(value, null, 2) + "\n", {
-      mode: previous === void 0 ? 384 : statSync15(file).mode,
-      flag: "wx"
-    });
-    renameSync11(tmp, target2);
-    try {
-      applyWorkflowMenus(plans, false);
-    } catch (error) {
-      throw Error(`saved ${file}; run sk sync to finish updating pickers: ${error}`);
+    const plans = planWorkflowMenus(manifestPath(), agents2, false, layers2, cleanup);
+    const dropEmpty = cleanup && value && !Object.keys(value).length && !lstatSync5(file).isSymbolicLink();
+    if (value && !dropEmpty)
+      writeFileSync13(tmp, JSON.stringify(value, null, 2) + "\n", {
+        mode: previous === void 0 ? 384 : statSync15(file).mode,
+        flag: "wx"
+      });
+    if (cleanup) applyWorkflowMenus(plans, false);
+    if (dropEmpty) rmSync10(target2);
+    else if (value) renameSync11(tmp, target2);
+    if (!cleanup) {
+      try {
+        applyWorkflowMenus(plans, false);
+      } catch (error) {
+        throw Error(`saved ${file}; run sk sync to finish updating pickers: ${error}`);
+      }
     }
+    return plans.reduce((total, plan2) => total + plan2.actions.length, 0);
   } finally {
     rmSync10(tmp, { force: true });
     rmSync10(lock, { recursive: true, force: true });
   }
+}
+function removeTask(id2) {
+  const parts = id2.split(".");
+  if (parts.length > 2 || !parts.every(validMcpName)) throw Error("usage: sk codemode remove <task>");
+  const name = parts.at(-1);
+  const matches = layerFiles().filter(([scope]) => scope !== "user").flatMap(([, file2]) => {
+    const previous2 = read6(file2);
+    if (previous2 === void 0) return [];
+    const manifest2 = JSON.parse(previous2);
+    const owner3 = parts.length === 2 ? manifest2.codeMode?.[parts[0]] : manifest2;
+    if (!isObject(owner3?.workflows) || !Object.hasOwn(owner3.workflows, name)) return [];
+    return [{ file: file2, previous: previous2, manifest: manifest2, owner: owner3 }];
+  });
+  if (!matches.length) throw Error(`no saved task ${id2} in this project`);
+  if (matches.length > 1) throw Error(`task ${id2} is declared in multiple manifests: ${matches.map((m2) => m2.file).join(", ")}`);
+  const { file, previous, manifest, owner: owner2 } = matches[0];
+  const alias2 = owner2.workflows[name]?.picker ?? name;
+  if (alias2 !== false && !validMcpName(alias2)) throw Error(`invalid picker name for ${id2}`);
+  delete owner2.workflows[name];
+  if (!Object.keys(owner2.workflows).length) delete owner2.workflows;
+  commitManifest(file, previous, manifest, { root: dirname14(file), names: alias2 === false ? [] : [alias2.toLowerCase()] });
+  console.log(`Removed ${id2} from ${file}`);
+}
+function cleanTasks() {
+  let removed = 0;
+  for (const [scope, file] of layerFiles()) {
+    if (scope === "directory" || scope === "repository")
+      removed += commitManifest(file, read6(file), void 0, { root: dirname14(file) });
+  }
+  console.log(removed ? `Cleaned ${removed} stale workflow picker file(s).` : "No stale workflow picker files.");
 }
 function pinnedLayers() {
   return manifestLayers().flatMap(
@@ -11513,6 +11558,16 @@ async function chooseLibrary(flow, library2, choice2, ui, openResolver, policies
   };
 }
 async function author(args2, policies, inspect, trial, openResolver) {
+  if (args2[0] === "remove") {
+    if (args2.length !== 2) throw Error("usage: sk codemode remove <task>");
+    removeTask(args2[1]);
+    return 0;
+  }
+  if (args2[0] === "clean") {
+    if (args2.length !== 1) throw Error("usage: sk codemode clean");
+    cleanTasks();
+    return 0;
+  }
   const ui = taskPicker(args2[0] === "update");
   try {
     if (args2[0] === "update") {
@@ -11809,6 +11864,7 @@ var init_codemode_author = __esm({
     init_codemode_config();
     init_manifest_layers();
     init_paths();
+    init_manifest_data();
     init_workflow_menus();
     usage2 = "sk codemode update [package or task] [--check]";
     read6 = (file) => existsSync23(file) ? readFileSync24(file, "utf8") : void 0;
@@ -12125,6 +12181,8 @@ async function codeMode(command3, args2) {
           "sk codemode add <task> --from <package@version> [--executable name] --tool <name>",
           "sk codemode add <docs-task> --library <name> [--choice /owner/library] [--confirm resolver]",
           "sk run <task> [arguments...] [--args JSON]",
+          "sk codemode remove <task>               Remove a project task and its picker entries",
+          "sk codemode clean                       Clean stale project picker entries",
           "sk codemode update --check               Compare saved npm versions with latest",
           "sk codemode update [package|workflow]    Pick and verify a new version",
           "sk codemode run <workflow> [--args JSON] [--confirm tool]",
@@ -12135,7 +12193,7 @@ async function codeMode(command3, args2) {
       return 0;
     }
     const policies = codePolicies();
-    if (command3 === "codemode" && (args2[0] === "add" || args2[0] === "update")) {
+    if (command3 === "codemode" && ["add", "update", "remove", "clean"].includes(args2[0])) {
       const { author: author2 } = await Promise.resolve().then(() => (init_codemode_author(), codemode_author_exports));
       return await author2(
         args2,
@@ -12492,7 +12550,7 @@ import {
   constants as constants3,
   cpSync as cpSync2,
   existsSync as existsSync26,
-  lstatSync as lstatSync5,
+  lstatSync as lstatSync6,
   mkdirSync as mkdirSync18,
   readFileSync as readFileSync27,
   readdirSync as readdirSync10,
@@ -12576,7 +12634,7 @@ function mcpRegistration(agent) {
 function treeDigest(dir) {
   const hash4 = createHash13("sha256");
   function visit3(path, rel) {
-    const st = lstatSync5(path);
+    const st = lstatSync6(path);
     hash4.update(JSON.stringify([rel, st.mode & 511, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
     if (st.isDirectory()) for (const n3 of readdirSync10(path).sort()) visit3(join27(path, n3), join27(rel, n3));
     else if (st.isSymbolicLink()) hash4.update(readlinkSync3(path));
@@ -12919,7 +12977,7 @@ var init_setup = __esm({
     skillDir = dirname15(dirname15(cli));
     receipt2 = () => join27(stateDir(), "setup.json");
     read7 = (file) => existsSync26(file) ? readFileSync27(file, "utf8") : null;
-    entry2 = (file) => lstatSync5(file, { throwIfNoEntry: false });
+    entry2 = (file) => lstatSync6(file, { throwIfNoEntry: false });
     same3 = (a2, b) => JSON.stringify(a2) === JSON.stringify(b);
     save = (r2) => put3(receipt2(), JSON.stringify(r2));
     tested = {
@@ -13565,7 +13623,7 @@ var init_cli = __esm({
         break;
       default:
         fail3(
-          "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | add <name> --tool [server.tool] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | run <task> [arguments...] | codemode add|update|gen|types|run|list|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]"
+          "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | add <name> --tool [server.tool] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | run <task> [arguments...] | codemode add|remove|clean|update|gen|types|run|list|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]"
         );
     }
   }
