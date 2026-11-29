@@ -4,7 +4,7 @@ import * as prompts from "@clack/prompts";
 import { searchMultiselect, pc } from "./vendor/skills-ui.mjs";
 import { runSearchPrompt } from "./vendor/skills-find.mjs";
 
-export type Choice = { value: string; label?: string };
+export type Choice = { value: string; label?: string; title?: string };
 export type SearchRow = { name: string; source: string; installs?: number };
 export class PickerCancelled extends Error {}
 
@@ -51,16 +51,17 @@ export function taskPicker(update = false) {
     if (typeof result === "symbol") return cancel();
     return result.trim();
   }
-  async function choose(message: string, choices: Choice[], hint = "", maxItems = 12) {
+  async function choose(message: string, choices: Choice[], hint = "", maxItems = 12, searchable = false) {
     if (!tty && !update) return missing(message, choices, hint);
     if (!choices.length) throw Error("no choices for " + message);
     if (tty) {
       start();
-      const result = await prompts.select({
+      const select = searchable ? prompts.autocomplete<string> : prompts.select<string>;
+      const result = await select({
         message,
         options: choices.map((c) => ({
           value: c.value,
-          label: display(c.value),
+          label: display(c.title ?? c.value),
           hint: display(c.label) || undefined,
         })),
         maxItems,
@@ -147,8 +148,8 @@ export function taskPicker(update = false) {
     if (started) prompts.note(body, title);
     else console.error(body);
   }
-  function saved(message: string, args: string[]) {
-    const command = ["sk", "codemode", "add", ...args].map(shellArg).join(" ");
+  function saved(message: string, args: string[], run = false) {
+    const command = (run ? ["sk", "run", ...args] : ["sk", "codemode", "add", ...args]).map(shellArg).join(" ");
     if (started) {
       prompts.log.success(message);
       prompts.outro(command);

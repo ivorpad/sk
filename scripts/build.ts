@@ -22,7 +22,7 @@ await build({
   target: "node24",
   format: "esm",
   mainFields: ["module", "main"],
-  external: ["miniflare", "esbuild", "@modelcontextprotocol/sdk/*", "@opentelemetry/otlp-transformer"],
+  external: ["miniflare", "esbuild", "node-plop", "@modelcontextprotocol/sdk/*", "@opentelemetry/otlp-transformer"],
   footer: { js: `/* Bundled jsonc-parser license\n${notice}\nBundled smol-toml license\n${tomlNotice}\n${pickerLicenses}\n*/` },
 });
 chmodSync(new URL("../skills/sk/scripts/sk.js", import.meta.url), 0o755);

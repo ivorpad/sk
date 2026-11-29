@@ -2,7 +2,22 @@
 
 Run the commands below from the repository root with Node 24 or later.
 
-## Add docs in a new project
+## Build two commands in an empty project
+
+Run `sk codemode add docs`. Pick `mcporter:context7`, then `resolve-library-id`. Choose **Command text** for both `query` and `libraryName`.
+
+Choose **Add another call**, then `mcporter:context7` and `query-docs`. Keep the optional arguments at their defaults. For `libraryId`, choose **First labeled value in resolve-library-id…**, enter `opensearch` as the sample, and pick **Context7-compatible library ID**. For `query`, choose **Command text**. Select **Save command**. Each `/docs opensearch` resolves the library again and queries the first match. An empty match list stops the command before the docs call.
+
+Run `sk codemode add orly`. Pick **CLI command…** and enter `orly ask - --json --reuse --timeout 10`. For stdin, choose **Command text after a word…**, enter `search`, and save. Invoke `/orly search how do aliases work?` and approve the displayed host command. In Codex the same commands are `$docs` and `$orly`.
+
+Try both saved jobs from the shell.
+
+```sh
+sk run docs opensearch
+sk run orly search 'how do aliases work?' --confirm orly.step1
+```
+
+## Save a specific documentation source
 
 With a Context7 server registered in mcporter, run the following once and select the OpenSearch documentation source.
 

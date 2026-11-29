@@ -49,5 +49,8 @@
   "type": "module",
   "imports": {
     "#sk-cli": "./skills/sk/scripts/sk.js"
+  },
+  "dependencies": {
+    "node-plop": "0.32.3"
   }
 }

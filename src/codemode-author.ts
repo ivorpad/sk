@@ -559,6 +559,26 @@ export async function author(
       previous = read(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = compositions().get(name);
+    if (ui.tty && args.length === 2 && (!existing || existing.calls)) {
+      if (existing && existing.file !== file) throw Error("edit this task from its manifest directory: " + existing.file);
+      const { compose } = await import("./compose-picker.ts");
+      const saved = await compose(name, ui, sourceChoices(), async source => {
+        const [scope, server] = source.split(":");
+        const entry = taskServers(scope).get(server);
+        if (!entry) throw Error("unknown registered server " + source);
+        const policy = policies.get(server);
+        return (await inspect(server, entry, !hasPorter())).filter(tool =>
+          !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
+      }, (calls, input, confirmed) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false), calls => {
+        manifest.workflows = { ...manifest.workflows, [name]: { ...manifest.workflows?.[name], steps: calls } };
+        commitManifest(file, previous, manifest);
+      }, existing?.calls);
+      if (saved) {
+        ui.saved(`Saved ${name} in ${file}`, [name], true);
+        return 0;
+      }
+    }
+    if (existing?.calls && options.append) throw Error("add a call in the picker with sk codemode add " + name);
     if (options.library && existing && !options.from && !options.steps.length) {
       if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
       if (options.bindings || Object.keys(options.defaults).length)

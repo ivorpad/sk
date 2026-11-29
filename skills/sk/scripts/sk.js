@@ -96,6 +96,9 @@ var init_package = __esm({
       type: "module",
       imports: {
         "#sk-cli": "./skills/sk/scripts/sk.js"
+      },
+      dependencies: {
+        "node-plop": "0.32.3"
       }
     };
   }
@@ -129,8 +132,8 @@ function field(file, key2) {
   const block2 = /^[>|][-+]?$/.test(value);
   if (value === "" || block2) {
     const lines2 = [];
-    for (let j = i2 + 1; j < lines.length && /^(\s+\S|\s*$)/.test(lines[j]); j++) {
-      lines2.push(lines[j].trim());
+    for (let j2 = i2 + 1; j2 < lines.length && /^(\s+\S|\s*$)/.test(lines[j2]); j2++) {
+      lines2.push(lines[j2].trim());
     }
     value = lines2.join(" ");
   }
@@ -787,7 +790,7 @@ function serveHttp(spec, makeHandlers, answer, watch) {
       if (msg === null || typeof msg !== "object" || Array.isArray(msg) && msg.length === 0) {
         return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "not a JSON-RPC message" } });
       }
-      const replies = (Array.isArray(msg) ? msg : [msg]).map((m) => answer(handlers, m)).filter(Boolean);
+      const replies = (Array.isArray(msg) ? msg : [msg]).map((m2) => answer(handlers, m2)).filter(Boolean);
       if (replies.length === 0) {
         res.writeHead(202);
         return res.end();
@@ -1506,6 +1509,90 @@ var init_manifest_layers = __esm({
   }
 });
 
+// src/composed-calls.ts
+function readSource(raw, available) {
+  if (isObject(raw)) {
+    const keys = Object.keys(raw);
+    if (keys.length === 1 && Object.hasOwn(raw, "literal")) return { literal: raw.literal };
+    if (typeof raw.from === "string" && available.has(raw.from)) {
+      if (keys.length === 1) return { from: raw.from };
+      if (keys.length === 2 && typeof raw.firstLabel === "string" && raw.firstLabel.trim() && !/[:\r\n]/.test(raw.firstLabel))
+        return { from: raw.from, firstLabel: raw.firstLabel };
+      if (keys.length === 2 && typeof raw.afterWord === "string" && /^\S+$/.test(raw.afterWord))
+        return { from: raw.from, afterWord: raw.afterWord };
+    }
+  }
+  throw Error("expected a literal, the command input, or a binding to an earlier call");
+}
+function readCalls(rows2) {
+  const available = /* @__PURE__ */ new Set(["input"]);
+  return rows2.map((row) => {
+    if (!isObject(row) || !validMcpName(row.as) || available.has(row.as)) throw Error("invalid or duplicate call result name");
+    let call;
+    if (Object.keys(row).length === 3 && typeof row.tool === "string" && isObject(row.args)) {
+      const args2 = Object.fromEntries(Object.entries(row.args).map(([key2, value]) => [key2, readSource(value, available)]));
+      call = { as: row.as, tool: row.tool, args: args2 };
+    } else if (Object.keys(row).length === 3 && Array.isArray(row.cli) && row.cli.length && row.cli[0] && row.cli.every((arg) => typeof arg === "string" && !arg.includes("\0"))) {
+      call = { as: row.as, cli: row.cli, stdin: readSource(row.stdin, available) };
+    } else throw Error("a named call needs a tool and arguments, or a CLI and stdin");
+    available.add(row.as);
+    return call;
+  });
+}
+function labeledValues(result) {
+  const blocks = typeof result === "string" ? [result] : isObject(result) && Array.isArray(result.content) ? result.content.flatMap((block2) => isObject(block2) && block2.type === "text" && typeof block2.text === "string" ? [block2.text] : []) : [];
+  if (isObject(result) && result.isError === true) throw Error(blocks.join("\n") || "tool returned an error");
+  const fields = /* @__PURE__ */ new Map();
+  for (const block2 of blocks) {
+    for (const line of block2.split(/\r?\n/)) {
+      const match = /^(?:[-*]\s+)?([^:\n]+):\s*(.+)$/.exec(line.trim());
+      if (!match) continue;
+      const label = match[1].trim(), value = match[2].trim();
+      if (label && value && !fields.has(label)) fields.set(label, value);
+    }
+  }
+  return fields;
+}
+function argument(source, values) {
+  if ("literal" in source) return source.literal;
+  const value = values.get(source.from);
+  if (source.afterWord !== void 0) {
+    const match = typeof value === "string" && /^(\S+)\s([\s\S]*)$/.exec(value.trimStart());
+    if (!match || match[1] !== source.afterWord || !match[2].trim())
+      throw Error("expected " + source.afterWord + " followed by the command text");
+    return match[2];
+  }
+  if (source.firstLabel !== void 0) {
+    const found = labeledValues(value).get(source.firstLabel);
+    if (found === void 0) throw Error('no "' + source.firstLabel + '" value in ' + source.from);
+    return found;
+  }
+  if (source.from === "input") {
+    if (typeof value !== "string" || !value.trim()) throw Error("supply command text");
+    return value.trim();
+  }
+  return value;
+}
+async function runCalls(calls, input, tool, cli2) {
+  const values = /* @__PURE__ */ new Map([["input", input]]);
+  let result;
+  for (const call of calls) {
+    if ("tool" in call) {
+      const args2 = Object.fromEntries(Object.entries(call.args).map(([name, source]) => [name, argument(source, values)]));
+      result = await tool(call.tool, args2);
+    } else result = await cli2(call.cli, argument(call.stdin, values));
+    values.set(call.as, result);
+  }
+  return result;
+}
+var init_composed_calls = __esm({
+  "src/composed-calls.ts"() {
+    "use strict";
+    init_manifest_data();
+    init_manifest_layers();
+  }
+});
+
 // src/codemode-runtime.ts
 var codemode_runtime_exports = {};
 __export(codemode_runtime_exports, {
@@ -1602,7 +1689,11 @@ function compositions(layers2 = manifestLayers()) {
         throw Error(`invalid description for ${name}`);
       if (picker !== void 0 && picker !== false && !validMcpName(picker)) throw Error(`invalid picker for ${name}`);
       if (result.has(name)) throw Error(`workflow ${name} already declared in ${result.get(name).file}`);
-      const steps = spec.steps.map(step);
+      const named3 = spec.steps.some((s) => isObject(s) && Object.hasOwn(s, "as"));
+      const calls = named3 ? readCalls(spec.steps) : void 0;
+      if (calls && ["mode", "bindings", "defaults", "route", "libraries", "inputKey", "inputType"].some((key2) => spec[key2] !== void 0))
+        throw Error("named calls specify their arguments beside each call");
+      const steps = calls ? calls.map((call) => step("tool" in call ? { tool: call.tool } : { cli: call.cli })) : spec.steps.map(step);
       if (spec.mode !== void 0 && (spec.mode !== "tools" || steps.some((s) => !("tool" in s))))
         throw Error(`invalid tool selection for ${name}`);
       if (spec.inputKey !== void 0 && typeof spec.inputKey !== "string" || spec.inputType !== void 0 && typeof spec.inputType !== "string")
@@ -1621,6 +1712,7 @@ function compositions(layers2 = manifestLayers()) {
       const bindings = validateBindings(spec.bindings ?? {}, steps.length);
       result.set(name, {
         file,
+        ...calls && { calls },
         steps,
         description,
         picker,
@@ -1713,6 +1805,13 @@ function command(argv3, cwd, input) {
 }
 async function executeComposition(name, flow, input, confirmed, call) {
   const cwd = dirname6(flow.file);
+  if (flow.calls) {
+    for (const [i2, call2] of flow.calls.entries()) {
+      if ("cli" in call2 && !confirmed.has(name + ".step" + (i2 + 1)))
+        throw Error(`confirm host command ${JSON.stringify(call2.cli)} in ${name}, then pass --confirm ${name}.step${i2 + 1}`);
+    }
+    return runCalls(flow.calls, input, call, (argv3, stdin2) => command(argv3, cwd, stdin2));
+  }
   const methods = [];
   const lines = ["async (input) => { let value = input; const results = [];"];
   const handlers = /* @__PURE__ */ new Map();
@@ -1775,6 +1874,7 @@ var init_composition = __esm({
   "src/composition.ts"() {
     "use strict";
     init_context7_task();
+    init_composed_calls();
     init_manifest_data();
     init_manifest_layers();
   }
@@ -2416,9 +2516,9 @@ function quietly(options2 = {}) {
         unattended: true,
         say: () => {
         },
-        fail: (m) => {
-          problem = m;
-          appendFileSync(join11(stateDir2, "hook-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} sync ${m}
+        fail: (m2) => {
+          problem = m2;
+          appendFileSync(join11(stateDir2, "hook-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} sync ${m2}
 `);
         }
       }),
@@ -2432,7 +2532,7 @@ function quietly(options2 = {}) {
 function now() {
   return locked(false, () => run({ manifestFile: manifestPath(), say: (line) => console.log(line) }));
 }
-function run({ dry, unattended, frozen, prune: prune2, manifestFile, json, say, fail: fail4 = (m) => process.stderr.write(`sk: ${m}
+function run({ dry, unattended, frozen, prune: prune2, manifestFile, json, say, fail: fail4 = (m2) => process.stderr.write(`sk: ${m2}
 `) }) {
   const stateDir2 = stateDir();
   const stateFile = join11(stateDir2, "sync.json");
@@ -2711,13 +2811,13 @@ function evaluate(args2) {
     return { id: String(c3.id), type: c3.type, ...outcome };
   });
   const count3 = (state2) => results.filter((r2) => r2.state === state2).length;
-  const summary2 = { skill: basename2(dir), agent, cases: results.length, pass: count3("pass"), fail: count3("fail"), pending: count3("pending"), unknown: count3("unknown") };
-  if (json) console.log(JSON.stringify({ ...summary2, results }, null, 1));
+  const summary3 = { skill: basename2(dir), agent, cases: results.length, pass: count3("pass"), fail: count3("fail"), pending: count3("pending"), unknown: count3("unknown") };
+  if (json) console.log(JSON.stringify({ ...summary3, results }, null, 1));
   else {
     for (const r2 of results) console.log(`${r2.state.padEnd(7)} ${r2.type.padEnd(10)} ${r2.id}${r2.why ? `: ${r2.why}` : ""}`);
-    console.log(`${summary2.skill} on ${agent}: ${summary2.pass} pass, ${summary2.fail} fail, ${summary2.pending} pending, ${summary2.unknown} unknown of ${summary2.cases}`);
+    console.log(`${summary3.skill} on ${agent}: ${summary3.pass} pass, ${summary3.fail} fail, ${summary3.pending} pending, ${summary3.unknown} unknown of ${summary3.cases}`);
   }
-  return summary2.fail > 0 ? 1 : 0;
+  return summary3.fail > 0 ? 1 : 0;
 }
 var RUNNERS, parse;
 var init_eval = __esm({
@@ -2994,7 +3094,7 @@ function installHooks(remove2 = false, only) {
         original = before;
         const config = configJSON(before, file);
         const legacy = agent !== "cursor" && desiredHooks(agent).some(
-          ({ event, args: args2 }) => Array.isArray(config.hooks?.[event]) && config.hooks[event].some((g) => Array.isArray(g?.hooks) && g.hooks.some((h2) => owned2(h2?.command, args2)))
+          ({ event, args: args2 }) => Array.isArray(config.hooks?.[event]) && config.hooks[event].some((g2) => Array.isArray(g2?.hooks) && g2.hooks.some((h2) => owned2(h2?.command, args2)))
         );
         if (legacy) {
           const old = read3(priorBackup);
@@ -3168,7 +3268,7 @@ function inputs(tool, args2, cwd) {
     if (typeof patch === "string")
       return {
         write: true,
-        paths: [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((m) => resolve8(cwd, m[1].trim()))
+        paths: [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((m2) => resolve8(cwd, m2[1].trim()))
       };
   }
   if (shells.has(kind) && typeof cmd === "string") {
@@ -3195,8 +3295,8 @@ function inputs(tool, args2, cwd) {
       if (fileReaders.has(tool2) || printRange) {
         paths2.push(...candidates);
         readPaths.push(...candidates);
-        for (let j = 0; j < args3.length; j++)
-          if (args3[j - 1] === "-f" || /^--file=/.test(args3[j])) runPaths.push(resolve8(base2, operands[j]));
+        for (let j2 = 0; j2 < args3.length; j2++)
+          if (args3[j2 - 1] === "-f" || /^--file=/.test(args3[j2])) runPaths.push(resolve8(base2, operands[j2]));
         if (/\|\s*[^|&;\s]+\s*$/.test(cmd) && i2 === segments.length - 2) runPaths.push(...candidates);
       } else if (!fileOperations.has(tool2)) {
         paths2.push(...candidates);
@@ -3344,26 +3444,26 @@ function commandResult(row) {
     return { call: item.id, exitCode, durationMs, outcome };
   }
   if (row.type === "response_item" && p?.type === "function_call_output" && typeof p.output === "string") {
-    const m = /^(?:Chunk ID: [\w-]+\n)?Wall time: ([\d.]+) seconds\nProcess exited with code (-?\d+)\n/.exec(p.output);
-    if (m)
+    const m2 = /^(?:Chunk ID: [\w-]+\n)?Wall time: ([\d.]+) seconds\nProcess exited with code (-?\d+)\n/.exec(p.output);
+    if (m2)
       return {
         call: p.call_id,
-        durationMs: Number(m[1]) * 1e3,
-        exitCode: Number(m[2]),
-        outcome: Number(m[2]) === 0 ? "success" : "failure"
+        durationMs: Number(m2[1]) * 1e3,
+        exitCode: Number(m2[2]),
+        outcome: Number(m2[2]) === 0 ? "success" : "failure"
       };
   }
 }
 function claudeUsage(row, state2) {
-  const m = row.message;
-  if (row.type !== "assistant" || typeof m?.id !== "string" || count(m.usage?.input_tokens) === null || count(m.usage?.output_tokens) === null)
+  const m2 = row.message;
+  if (row.type !== "assistant" || typeof m2?.id !== "string" || count(m2.usage?.input_tokens) === null || count(m2.usage?.output_tokens) === null)
     return;
-  const id2 = createHash8("sha256").update(m.id).digest("hex");
+  const id2 = createHash8("sha256").update(m2.id).digest("hex");
   const reading = {
-    input: m.usage.input_tokens,
-    output: m.usage.output_tokens,
-    cached: count(m.usage.cache_read_input_tokens),
-    cacheWrite: count(m.usage.cache_creation_input_tokens)
+    input: m2.usage.input_tokens,
+    output: m2.usage.output_tokens,
+    cached: count(m2.usage.cache_read_input_tokens),
+    cacheWrite: count(m2.usage.cache_creation_input_tokens)
   };
   const seen = state2.messages ??= {};
   const old = seen[id2] ?? {};
@@ -3488,14 +3588,14 @@ function place(row, memory) {
     const open2 = memory.turn;
     if (!open2) return;
     const { traceId, id: id2, start, skills: skills2 = [], tools = {}, failures = 0, verdicts = [], ...fields } = open2;
-    const summary2 = [
+    const summary3 = [
       skills2.length ? "skills: " + [...new Set(skills2)].join(", ") : "",
       Object.keys(tools).length ? "tools: " + Object.entries(tools).map(([n3, c3]) => `${n3}\xD7${c3}`).join(", ") : "",
       failures ? `${failures} failed` : "",
       ...verdicts.map((v) => "verdict " + v)
     ].filter(Boolean);
     placed.push({
-      row: { ...fields, ts: row.ts, event: "turn", summary: summary2.join(" \xB7 ") || "no tool calls" },
+      row: { ...fields, ts: row.ts, event: "turn", summary: summary3.join(" \xB7 ") || "no tool calls" },
       traceId,
       spanId: id2,
       parentId: null,
@@ -4194,7 +4294,7 @@ function codex(event, inject) {
   const homes = agentHomes();
   const prompt = typeof event.prompt === "string" ? event.prompt : "";
   const names = new Set(
-    [...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*){0,2})/g)].map((m) => m[1])
+    [...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*){0,2})/g)].map((m2) => m2[1])
   );
   const roots = [join17(homes.codex, "skills"), join17(homes.shared, "skills")];
   const records = [];
@@ -4469,15 +4569,15 @@ function frontmatter2(text2) {
   if (!block2) return { fields, body: text2, missing: true };
   const lines = block2[1].split(/\r?\n/);
   for (let i2 = 0; i2 < lines.length; i2++) {
-    const m = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(lines[i2]);
-    if (!m) continue;
-    let value = m[2].trim();
+    const m2 = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(lines[i2]);
+    if (!m2) continue;
+    let value = m2[2].trim();
     if (value === "" || /^[>|][-+]?$/.test(value)) {
       const block3 = [];
       while (i2 + 1 < lines.length && /^(\s+\S|\s*$)/.test(lines[i2 + 1])) block3.push(lines[++i2].trim());
       value = block3.join(" ").trim();
     }
-    fields[m[1]] = value.replace(/^(["'])([\s\S]*)\1$/, "$2");
+    fields[m2[1]] = value.replace(/^(["'])([\s\S]*)\1$/, "$2");
   }
   return { fields, body: text2.slice(block2[0].length) };
 }
@@ -4616,8 +4716,8 @@ var init_lint = __esm({
         "reasoning-scaffold",
         "error",
         ({ words }) => {
-          const m = /\b(think(ing)?( it)?( through)? step[- ]by[- ]step|reason step[- ]by[- ]step|show your (reasoning|work)|write out your reasoning|double[- ]check (twice|everything|your work)|be (maximally|extremely) thorough|take a deep breath)\b/i.exec(words);
-          return m ? [`reasoning scaffold ("${m[0]}"); effort is the harness's setting, not the skill's`] : [];
+          const m2 = /\b(think(ing)?( it)?( through)? step[- ]by[- ]step|reason step[- ]by[- ]step|show your (reasoning|work)|write out your reasoning|double[- ]check (twice|everything|your work)|be (maximally|extremely) thorough|take a deep breath)\b/i.exec(words);
+          return m2 ? [`reasoning scaffold ("${m2[0]}"); effort is the harness's setting, not the skill's`] : [];
         }
       ],
       [
@@ -4632,8 +4732,8 @@ var init_lint = __esm({
           const out2 = [];
           const listed = words.match(/^[ \t]*\d+[.)][ \t]+\S.*(?:\n(?![ \t]*\d+[.)][ \t])(?![ \t]*$).*)*/gm) ?? [];
           const levels = {};
-          for (const m of words.matchAll(/^(#{1,6})[ \t]+(?:Step[ \t]+\d{1,2}\b|\d{1,2}[.)][ \t]).*(?:\n(?!#{1,6}[ \t]).*)*/gim)) {
-            (levels[m[1].length] ??= []).push(m[0].split(/^[ \t]*\|.*\|[ \t]*$|\bdone when\b/im)[0]);
+          for (const m2 of words.matchAll(/^(#{1,6})[ \t]+(?:Step[ \t]+\d{1,2}\b|\d{1,2}[.)][ \t]).*(?:\n(?!#{1,6}[ \t]).*)*/gim)) {
+            (levels[m2[1].length] ??= []).push(m2[0].split(/^[ \t]*\|.*\|[ \t]*$|\bdone when\b/im)[0]);
           }
           const headed = Object.values(levels).sort((a2, b) => b.length - a2.length)[0] ?? [];
           const steps = headed.length >= 2 ? headed : listed;
@@ -4657,8 +4757,8 @@ var init_lint = __esm({
         "reference-eager",
         "error",
         ({ words }) => {
-          const m = /\bread (all|every|each)( of)?( the)? (reference|references|files|docs)\b|\bbefore (every|each|any) (step|task|action),? read\b/i.exec(words);
-          return m ? [`"${m[0]}": link each reference file with the condition for reading it`] : [];
+          const m2 = /\bread (all|every|each)( of)?( the)? (reference|references|files|docs)\b|\bbefore (every|each|any) (step|task|action),? read\b/i.exec(words);
+          return m2 ? [`"${m2[0]}": link each reference file with the condition for reading it`] : [];
         }
       ],
       [
@@ -4668,11 +4768,11 @@ var init_lint = __esm({
           const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename6(f));
           const deep = all.filter((f) => f.endsWith(".md") && f !== "SKILL.md" && !human(f)).flatMap((f) => {
             const text2 = prose(readFileSync18(join20(dir, f), "utf8"));
-            const links = [...text2.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename6(l) !== "SKILL.md" && !human(l));
+            const links = [...text2.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m2) => m2[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename6(l) !== "SKILL.md" && !human(l));
             return links.length > 0 ? [`${f} links to ${links[0]}`] : [];
           });
           const out2 = deep.length > 0 ? [`${deep.length} reference file(s) link to another, first: ${deep[0]}; reference files are one level deep`] : [];
-          const far = [...readFileSync18(join20(dir, "SKILL.md"), "utf8").matchAll(/(?<![\w./-])((?:[\w.-]+\/){2,}[\w.-]+\.md)\b/g)].map((m) => m[1]).filter((path) => all.includes(path));
+          const far = [...readFileSync18(join20(dir, "SKILL.md"), "utf8").matchAll(/(?<![\w./-])((?:[\w.-]+\/){2,}[\w.-]+\.md)\b/g)].map((m2) => m2[1]).filter((path) => all.includes(path));
           if (far.length > 0) out2.push(`SKILL.md points at ${far[0]}, more than one folder down; keep reference files one level deep`);
           return out2;
         }
@@ -4681,8 +4781,8 @@ var init_lint = __esm({
         "portable",
         "warning",
         ({ words }) => {
-          const m = /(\/Users\/[A-Za-z]|\/home\/[A-Za-z]|[A-Z]:\\\\Users\\\\)/.exec(words);
-          return m ? [`a path from one machine ("${m[0]}...")`] : [];
+          const m2 = /(\/Users\/[A-Za-z]|\/home\/[A-Za-z]|[A-Z]:\\\\Users\\\\)/.exec(words);
+          return m2 ? [`a path from one machine ("${m2[0]}...")`] : [];
         }
       ]
     ];
@@ -5058,41 +5158,41 @@ function skillStats(raw, { day = dayOf(/* @__PURE__ */ new Date()), skill: skill
   };
   for (const l of all) group(identity(l.row), l.row.skill).history.push(l);
   const named3 = /* @__PURE__ */ new Map();
-  for (const g of groups.values()) {
-    if (!named3.has(g.name)) named3.set(g.name, []);
-    named3.get(g.name).push(g);
+  for (const g2 of groups.values()) {
+    if (!named3.has(g2.name)) named3.set(g2.name, []);
+    named3.get(g2.name).push(g2);
   }
   for (const r2 of installRows.filter((r3) => inReport(r3.day))) {
     const matches = named3.get(r2.skill);
-    const g = groups.get(r2.skill) ?? (matches?.length === 1 ? matches[0] : group(r2.skill, r2.skill));
-    g.installs.push(r2);
+    const g2 = groups.get(r2.skill) ?? (matches?.length === 1 ? matches[0] : group(r2.skill, r2.skill));
+    g2.installs.push(r2);
   }
   const skills2 = [];
   const installCoverage = installRows.some((r2) => r2.day <= day);
-  for (const g of groups.values()) {
-    const today = g.history.filter((l) => inReport(l.row.day));
-    if (skill2 ? skill2 !== g.name && skill2 !== g.id : !today.length && !g.installs.length) continue;
+  for (const g2 of groups.values()) {
+    const today = g2.history.filter((l) => inReport(l.row.day));
+    if (skill2 ? skill2 !== g2.name && skill2 !== g2.id : !today.length && !g2.installs.length) continue;
     const agents2 = {};
     for (const agent of [
-      ...new Set(g.history.filter((l) => l.row.day >= from && l.row.day <= day).map((l) => l.row.agent))
+      ...new Set(g2.history.filter((l) => l.row.day >= from && l.row.day <= day).map((l) => l.row.agent))
     ].sort()) {
       agents2[agent] = summarize(
         today.filter((l) => l.row.agent === agent),
-        g.history.filter((l) => l.row.agent === agent),
+        g2.history.filter((l) => l.row.agent === agent),
         day,
         from
       );
     }
-    const actions = counts(g.installs.map((r2) => r2.action));
+    const actions = counts(g2.installs.map((r2) => r2.action));
     skills2.push({
-      skill: g.name,
-      path: g.id,
-      overall: summarize(today, g.history, day, from),
+      skill: g2.name,
+      path: g2.id,
+      overall: summarize(today, g2.history, day, from),
       agents: agents2,
       installs: {
         adds: installCoverage ? actions.add ?? 0 : null,
         removes: installCoverage ? actions.remove ?? 0 : null,
-        records: g.installs.length
+        records: g2.installs.length
       }
     });
   }
@@ -5108,28 +5208,28 @@ function list(values) {
 }
 function formatStats(report2) {
   const lines = [report2.day + " \xB7 " + report2.dayRecords + " log records"];
-  for (const g of report2.skills) {
+  for (const g2 of report2.skills) {
     lines.push(
       "",
-      g.path + " \xB7 " + g.overall.retention.days + " days used in 28",
-      "  Installs  " + display(g.installs.adds) + " adds, " + display(g.installs.removes) + " removals (" + g.installs.records + " records)"
+      g2.path + " \xB7 " + g2.overall.retention.days + " days used in 28",
+      "  Installs  " + display(g2.installs.adds) + " adds, " + display(g2.installs.removes) + " removals (" + g2.installs.records + " records)"
     );
-    const groups = Object.entries(g.agents);
-    if (groups.length > 1) groups.unshift(["All harnesses", g.overall]);
-    for (const [agent, m] of groups)
+    const groups = Object.entries(g2.agents);
+    if (groups.length > 1) groups.unshift(["All harnesses", g2.overall]);
+    for (const [agent, m2] of groups)
       lines.push(
-        "  " + agent + " \xB7 " + m.usage.invocations + " invocations, " + display(m.usage.sessions) + " sessions",
-        "    Retention  " + m.retention.days + "/28 days (" + m.retention.loadRecords + " loads)",
-        "    Co-use     " + list(m.coUse.sessions) + " [" + m.coUse.sessionCount + " sessions]",
-        "    Cost       " + display(m.cost.mean, 6) + " USD/load (" + m.cost.samples + " pairs, " + m.cost.readingRecords + " readings)",
-        "    Context    " + display(m.context.mean) + " input tokens/load (" + m.context.samples + " pairs, " + m.context.readingRecords + " readings)",
-        "    Latency    median " + display(m.latency.medianMs) + " ms, p90 " + display(m.latency.p90Ms) + " ms (" + m.latency.completedLoads + " completed loads)",
-        "    Errors     " + display(m.errors.failures) + " failures (" + m.errors.knownOutcomes + " known outcomes, " + m.errors.unknownOutcomes + " unknown)",
-        "    Tools      " + list(m.tools.counts) + " [" + m.tools.records + " calls]",
-        "    Models     " + list(m.models.counts) + " [" + m.models.loadRecords + " loads]",
-        "    Versions   " + list(m.versions.counts) + " [" + m.versions.loadRecords + " loads]",
-        ...m.scriptVerdicts.records ? ["    Scripts    " + list(m.scriptVerdicts.counts)] : [],
-        ...Object.entries(m.references).map(
+        "  " + agent + " \xB7 " + m2.usage.invocations + " invocations, " + display(m2.usage.sessions) + " sessions",
+        "    Retention  " + m2.retention.days + "/28 days (" + m2.retention.loadRecords + " loads)",
+        "    Co-use     " + list(m2.coUse.sessions) + " [" + m2.coUse.sessionCount + " sessions]",
+        "    Cost       " + display(m2.cost.mean, 6) + " USD/load (" + m2.cost.samples + " pairs, " + m2.cost.readingRecords + " readings)",
+        "    Context    " + display(m2.context.mean) + " input tokens/load (" + m2.context.samples + " pairs, " + m2.context.readingRecords + " readings)",
+        "    Latency    median " + display(m2.latency.medianMs) + " ms, p90 " + display(m2.latency.p90Ms) + " ms (" + m2.latency.completedLoads + " completed loads)",
+        "    Errors     " + display(m2.errors.failures) + " failures (" + m2.errors.knownOutcomes + " known outcomes, " + m2.errors.unknownOutcomes + " unknown)",
+        "    Tools      " + list(m2.tools.counts) + " [" + m2.tools.records + " calls]",
+        "    Models     " + list(m2.models.counts) + " [" + m2.models.loadRecords + " loads]",
+        "    Versions   " + list(m2.versions.counts) + " [" + m2.versions.loadRecords + " loads]",
+        ...m2.scriptVerdicts.records ? ["    Scripts    " + list(m2.scriptVerdicts.counts)] : [],
+        ...Object.entries(m2.references).map(
           ([path, f]) => "    Reference  " + path + " read in " + f.read + "/" + f.available + " loads"
         )
       );
@@ -5301,14 +5401,14 @@ async function search(args2) {
     else
       try {
         const stats2 = skillStats((await readUsage(void 0, new Date(Date.now() - 29 * 864e5))).rows, { rolling: true }), evidence = /* @__PURE__ */ new Map();
-        for (const g of stats2.skills) {
-          const m = g.overall;
-          if (!m.retention.loadRecords) continue;
-          evidence.set(g.path, {
-            loads28d: m.retention.loadRecords,
-            days28d: m.retention.days,
-            knownToolOutcomes28d: m.errors.knownOutcomes,
-            toolFailures28d: m.errors.failures
+        for (const g2 of stats2.skills) {
+          const m2 = g2.overall;
+          if (!m2.retention.loadRecords) continue;
+          evidence.set(g2.path, {
+            loads28d: m2.retention.loadRecords,
+            days28d: m2.retention.days,
+            knownToolOutcomes28d: m2.errors.knownOutcomes,
+            toolFailures28d: m2.errors.failures
           });
         }
         hits = await jevRank(
@@ -7130,7 +7230,7 @@ function parseString(ctx) {
         let errPtr = ctx.p++ - 1;
         let value = 0;
         let len = c3 === 120 ? 2 : c3 === 117 ? 4 : 8;
-        for (let j = 0; j < len; j++, ctx.p++) {
+        for (let j2 = 0; j2 < len; j2++, ctx.p++) {
           let hex = ctx.s.charCodeAt(ctx.p);
           let digit = (
             /* 0-9 */
@@ -7687,25 +7787,25 @@ var init_struct = __esm({
 // node_modules/smol-toml/dist/parse.js
 function peekTable(ctx, key2, table, meta, type) {
   let t2 = table;
-  let m = meta;
+  let m2 = meta;
   let k;
   let hasOwn = false;
   let state2;
   for (let i2 = 0; i2 < key2.length; i2++) {
     if (i2) {
       t2 = hasOwn ? t2[k] : t2[k] = /* @__PURE__ */ Object.create(null);
-      m = (state2 = m[k]).c;
+      m2 = (state2 = m2[k]).c;
       if (type === 0 && (state2.t === 1 || state2.t === 2)) {
         return null;
       }
       if (state2.t === 2) {
         let l = t2.length - 1;
         t2 = t2[l];
-        m = m[l].c;
+        m2 = m2[l].c;
       }
     }
     k = key2[i2];
-    if ((hasOwn = Object.hasOwn(t2, k)) && m[k]?.t === 0 && m[k]?.d) {
+    if ((hasOwn = Object.hasOwn(t2, k)) && m2[k]?.t === 0 && m2[k]?.d) {
       return null;
     }
     if (!hasOwn) {
@@ -7714,9 +7814,9 @@ function peekTable(ctx, key2, table, meta, type) {
         return false;
       if (unsafe) {
         Object.defineProperty(t2, k, { enumerable: true, configurable: true, writable: true });
-        Object.defineProperty(m, k, { enumerable: true, configurable: true, writable: true });
+        Object.defineProperty(m2, k, { enumerable: true, configurable: true, writable: true });
       }
-      m[k] = {
+      m2[k] = {
         t: i2 < key2.length - 1 && type === 2 ? 3 : type,
         d: false,
         i: 0,
@@ -7724,7 +7824,7 @@ function peekTable(ctx, key2, table, meta, type) {
       };
     }
   }
-  state2 = m[k];
+  state2 = m2[k];
   if (state2.t !== type && !(type === 1 && state2.t === 3)) {
     return null;
   }
@@ -7765,7 +7865,7 @@ function parse4(toml, options2 = {}) {
   let tmp;
   let skipping = false;
   let tbl = res;
-  let m = meta;
+  let m2 = meta;
   if (toml.charCodeAt(0) === 65279)
     ctx.p++;
   skipVoid(ctx);
@@ -7797,7 +7897,7 @@ function parse4(toml, options2 = {}) {
         validateTablePeek(ctx, p, tmp);
         skipping = true;
       } else {
-        m = p[2];
+        m2 = p[2];
         tbl = p[1];
       }
     } else {
@@ -7807,7 +7907,7 @@ function parse4(toml, options2 = {}) {
         ctx,
         k,
         tbl,
-        m,
+        m2,
         0
         /* Type.DOTTED */
       );
@@ -7959,8 +8059,8 @@ function discover(source = "all", withPorter = hasPorter()) {
 function taskSources() {
   const result = ["claude", "codex", "mcporter", "cursor", "opencode"];
   for (const entry3 of existsSync21(homedir6()) ? readdirSync9(homedir6(), { withFileTypes: true }) : []) {
-    const m = /^\.(claude|codex)-([a-z0-9_-]+)$/i.exec(entry3.name);
-    if (m && (entry3.isDirectory() || entry3.isSymbolicLink()) && existsSync21(join23(homedir6(), entry3.name, m[1] === "claude" ? ".claude.json" : "config.toml"))) result.push(m[1] + "@" + m[2]);
+    const m2 = /^\.(claude|codex)-([a-z0-9_-]+)$/i.exec(entry3.name);
+    if (m2 && (entry3.isDirectory() || entry3.isSymbolicLink()) && existsSync21(join23(homedir6(), entry3.name, m2[1] === "claude" ? ".claude.json" : "config.toml"))) result.push(m2[1] + "@" + m2[2]);
   }
   return result;
 }
@@ -8017,10 +8117,10 @@ function removeToml(text2, names) {
   const found = /* @__PURE__ */ new Set();
   let after = text2.slice(0, headers[0]?.index ?? text2.length);
   for (const [i2, h2] of headers.entries()) {
-    const m = /^\s*\[\s*(?:"mcp_servers"|'mcp_servers'|mcp_servers)\s*\.\s*(?:"([^"\\]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*(?:\.|\])/.exec(
+    const m2 = /^\s*\[\s*(?:"mcp_servers"|'mcp_servers'|mcp_servers)\s*\.\s*(?:"([^"\\]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*(?:\.|\])/.exec(
       h2[0]
     );
-    const name = m && (m[1] ?? m[2] ?? m[3]);
+    const name = m2 && (m2[1] ?? m2[2] ?? m2[3]);
     if (names.has(name)) found.add(name);
     else after += text2.slice(h2.index, headers[i2 + 1]?.index ?? text2.length);
   }
@@ -8221,8 +8321,8 @@ function toolResolver(policies) {
       if (archived) return { entry: archived, native: !withPorter, reference: ref };
     }
     if (!matches.length) throw Error("unknown MCP server " + (source === "all" ? server : source + ":" + server));
-    if (matches.some((m) => !isDeepStrictEqual(m.entry, matches[0].entry)))
-      throw Error(`multiple registrations for ${ref}; specify ${matches.map((m) => m.ref).join(" or ")}`);
+    if (matches.some((m2) => !isDeepStrictEqual(m2.entry, matches[0].entry)))
+      throw Error(`multiple registrations for ${ref}; specify ${matches.map((m2) => m2.ref).join(" or ")}`);
     return { entry: matches[0].entry, native: !withPorter || nativeStdio(matches[0].entry), reference: matches[0].ref };
   };
 }
@@ -8378,7 +8478,7 @@ async function draftBindings(steps, schemas, file) {
       if (i2 >= 2 && args2.length === i2) {
         const paths = args2.map((_, n3) => "step" + (n3 + 1));
         bindings[String(i2 + 1)] = paths;
-        route = args2.map((n3, j) => n3 + " \u2190 " + paths[j]).join(", ");
+        route = args2.map((n3, j2) => n3 + " \u2190 " + paths[j2]).join(", ");
       }
     } else label = s.cli.join(" ");
     notes.push(`step${i2 + 1}  ${label}  \u2190  ${route}`);
@@ -8906,9 +9006,9 @@ function wrapTextWithPrefix(e, r2, o, n3 = o, s = o, t2) {
     hard: true,
     trim: false
   }).split(`
-`).map((c3, a2, g) => {
-    const m = t2 ? t2(c3, a2) : c3;
-    return a2 === 0 ? `${n3}${m}` : a2 === g.length - 1 ? `${s}${m}` : `${o}${m}`;
+`).map((c3, a2, g2) => {
+    const m2 = t2 ? t2(c3, a2) : c3;
+    return a2 === 0 ? `${n3}${m2}` : a2 === g2.length - 1 ? `${s}${m2}` : `${o}${m2}`;
   }).join(`
 `);
 }
@@ -8919,7 +9019,20 @@ function runValidation(e, a2) {
   }
   return e(a2);
 }
-var a$1, t, settings, R, CANCEL_SYMBOL, getColumns, getRows, C$1, r, n$1, n2;
+function p$1(l, e) {
+  if (l === void 0 || e.length === 0)
+    return 0;
+  const i2 = e.findIndex((s) => s.value === l);
+  return i2 !== -1 ? i2 : 0;
+}
+function m(l, e) {
+  return (e.label ?? String(e.value)).toLowerCase().includes(l.toLowerCase());
+}
+function g(l, e) {
+  if (e)
+    return l ? e : e[0];
+}
+var a$1, t, settings, R, CANCEL_SYMBOL, getColumns, getRows, C$1, T$1, r, n$1, n2;
 var init_dist5 = __esm({
   "node_modules/@clack/core/dist/index.mjs"() {
     init_main2();
@@ -9136,9 +9249,9 @@ var init_dist5 = __esm({
                   h2 > 0 && this.output.write(cursor.move(0, h2));
                 }
                 this.output.write(erase.down());
-                const m = t2.split(`
+                const m2 = t2.split(`
 `).slice(n3);
-                this.output.write(m.join(`
+                this.output.write(m2.join(`
 `)), this._prevFrame = t2;
                 return;
               }
@@ -9146,6 +9259,80 @@ var init_dist5 = __esm({
             this.output.write(erase.down());
           }
           this.output.write(t2), this.state === "initial" && (this.state = "active"), this._prevFrame = t2;
+        }
+      }
+    };
+    T$1 = class T extends C$1 {
+      filteredOptions;
+      multiple;
+      isNavigating = false;
+      selectedValues = [];
+      focusedValue;
+      #e = 0;
+      #s = "";
+      #t;
+      #i;
+      #n;
+      #l;
+      get cursor() {
+        return this.#e;
+      }
+      get userInputWithCursor() {
+        if (!this.userInput)
+          return styleText(["inverse", "hidden"], "_");
+        if (this._cursor >= this.userInput.length)
+          return `${this.userInput}\u2588`;
+        const e = this.userInput.slice(0, this.cursor), t2 = this.userInput.slice(this.cursor, this.cursor + 1), i2 = this.userInput.slice(this.cursor + 1);
+        return `${e}${styleText("inverse", t2)}${i2}`;
+      }
+      get options() {
+        return typeof this.#i == "function" ? this.#i() : this.#i;
+      }
+      constructor(e) {
+        super(e), this.#i = e.options, this.#n = e.placeholder, this.#l = e.completeOnTab === true;
+        const t2 = this.options;
+        this.filteredOptions = [...t2], this.multiple = e.multiple === true, this.#t = typeof e.options == "function" ? e.filter : e.filter ?? m;
+        let i2;
+        if (e.initialValue && Array.isArray(e.initialValue) ? this.multiple ? i2 = e.initialValue : i2 = e.initialValue.slice(0, 1) : !this.multiple && this.options.length > 0 && (i2 = [this.options[0]?.value]), i2)
+          for (const s of i2) {
+            const n3 = t2.findIndex((r2) => r2.value === s);
+            n3 !== -1 && (this.toggleSelected(s), this.#e = n3);
+          }
+        this.focusedValue = this.options[this.#e]?.value, this.on("key", (s, n3) => this.#u(s, n3)), this.on("userInput", (s) => this.#o(s));
+      }
+      _isActionKey(e, t2) {
+        return e === "	" || this.multiple && this.isNavigating && t2.name === "space" && e !== void 0 && e !== "";
+      }
+      #u(e, t2) {
+        const i2 = t2.name === "up", s = t2.name === "down", n3 = t2.name === "return", r2 = this.userInput === "" || this.userInput === "	", u3 = this.#n, d = this.options, c3 = u3 !== void 0 && u3 !== "" && d.some(
+          (o) => !o.disabled && (this.#t ? this.#t(u3, o) : true)
+        );
+        if (t2.name === "tab" && r2 && c3) {
+          this.userInput === "	" && this._clearUserInput(), this._setUserInput(u3, true), this.isNavigating = false;
+          return;
+        }
+        if (t2.name === "tab" && this.#l && !this.multiple && this.focusedValue !== void 0) {
+          const o = String(this.focusedValue);
+          this._clearUserInput(), this._setUserInput(o, true), this.isNavigating = false;
+          return;
+        }
+        i2 || s ? (this.#e = findCursor(this.#e, i2 ? -1 : 1, this.filteredOptions), this.focusedValue = this.filteredOptions[this.#e]?.value, this.multiple || (this.selectedValues = [this.focusedValue]), this.isNavigating = true) : n3 ? this.value = g(this.multiple, this.selectedValues) : this.multiple ? this.focusedValue !== void 0 && (t2.name === "tab" || this.isNavigating && t2.name === "space") ? this.toggleSelected(this.focusedValue) : this.isNavigating = false : (this.focusedValue && (this.selectedValues = [this.focusedValue]), this.isNavigating = false);
+      }
+      deselectAll() {
+        this.selectedValues = [];
+      }
+      toggleSelected(e) {
+        this.filteredOptions.length !== 0 && (this.multiple ? this.selectedValues.includes(e) ? this.selectedValues = this.selectedValues.filter((t2) => t2 !== e) : this.selectedValues = [...this.selectedValues, e] : this.selectedValues = [e]);
+      }
+      #o(e) {
+        if (e !== this.#s) {
+          this.#s = e;
+          const t2 = this.options;
+          e && this.#t ? this.filteredOptions = t2.filter((n3) => this.#t?.(e, n3)) : this.filteredOptions = [...t2];
+          const i2 = p$1(this.focusedValue, this.filteredOptions);
+          this.#e = findCursor(i2, 0, this.filteredOptions);
+          const s = this.filteredOptions[this.#e];
+          s && !s.disabled ? this.focusedValue = s.value : this.focusedValue = void 0, this.multiple || (this.focusedValue !== void 0 ? this.toggleSelected(this.focusedValue) : this.deselectAll());
         }
       }
     };
@@ -9235,7 +9422,22 @@ function formatInstructionFooter(e, o, r2) {
 `);
   return r2 && n3.push(styleText2("cyan", S_BAR_END)), n3;
 }
-var unicode, isCI, unicodeOr, S_STEP_ACTIVE, S_STEP_CANCEL, S_STEP_ERROR, S_STEP_SUBMIT, S_BAR_START, S_BAR, S_BAR_END, S_BAR_START_RIGHT, S_BAR_END_RIGHT, S_RADIO_ACTIVE, S_RADIO_INACTIVE, S_CHECKBOX_ACTIVE, S_CHECKBOX_SELECTED, S_CHECKBOX_INACTIVE, S_PASSWORD_MASK, S_BAR_H, S_CORNER_TOP_RIGHT, S_CONNECT_LEFT, S_CORNER_BOTTOM_RIGHT, S_CORNER_BOTTOM_LEFT, S_CORNER_TOP_LEFT, S_INFO, S_SUCCESS, S_WARN, S_ERROR, symbol, symbolBar, E$1, limitOptions, confirm, MULTISELECT_INSTRUCTIONS, log, cancel, intro, outro, W, C2, note, Y, Z, spinner, u2, SELECT_INSTRUCTIONS, c2, select, i, text;
+function E(t2) {
+  return t2.label ?? String(t2.value ?? "");
+}
+function P(t2, c3) {
+  if (!t2)
+    return true;
+  const n3 = (c3.label ?? String(c3.value ?? "")).toLowerCase(), i2 = (c3.hint ?? "").toLowerCase(), r2 = String(c3.value).toLowerCase(), o = t2.toLowerCase();
+  return n3.includes(o) || i2.includes(o) || r2.includes(o);
+}
+function j(t2, c3) {
+  const n3 = [];
+  for (const i2 of c3)
+    t2.includes(i2.value) && n3.push(i2);
+  return n3;
+}
+var unicode, isCI, unicodeOr, S_STEP_ACTIVE, S_STEP_CANCEL, S_STEP_ERROR, S_STEP_SUBMIT, S_BAR_START, S_BAR, S_BAR_END, S_BAR_START_RIGHT, S_BAR_END_RIGHT, S_RADIO_ACTIVE, S_RADIO_INACTIVE, S_CHECKBOX_ACTIVE, S_CHECKBOX_SELECTED, S_CHECKBOX_INACTIVE, S_PASSWORD_MASK, S_BAR_H, S_CORNER_TOP_RIGHT, S_CONNECT_LEFT, S_CORNER_BOTTOM_RIGHT, S_CORNER_BOTTOM_LEFT, S_CORNER_TOP_LEFT, S_INFO, S_SUCCESS, S_WARN, S_ERROR, symbol, symbolBar, E$1, limitOptions, autocomplete, confirm, MULTISELECT_INSTRUCTIONS, log, cancel, intro, outro, W, C2, note, Y, Z, spinner, u2, SELECT_INSTRUCTIONS, c2, select, i, text;
 var init_dist6 = __esm({
   "node_modules/@clack/prompts/dist/index.mjs"() {
     init_dist5();
@@ -9303,13 +9505,13 @@ var init_dist6 = __esm({
       let r2 = e, O = 0;
       if (C3)
         for (let i2 = p - 1; i2 >= w; i2--) {
-          const m = l[i2];
-          if (m && (r2 -= m.length), O++, r2 <= b) break;
+          const m2 = l[i2];
+          if (m2 && (r2 -= m2.length), O++, r2 <= b) break;
         }
       else
         for (let i2 = w; i2 < p; i2++) {
-          const m = l[i2];
-          if (m && (r2 -= m.length), O++, r2 <= b) break;
+          const m2 = l[i2];
+          if (m2 && (r2 -= m2.length), O++, r2 <= b) break;
         }
       return { lineCount: r2, removals: O };
     };
@@ -9322,7 +9524,7 @@ var init_dist6 = __esm({
       columnPadding: C3 = 0,
       rowPadding: r2 = 4
     }) => {
-      const i2 = getColumns(p) - C3, m = getRows(p), M = styleText2("dim", "..."), v = Math.max(m - r2, 0), a2 = Math.max(Math.min(b, v), 5);
+      const i2 = getColumns(p) - C3, m2 = getRows(p), M = styleText2("dim", "..."), v = Math.max(m2 - r2, 0), a2 = Math.max(Math.min(b, v), 5);
       let f = 0;
       l >= a2 - 3 && (f = Math.max(
         Math.min(l - a2 + 3, e.length - a2),
@@ -9333,20 +9535,20 @@ var init_dist6 = __esm({
         f + a2,
         e.length
       ), s = [];
-      let g = 0;
-      d && g++, c3 && g++;
-      const T = f + (d ? 1 : 0), W2 = I - (c3 ? 1 : 0);
-      for (let t2 = T; t2 < W2; t2++) {
+      let g2 = 0;
+      d && g2++, c3 && g2++;
+      const T2 = f + (d ? 1 : 0), W2 = I - (c3 ? 1 : 0);
+      for (let t2 = T2; t2 < W2; t2++) {
         const n3 = e[t2], o = n3 !== void 0 ? w(n3, t2 === l) : "", h2 = wrapAnsi(o, i2, {
           hard: true,
           trim: false
         }).split(`
 `);
-        s.push(h2), g += h2.length;
+        s.push(h2), g2 += h2.length;
       }
-      if (g > v) {
-        let t2 = 0, n3 = 0, o = g;
-        const h2 = l - T;
+      if (g2 > v) {
+        let t2 = 0, n3 = 0, o = g2;
+        const h2 = l - T2;
         let u3 = v;
         const L = () => E$1(s, o, 0, h2, u3), y = () => E$1(
           s,
@@ -9365,6 +9567,87 @@ var init_dist6 = __esm({
           x.push(n3);
       return c3 && x.push(M), x;
     };
+    autocomplete = (t2) => new T$1({
+      options: t2.options,
+      initialValue: t2.initialValue !== void 0 ? [t2.initialValue] : void 0,
+      initialUserInput: t2.initialUserInput,
+      placeholder: t2.placeholder,
+      completeOnTab: t2.completeOnTab,
+      filter: t2.filter ?? ((n3, i2) => P(n3, i2)),
+      signal: t2.signal,
+      input: t2.input,
+      output: t2.output,
+      validate: t2.validate,
+      render() {
+        const n3 = t2.withGuide ?? settings.withGuide, i2 = n3 ? [`${styleText2("gray", S_BAR)}`, `${symbol(this.state)}  ${t2.message}`] : [`${symbol(this.state)}  ${t2.message}`], r2 = this.userInput, o = this.options, m2 = t2.placeholder, p = r2 === "" && m2 !== void 0, $ = (l, s) => {
+          const a2 = E(l), u3 = l.hint && l.value === this.focusedValue ? styleText2("dim", ` (${l.hint})`) : "";
+          switch (s) {
+            case "active":
+              return `${styleText2("green", S_RADIO_ACTIVE)} ${a2}${u3}`;
+            case "inactive":
+              return `${styleText2("dim", S_RADIO_INACTIVE)} ${styleText2("dim", a2)}`;
+            case "disabled":
+              return `${styleText2("gray", S_RADIO_INACTIVE)} ${styleText2(["strikethrough", "gray"], a2)}`;
+          }
+        };
+        switch (this.state) {
+          case "submit": {
+            const l = j(this.selectedValues, o), s = l.length > 0 ? `  ${styleText2("dim", l.map(E).join(", "))}` : "", a2 = n3 ? styleText2("gray", S_BAR) : "";
+            return `${i2.join(`
+`)}
+${a2}${s}`;
+          }
+          case "cancel": {
+            const l = r2 ? `  ${styleText2(["strikethrough", "dim"], r2)}` : "", s = n3 ? styleText2("gray", S_BAR) : "";
+            return `${i2.join(`
+`)}
+${s}${l}`;
+          }
+          default: {
+            const l = this.state === "error" ? "yellow" : "cyan", s = n3 ? `${styleText2(l, S_BAR)}  ` : "", a2 = n3 ? styleText2(l, S_BAR_END) : "";
+            let u3 = "";
+            if (this.isNavigating || p) {
+              const d = p ? m2 : r2;
+              u3 = d !== "" ? ` ${styleText2("dim", d)}` : "";
+            } else
+              u3 = ` ${this.userInputWithCursor}`;
+            const V = this.filteredOptions.length !== o.length ? styleText2(
+              "dim",
+              ` (${this.filteredOptions.length} match${this.filteredOptions.length === 1 ? "" : "es"})`
+            ) : "", b = this.filteredOptions.length === 0 && r2 ? [`${s}${styleText2("yellow", "No matches found")}`] : [], y = this.state === "error" ? [`${s}${styleText2("yellow", this.error)}`] : [];
+            n3 && i2.push(`${s.trimEnd()}`), i2.push(
+              `${s}${styleText2("dim", "Search:")}${u3}${V}`,
+              ...b,
+              ...y
+            );
+            const S = [
+              `${styleText2("dim", "\u2191/\u2193")} to select`,
+              ...t2.completeOnTab ? [`${styleText2("dim", "Tab:")} complete`] : [],
+              `${styleText2("dim", "Enter:")} confirm`,
+              `${styleText2("dim", "Type:")} to search`
+            ], g2 = [`${s}${S.join(" \u2022 ")}`, a2], O = this.filteredOptions.length === 0 ? [] : limitOptions({
+              cursor: this.cursor,
+              options: this.filteredOptions,
+              columnPadding: n3 ? 3 : 0,
+              // for `|  ` when guide is shown
+              rowPadding: i2.length + g2.length,
+              style: (d, f) => $(
+                d,
+                d.disabled ? "disabled" : f ? "active" : "inactive"
+              ),
+              maxItems: t2.maxItems,
+              output: t2.output
+            });
+            return [
+              ...i2,
+              ...O.map((d) => `${s}${d}`),
+              ...g2
+            ].join(`
+`);
+          }
+        }
+      }
+    }).prompt();
     confirm = (e) => {
       const a2 = e.active ?? "Yes", o = e.inactive ?? "No";
       return new r({
@@ -9394,11 +9677,11 @@ var init_dist6 = __esm({
 ${styleText2("gray", S_BAR)}` : ""}`;
             }
             default: {
-              const r2 = i2 ? `${styleText2("cyan", S_BAR)}  ` : "", g = i2 ? styleText2("cyan", S_BAR_END) : "";
+              const r2 = i2 ? `${styleText2("cyan", S_BAR)}  ` : "", g2 = i2 ? styleText2("cyan", S_BAR_END) : "";
               return `${s}${r2}${this.value ? `${styleText2("green", S_RADIO_ACTIVE)} ${a2}` : `${styleText2("dim", S_RADIO_INACTIVE)} ${styleText2("dim", a2)}`}${e.vertical ? i2 ? `
 ${styleText2("cyan", S_BAR)}  ` : `
 ` : ` ${styleText2("dim", "/")} `}${this.value ? `${styleText2("dim", S_RADIO_INACTIVE)} ${styleText2("dim", o)}` : `${styleText2("green", S_RADIO_ACTIVE)} ${o}`}
-${g}
+${g2}
 `;
             }
           }
@@ -9414,22 +9697,22 @@ ${g}
       message: (s = [], {
         symbol: e = styleText2("gray", S_BAR),
         secondarySymbol: r2 = styleText2("gray", S_BAR),
-        output: m = process.stdout,
+        output: m2 = process.stdout,
         spacing: l = 1,
         withGuide: c3
       } = {}) => {
         const t2 = [], o = c3 ?? settings.withGuide, f = o ? r2 : "", O = o ? `${e}  ` : "", u3 = o ? `${r2}  ` : "";
         for (let i2 = 0; i2 < l; i2++)
           t2.push(f);
-        const g = Array.isArray(s) ? s : s.split(`
+        const g2 = Array.isArray(s) ? s : s.split(`
 `);
-        if (g.length > 0) {
-          const [i2, ...y] = g;
+        if (g2.length > 0) {
+          const [i2, ...y] = g2;
           i2.length > 0 ? t2.push(`${O}${i2}`) : t2.push(o ? e : "");
           for (const p of y)
             p.length > 0 ? t2.push(`${u3}${p}`) : t2.push(o ? r2 : "");
         }
-        m.write(`${t2.join(`
+        m2.write(`${t2.join(`
 `)}
 `);
       },
@@ -9477,24 +9760,24 @@ ${styleText2("gray", S_BAR_END)}  ` : "";
         hard: true,
         trim: false
       }, i2 = wrapAnsi(o, e, a2).split(`
-`), c3 = i2.reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), u3 = i2.map(s).reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), g = e - (u3 - c3);
-      return wrapAnsi(o, g, a2);
+`), c3 = i2.reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), u3 = i2.map(s).reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), g2 = e - (u3 - c3);
+      return wrapAnsi(o, g2, a2);
     };
     note = (o = "", e = "", s) => {
-      const a2 = s?.output ?? process$1.stdout, i2 = s?.withGuide ?? settings.withGuide, c3 = s?.format ?? W, g = ["", ...C2(o, getColumns(a2) - 6, c3).split(`
+      const a2 = s?.output ?? process$1.stdout, i2 = s?.withGuide ?? settings.withGuide, c3 = s?.format ?? W, g2 = ["", ...C2(o, getColumns(a2) - 6, c3).split(`
 `).map(c3), ""], n3 = dist_default2(e), t2 = Math.max(
-        g.reduce((m, F) => {
+        g2.reduce((m2, F) => {
           const O = dist_default2(F);
-          return O > m ? O : m;
+          return O > m2 ? O : m2;
         }, 0),
         n3
-      ) + 2, h2 = g.map(
-        (m) => `${styleText2("gray", S_BAR)}  ${m}${" ".repeat(t2 - dist_default2(m))}${styleText2("gray", S_BAR)}`
+      ) + 2, h2 = g2.map(
+        (m2) => `${styleText2("gray", S_BAR)}  ${m2}${" ".repeat(t2 - dist_default2(m2))}${styleText2("gray", S_BAR)}`
       ).join(`
-`), T = i2 ? `${styleText2("gray", S_BAR)}
+`), T2 = i2 ? `${styleText2("gray", S_BAR)}
 ` : "", l$1 = i2 ? S_CONNECT_LEFT : S_CORNER_BOTTOM_LEFT;
       a2.write(
-        `${T}${styleText2("green", S_STEP_SUBMIT)}  ${styleText2("reset", e)} ${styleText2(
+        `${T2}${styleText2("green", S_STEP_SUBMIT)}  ${styleText2("reset", e)} ${styleText2(
           "gray",
           S_BAR_H.repeat(Math.max(t2 - n3 - 1, 1)) + S_CORNER_TOP_RIGHT
         )}
@@ -9513,18 +9796,18 @@ ${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
       errorMessage: C3,
       frames: M = unicode ? ["\u25D2", "\u25D0", "\u25D3", "\u25D1"] : ["\u2022", "o", "O", "0"],
       delay: O = unicode ? 80 : 120,
-      signal: g,
-      ...E
+      signal: g2,
+      ...E2
     } = {}) => {
-      const u3 = isCI(), h2 = isAccessible(E.accessible);
+      const u3 = isCI(), h2 = isAccessible(E2.accessible);
       let x, I, p = false, l = false, r2 = "", v, w = performance.now();
-      const y = getColumns(n3), F = E?.styleFrame ?? Z, S = (e) => {
+      const y = getColumns(n3), F = E2?.styleFrame ?? Z, S = (e) => {
         const s = e > 1 ? C3 ?? settings.messages.error : _ ?? settings.messages.cancel;
-        l = e === 1, p && (m(s, e), l && typeof b == "function" && b());
+        l = e === 1, p && (m2(s, e), l && typeof b == "function" && b());
       }, $ = () => S(2), a2 = () => S(1), H = () => {
-        process.on("uncaughtExceptionMonitor", $), process.on("unhandledRejection", $), process.on("SIGINT", a2), process.on("SIGTERM", a2), process.on("exit", S), g && g.addEventListener("abort", a2);
+        process.on("uncaughtExceptionMonitor", $), process.on("unhandledRejection", $), process.on("SIGINT", a2), process.on("SIGTERM", a2), process.on("exit", S), g2 && g2.addEventListener("abort", a2);
       }, B = () => {
-        process.removeListener("uncaughtExceptionMonitor", $), process.removeListener("unhandledRejection", $), process.removeListener("SIGINT", a2), process.removeListener("SIGTERM", a2), process.removeListener("exit", S), g && g.removeEventListener("abort", a2);
+        process.removeListener("uncaughtExceptionMonitor", $), process.removeListener("unhandledRejection", $), process.removeListener("SIGINT", a2), process.removeListener("SIGTERM", a2), process.removeListener("exit", S), g2 && g2.removeEventListener("abort", a2);
       }, R2 = () => {
         if (v === void 0) return;
         u3 && n3.write(`
@@ -9535,10 +9818,10 @@ ${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
         }).split(`
 `);
         s.length > 1 && n3.write(cursor.up(s.length - 1)), n3.write(cursor.to(0)), n3.write(erase.down());
-      }, L = (e) => e.replace(/\.+$/, ""), T = (e) => {
+      }, L = (e) => e.replace(/\.+$/, ""), T2 = (e) => {
         const s = (performance.now() - e) / 1e3, i2 = Math.floor(s / 60), t2 = Math.floor(s % 60);
         return i2 > 0 ? `[${i2}m ${t2}s]` : `[${t2}s]`;
-      }, N = E.withGuide ?? settings.withGuide, P = (e = "") => {
+      }, N = E2.withGuide ?? settings.withGuide, P2 = (e = "") => {
         if (p = true, l = false, r2 = L(e), w = performance.now(), H(), h2) {
           r2 !== "" && n3.write(`${r2}
 `), I = setInterval(() => {
@@ -9560,10 +9843,10 @@ ${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
           if (u3)
             o = `${t2}  ${r2}...`;
           else if (c3 === "timer")
-            o = `${t2}  ${r2} ${T(w)}`;
+            o = `${t2}  ${r2} ${T2(w)}`;
           else {
-            const j = ".".repeat(Math.floor(i2)).slice(0, 3);
-            o = `${t2}  ${r2}${j}`;
+            const j2 = ".".repeat(Math.floor(i2)).slice(0, 3);
+            o = `${t2}  ${r2}${j2}`;
           }
           const D = wrapAnsi(o, y, {
             hard: true,
@@ -9571,17 +9854,17 @@ ${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
           });
           n3.write(D), s = s + 1 < M.length ? s + 1 : 0, i2 = i2 < 4 ? i2 + 0.125 : 0;
         }, O);
-      }, m = (e = "", s = 0, i2 = false) => {
+      }, m2 = (e = "", s = 0, i2 = false) => {
         if (p) {
           if (p = false, l = s === 1, clearInterval(I), h2 || R2(), r2 = e ?? r2, !i2)
             if (h2) {
               const t2 = s === 1 ? _ ?? settings.messages.cancel : s === 2 ? C3 ?? settings.messages.error : "Done", o = r2 || t2;
-              c3 === "timer" ? n3.write(`${o} ${T(w)}
+              c3 === "timer" ? n3.write(`${o} ${T2(w)}
 `) : n3.write(`${o}
 `);
             } else {
               const t2 = s === 0 ? styleText2("green", S_STEP_SUBMIT) : s === 1 ? styleText2("red", S_STEP_CANCEL) : styleText2("red", S_STEP_ERROR);
-              c3 === "timer" ? n3.write(`${t2}  ${r2} ${T(w)}
+              c3 === "timer" ? n3.write(`${t2}  ${r2} ${T2(w)}
 `) : n3.write(`${t2}  ${r2}
 `);
             }
@@ -9589,14 +9872,14 @@ ${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
         }
       };
       return {
-        start: P,
-        stop: (e = "") => m(e, 0),
+        start: P2,
+        stop: (e = "") => m2(e, 0),
         message: (e = "") => {
           r2 = L(e ?? r2);
         },
-        cancel: (e = "") => m(e, 1),
-        error: (e = "") => m(e, 2),
-        clear: () => m("", 0, true),
+        cancel: (e = "") => m2(e, 1),
+        error: (e = "") => m2(e, 2),
+        clear: () => m2("", 0, true),
         get isCancelled() {
           return l;
         }
@@ -9616,11 +9899,11 @@ ${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
 `).map((d) => o(d)).join(`
 `) : o(t2);
     select = (t2) => {
-      const o = (n3, m) => {
+      const o = (n3, m2) => {
         if (n3 === void 0)
           return "";
         const s = n3.label ?? String(n3.value);
-        switch (m) {
+        switch (m2) {
           case "disabled":
             return `${styleText2("gray", S_RADIO_INACTIVE)} ${c2(s, (i2) => styleText2("gray", i2))}${n3.hint ? ` ${styleText2("dim", `(${n3.hint ?? "disabled"})`)}` : ""}`;
           case "selected":
@@ -9640,11 +9923,11 @@ ${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
         output: t2.output,
         initialValue: t2.initialValue,
         render() {
-          const n3 = t2.withGuide ?? settings.withGuide, m = `${symbol(this.state)}  `, s = `${symbolBar(this.state)}  `, i2 = wrapTextWithPrefix(
+          const n3 = t2.withGuide ?? settings.withGuide, m2 = `${symbol(this.state)}  `, s = `${symbolBar(this.state)}  `, i2 = wrapTextWithPrefix(
             t2.output,
             t2.message,
             s,
-            m
+            m2
           ), u3 = `${n3 ? `${styleText2("gray", S_BAR)}
 ` : ""}${i2}
 `;
@@ -9677,7 +9960,7 @@ ${styleText2("gray", S_BAR)}` : ""}`;
                 maxItems: t2.maxItems,
                 columnPadding: r2.length,
                 rowPadding: a2 + b,
-                style: (g, x) => o(g, g.disabled ? "disabled" : x ? "active" : "inactive")
+                style: (g2, x) => o(g2, g2.disabled ? "disabled" : x ? "active" : "inactive")
               }).join(`
 ${r2}`)}
 ${f}
@@ -10000,8 +10283,8 @@ async function searchMultiselect(options2) {
             const allSelectedLabels = [...lockedSection ? lockedSection.items.map((i2) => i2.label) : [], ...items.filter((item) => selected.has(item.value)).map((item) => item.label)];
             if (allSelectedLabels.length === 0) footerLines.push(`${S_BAR2}  ${pc.dim("Selected: (none)")}`);
             else {
-              const summary2 = allSelectedLabels.length <= 3 ? allSelectedLabels.join(", ") : `${allSelectedLabels.slice(0, 3).join(", ")} +${allSelectedLabels.length - 3} more`;
-              footerLines.push(`${S_BAR2}  ${pc.green("Selected:")} ${summary2}`);
+              const summary3 = allSelectedLabels.length <= 3 ? allSelectedLabels.join(", ") : `${allSelectedLabels.slice(0, 3).join(", ")} +${allSelectedLabels.length - 3} more`;
+              footerLines.push(`${S_BAR2}  ${pc.green("Selected:")} ${summary3}`);
             }
           }
           if (!searchable) {
@@ -10260,7 +10543,7 @@ async function searchSkills(query, owner2) {
     skills: exact,
     exactCount: exact.length
   };
-  const subqueries = terms.map((_, i2) => terms.filter((_2, j) => j !== i2).join(" "));
+  const subqueries = terms.map((_, i2) => terms.filter((_2, j2) => j2 !== i2).join(" "));
   const partialLists = await Promise.all(subqueries.map((q) => searchSkillsAPI(q, owner2)));
   const seen = new Set(exact.map((skill2) => skill2.slug));
   const candidates = /* @__PURE__ */ new Map();
@@ -10492,16 +10775,17 @@ function taskPicker(update2 = false) {
     if (typeof result === "symbol") return cancel2();
     return result.trim();
   }
-  async function choose(message, choices, hint = "", maxItems = 12) {
+  async function choose(message, choices, hint = "", maxItems = 12, searchable = false) {
     if (!tty && !update2) return missing(message, choices, hint);
     if (!choices.length) throw Error("no choices for " + message);
     if (tty) {
       start();
-      const result = await select({
+      const select2 = searchable ? autocomplete : select;
+      const result = await select2({
         message,
         options: choices.map((c3) => ({
           value: c3.value,
-          label: display2(c3.value),
+          label: display2(c3.title ?? c3.value),
           hint: display2(c3.label) || void 0
         })),
         maxItems
@@ -10583,8 +10867,8 @@ function taskPicker(update2 = false) {
     if (started) note(body, title);
     else console.error(body);
   }
-  function saved(message, args2) {
-    const command3 = ["sk", "codemode", "add", ...args2].map(shellArg).join(" ");
+  function saved(message, args2, run3 = false) {
+    const command3 = (run3 ? ["sk", "run", ...args2] : ["sk", "codemode", "add", ...args2]).map(shellArg).join(" ");
     if (started) {
       log.success(message);
       outro(command3);
@@ -10621,6 +10905,183 @@ var init_task_picker = __esm({
   }
 });
 
+// src/compose-picker.ts
+var compose_picker_exports = {};
+__export(compose_picker_exports, {
+  compose: () => compose
+});
+import { basename as basename8 } from "node:path";
+function commandWords(line) {
+  const words = [];
+  let word2 = "", quote3 = "", started = false;
+  for (let i2 = 0; i2 < line.length; i2++) {
+    const ch = line[i2];
+    if (!quote3 && /\s/.test(ch)) {
+      if (started) words.push(word2);
+      word2 = "";
+      started = false;
+    } else if (quote3 && ch === quote3) quote3 = "";
+    else if (!quote3 && (ch === "'" || ch === '"')) {
+      quote3 = ch;
+      started = true;
+    } else if (ch === "\\" && quote3 !== "'" && (!quote3 || /["\\]/.test(line[i2 + 1] ?? ""))) {
+      if (++i2 === line.length) throw Error("Finish the escaped argument.");
+      word2 += line[i2];
+      started = true;
+    } else {
+      word2 += ch;
+      started = true;
+    }
+  }
+  if (quote3) throw Error("Close the quoted argument.");
+  if (started) words.push(word2);
+  if (!words[0]) throw Error("Enter an executable name.");
+  return words;
+}
+function describe(source) {
+  if ("literal" in source) return JSON.stringify(source.literal);
+  if (source.firstLabel) return `first "${source.firstLabel}" in ${source.from}`;
+  if (source.afterWord) return `text after "${source.afterWord}"`;
+  return source.from === "input" ? "command text" : source.from;
+}
+function summary(call) {
+  if ("cli" in call) return call.cli.map(shellArg).join(" ") + "  \u2190  " + describe(call.stdin);
+  const args2 = Object.entries(call.args).map(([k, v]) => k + "=" + describe(v)).join(", ");
+  return call.as + " = " + call.tool + "(" + args2 + ")";
+}
+async function compose(name, ui, sources, inspect, preview, save3, existing) {
+  const options2 = [...sources, { value: "cli", title: "CLI command\u2026" }];
+  const calls = [...existing ?? []];
+  const pick = (first) => ui.choose("Choose a call for " + name, first ? [...options2, { value: "collection", title: "Add an MCP tool collection\u2026" }] : options2, "", 12, true);
+  const initial = calls.length ? void 0 : await pick(true);
+  if (initial === "collection") return false;
+  const tools = /* @__PURE__ */ new Map();
+  let sampleText = "";
+  async function sample(prefix) {
+    sampleText = await ui.ask("Command text to try", sampleText || void 0);
+    const approved = /* @__PURE__ */ new Set();
+    for (; ; ) {
+      try {
+        return await preview(prefix, sampleText, approved);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const token = /then pass --confirm (\S+)$/.exec(message)?.[1];
+        if (!token || approved.has(token)) throw error;
+        if (!await ui.consent("Run this trial? " + message.split(", then pass")[0])) return ui.cancel();
+        approved.add(token);
+      }
+    }
+  }
+  async function bind(field3, before, schema) {
+    const choices = [{ value: "text", title: "Command text" }, { value: "after", title: "Command text after a word\u2026" }];
+    before.forEach((call, index2) => {
+      choices.push({ value: "first:" + index2, title: "First labeled value in " + call.as + "\u2026" });
+      choices.push({ value: "result:" + index2, title: "Whole result of " + call.as });
+    });
+    choices.push({ value: "fixed", title: "Fixed value\u2026" });
+    for (; ; ) {
+      const choice2 = await ui.choose("Value for " + field3, choices);
+      if (choice2 === "text") return { from: "input" };
+      if (choice2 === "after") {
+        const word2 = await ui.ask("Leading command word");
+        if (/^\S+$/.test(word2)) return { from: "input", afterWord: word2 };
+        ui.note("Enter one word.", field3);
+        continue;
+      }
+      if (choice2 === "fixed") {
+        const value = await ui.ask("Fixed value for " + field3);
+        if (!isObject(schema) || !schema.type || schema.type === "string") return { literal: value };
+        try {
+          return { literal: JSON.parse(value) };
+        } catch {
+          ui.note("Enter a JSON value for this argument.", field3);
+          continue;
+        }
+      }
+      const index2 = Number(choice2.split(":")[1]);
+      const from = before[index2].as;
+      if (choice2.startsWith("result:")) return { from };
+      try {
+        const result2 = await sample(before.slice(0, index2 + 1));
+        const fields = [...labeledValues(result2)].map(([value, label]) => ({ value, label }));
+        if (fields.length) return { from, firstLabel: await ui.choose("Take the first value labeled", fields, "", 10, true) };
+        ui.note("This sample contains no labeled values. Try different command text or choose another source.", from);
+      } catch (error) {
+        if (error instanceof PickerCancelled) throw error;
+        ui.note(String(error), "Sample failed");
+      }
+    }
+  }
+  async function add2(source) {
+    let call;
+    if (source === "cli") {
+      const cli2 = commandWords(await ui.ask("Command and arguments"));
+      call = { as: basename8(cli2[0]), cli: cli2, stdin: await bind("stdin", calls) };
+    } else {
+      if (!tools.has(source)) tools.set(source, await ui.lookup("Reading " + source, () => inspect(source), (rows2) => rows2.length + " tools"));
+      const catalog2 = tools.get(source);
+      const method = await ui.choose("Tool from " + source, catalog2.map((t2) => ({ value: t2.name, label: t2.description?.split("\n")[0] })), "", 12, true);
+      const schema = catalog2.find((t2) => t2.name === method).inputSchema;
+      const fields = [...schema.required ?? []];
+      const optional = Object.keys(schema.properties ?? {}).filter((k) => !fields.includes(k));
+      if (optional.length) {
+        const include = await ui.choose("Optional arguments for " + method, [{ value: "skip", title: "Use tool defaults" }, { value: "select", title: "Choose arguments\u2026" }]);
+        if (include === "select") fields.push(...await ui.many("Include arguments", optional.map((value) => ({ value })), [], ""));
+      }
+      const args2 = /* @__PURE__ */ Object.create(null);
+      for (const field3 of fields) args2[field3] = await bind(field3, calls, schema.properties?.[field3]);
+      call = { as: method, tool: source + "." + method, args: args2 };
+    }
+    const base2 = call.as.replace(/[^a-z0-9_-]/gi, "-").replace(/^[^a-z0-9]+/i, "").slice(0, 120) || "result";
+    call.as = base2;
+    for (let n3 = 2; call.as === "input" || calls.some((c3) => c3.as === call.as); n3++) call.as = base2 + "-" + n3;
+    calls.push(call);
+  }
+  const { default: nodePlop } = await import("node-plop");
+  const plop = await nodePlop();
+  const generator = plop.setGenerator("compose", {
+    prompts: async () => {
+      if (initial) await add2(initial);
+      for (; ; ) {
+        ui.note(calls.map(summary).join("\n"), "/" + name);
+        const action = await ui.choose("What next?", [
+          { value: "save", title: "Save command" },
+          { value: "add", title: "Add another call" },
+          { value: "try", title: "Try command" },
+          { value: "back", title: "Redo last call" }
+        ]);
+        if (action === "save") return { calls };
+        if (action === "try") {
+          try {
+            ui.note(JSON.stringify(await sample(calls), null, 2)?.slice(0, 1500) ?? "", "Trial result");
+          } catch (e) {
+            if (e instanceof PickerCancelled) throw e;
+            ui.note(String(e), "Trial failed");
+          }
+        } else {
+          if (action === "back") calls.pop();
+          await add2(await pick(false));
+        }
+      }
+    },
+    actions: [(answers) => {
+      save3(readCalls(answers.calls));
+      return "Saved " + name;
+    }]
+  });
+  const result = await generator.runActions(await generator.runPrompts());
+  if (result.failures.length) throw Error(result.failures.map((f) => f.error ?? f.message).join("\n"));
+  return true;
+}
+var init_compose_picker = __esm({
+  "src/compose-picker.ts"() {
+    "use strict";
+    init_manifest_data();
+    init_composed_calls();
+    init_task_picker();
+  }
+});
+
 // src/codemode-author.ts
 var codemode_author_exports = {};
 __export(codemode_author_exports, {
@@ -10638,7 +11099,7 @@ import {
   statSync as statSync15,
   writeFileSync as writeFileSync13
 } from "node:fs";
-import { basename as basename8, dirname as dirname14, relative as relative6, resolve as resolve14 } from "node:path";
+import { basename as basename9, dirname as dirname14, relative as relative6, resolve as resolve14 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function releases(pkg) {
   if (!validPackage(pkg)) throw Error("expected an npm package name such as chrome-devtools-mcp");
@@ -10859,7 +11320,7 @@ async function findTool(query, ui, inspect, policies, exact) {
   if (unavailable.length) console.error("Could not read tools from " + unavailable.join(", "));
   if (!matches.length) throw Error("no available tool matches " + query);
   if (matches.length === 1 && !unavailable.length) return matches[0].value;
-  if (exact && !ui.tty) throw Error("specify a qualified tool: " + matches.map((m) => m.value).join(" or "));
+  if (exact && !ui.tty) throw Error("specify a qualified tool: " + matches.map((m2) => m2.value).join(" or "));
   return ui.choose("Choose the tool and source", matches, "Use --tool with a qualified name from this list.");
 }
 async function searchNpm(query, signal) {
@@ -10925,7 +11386,7 @@ async function selectSource(value, ui, task, policies, inspect, executable2) {
   if (!bins.length) throw Error(pkg + "@" + version2 + " does not publish a server executable");
   if (executable2 && !bins.includes(executable2))
     throw Error("unknown executable " + executable2 + "; choose from " + bins.join(", "));
-  pin.executable = executable2 ?? (bins.includes(basename8(pkg)) ? basename8(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
+  pin.executable = executable2 ?? (bins.includes(basename9(pkg)) ? basename9(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
     "Server executable",
     bins.map((value2) => ({ value: value2 })),
     "Supply --executable <name>."
@@ -11011,7 +11472,7 @@ async function chooseLibrary(flow, library2, choice2, ui, openResolver, policies
       "Library to remember:",
       library2 ?? "",
       "No libraries found",
-      async (query, signal) => query.trim() ? (await matches(query.trim(), signal)).map((m) => ({ name: m.id, source: m.title })) : []
+      async (query, signal) => query.trim() ? (await matches(query.trim(), signal)).map((m2) => ({ name: m2.id, source: m2.title })) : []
     );
     if (!row) return;
     library2 = row.query.trim();
@@ -11024,7 +11485,7 @@ async function chooseLibrary(flow, library2, choice2, ui, openResolver, policies
       throw Error("library ID is absent from this resolver result: " + choice2);
     choice2 ??= await ui.choose(
       "Save a library for " + library2,
-      rows2.map((m) => ({ value: m.id, label: m.title })),
+      rows2.map((m2) => ({ value: m2.id, label: m2.title })),
       "Supply --choice <library-id> from this list."
     );
   }
@@ -11049,6 +11510,25 @@ async function author(args2, policies, inspect, trial, openResolver) {
     const options2 = flags(args2.slice(2)), file = destination(), previous = read6(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = compositions().get(name);
+    if (ui.tty && args2.length === 2 && (!existing || existing.calls)) {
+      if (existing && existing.file !== file) throw Error("edit this task from its manifest directory: " + existing.file);
+      const { compose: compose2 } = await Promise.resolve().then(() => (init_compose_picker(), compose_picker_exports));
+      const saved2 = await compose2(name, ui, sourceChoices(), async (source) => {
+        const [scope, server] = source.split(":");
+        const entry3 = taskServers(scope).get(server);
+        if (!entry3) throw Error("unknown registered server " + source);
+        const policy = policies.get(server);
+        return (await inspect(server, entry3, !hasPorter())).filter((tool) => !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
+      }, (calls, input, confirmed) => trial(name, { file, steps: calls, calls }, input, confirmed, policies, false), (calls) => {
+        manifest.workflows = { ...manifest.workflows, [name]: { ...manifest.workflows?.[name], steps: calls } };
+        commitManifest(file, previous, manifest);
+      }, existing?.calls);
+      if (saved2) {
+        ui.saved(`Saved ${name} in ${file}`, [name], true);
+        return 0;
+      }
+    }
+    if (existing?.calls && options2.append) throw Error("add a call in the picker with sk codemode add " + name);
     if (options2.library && existing && !options2.from && !options2.steps.length) {
       if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
       if (options2.bindings || Object.keys(options2.defaults).length)
@@ -11103,7 +11583,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
         "Use sk codemode add " + name + " --from " + shellArg(source) + " --tool <name>. Repeat --tool to select several."
       );
       replay.push("--from", source);
-      if (src.pin?.executable && src.pin.executable !== basename8(src.pin.package))
+      if (src.pin?.executable && src.pin.executable !== basename9(src.pin.package))
         replay.push("--executable", src.pin.executable);
       for (const tool of selected) replay.push("--tool", tool);
       const oldRefs = base2 ? referencedTools(base2) : [];
@@ -11243,8 +11723,8 @@ async function author(args2, policies, inspect, trial, openResolver) {
       if (unresolved2.length) throw Error(unresolved2.join("\n") + "; supply --bindings");
     }
     if (mode === "tools" && steps.length > 1 && ui.started) {
-      const summary2 = flow.route === "context7-docs" ? "At setup: resolve-library-id finds libraries to save.\nAt run: query-docs receives the saved library ID and the question." : referencedTools(flow).join("\n");
-      ui.note(summary2, flow.route ? "How " + name + " looks up docs" : "Tools available to " + name);
+      const summary3 = flow.route === "context7-docs" ? "At setup: resolve-library-id finds libraries to save.\nAt run: query-docs receives the saved library ID and the question." : referencedTools(flow).join("\n");
+      ui.note(summary3, flow.route ? "How " + name + " looks up docs" : "Tools available to " + name);
     }
     if (!mode) {
       for (const step2 of steps.slice(base2?.steps.length ?? 0)) {
@@ -11337,7 +11817,7 @@ function outputFile() {
   mkdirSync17(resultDir(), { recursive: true, mode: 448 });
   return join25(resultDir(), randomUUID6() + ".json");
 }
-function summary(file) {
+function summary2(file) {
   if (statSync16(file).size <= 256 * 1024) {
     try {
       const result = JSON.parse(readFileSync25(file, "utf8"));
@@ -11356,7 +11836,7 @@ function summary(file) {
 function show(file, inline) {
   console.log(`${file} (${statSync16(file).size} bytes)`);
   if (inline) process.stdout.write(readFileSync25(file));
-  else console.log(summary(file));
+  else console.log(summary2(file));
 }
 function descriptor(config, server) {
   let r2;
@@ -11425,7 +11905,7 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
     exit = r2.status ?? 1;
     if (exit !== 0)
       throw Error(
-        `${server}.${tool} failed (${file}): ${summary(file) || String(r2.stderr ?? r2.error?.message ?? "").slice(0, 500)}`
+        `${server}.${tool} failed (${file}): ${summary2(file) || String(r2.stderr ?? r2.error?.message ?? "").slice(0, 500)}`
       );
     return file;
   } finally {
@@ -11640,11 +12120,11 @@ async function codeMode(command3, args2) {
         async (server, entry3, native2) => {
           mkdirSync17(stateDir(), { recursive: true, mode: 448 });
           dir ??= mkdtempSync3(join25(stateDir(), "cm-"));
-          const g = await gateway(dir, server, entry3, void 0, /* @__PURE__ */ new Set(), false, native2);
+          const g2 = await gateway(dir, server, entry3, void 0, /* @__PURE__ */ new Set(), false, native2);
           try {
-            return g.tools;
+            return g2.tools;
           } finally {
-            await g.native?.close();
+            await g2.native?.close();
           }
         },
         async (name, flow, input2, confirmed2, trialPolicies, displayResult) => {
@@ -11654,7 +12134,7 @@ async function codeMode(command3, args2) {
           try {
             return await runComposition(name, flow, input2, confirmed2, trialPolicies, connections, dir, void 0, void 0, displayResult);
           } finally {
-            await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
+            await Promise.allSettled([...connections.values()].map((g2) => g2.native?.close()));
           }
         },
         async (ref, lookupPolicies) => {
@@ -12115,29 +12595,29 @@ function adoptions(names) {
     }
   return moves;
 }
-function moveSkill(m) {
-  if (entry2(m.backup)) return;
-  if (!entry2(m.src) || treeDigest(m.src) !== m.digest) throw Error("Skill changed before adoption: " + m.src);
-  if (!entry2(m.dest)) {
-    mkdirSync18(dirname15(m.dest), { recursive: true });
-    const stage = m.dest + ".sk-" + randomUUID7();
+function moveSkill(m2) {
+  if (entry2(m2.backup)) return;
+  if (!entry2(m2.src) || treeDigest(m2.src) !== m2.digest) throw Error("Skill changed before adoption: " + m2.src);
+  if (!entry2(m2.dest)) {
+    mkdirSync18(dirname15(m2.dest), { recursive: true });
+    const stage = m2.dest + ".sk-" + randomUUID7();
     try {
-      cpSync2(m.src, stage, { recursive: true, verbatimSymlinks: true });
-      if (treeDigest(stage) !== m.digest) throw Error("Copy verification failed: " + m.src);
-      renameSync12(stage, m.dest);
+      cpSync2(m2.src, stage, { recursive: true, verbatimSymlinks: true });
+      if (treeDigest(stage) !== m2.digest) throw Error("Copy verification failed: " + m2.src);
+      renameSync12(stage, m2.dest);
     } finally {
       rmSync13(stage, { recursive: true, force: true });
     }
   }
-  if (treeDigest(m.dest) !== m.digest) throw Error("Library copy changed: " + m.dest);
-  mkdirSync18(dirname15(m.backup), { recursive: true, mode: 448 });
-  renameSync12(m.src, m.backup);
+  if (treeDigest(m2.dest) !== m2.digest) throw Error("Library copy changed: " + m2.dest);
+  mkdirSync18(dirname15(m2.backup), { recursive: true, mode: 448 });
+  renameSync12(m2.src, m2.backup);
 }
-function undoMove(m) {
-  if (!entry2(m.backup)) return;
-  if (entry2(m.src)) throw Error("Restore destination already exists: " + m.src);
-  renameSync12(m.backup, m.src);
-  rmdirSync4(dirname15(m.backup));
+function undoMove(m2) {
+  if (!entry2(m2.backup)) return;
+  if (entry2(m2.src)) throw Error("Restore destination already exists: " + m2.src);
+  renameSync12(m2.backup, m2.src);
+  rmdirSync4(dirname15(m2.backup));
 }
 function prepareFiles(names, manifest, desired) {
   const files4 = [];
@@ -12280,7 +12760,7 @@ async function setup(command3, args2) {
           rmSync13(c3.file + ".bak-sk-menu");
       }
       for (const l of r2.links) if (entry2(l)?.isSymbolicLink() && readlinkSync3(l) === r2.skillDir) rmSync13(l);
-      for (const m of r2.moves) undoMove(m);
+      for (const m2 of r2.moves) undoMove(m2);
       for (const { dest, digest: digest3, keep } of r2.moves)
         if (!keep && entry2(dest) && treeDigest(dest) === digest3) rmSync13(dest, { recursive: true });
       rmSync13(receipt2());
@@ -12356,7 +12836,7 @@ async function setup(command3, args2) {
     if (r2.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
     console.log("Set up " + r2.names.join(", ") + ". Library: " + (o.dir ?? o.repo ?? library));
     for (const f of r2.files) console.log("  configure " + f.file);
-    for (const m of r2.moves) console.log("  adopt " + m.src + " into " + m.dest + " (backup " + m.backup + ")");
+    for (const m2 of r2.moves) console.log("  adopt " + m2.src + " into " + m2.dest + " (backup " + m2.backup + ")");
     if (dry) return 0;
     if (!existsSync26(receipt2())) save(r2);
     if (command3 === "update" && r2.skillDir !== skillDir) {
@@ -12376,7 +12856,7 @@ async function setup(command3, args2) {
       save(r2);
     }
     for (const n3 of r2.names) mkdirSync18(agentHomes()[n3], { recursive: true });
-    for (const m of r2.moves) moveSkill(m);
+    for (const m2 of r2.moves) moveSkill(m2);
     for (const f of r2.files) if (read7(f.file) === f.before) put3(f.file, f.after);
     for (const l of r2.links)
       if (!entry2(l)) {
@@ -12463,13 +12943,13 @@ async function native(bin, args2, conversation, env4 = process.env) {
     for await (const line of lines) {
       messages.push(line);
       if (conversation) {
-        let m;
+        let m2;
         try {
-          m = JSON.parse(line);
+          m2 = JSON.parse(line);
         } catch {
           continue;
         }
-        if (conversation(send2, m)) {
+        if (conversation(send2, m2)) {
           child.kill();
           break;
         }
@@ -12577,7 +13057,7 @@ async function menu(agent, bin, s, rows2) {
       } catch {
         return {};
       }
-    }).find((m) => m.id === 2)?.result?.data ?? [];
+    }).find((m2) => m2.id === 2)?.result?.data ?? [];
     return {
       ok: lists.some(
         (l) => l.skills?.some((k) => [s.id, "lib:" + s.id].includes(k.name) && k.path?.includes("/plugins/cache/sk/lib/"))

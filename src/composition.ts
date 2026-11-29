@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { validLibraryId } from "./context7-task.ts";
+import { readCalls, runCalls, type Call } from "./composed-calls.ts";
 import { isObject } from "./manifest-data.ts";
 import { manifestLayers, validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
@@ -9,6 +10,7 @@ import type { McpTool } from "./codemode-worker.ts";
 export type Step = { tool: string } | { script: string } | { cli: string[] };
 export type Binding = string | string[] | Record<string, string>;
 export type Composition = {
+  calls?: Call[];
   mode?: "tools";
   defaults?: Record<string, string>;
   route?: "context7-docs";
@@ -61,7 +63,13 @@ export function compositions(layers = manifestLayers()) {
         throw Error(`invalid description for ${name}`);
       if (picker !== undefined && picker !== false && !validMcpName(picker)) throw Error(`invalid picker for ${name}`);
       if (result.has(name)) throw Error(`workflow ${name} already declared in ${result.get(name)!.file}`);
-      const steps = spec.steps.map(step);
+      const named = spec.steps.some(s => isObject(s) && Object.hasOwn(s, "as"));
+      const calls = named ? readCalls(spec.steps) : undefined;
+      if (calls && ["mode", "bindings", "defaults", "route", "libraries", "inputKey", "inputType"].some(key => spec[key] !== undefined))
+        throw Error("named calls specify their arguments beside each call");
+      const steps = calls
+        ? calls.map(call => step("tool" in call ? { tool: call.tool } : { cli: call.cli }))
+        : spec.steps.map(step);
       if (spec.mode !== undefined && (spec.mode !== "tools" || steps.some((s) => !("tool" in s))))
         throw Error(`invalid tool selection for ${name}`);
       if (
@@ -86,6 +94,7 @@ export function compositions(layers = manifestLayers()) {
       const bindings = validateBindings(spec.bindings ?? {}, steps.length);
       result.set(name, {
         file,
+        ...(calls && { calls }),
         steps,
         description,
         picker,
@@ -201,6 +210,13 @@ export async function executeComposition(
   call: (ref: string, input: unknown) => Promise<unknown>,
 ) {
   const cwd = dirname(flow.file);
+  if (flow.calls) {
+    for (const [i, call] of flow.calls.entries()) {
+      if ("cli" in call && !confirmed.has(name + ".step" + (i + 1)))
+        throw Error(`confirm host command ${JSON.stringify(call.cli)} in ${name}, then pass --confirm ${name}.step${i + 1}`);
+    }
+    return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin));
+  }
   const methods: McpTool[] = [];
   const lines = ["async (input) => { let value = input; const results = [];"];
   const handlers = new Map<string, (value: unknown) => unknown>();
