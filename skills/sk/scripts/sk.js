@@ -1657,6 +1657,12 @@ var init_codemode_runtime = __esm({
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { statSync as statSync6 } from "node:fs";
 import { dirname as dirname6, relative, resolve as resolve3 } from "node:path";
+function workflowMetadata(spec) {
+  const metadata = { ...spec };
+  delete metadata.steps;
+  for (const key2 of legacySettings) delete metadata[key2];
+  return metadata;
+}
 function toolReference(ref) {
   const match = /^(?:(mcporter|(?:claude|codex)(?:@[a-zA-Z0-9_-]+)?|cursor|opencode):)?([\w-]+)\.([\w-]+)$/.exec(ref);
   if (!match || !validMcpName(match[2]) || !validMcpName(match[3]))
@@ -1691,7 +1697,7 @@ function compositions(layers2 = manifestLayers()) {
       if (result.has(name)) throw Error(`workflow ${name} already declared in ${result.get(name).file}`);
       const named3 = spec.steps.some((s) => isObject(s) && Object.hasOwn(s, "as"));
       const calls = named3 ? readCalls(spec.steps) : void 0;
-      if (calls && ["mode", "bindings", "defaults", "route", "libraries", "inputKey", "inputType"].some((key2) => spec[key2] !== void 0))
+      if (calls && legacySettings.some((key2) => spec[key2] !== void 0))
         throw Error("named calls specify their arguments beside each call");
       const steps = calls ? calls.map((call) => step("tool" in call ? { tool: call.tool } : { cli: call.cli })) : spec.steps.map(step);
       if (spec.mode !== void 0 && (spec.mode !== "tools" || steps.some((s) => !("tool" in s))))
@@ -1870,6 +1876,7 @@ value = await transformStep.default(${values}); }`);
   );
   return result;
 }
+var legacySettings;
 var init_composition = __esm({
   "src/composition.ts"() {
     "use strict";
@@ -1877,6 +1884,7 @@ var init_composition = __esm({
     init_composed_calls();
     init_manifest_data();
     init_manifest_layers();
+    legacySettings = ["mode", "bindings", "defaults", "route", "libraries", "inputKey", "inputType"];
   }
 });
 
@@ -10951,7 +10959,14 @@ function summary(call) {
 }
 async function compose(name, ui, sources, inspect, preview, save3, existing) {
   const options2 = [...sources, { value: "cli", title: "CLI command\u2026" }];
-  const calls = [...existing ?? []];
+  const calls = [...existing?.calls ?? []];
+  const replacing = existing !== void 0 && !existing.calls;
+  const saveTitle = replacing ? "Replace /" + name : "Save command";
+  if (replacing) {
+    ui.start();
+    const current2 = existing.steps.map((step2) => "tool" in step2 ? step2.tool : "script" in step2 ? step2.script : step2.cli.map(shellArg).join(" "));
+    ui.note([...current2, "", "Choose new calls below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
+  }
   const pick = (first) => ui.choose("Choose a call for " + name, first ? [...options2, { value: "collection", title: "Add an MCP tool collection\u2026" }] : options2, "", 12, true);
   const initial = calls.length ? void 0 : await pick(true);
   if (initial === "collection") return false;
@@ -11045,7 +11060,7 @@ async function compose(name, ui, sources, inspect, preview, save3, existing) {
       for (; ; ) {
         ui.note(calls.map(summary).join("\n"), "/" + name);
         const action = await ui.choose("What next?", [
-          { value: "save", title: "Save command" },
+          { value: "save", title: saveTitle },
           { value: "add", title: "Add another call" },
           { value: "try", title: "Try command" },
           { value: "back", title: "Redo last call" }
@@ -11510,8 +11525,10 @@ async function author(args2, policies, inspect, trial, openResolver) {
     const options2 = flags(args2.slice(2)), file = destination(), previous = read6(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = compositions().get(name);
-    if (ui.tty && args2.length === 2 && (!existing || existing.calls)) {
-      if (existing && existing.file !== file) throw Error("edit this task from its manifest directory: " + existing.file);
+    if (existing && existing.file !== file) throw Error(`edit ${name} from its manifest directory: ${existing.file}`);
+    if (existing && !ui.tty && args2.length === 2)
+      throw Error(`task ${name} is saved in ${file}. Run sk codemode add ${name} in a terminal to edit it.`);
+    if (ui.tty && args2.length === 2) {
       const { compose: compose2 } = await Promise.resolve().then(() => (init_compose_picker(), compose_picker_exports));
       const saved2 = await compose2(name, ui, sourceChoices(), async (source) => {
         const [scope, server] = source.split(":");
@@ -11520,9 +11537,9 @@ async function author(args2, policies, inspect, trial, openResolver) {
         const policy = policies.get(server);
         return (await inspect(server, entry3, !hasPorter())).filter((tool) => !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
       }, (calls, input, confirmed) => trial(name, { file, steps: calls, calls }, input, confirmed, policies, false), (calls) => {
-        manifest.workflows = { ...manifest.workflows, [name]: { ...manifest.workflows?.[name], steps: calls } };
+        manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
-      }, existing?.calls);
+      }, existing);
       if (saved2) {
         ui.saved(`Saved ${name} in ${file}`, [name], true);
         return 0;
@@ -11530,7 +11547,6 @@ async function author(args2, policies, inspect, trial, openResolver) {
     }
     if (existing?.calls && options2.append) throw Error("add a call in the picker with sk codemode add " + name);
     if (options2.library && existing && !options2.from && !options2.steps.length) {
-      if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
       if (options2.bindings || Object.keys(options2.defaults).length)
         throw Error("configure the library separately from step bindings or defaults");
       const selection = await chooseLibrary(
@@ -11757,11 +11773,18 @@ async function author(args2, policies, inspect, trial, openResolver) {
         replay.push(...selection.flags);
       }
     }
-    const { file: unused, ...definition } = flow;
+    const { file: unused, ...settings2 } = flow;
     const saved = manifest.workflows?.[name];
+    const definition = { ...workflowMetadata(saved), ...settings2 };
     const comparable = saved?.route === "context7-docs" && definition.libraries ? { ...saved, libraries: definition.libraries } : saved;
-    if (!base2 && existing && (existing.file !== file || !isDeepStrictEqual2(comparable, definition)))
-      throw Error(`task ${name} already exists; use --append or edit ${existing.file}`);
+    if (!base2 && existing && !isDeepStrictEqual2(comparable, definition)) {
+      if (!ui.tty) throw Error(`task ${name} already exists in ${file}. Run sk codemode add ${name} in a terminal to replace it.`);
+      const action = await ui.choose(`Replace the saved /${name} command?`, [
+        { value: "keep", title: "Keep current command" },
+        { value: "replace", title: "Replace /" + name }
+      ]);
+      if (action === "keep") return 0;
+    }
     manifest.workflows = { ...manifest.workflows, [name]: definition };
     commitManifest(file, previous, manifest);
     ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, replay);

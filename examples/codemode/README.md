@@ -1,8 +1,10 @@
 # Code Mode and MCP examples
 
-Run the commands below from the repository root with Node 24 or later.
+These examples use Node 24 or later.
 
 ## Build two commands in an empty project
+
+Start in the project where you want the commands. This example repository already has a `docs` task with a saved library ID. If you build here, the picker shows its current calls first. Choose **Replace /docs** at the end to use your new calls, or press Esc to keep the saved task.
 
 Run `sk codemode add docs`. Pick `mcporter:context7`, then `resolve-library-id`. Choose **Command text** for both `query` and `libraryName`.
 
@@ -26,6 +28,8 @@ sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool q
 ```
 
 ## Try the saved tasks
+
+Run these from the example repository's root.
 
 ```sh
 sk run ticket-report T-17

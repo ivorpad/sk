@@ -24,6 +24,7 @@ import {
   registrationSteps,
   toolReference,
   validateBindings,
+  workflowMetadata,
   type Composition,
   type Step,
 } from "./composition.ts";
@@ -559,8 +560,10 @@ export async function author(
       previous = read(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = compositions().get(name);
-    if (ui.tty && args.length === 2 && (!existing || existing.calls)) {
-      if (existing && existing.file !== file) throw Error("edit this task from its manifest directory: " + existing.file);
+    if (existing && existing.file !== file) throw Error(`edit ${name} from its manifest directory: ${existing.file}`);
+    if (existing && !ui.tty && args.length === 2)
+      throw Error(`task ${name} is saved in ${file}. Run sk codemode add ${name} in a terminal to edit it.`);
+    if (ui.tty && args.length === 2) {
       const { compose } = await import("./compose-picker.ts");
       const saved = await compose(name, ui, sourceChoices(), async source => {
         const [scope, server] = source.split(":");
@@ -570,9 +573,9 @@ export async function author(
         return (await inspect(server, entry, !hasPorter())).filter(tool =>
           !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
       }, (calls, input, confirmed) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false), calls => {
-        manifest.workflows = { ...manifest.workflows, [name]: { ...manifest.workflows?.[name], steps: calls } };
+        manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
-      }, existing?.calls);
+      }, existing);
       if (saved) {
         ui.saved(`Saved ${name} in ${file}`, [name], true);
         return 0;
@@ -580,7 +583,6 @@ export async function author(
     }
     if (existing?.calls && options.append) throw Error("add a call in the picker with sk codemode add " + name);
     if (options.library && existing && !options.from && !options.steps.length) {
-      if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
       if (options.bindings || Object.keys(options.defaults).length)
         throw Error("configure the library separately from step bindings or defaults");
       const selection = await chooseLibrary(
@@ -838,13 +840,19 @@ export async function author(
         replay.push(...selection.flags);
       }
     }
-    const { file: unused, ...definition } = flow;
+    const { file: unused, ...settings } = flow;
     const saved = manifest.workflows?.[name];
+    const definition = { ...workflowMetadata(saved), ...settings };
     // Repeating the tool selection can add or change a library on the same docs task.
     const comparable =
       saved?.route === "context7-docs" && definition.libraries ? { ...saved, libraries: definition.libraries } : saved;
-    if (!base && existing && (existing.file !== file || !isDeepStrictEqual(comparable, definition)))
-      throw Error(`task ${name} already exists; use --append or edit ${existing.file}`);
+    if (!base && existing && !isDeepStrictEqual(comparable, definition)) {
+      if (!ui.tty) throw Error(`task ${name} already exists in ${file}. Run sk codemode add ${name} in a terminal to replace it.`);
+      const action = await ui.choose(`Replace the saved /${name} command?`, [
+        { value: "keep", title: "Keep current command" }, { value: "replace", title: "Replace /" + name },
+      ]);
+      if (action === "keep") return 0;
+    }
     manifest.workflows = { ...manifest.workflows, [name]: definition };
     commitManifest(file, previous, manifest);
     ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, replay);

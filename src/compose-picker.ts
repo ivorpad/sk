@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { isObject } from "./manifest-data.ts";
 import { labeledValues, readCalls, type Call, type Source } from "./composed-calls.ts";
 import type { McpTool } from "./codemode-worker.ts";
+import type { Composition } from "./composition.ts";
 import { PickerCancelled, shellArg, type Choice, type taskPicker } from "./task-picker.ts";
 
 type UI = ReturnType<typeof taskPicker>;
@@ -47,10 +48,18 @@ export async function compose(
   inspect: (source: string) => Promise<McpTool[]>,
   preview: Preview,
   save: (calls: Call[]) => void,
-  existing?: Call[],
+  existing?: Composition,
 ) {
   const options = [...sources, { value: "cli", title: "CLI command…" }];
-  const calls = [...(existing ?? [])];
+  const calls = [...(existing?.calls ?? [])];
+  const replacing = existing !== undefined && !existing.calls;
+  const saveTitle = replacing ? "Replace /" + name : "Save command";
+  if (replacing) {
+    ui.start();
+    const current = existing.steps.map(step =>
+      "tool" in step ? step.tool : "script" in step ? step.script : step.cli.map(shellArg).join(" "));
+    ui.note([...current, "", "Choose new calls below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
+  }
   const pick = (first: boolean) => ui.choose("Choose a call for " + name, first
     ? [...options, { value: "collection", title: "Add an MCP tool collection…" }] : options, "", 12, true);
   const initial = calls.length ? undefined : await pick(true);
@@ -145,7 +154,7 @@ export async function compose(
       for (;;) {
         ui.note(calls.map(summary).join("\n"), "/" + name);
         const action = await ui.choose("What next?", [
-          {value:"save", title:"Save command"}, {value:"add", title:"Add another call"},
+          {value:"save", title:saveTitle}, {value:"add", title:"Add another call"},
           {value:"try", title:"Try command"}, {value:"back", title:"Redo last call"},
         ]);
         if (action === "save") return { calls };

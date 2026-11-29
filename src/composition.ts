@@ -24,6 +24,16 @@ export type Composition = {
   picker?: string | false;
 };
 
+const legacySettings = ["mode", "bindings", "defaults", "route", "libraries", "inputKey", "inputType"] as const;
+
+// Keep the alias, description and any project annotations when redefining a task.
+export function workflowMetadata(spec?: Record<string, unknown>) {
+  const metadata = { ...spec };
+  delete metadata.steps;
+  for (const key of legacySettings) delete metadata[key];
+  return metadata;
+}
+
 export function toolReference(ref: string) {
   const match = /^(?:(mcporter|(?:claude|codex)(?:@[a-zA-Z0-9_-]+)?|cursor|opencode):)?([\w-]+)\.([\w-]+)$/.exec(ref);
   if (!match || !validMcpName(match[2]) || !validMcpName(match[3]))
@@ -65,7 +75,7 @@ export function compositions(layers = manifestLayers()) {
       if (result.has(name)) throw Error(`workflow ${name} already declared in ${result.get(name)!.file}`);
       const named = spec.steps.some(s => isObject(s) && Object.hasOwn(s, "as"));
       const calls = named ? readCalls(spec.steps) : undefined;
-      if (calls && ["mode", "bindings", "defaults", "route", "libraries", "inputKey", "inputType"].some(key => spec[key] !== undefined))
+      if (calls && legacySettings.some(key => spec[key] !== undefined))
         throw Error("named calls specify their arguments beside each call");
       const steps = calls
         ? calls.map(call => step("tool" in call ? { tool: call.tool } : { cli: call.cli }))
