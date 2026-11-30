@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, symlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -61,6 +61,54 @@ test("setup dry-run, adoption, update and uninstall restore config and the origi
   ])
     assert.equal(existsSync(join(root, p)), false, p);
 });
+for (const scenario of ["missing backup", "edited backup", "edited harness", "harness linked to library", "a second harness copy"]) {
+  test("uninstall keeps the original adopted skill with " + scenario, (t) => {
+    const root = mkdtempSync(join(tmpdir(), "sk-adoption-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const env = { HOME: root, PATH: bin, SK_STATE: join(root, "state"),
+      SK_MANIFEST: join(root, "manifest.json"), SKILLS_HOME: join(root, "library") };
+    function run(...args) {
+      const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    }
+    const harness = join(root, ".claude", "skills", "sample");
+    const libraryCopy = join(env.SKILLS_HOME, "sample");
+    const shared = join(root, ".agents", "skills", "sample");
+    mkdirSync(harness, { recursive: true });
+    writeFileSync(join(harness, "SKILL.md"), "---\nname: sample\ndescription: sample\n---\n");
+    writeFileSync(join(harness, "notes.txt"), "original");
+    if (scenario === "a second harness copy") cpSync(harness, shared, { recursive: true });
+    run("setup", "--adopt");
+    const { moves } = JSON.parse(readFileSync(join(env.SK_STATE, "setup.json"), "utf8"));
+    const move = moves.find((m) => m.src.endsWith(join(".claude", "skills", "sample")));
+    if (scenario === "edited backup") writeFileSync(join(move.backup, "notes.txt"), "edited");
+    else rmSync(move.backup, { recursive: true });
+    if (scenario === "edited harness") {
+      mkdirSync(harness);
+      writeFileSync(join(harness, "notes.txt"), "edited");
+    }
+    if (scenario === "harness linked to library") {
+      rmSync(dirname(harness), { recursive: true });
+      symlinkSync(env.SKILLS_HOME, dirname(harness), "dir");
+    }
+    const message = run("uninstall");
+    run("uninstall");
+    if (scenario === "a second harness copy") {
+      assert.equal(readFileSync(join(shared, "notes.txt"), "utf8"), "original");
+      assert.equal(existsSync(libraryCopy), false);
+      assert.ok(!message.includes("Kept adopted skill at " + libraryCopy));
+      return;
+    }
+    assert.equal(readFileSync(join(libraryCopy, "notes.txt"), "utf8"), "original");
+    assert.ok(message.includes("Kept adopted skill at " + libraryCopy));
+    if (scenario.startsWith("edited")) assert.equal(readFileSync(join(harness, "notes.txt"), "utf8"), "edited");
+  });
+}
+
 test("the shared service unit listens on loopback", () => {
   assert.match(serviceUnit("darwin", 7340).text, /127\.0\.0\.1:7340/);
 });

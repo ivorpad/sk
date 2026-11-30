@@ -58,6 +58,7 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { adaptation, materialize } from "./adapt.mjs";
 import { stamp } from "./stamp.mjs";
 import { library, skillsIn } from "./library.ts";
@@ -65,6 +66,7 @@ import { agentHomes, dataDir, manifestPath, stateDir as stateFolder } from "./pa
 import { selections } from "./bundles.mjs";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { layerFiles } from "./manifest-layers.ts";
+import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { refresh } from "./skill.mjs";
 import { Refusal } from "./source.mjs";
 import { catalog, layers, tilde, unique } from "./sources.mjs";
@@ -406,6 +408,40 @@ function expose(manifest, sources, { dry }) {
   return said;
 }
 
+// Carry only the selection changes into the latest manifest. A picker may have saved during a fetch.
+function mergeSelections(current, before, after) {
+  let merged = current;
+  for (const key of ["skills", "bundles"]) {
+    if (isDeepStrictEqual(before[key], after[key]) || isDeepStrictEqual(current[key], after[key])) continue;
+    if (!isDeepStrictEqual(current[key], before[key]))
+      throw Error("The " + key + " selection changed during sync. Retry the command.");
+    if (merged === current) merged = { ...current };
+    merged[key] = after[key];
+  }
+  return merged;
+}
+
+function commitSelections(p, file, original, workflowMenus, install) {
+  let desired = p.manifest;
+  // Earlier manifests kept stamps in each skill. The lock file now holds them.
+  if (Object.values(desired.skills ?? {}).some((entry) => "digest" in entry)) {
+    const skills = Object.fromEntries(Object.entries(desired.skills).map(([name, entry]) => {
+      const drop = ["version", "dirty", "digest"];
+      if (p.skills.find((s) => s.name === name)?.alone) drop.push("path");
+      return [name, Object.fromEntries(Object.entries(entry).filter(([key]) => !drop.includes(key)))];
+    }));
+    desired = { ...desired, skills };
+  }
+  if (desired === original) return install(workflowMenus);
+  return withManifestLock(file, (target) => {
+    const current = JSON.parse(readFileSync(target, "utf8"));
+    const merged = mergeSelections(current, original, desired);
+    const plans = planWorkflowMenus(file, current.agents);
+    if (merged === current) install(plans);
+    else writeManifest(target, merged, { beforeRename: () => install(plans) });
+  });
+}
+
 function apply(p, manifestFile, stateFile, stateDir) {
   // The state file is written even when a step fails, so a link made before
   // the failure is still known to be sync's.
@@ -429,16 +465,6 @@ function apply(p, manifestFile, stateFile, stateDir) {
   }
   const lockFile = p.scope?.lockFile ?? lockPath(real(manifestFile));
   if (JSON.stringify(readJson(lockFile, null)) !== JSON.stringify(p.locked)) writeJson(lockFile, p.locked);
-  // A manifest stamped by an earlier sk gives its stamps up to the lock file.
-  const stamped = Object.values(p.manifest.skills ?? {}).some((e) => "digest" in e);
-  if (stamped && !p.scope) {
-    // "path" goes too, unless it is what tells two skills of one name apart.
-    for (const [name, entry] of Object.entries(p.manifest.skills)) {
-      const drop = ["version", "dirty", "digest", ...(p.skills.find((s) => s.name === name)?.alone ? ["path"] : [])];
-      p.manifest.skills[name] = Object.fromEntries(Object.entries(entry).filter(([k]) => !drop.includes(k)));
-    }
-    writeJson(real(manifestFile), p.manifest);
-  }
 
   const changed = new Set([...p.stamps.map((s) => s.skill), ...p.copies.map((c) => c.skill)]);
   const ts = new Date().toISOString();
@@ -541,31 +567,33 @@ export function quietly(options = {}) {
 }
 
 // A sync for add and remove: it prints what changed and returns the exit code.
-export function now() {
-  return locked(false, () => run({ manifestFile: manifestPath(), say: (line) => console.log(line) }));
+export function now(selection) {
+  return locked(false, () => run({ manifestFile: manifestPath(), selection, say: (line) => console.log(line) }));
 }
 
-function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (m) => process.stderr.write(`sk: ${m}\n`) }) {
+function run({ dry, unattended, frozen, prune, manifestFile, selection, json, say, fail = (m) => process.stderr.write(`sk: ${m}\n`) }) {
   const stateDir = stateFolder();
   const stateFile = join(stateDir, "sync.json");
   let sources = [];
   const done = () => sources.forEach((l) => l.done());
-  let p;
+  let p, original;
   const scopes = [];
   let workflowMenus;
   try {
     if (!existsSync(manifestFile)) {
-      const projectWorkflows = manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
+      const projectWorkflows = !selection && manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
       if (!projectWorkflows.length) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
       const notes = applyWorkflowMenus(projectWorkflows, dry);
       if (json) say(JSON.stringify({ dryRun: Boolean(dry), notes }));
       else for (const note of notes) say(note);
       return 0;
     }
-    const manifest = readJson(manifestFile);
+    original = readJson(manifestFile);
+    const manifest = selection ? mergeSelections(original, selection.before, selection.after) : original;
+    const target = real(manifestFile);
     workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state = readJson(stateFile, { links: [] });
-    const lock = readJson(lockPath(real(manifestFile)), {});
+    const lock = readJson(lockPath(target), {});
     const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
     sources = layers(manifest, lock, { dry, unattended, frozen, timeout });
     const known = new Map(sources.map(layer => [layer.name,skillsIn(layer.root)]));
@@ -576,7 +604,10 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
       if (name === "user") continue;
       const root = dirname(resolve(file));
       const byRoot = groups.get(root) ?? [];
-      if (existsSync(file)) byRoot.push({name,file,value:readJson(file)});
+      if (existsSync(file)) {
+        const value = selection && real(file) === target ? manifest : readJson(file);
+        byRoot.push({ name, file, value });
+      }
       groups.set(root,byRoot);
     }
     for (const [root,configs] of groups) {
@@ -636,7 +667,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
     fail(e.message);
     return 1;
   }
-  try {
+  function install(plans) {
     if (!dry) {
       receipts = apply(p, manifestFile, stateFile, stateDir);
       for (const section of scopes) receipts += apply(section,manifestFile,section.stateFile,stateDir);
@@ -644,7 +675,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
     for (const section of scopes) for (const key of ["skills","removals","links","skips","reach","stamps","clashes","copies","stale","refused","hidden"])
       p[key].push(...section[key]);
     p.notes = expose(p.manifest, sources, { dry });
-    p.notes.push(...applyWorkflowMenus(workflowMenus, dry));
+    p.notes.push(...applyWorkflowMenus(plans, dry));
     p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }));
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
@@ -654,6 +685,10 @@ function run({ dry, unattended, frozen, prune, manifestFile, json, say, fail = (
         if (was === "edited") p.notes.push(`${s.dir} was edited after sk generated it; sk skill write --force replaces it`);
       }
     }
+  }
+  try {
+    if (dry) install(workflowMenus);
+    else commitSelections(p, manifestFile, original, workflowMenus, install);
   } catch (e) {
     fail(`sync stopped part way: ${e.message}. Fix that and run it again; it picks up where it stopped`);
     return 1;

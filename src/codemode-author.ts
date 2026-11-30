@@ -1,16 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import { draftBindings, missingBindings, positionalField } from "./task-bindings.ts";
 import { PickerCancelled, shellArg, taskPicker as picker, type Choice } from "./task-picker.ts";
@@ -44,6 +33,7 @@ import type { McpTool } from "./codemode-worker.ts";
 import type { Trace } from "./composed-calls.ts";
 import type { ServerEntry } from "./mcp-client.ts";
 import { manifestPath } from "./paths.ts";
+import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { isObject } from "./manifest-data.ts";
 import { applyWorkflowMenus, planWorkflowMenus, type PickerCleanup } from "./workflow-menus.ts";
 
@@ -92,12 +82,7 @@ function destination() {
 }
 
 function commitManifest(file: string, previous: string | undefined, value: object | undefined, cleanup?: PickerCleanup) {
-  mkdirSync(dirname(file), { recursive: true });
-  const target = existsSync(file) ? realpathSync(file) : file;
-  const tmp = target + "." + randomUUID() + ".tmp",
-    lock = target + ".codemode-lock";
-  mkdirSync(lock, { mode: 0o700 });
-  try {
+  return withManifestLock(file, (target) => {
     if (read(file) !== previous) throw Error(`manifest changed during the picker, retry: ${file}`);
     const layers = layerFiles()
       .filter(([, path]) => (path === file && value !== undefined) || existsSync(path))
@@ -110,15 +95,13 @@ function commitManifest(file: string, previous: string | undefined, value: objec
     const agents = layers.find((l) => l.name === "user")?.value.agents;
     const plans = planWorkflowMenus(manifestPath(), agents, false, layers, cleanup);
     const dropEmpty = cleanup && value && !Object.keys(value).length && !lstatSync(file).isSymbolicLink();
-    if (value && !dropEmpty)
-      writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", {
-        mode: previous === undefined ? 0o600 : statSync(file).mode,
-        flag: "wx",
-      });
     // Keep the old definition available for retry until its picker files have been pruned.
-    if (cleanup) applyWorkflowMenus(plans, false);
-    if (dropEmpty) rmSync(target);
-    else if (value) renameSync(tmp, target);
+    const prune = cleanup ? () => applyWorkflowMenus(plans, false) : undefined;
+    if (value && !dropEmpty) writeManifest(target, value, { beforeRename: prune });
+    else {
+      prune?.();
+      if (dropEmpty) rmSync(target);
+    }
     if (!cleanup) {
       try {
         applyWorkflowMenus(plans, false);
@@ -127,10 +110,7 @@ function commitManifest(file: string, previous: string | undefined, value: objec
       }
     }
     return plans.reduce((total, plan) => total + plan.actions.length, 0);
-  } finally {
-    rmSync(tmp, { force: true });
-    rmSync(lock, { recursive: true, force: true });
-  }
+  });
 }
 
 function removeTask(id: string) {

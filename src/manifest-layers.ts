@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isObject } from "./manifest-data.ts";
 import { manifestPath } from "./paths.ts";
@@ -37,7 +37,12 @@ export function layerFiles(user = manifestPath(), cwd = process.cwd()) {
   ];
   if (existsSync(join(root, ".git"))) files.unshift(["repository", join(root, ".sk.json")]);
   const seen = new Set<string>();
-  return files.filter(([, file]) => !seen.has(resolve(file)) && seen.add(resolve(file)));
+  return files.filter(([, file]) => {
+    const target = existsSync(file) ? realpathSync(file) : resolve(file);
+    if (seen.has(target)) return false;
+    seen.add(target);
+    return true;
+  });
 }
 
 export function manifestLayers(user = manifestPath(), cwd = process.cwd()): ManifestLayer[] {

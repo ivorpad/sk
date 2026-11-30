@@ -24,6 +24,7 @@ import { cliPath } from "./distribution.ts";
 import { parse, modify, applyEdits } from "jsonc-parser";
 import { AGENTS } from "./launch.mjs";
 import { agentHomes, stateDir, manifestPath } from "./paths.ts";
+import { withManifestLock } from "./manifest-file.ts";
 import { library } from "./library.ts";
 import { installHooks, hookReceipt } from "./hook-install.mjs";
 import { sync, lockPath } from "./sync.mjs";
@@ -203,6 +204,27 @@ function undoMove(m) {
   renameSync(m.backup, m.src);
   rmdirSync(dirname(m.backup));
 }
+function restoreAdoptions(moves) {
+  for (const move of moves) undoMove(move);
+  // Several harnesses can share one library copy. Finish every restore before cleaning it up.
+  for (const [dest, owners] of Map.groupBy(moves, (move) => move.dest)) {
+    const libraryCopy = entry(dest);
+    if (!libraryCopy) continue;
+    const { digest } = owners[0];
+    if (libraryCopy.isDirectory() && !owners.some((move) => move.keep) && treeDigest(dest) === digest) {
+      const restored = owners.some(({ src }) => {
+        const copy = entry(src);
+        return copy?.isDirectory() && (copy.dev !== libraryCopy.dev || copy.ino !== libraryCopy.ino)
+          && treeDigest(src) === digest;
+      });
+      if (restored) {
+        rmSync(dest, { recursive: true });
+        continue;
+      }
+    }
+    console.log("Kept adopted skill at " + dest);
+  }
+}
 function prepareFiles(names, manifest, desired) {
   const files = [];
   function json(file, patches, owned = false) {
@@ -249,6 +271,12 @@ function prepareFiles(names, manifest, desired) {
     }
   }
   return files;
+}
+function changeSetupFiles(files, change) {
+  for (const f of files) {
+    if (f.file === manifestPath()) withManifestLock(f.file, () => change(f));
+    else change(f);
+  }
 }
 function undoFile(f) {
   const now = read(f.file);
@@ -345,7 +373,7 @@ export async function setup(command, args) {
         put(syncState, !state.links.length && !r.hadSyncState ? null : JSON.stringify(state, null, 2) + "\n");
       }
       const exactCodex = r.codex && Object.hasOwn(r.codex, "installed") && read(r.codex.file) === r.codex.installed;
-      for (const f of [...r.files].reverse()) undoFile(f);
+      changeSetupFiles([...r.files].reverse(), undoFile);
       applyWorkflowMenus(planWorkflowMenus(manifestPath(), undefined, true), false);
       menus(orig, catalog(), {
         dry: false,
@@ -362,9 +390,7 @@ export async function setup(command, args) {
           rmSync(c.file + ".bak-sk-menu");
       }
       for (const l of r.links) if (entry(l)?.isSymbolicLink() && readlinkSync(l) === r.skillDir) rmSync(l);
-      for (const m of r.moves) undoMove(m);
-      for (const { dest, digest, keep } of r.moves)
-        if (!keep && entry(dest) && treeDigest(dest) === digest) rmSync(dest, { recursive: true });
+      restoreAdoptions(r.moves);
       rmSync(receipt());
       console.log("Restored setup-managed files. Restart open agent sessions.");
       return 0;
@@ -463,7 +489,9 @@ export async function setup(command, args) {
     }
     for (const n of r.names) mkdirSync(agentHomes()[n], { recursive: true });
     for (const m of r.moves) moveSkill(m);
-    for (const f of r.files) if (read(f.file) === f.before) put(f.file, f.after);
+    changeSetupFiles(r.files, (f) => {
+      if (read(f.file) === f.before) put(f.file, f.after);
+    });
     for (const l of r.links)
       if (!entry(l)) {
         mkdirSync(dirname(l), { recursive: true });

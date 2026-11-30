@@ -3,7 +3,7 @@
 // add and remove, and the launcher. Remotes are bare repositories on disk.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -208,6 +208,51 @@ test("add and remove install in every agent's folder at once, and a skill that c
   for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["deploy"], agent);
   assert.equal(w.sk("remove", "never-added").status, 2);
 });
+
+for (const operation of ["add", "remove"]) {
+  for (const cloneSucceeds of [false, true]) {
+    test(`a task saved while sk ${operation} fetches survives a ${cloneSucceeds ? "successful" : "failed"} sync`, (t) => {
+      const w = world();
+      t.after(() => rmSync(w.root, { recursive: true, force: true }));
+      mkdirSync(join(w.root, ".git"));
+      const projectFile = join(w.root, ".sk.json");
+      if (operation === "remove") symlinkSync(w.manifest, projectFile);
+      else w.manifest = projectFile;
+      const originalSkill = { tier: "core", path: "known", version: "old", dirty: false, digest: "old" };
+      const sample = { tier: "core" };
+      const skills = operation === "add" ? { known: originalSkill } : { known: originalSkill, sample };
+      const remote = cloneSucceeds
+        ? repo(w.root, "team", (dir) => { skill(dir, "known"); skill(dir, "sample"); }).remote
+        : join(w.root, "missing.git");
+      w.write({ skills, agents: ["claude"], sources: [{ name: "team", repo: remote }] });
+      const bin = join(w.root, "bin");
+      mkdirSync(bin);
+      w.env = { SK_MANIFEST: w.manifest, PATH: bin + delimiter + process.env.PATH, TEST_PATH: process.env.PATH,
+        TEST_NODE: process.execPath, TEST_CLI: SK, TEST_SAVED: join(w.root, "save.log") };
+      // Run the second CLI while the first is inside clone, with no timing assumptions.
+      writeFileSync(join(bin, "git"), `#!/bin/sh
+export PATH="$TEST_PATH"
+if [ "$1" = clone ]; then
+  "$TEST_NODE" "$TEST_CLI" codemode add daily --cli cat > "$TEST_SAVED" || exit 73
+fi
+exec git "$@"
+`, { mode: 0o755 });
+      const result = w.sk(operation, "sample");
+      assert.match(readFileSync(w.env.TEST_SAVED, "utf8"), /Saved daily/);
+      assert.equal(result.status, cloneSucceeds ? 0 : 1, result.stderr);
+      if (!cloneSucceeds) assert.match(result.stderr, /could not clone/);
+      const job = w.sk("run", "daily", "two words", "--confirm", "daily.step1");
+      assert.equal(job.status, 0, job.stderr);
+      const resultFile = job.stdout.split("\n")[0].replace(/ \(\d+ bytes\)$/, "");
+      assert.equal(JSON.parse(readFileSync(resultFile, "utf8")), "two words");
+      const expected = cloneSucceeds ? { known: { tier: "core" } } : { ...skills };
+      if (cloneSucceeds && operation === "add") expected.sample = sample;
+      assert.deepEqual(w.read().skills, expected);
+      if (operation === "remove") assert.ok(lstatSync(projectFile).isSymbolicLink());
+      assert.match(readFileSync(join(w.root, ".claude", "commands", "daily", "SKILL.md"), "utf8"), /sk run daily/);
+    });
+  }
+}
 
 // A stand-in for an agent: it records its arguments and the skills it would find, then exits as told.
 function fakeAgent(w, name) {

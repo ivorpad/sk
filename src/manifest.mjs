@@ -1,8 +1,8 @@
 // sk init, add and remove: the manifest and the agents' hooks, without editing JSON by hand.
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { bundleNames } from "./bundles.mjs";
 import { manifestPath } from "./paths.ts";
+import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { installHooks } from "./hook-install.mjs";
 import { installRecord } from "./telemetry.mjs";
 import { now } from "./sync.mjs";
@@ -14,13 +14,7 @@ function fail(message) {
   return 2;
 }
 
-function writeJson(file, value) {
-  mkdirSync(dirname(file), { recursive: true });
-  // Through a link, so a manifest kept in a dotfiles folder stays a link.
-  const target = existsSync(file) ? realpathSync(file) : file;
-  writeFileSync(`${target}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(`${target}.tmp`, target);
-}
+const read = (file) => existsSync(file) ? readFileSync(file, "utf8") : undefined;
 
 // A flag's value, removed from args. Undefined when the flag is absent.
 function take(args, flag) {
@@ -46,7 +40,8 @@ export function init(args) {
     return fail("usage: init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]");
   }
   const file = manifestPath();
-  const manifest = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { version: 1, skills: {} };
+  const text = read(file);
+  const manifest = text === undefined ? { version: 1, skills: {} } : JSON.parse(text);
   const before = JSON.stringify(manifest);
   if (repo || dir || ref) {
     // An earlier manifest's single "source" becomes the first of "sources".
@@ -61,8 +56,11 @@ export function init(args) {
     if (ref) delete source.branch;
     if (!source.repo && !source.dir) return fail(`source ${called} needs --repo or --dir`);
   }
-  if (!existsSync(file) || JSON.stringify(manifest) !== before) {
-    writeJson(file, manifest);
+  if (text === undefined || JSON.stringify(manifest) !== before) {
+    withManifestLock(file, (target) => {
+      if (read(target) !== text) throw Error("Manifest changed during init. Retry sk init for " + file);
+      writeManifest(target, manifest, { createMode: 0o666 });
+    });
     console.log(`Wrote ${file}`);
   } else console.log(`${file} is already set up`);
 
@@ -71,24 +69,23 @@ export function init(args) {
   return 0;
 }
 
-// Changes the manifest's skill list and installs the result in every agent's
-// folder at once. If the new list cannot be installed, the manifest goes back
-// to what it was.
+// Sync against a proposed selection. A failed install has no manifest write to undo.
 function edit(change) {
   const file = manifestPath();
   if (!existsSync(file)) return fail(`no manifest at ${file}; run: sk init`);
   const text = readFileSync(file, "utf8");
-  const manifest = JSON.parse(text);
+  const before = JSON.parse(text);
+  const manifest = structuredClone(before);
   manifest.skills ??= {};
   const previous = new Set(Object.keys(manifest.skills));
   const beforeBundles = new Set(Object.keys(manifest.bundles ?? {}));
   const said = change(manifest.skills, manifest);
   if (typeof said === "number") return said;
-  writeJson(file, manifest);
-  const code = now();
+  const code = now({ before, after: manifest });
   if (code !== 0) {
-    writeFileSync(realpathSync(file), text);
-    process.stderr.write(`sk: the manifest is back as it was\n`);
+    process.stderr.write(read(file) === text
+      ? "sk: the manifest is back as it was\n"
+      : "sk: the requested skill changes were not saved\n");
     return code;
   }
   for (const name of Object.keys(manifest.skills)) if (!previous.has(name)) installRecord(name, "add");
