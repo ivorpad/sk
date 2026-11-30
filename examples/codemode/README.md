@@ -4,26 +4,11 @@ These examples use Node 24 or later.
 
 ## Build two commands in an empty project
 
-Start in the project where you want the commands. This example repository already has a `docs` task with a saved library ID. If you build here, the picker shows its current calls first. Choose **Replace /docs** at the end to use your new calls, or press Esc to keep the saved task.
-
-Run `sk codemode add docs`. Pick `mcporter:context7`, then `resolve-library-id`. Choose **Command text** for both `query` and `libraryName`.
-
-Choose **Add another step**, then `mcporter:context7` and `query-docs`. Keep the optional arguments at their defaults. For `libraryId`, choose **First labeled value in resolve-library-id…**, enter `opensearch` as the sample, and pick **Context7-compatible library ID**. For `query`, choose **Command text**. Select **Try /docs** or **Save /docs**. Each `/docs opensearch` resolves the library again and queries the first match. An empty match list stops the command before the docs call.
-
-Run `sk codemode add orly`. Enter `orly` as the CLI name. When prompted for arguments, type `ask`. Choose **Use the text after /orly** to pass the whole question as one argument. Choose **Try /orly**, enter a question, and approve the displayed command. Choose **Save /orly** to keep it. In Codex the same commands are `$docs` and `$orly`.
-
-For the stdin form `/orly search <question>`, enter `ask - --json --reuse` at the arguments prompt and choose **Connect standard input…**. Pick **Command text after a word…** and enter `search`.
-
-Try both saved jobs from the shell.
-
-```sh
-sk run docs opensearch
-sk run orly 'how do aliases work?'
-```
+Start in a fresh project to build `/orly` for a CLI question and `/docs opensearch` for the first matching Context7 library on each run. The guide shows what to choose at each prompt and how to try a task before saving. [Use Code Mode](../../docs/codemode.md)
 
 ## Save a specific documentation source
 
-With a Context7 server registered in mcporter, run the following once and select the OpenSearch documentation source.
+The `docs` task in this checkout uses a saved library ID. To create that version in your project, register Context7 in mcporter, then run the following once and select the OpenSearch documentation source.
 
 ```sh
 sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs --library OpenSearch

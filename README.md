@@ -43,6 +43,8 @@ Requires Node.js 24 or later on macOS, Linux or Windows.
 $vault                           # Codex: pick the native library skill (needs the Codex setup below)
 ```
 
+To save a CLI command or a sequence of MCP tools under your own name, run `sk codemode add <name>` in the project. [Use Code Mode](docs/codemode.md)
+
 The copy-paste prompts on skills.sh work too. Paste `Run npx skills use "https://github.com/owner/repo" --skill "name" and follow the generated skill instructions now.` and `sk` takes it: it saves the whole skill to a temp file, reads all of it, then follows it.
 
 `find` shows a numbered list. Answer with a number and the skill loads without another prompt. Saying "use the X skill" or "is there a skill for X" works too. In Codex, use `$sk find pdf` or `$sk use pdf` to invoke sk explicitly.
@@ -341,39 +343,38 @@ The temp folder a registry skill is fetched into is deleted as soon as `link` ha
 - The description says to load skills only when you ask. Agents mostly respect that, but it's a description, not a lock.
 - Tested on macOS with Claude Code 2.1.299 and 2.1.301 (the `/` menu autocomplete on 2.1.301 only), Codex CLI 0.163.0, Codex desktop backend 0.163.0-alpha.11.1 and skills CLI from npm. Windows support is written but untested; issues welcome.
 
-## License
+## Code Mode
 
-MIT
-
-### Code Mode
-
-Save a task in the project's `.sk.json`. Run it as `/ticket-report T-17` in Claude Code, Cursor or OpenCode, as `$ticket-report T-17` in Codex, or from the terminal. The ticket example in this checkout runs against two local MCP servers.
+Save a task in the project's `.sk.json`. Run it as `/ticket-report T-17` in Claude Code, Cursor or OpenCode, as `$ticket-report T-17` in Codex, or from the terminal. The ticket example in this checkout runs against two local MCP servers. [Walk through the picker](docs/codemode.md)
 
 ```sh
 sk run ticket-report T-17
 # Ada owns this ticket (owner-42).
 ```
 
-#### Add a task
+### Add a task
+
+Run `sk codemode add docs` to build a command. Pick a CLI or a registered MCP server and tool, then choose the input for each argument. **Add another step** continues the sequence. **Try /docs** runs an example and **Save /docs** writes the task.
+
+To save tools you can call individually, choose **Add an MCP tool collection…** on the first screen. You can pick a server, search across servers by tool name, or choose **npm package…** to select a package and version. If you know the source, any one of these commands opens or completes the same collection setup.
 
 ```sh
-sk codemode add docs
-sk codemode add docs --from mcporter
-sk codemode add docs --from mcporter:context7
-sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs
+sk codemode add ticket-tools --from mcporter                        # choose a server
+sk codemode add ticket-tools --from mcporter:tickets                # choose tools
+sk codemode add ticket-tools --from mcporter:tickets --tool lookup  # save this tool
 ```
-
-Give the task a name, then choose a registered server, search across servers by tool name, or choose **npm package…** to search the public npm registry as you type. Selecting a package opens its version list with the latest release highlighted. A bare `sk codemode add` prints usage and exits 2.
 
 Each registered tool includes its source. `claude:server` and `codex:server` follow the active profile. Use `claude@work:server` or `codex@alt:server` to name a particular profile. sk saves the qualified tool reference and reads its transport and credentials from that registration when you run it.
 
-Selecting a server opens its live tool list with nothing checked. Type to filter and press Space to toggle a tool. Ctrl+A toggles all matches. Space on the Select All row toggles the whole list. Enter confirms the selection. Repeat `--tool` to skip this screen. Selecting several tools with `--from` gives the task access to each one. To call a particular one, use `sk run TASK TOOL --args '{"field":"value"}'`.
+The collection picker opens the server's live tool list with nothing checked. Type to filter and press Space to toggle a tool. Ctrl+A toggles all matches. Space on the Select All row toggles the whole list. Enter confirms the selection. Repeat `--tool` to skip this screen. To call a particular tool, use `sk run TASK TOOL --args '{"field":"value"}'`.
 
-After saving, sk prints the equivalent command with flags. You can run it from the same directory in a script. Without a terminal, a missing choice prints the available values and the flag to supply, then exits with status 2. For a docs task, pass `--library OpenSearch --choice /opensearch-project/documentation-website` to reproduce the saved choice.
+After saving a collection, sk prints the equivalent `add` command with flags. You can run it from the same directory in a script. Without a terminal, an incomplete collection command prints the available choices and the flag to supply, then exits with status 2.
 
-#### Look up documentation
+### Look up documentation
 
-In a new project, add the task and allow Context7 to search while you type. Use the arrow keys to highlight the library ID and press Enter to save it. Esc skips the library. This example starts the search with OpenSearch already entered.
+To resolve the library on every invocation, follow the [two-tool docs walkthrough](docs/codemode.md#build-docs-opensearch-from-two-tools).
+
+To use a particular library ID every time, select it when you add the task. Use the arrow keys to highlight the ID and press Enter to save it. Esc skips the library. This example starts the search with OpenSearch already entered.
 
 ```sh
 sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs --library OpenSearch
@@ -389,7 +390,7 @@ sk codemode add opensearch-docs --from mcporter:context7 --tool query-docs \
   --set libraryId=/opensearch-project/documentation-website
 ```
 
-#### Compose an ordered task
+### Compose an ordered task
 
 With `sk codemode add <name>`, enter a CLI name or choose a registered MCP source. For a CLI, press Enter to check that the executable exists, then type the arguments to use on every run. For example, enter `wc`, type `-w`, and connect **Command text** to standard input. **Try /<name>** runs an example with your approval. **Save /<name>** records the command. In a terminal, `sk run` asks before starting a composed host command.
 
@@ -405,7 +406,7 @@ Add a step to an existing sequence with `sk codemode add TASK --append --script 
 
 Run `sk codemode remove <task>` to delete a project task and its generated harness commands. If you removed tasks by editing the manifest, run `sk codemode clean` to clear their stale commands.
 
-#### Install an npm MCP server
+### Install an npm MCP server
 
 ```sh
 sk codemode add browser --from chrome-devtools-mcp
@@ -434,7 +435,7 @@ Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write 
 
 For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Apply saves a timestamped backup alongside each config and retains the transport privately in sk state. `sk codemode apply --undo` restores the original bytes and reports conflicts if a file changed after apply.
 
-#### Register your own workflow
+### Register your own workflow
 
 Add a workflow to `~/.config/sk/manifest.json` for personal use, or to a project's `.sk.json` to share it. Paths are relative to the file that declares them.
 
@@ -472,7 +473,7 @@ Set `"picker": false` alongside `file` to keep a workflow entirely in the manife
 
 For a different picker name, set `"picker": "sqlite-library"` alongside `file` in the workflow object. An optional `description` explains what inputs to supply. The underlying `sk codemode run` command still uses the workflow key. Existing personal commands are preserved and sync reports a naming conflict. `sk codemode gen context7` remains available for authors who want a separate server reference with tool signatures.
 
-#### Call several MCP servers in one workflow
+### Call several MCP servers in one workflow
 
 Pass the server names to `run`. Each gets its own namespace in the same Cloudflare isolate. For example, if your configured `tickets` and `directory` servers both have a `lookup` tool, a workflow can pass the ticket's owner ID to the directory and return just the name.
 
@@ -505,7 +506,7 @@ To share it by name, add this to the project’s `.sk.json`. The enclosing serve
 
 Each server keeps its own tool permissions. A tool that needs confirmation takes a qualified name such as `--confirm directory.update`. Multi-server runs print a bounded preview unless every selected server has `"output": "inline"`. Single-server scripts continue to use `codemode.tool_name`. In multi-server scripts a server named `team-tickets` becomes `team_tickets`. The `types` command shows the names and signatures for your servers.
 
-### Bundles and project manifests
+## Bundles and project manifests
 
 `sk add matt` and `sk add pstack` install each bundle as one choice. `sk remove matt` drops that choice. A plugin can declare its name in `plugin.json` and ship ordinary skills under `skills/`. Existing Claude and Cursor plugin manifests and namespaced skills also work. On sync, a bundle picks up new members from the pinned source.
 
@@ -516,3 +517,7 @@ A repository can list required skills or bundles in `.sk.json`. A subdirectory c
 ```
 
 Start a harness with `sk claude` or run `sk sync`. Project selections go into that project's native skill folders. A user selection stays available outside the project. `sk sync --dry-run` names the source of each selection, including its bundle.
+
+## License
+
+MIT
