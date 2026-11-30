@@ -10,9 +10,9 @@ Run `sk codemode add docs`. Pick `mcporter:context7`, then `resolve-library-id`.
 
 Choose **Add another step**, then `mcporter:context7` and `query-docs`. Keep the optional arguments at their defaults. For `libraryId`, choose **First labeled value in resolve-library-id…**, enter `opensearch` as the sample, and pick **Context7-compatible library ID**. For `query`, choose **Command text**. Select **Try /docs** or **Save /docs**. Each `/docs opensearch` resolves the library again and queries the first match. An empty match list stops the command before the docs call.
 
-Run `sk codemode add orly`. Select **orly**, then **ask**, then **Use the text after /orly**. Choose **Try /orly**, enter a question, and approve the displayed command. Choose **Save /orly** to keep it. In Codex the same commands are `$docs` and `$orly`.
+Run `sk codemode add orly`. Enter `orly` as the CLI name. When prompted for arguments, type `ask`. Choose **Use the text after /orly** to pass the whole question as one argument. Choose **Try /orly**, enter a question, and approve the displayed command. Choose **Save /orly** to keep it. In Codex the same commands are `$docs` and `$orly`.
 
-For the stdin form `/orly search <question>`, choose **ask**, type the fixed arguments `- --json --reuse`, and choose **Connect standard input…**. Pick **Command text after a word…** and enter `search`.
+For the stdin form `/orly search <question>`, enter `ask - --json --reuse` at the arguments prompt and choose **Connect standard input…**. Pick **Command text after a word…** and enter `search`.
 
 Try both saved jobs from the shell.
 

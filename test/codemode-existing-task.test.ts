@@ -18,7 +18,7 @@ const terminal = "data:text/javascript," + encodeURIComponent(`
 
 async function terminalRun(root: string, env: NodeJS.ProcessEnv, args: string[], answers: [string, string[]][], beforeKey?: () => void) {
   const child = spawn(process.execPath, ["--import", terminal, cli, ...args],
-    { cwd: root, env, timeout: 10_000 });
+    { cwd: root, env: { ...env, TERM: "xterm-256color" }, timeout: 10_000 });
   const finished = once(child, "close");
   let pending = "", transcript = "", stderr = "";
   child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
@@ -61,7 +61,7 @@ test("bare add can cancel or replace a legacy task without disturbing its metada
   writeFileSync(manifest, original);
   const config = join(root, "mcporter.json");
   writeFileSync(config, '{"mcpServers":{}}');
-  writeFileSync(join(root, "cat"), "#!/bin/sh\necho 'Usage: cat [file...]'\n", { mode: 0o755 });
+  writeFileSync(join(root, "cat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const env = { ...process.env, PATH: root, SK_MANIFEST: join(root, "user.json"), SK_STATE: join(root, "state"),
     MCPORTER_CONFIG: config, NO_COLOR: "1" };
 
@@ -86,7 +86,8 @@ test("bare add can cancel or replace a legacy task without disturbing its metada
 
   const calls: [string, string[]][] = [
     ["Choose a CLI or MCP tool for /docs", ["cat", "\r"]],
-    ["Add arguments to cat", ["Connect standard input", "\r"]],
+    ["Enter arguments for cat", ["\r"]],
+    ["Choose input for cat", ["Connect standard input", "\r"]],
     ["Value for stdin", ["\r"]],
   ];
   await pick([...calls, ["Replace /docs", ["\x1b"]]]);
@@ -97,7 +98,7 @@ test("bare add can cancel or replace a legacy task without disturbing its metada
   } });
 });
 
-test("find a CLI, choose its action, try the user's exact text and run the saved command in a fresh process", async t => {
+test("check the exact CLI name, enter fixed words, try the user's text and run the saved command", async t => {
   const root = mkdtempSync(join(tmpdir(), "sk-cli-picker-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin"), log = join(root, "events"), manifest = join(root, ".sk.json");
@@ -108,25 +109,23 @@ test("find a CLI, choose its action, try the user's exact text and run the saved
     SK_STATE: join(root, "state"), SK_MANIFEST: join(root, "user.json"), NO_COLOR: "1", EVENTS: log };
   writeFileSync(join(bin, "quill"), "#!" + process.execPath + "\n" + [
     'const fs = require("node:fs"), argv = process.argv.slice(2);',
-    'if (argv.at(-1) === "--help") {',
-    ' console.log(argv.length === 1 ? "Commands:\\n  seek   Search text" : "Usage: quill seek <question>\\nOptions:\\n  --limit COUNT  Limit results");',
-    '} else {',
-    ' const stdin = fs.readFileSync(0, "utf8");',
-    ' fs.appendFileSync(process.env.EVENTS, JSON.stringify({argv,stdin}) + "\\n");',
-    ' console.log("found it");',
-    '}', ""].join("\n"), { mode: 0o755 });
+    'const stdin = fs.readFileSync(0, "utf8");',
+    'fs.appendFileSync(process.env.EVENTS, JSON.stringify({argv,stdin}) + "\\n");',
+    'console.log("found it");', ""].join("\n"), { mode: 0o755 });
+  writeFileSync(join(bin, "orly-helper"), '#!/bin/sh\nprintf "unexpected run" >> "$EVENTS"\n', { mode: 0o755 });
   const command = ["codemode", "add", "lookup"];
   await terminalRun(root, env, command, [
-    ["Choose a CLI or MCP tool", ["sdsds"]], ["Command not found: sdsds", ["\x1b"]],
+    ["Choose a CLI or MCP tool", ["orly", "\r"]],
+    ["Command not found: orly", ["\x7f", "\x7f", "\x7f", "\x7f", "quill", "\r"]],
+    ["Enter arguments for quill", ["\x1b"]],
   ]);
   assert.ok(!existsSync(manifest) && !existsSync(log));
   const question = "how  queues handle 'late' jobs?";
   const transcript = await terminalRun(root, env, command, [
     ["Choose a CLI or MCP tool", ["quill", "\r"]],
-    ["Choose an action for quill", ["seek", "\r"]],
-    ["Add arguments to quill seek", ["--limit", "\r"]],
-    ["Set --limit COUNT", ["3", "\r"]],
-    ["Add arguments to quill seek --limit 3", ["Use the text after /lookup", "\r"]],
+    ["Enter arguments for quill", ['seek --in "team docs', "\r"]],
+    ["Close the quoted argument.", ['"', "\r"]],
+    ["Choose input for quill seek", ["\r"]],
     ["Try /lookup", ["\r"]],
     ["Type an example after /lookup", [question, "\r"]],
     ["Run quill seek", ["y"]],
@@ -134,9 +133,9 @@ test("find a CLI, choose its action, try the user's exact text and run the saved
   ], () => assert.ok(!existsSync(manifest)));
   assert.match(transcript, /found it/);
   assert.deepEqual(JSON.parse(readFileSync(manifest, "utf8")).workflows.lookup.steps,
-    [{ as: "quill", cli: ["quill", "seek"], args: ["--limit", "3", { from: "input" }] }]);
+    [{ as: "quill", cli: ["quill", "seek", "--in", "team docs"], args: [{ from: "input" }] }]);
   const events = () => readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s));
-  const expected = { argv: ["seek", "--limit", "3", question], stdin: "" };
+  const expected = { argv: ["seek", "--in", "team docs", question], stdin: "" };
   assert.deepEqual(events(), [expected]);
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, "run", "lookup", ...args], {cwd: root, env, encoding:"utf8"});
   const denied = run(question);
@@ -151,4 +150,48 @@ test("find a CLI, choose its action, try the user's exact text and run the saved
   writeFileSync(manifest, JSON.stringify({workflows:{lookup:{steps:[{as:"quill",cli:["quill"],args:[{rest:true}]}]}}}));
   assert.equal(run("--confirm", "lookup.step1", "--", ...rest).status, 0);
   assert.deepEqual(events().at(-1), {argv:rest, stdin:""});
+});
+
+test("save and edit fixed arguments without launching the CLI or losing later inputs", async t => {
+  const root = mkdtempSync(join(tmpdir(), "sk-cli-fixed-"));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const config = join(root, "mcporter.json"), manifest = join(root, ".sk.json"), log = join(root, "events");
+  writeFileSync(config, '{"mcpServers":{}}');
+  writeFileSync(join(root, "quill-helper"), '#!/bin/sh\nprintf x >> "$EVENTS"\n', {mode: 0o755});
+  const env = {...process.env, PATH: root, HOME: root, MCPORTER_CONFIG: config, SK_STATE: join(root, "state"),
+    SK_MANIFEST: join(root, "user.json"), EVENTS: log, NO_COLOR: "1"};
+  const command = ["codemode", "add", "count"];
+  await terminalRun(root, env, command, [
+    ["Choose a CLI or MCP tool", ["quill", "\x1b[B", "\r"]],
+    ["Enter arguments for quill-helper", ['--label "two words" ""', "\r"]],
+    ["Choose input for quill-helper", ["Skip input", "\r"]],
+    ["Save /count", ["\x1b[B", "\r"]],
+  ]);
+  const saved = () => JSON.parse(readFileSync(manifest, "utf8")).workflows.count.steps;
+  const cli = ["quill-helper", "--label", "two words", ""];
+  assert.deepEqual(saved(), [{as: "quill-helper", cli}]);
+  assert.ok(!existsSync(log));
+
+  const bindings = [{param: "file"}, "--", {rest: true}], stdin = {literal: "data"};
+  writeFileSync(manifest, JSON.stringify({workflows: {count: {steps: [
+    {as: "quill-helper", cli, args: ["before", ...bindings], stdin},
+  ]}}}));
+  await terminalRun(root, env, command, [
+    ["Edit a step", ["\x1b[B", "\x1b[B", "\r"]],
+    ["Edit arguments", ["\r"]],
+    ["Enter arguments for quill-helper", [" --quiet", "\r"]],
+    ["Keep these inputs", ["\r"]],
+    ["Save /count", ["\x1b[B", "\r"]],
+  ]);
+  assert.deepEqual(saved(), [{as: "quill-helper", cli: [...cli, "before", "--quiet"], args: bindings, stdin}]);
+  await terminalRun(root, env, command, [
+    ["Edit a step", ["\x1b[B", "\x1b[B", "\r"]],
+    ["Set up this step again", ["\x1b[B", "\r"]],
+    ["Choose a CLI or MCP tool", ["quill-helper", "\r"]],
+    ["Enter arguments for quill-helper", ["ask", "\r"]],
+    ["Use the text after /count", ["\r"]],
+    ["Save /count", ["\x1b[B", "\r"]],
+  ]);
+  assert.deepEqual(saved(), [{as: "quill-helper", cli: ["quill-helper", "ask"], args: [{from: "input"}]}]);
+  assert.ok(!existsSync(log));
 });

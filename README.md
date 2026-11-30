@@ -391,7 +391,7 @@ sk codemode add opensearch-docs --from mcporter:context7 --tool query-docs \
 
 #### Compose an ordered task
 
-With `sk codemode add <name>`, search for an installed CLI or a registered MCP source. Choosing a CLI shows its actions when documented. For example, choose `wc`, select `-w`, and connect **Command text** to standard input. **Try /<name>** runs the draft. **Save /<name>** records it. In a terminal, `sk run` asks before starting a composed host command.
+With `sk codemode add <name>`, enter a CLI name or choose a registered MCP source. For a CLI, press Enter to check that the executable exists, then type the arguments to use on every run. For example, enter `wc`, type `-w`, and connect **Command text** to standard input. **Try /<name>** runs an example with your approval. **Save /<name>** records the command. In a terminal, `sk run` asks before starting a composed host command.
 
 ```sh
 sk codemode add ticket-lookup --tool tickets.lookup

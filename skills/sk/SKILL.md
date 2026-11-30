@@ -78,7 +78,7 @@ It saves the whole skill to a temp file and prints the path. Read all of it befo
 
 ## Save or run a task
 
-When the user asks to build their own command, open `node <sk> codemode add <name>` in their project. They can choose a CLI, pick its action, insert their command text, and try an example before saving. For a known server and tool, pass the names they supplied. For a scripted registration, repeat `--tool`, `--script file.ts#export`, or `--cli command arg...` in execution order. Use `--append` to extend a scripted registration.
+When the user asks to build their own command, open `node <sk> codemode add <name>` in their project. They enter the CLI name, type any fixed arguments, and choose how to pass their input. **Try** runs an example before saving. For a known server and tool, pass the names they supplied. For a scripted registration, repeat `--tool`, `--script file.ts#export`, or `--cli command arg...` in execution order. Use `--append` to extend a scripted registration.
 
 ```sh
 node <sk> codemode add ticket-lookup --tool tickets.lookup

@@ -49,12 +49,13 @@ export function taskPicker(update = false) {
     if (r.done) throw Error("selection cancelled");
     return r.value.trim() || fallback;
   }
-  async function ask(message: string, initialValue?: string, placeholder?: string) {
+  async function ask(message: string, initialValue?: string, placeholder?: string,
+    options: { validate?: (value: string) => string | undefined; trim?: boolean } = {}) {
     if (!tty) return missing(message, [], "Run the interactive editor in a terminal.");
     start();
-    const result = await prompts.text({ message, initialValue, placeholder });
+    const result = await prompts.text({ message, initialValue, placeholder, validate: value => options.validate?.(value ?? "") });
     if (typeof result === "symbol") return cancel();
-    return result.trim();
+    return options.trim === false ? result : result.trim();
   }
   async function choose(message: string, choices: Choice[], hint = "", maxItems = 12, searchable = false) {
     if (!tty && !update) return missing(message, choices, hint);
@@ -82,28 +83,31 @@ export function taskPicker(update = false) {
     }
   }
   async function suggest(message: string, choices: Choice[], placeholder: string,
-    typed?: (query: string) => Choice | undefined, noMatch = "No matches") {
+    typed: (query: string) => Choice, validate: (value: string) => string | undefined) {
     if (!tty) return missing(message, [], "Run the picker in a terminal.");
     start();
-    const options = choices.map(c => ({ value: c.value, label: display(c.title ?? c.value), hint: display(c.label) }));
-    const result = await prompts.autocomplete<string>({
+    let lastQuery: string | undefined;
+    let rows: { value: { id: string }; label: string; hint: string }[] = [];
+    const result = await prompts.autocomplete<{ id: string }>({
       message, placeholder, maxItems: 8, filter: () => true,
       options() {
         const query = this.userInput.trim();
-        if (!query) return options;
-        const search = query.toLowerCase();
-        const exact = options.filter(o => o.label.toLowerCase() === search);
-        const rest = options.filter(o => o.label.toLowerCase() !== search && o.label.toLowerCase().includes(search));
-        const custom = typed?.(query);
-        const rows = [...exact, ...rest];
-        if (custom && !exact.some(o => o.value === custom.value))
-          rows.push({ value: custom.value, label: display(custom.title ?? query), hint: display(custom.label) });
-        return rows.length ? rows : [{ value: "", label: display(noMatch + ": " + query), hint: "Edit your search", disabled: true }];
+        if (query === lastQuery) return rows;
+        let matches = choices;
+        if (query) {
+          const search = query.toLowerCase();
+          const exact = choices.find(c => (c.title ?? c.value) === query);
+          matches = [exact ?? typed(query), ...choices.filter(c => c !== exact && (c.title ?? c.value).toLowerCase().includes(search))];
+        }
+        // Clack keeps focus by value. New row identities reset Enter to the literal name when typing resumes.
+        lastQuery = query;
+        rows = matches.map(c => ({ value: { id: c.value }, label: display(c.title ?? c.value), hint: display(c.label) }));
+        return rows;
       },
-      validate: value => value ? undefined : noMatch,
+      validate: value => value && !Array.isArray(value) ? validate(value.id) : "Choose a CLI or MCP tool",
     });
     if (typeof result === "symbol") return cancel();
-    return result;
+    return result.id;
   }
   async function many(message: string, choices: Choice[], initial: string[] = [], hint = ""): Promise<string[]> {
     if (!choices.length) throw Error("no tools available");

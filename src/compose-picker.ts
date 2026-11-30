@@ -1,6 +1,6 @@
 import { isObject } from "./manifest-data.ts";
 import { callInputs, labeledValues, readCalls, StepError, type Call, type Source, type Trace } from "./composed-calls.ts";
-import { cliPath, installedClis, systemManual } from "./cli-discovery.ts";
+import { cliPath, installedClis } from "./cli-discovery.ts";
 import { describeSource, pickCli, showCli } from "./cli-picker.ts";
 import type { McpTool } from "./codemode-worker.ts";
 import type { Composition } from "./composition.ts";
@@ -28,11 +28,8 @@ export async function compose(
   save: (calls: Call[]) => void,
   existing?: Composition, cwd = process.cwd(),
 ) {
-  const programs = installedClis(cwd);
-  const rows = [...programs].sort(([a], [b]) => a.localeCompare(b)).map(([bin, file]) => ({
-    value: "cli:" + bin, title: bin,
-    label: systemManual(file) ? "CLI · Read installed manual" : "CLI · Read " + shellArg(bin) + " --help",
-  }));
+  const cliChoice = (bin: string) => ({ value: "cli:" + bin, title: bin, label: "CLI" });
+  const rows = installedClis(cwd).map(cliChoice);
   const preferred = rows.find(row => row.title === name);
   const options = [...(preferred ? [preferred] : []), ...sources, ...rows.filter(row => row !== preferred)];
   const calls = [...(existing?.calls ?? [])];
@@ -44,12 +41,10 @@ export async function compose(
     ui.note([...current, "", "Choose the new steps below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
   }
   const pick = (first: boolean) => ui.suggest("Choose a CLI or MCP tool for /" + name, first
-    ? [...options, { value: "collection", title: "Add an MCP tool collection…" }] : options, "Type a name, for example wc", query => {
-      const file = cliPath(query, cwd, programs);
-      if (!file) return;
-      if (!programs.has(query)) return { value: "raw:" + query, title: query, label: "CLI path · Enter arguments directly" };
-      return { value: "raw:" + query, title: "Enter arguments for " + query + " directly", label: "Skip help lookup" };
-    }, "Command not found");
+    ? [...options, { value: "collection", title: "Add an MCP tool collection…" }] : options,
+    "Type a name, for example wc", cliChoice, value => {
+      if (value.startsWith("cli:") && !cliPath(value.slice(4), cwd)) return "Command not found: " + value.slice(4);
+    });
   const initial = calls.length ? undefined : await pick(true);
   if (initial === "collection") return false;
 
@@ -114,10 +109,8 @@ export async function compose(
   async function makeStep(source: string, index: number) {
     const before = calls.slice(0, index);
     let call: Call;
-    if (source.startsWith("cli:") || source.startsWith("raw:")) {
-      const bin = source.slice(4), file = cliPath(bin, cwd, programs);
-      if (!file) throw Error("Command not found: " + bin);
-      call = await pickCli(name, bin, file, ui, before, bind, cwd, source.startsWith("cli:"));
+    if (source.startsWith("cli:")) {
+      call = await pickCli(name, source.slice(4), ui, before, bind);
     } else {
       if (!tools.has(source)) tools.set(source, await ui.lookup("Reading " + source, () => inspect(source), rows => rows.length + " tools"));
       const catalog = tools.get(source)!;
@@ -179,16 +172,14 @@ export async function compose(
           const index = failed ?? (calls.length === 1 ? 0 : Number(await ui.choose("Choose a step to edit",
             calls.map((step, i) => ({value:String(i), title:summary(step)})))));
           const current = calls[index];
-          const file = "cli" in current && cliPath(current.cli[0], cwd, programs);
-          if ("cli" in current && file) {
+          if ("cli" in current && cliPath(current.cli[0], cwd)) {
             const bin = current.cli[0];
             const mode = await ui.choose("Edit " + current.as, [
-              {value:"action", title:"Choose an action for " + bin, label:systemManual(file) ? "Read installed manual" : "Read " + shellArg(bin) + " --help"},
-              {value:"args", title:"Edit arguments"}, {value:"replace", title:"Choose a different CLI or MCP tool"},
+              {value:"args", title:"Edit arguments"},
+              {value:"replace", title:"Set up this step again", label:"Choose the CLI or MCP tool and its inputs"},
             ]);
             if (mode === "replace") calls[index] = await makeStep(await pick(false), index);
-            else calls[index] = { ...await pickCli(name, bin, file, ui, calls.slice(0, index), bind, cwd,
-              mode === "action", mode === "args" ? current : undefined), as: current.as };
+            else calls[index] = await pickCli(name, bin, ui, calls.slice(0, index), bind, current);
           } else calls[index] = await makeStep(await pick(false), index);
         }
         tried = false; failed = undefined;

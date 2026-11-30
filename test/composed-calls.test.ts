@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { readCalls, runCalls, type Call } from "../src/composed-calls.ts";
 import { compose } from "../src/compose-picker.ts";
 import { compositions, executeComposition } from "../src/composition.ts";
 import { taskPicker } from "../src/task-picker.ts";
-import { discoverCli, parseCliHelp } from "../src/cli-discovery.ts";
+import { cliPath, installedClis } from "../src/cli-discovery.ts";
 
 const ids = ["/one/docs", "/two/docs", "/three/docs", "/four/docs", "/five/docs"];
 function* orderings(values: string[]): Generator<string[]> {
@@ -109,36 +109,40 @@ test("CLI inputs preserve named positions, the remaining argv, and an independen
   await assert.rejects(runCalls(steps, "x", async () => errorResult, () => assert.fail("downstream ran")), /Step 1.*read failed/);
 });
 
-test("help suggestions handle commands, plain flags and system manuals without guessing verbs from prose", () => {
-  const commands = parseCliHelp("Usage: a [opts]\nAvailable Commands:\n  read    Read a page\n  serve   Start serving\nExamples:\n  fake    Never a command");
-  assert.deepEqual(commands.actions.map(a => a.name), ["read", "serve"]);
-  const flags = parseCliHelp("SYNOPSIS\n     b [-w] [file ...]\nDESCRIPTION\n     -w      Count words\n", true);
-  assert.deepEqual(flags.actions, []);
-  assert.deepEqual(flags.flags.map(f => [f.name,f.detail]), [["-w","Count words"]]);
-  const man = parseCliHelp("VERBS\n     list [device]\n             List disks.\n     info device\n             Describe a disk.", true);
-  assert.deepEqual(man.actions.map(a => a.name), ["list","info"]);
-});
-
 test("an equals-style flag and its multiword value stay in one argument", async () => {
-  const help = parseCliHelp("Options:\n  --filter=QUERY   Search by query");
-  assert.equal(help.flags[0].joined, true);
-  assert.equal(help.flags[0].value, "QUERY");
   const calls = readCalls([{as:"read", cli:["tool"], args:[{prefix:"--filter=",value:{from:"input"}}]}]);
   assert.deepEqual(await runCalls(calls, "a b", async () => {}, argv => argv), ["tool","--filter=a b"]);
 });
 
-test("a CLI can advertise literal actions in installed Fish completions", async t => {
-  const root = mkdtempSync(join(tmpdir(), "sk-completions-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const bin = join(root,"bin"), share = join(root,"share/fish/vendor_completions.d");
-  mkdirSync(bin); mkdirSync(share,{recursive:true});
-  const file = join(bin,"fixture-picker-z17");
-  writeFileSync(file,"#!/bin/sh\nexit 1\n",{mode:0o755});
-  writeFileSync(join(share,"fixture-picker-z17.fish"), [
-    "complete -c fixture-picker-z17 -n '__fish_use_subcommand' -a lookup -d 'Look up an item'",
-    "complete -c fixture-picker-z17 -n '__fish_seen_subcommand_from lookup' -l wide -d 'Print all fields'",
-    "complete -c fixture-picker-z17 -n '__fish_use_subcommand' -a '(touch file)'",
-  ].join("\n"));
-  assert.deepEqual((await discoverCli(file, [], root)).actions, [{name:"lookup",detail:"Look up an item"}]);
-  assert.deepEqual((await discoverCli(file, ["lookup"], root)).flags.map(f => f.name), ["--wide"]);
+test("check current executables in PATH order and accept explicit executable paths", t => {
+  const root = mkdtempSync(join(tmpdir(), "sk-cli-path-"));
+  const path = process.env.PATH;
+  t.after(() => {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const first = join(root, "first"), second = join(root, "second");
+  mkdirSync(first); mkdirSync(second);
+  process.env.PATH = ["first", second].join(delimiter);
+  const file = process.platform === "win32" ? "quill.exe" : "quill";
+  writeFileSync(join(second, file), "", { mode: 0o755 });
+  mkdirSync(join(first, "directory"));
+
+  assert.deepEqual(installedClis(root), ["quill"]);
+  assert.equal(cliPath("quil", root), undefined);
+  assert.equal(cliPath("directory", root), undefined);
+  assert.equal(cliPath("quill", root), join(second, file));
+  writeFileSync(join(first, file), "", { mode: 0o755 });
+  assert.equal(cliPath("quill", root), join(first, file));
+  assert.equal(cliPath("./second/" + file, root), join(second, file));
+  assert.equal(cliPath(join(second, file), root), join(second, file));
+  rmSync(join(first, file));
+  rmSync(join(second, file));
+  assert.equal(cliPath("quill", root), undefined);
+  if (process.platform !== "win32") {
+    writeFileSync(join(first, file), "", { mode: 0o644 });
+    assert.deepEqual(installedClis(root), []);
+    assert.equal(cliPath("quill", root), undefined);
+  }
 });
