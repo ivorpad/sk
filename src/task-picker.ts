@@ -15,6 +15,11 @@ export function shellArg(value: string) {
   return /^[a-z0-9_@%+=:,./-]+$/i.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
+export async function confirmHostRun(argv: string[]) {
+  const answer = await prompts.confirm({ message: display("Run " + argv.map(shellArg).join(" ") + "?") });
+  return answer === true;
+}
+
 export function taskPicker(update = false) {
   const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
   let started = false;
@@ -44,10 +49,10 @@ export function taskPicker(update = false) {
     if (r.done) throw Error("selection cancelled");
     return r.value.trim() || fallback;
   }
-  async function ask(message: string, initialValue?: string) {
+  async function ask(message: string, initialValue?: string, placeholder?: string) {
     if (!tty) return missing(message, [], "Run the interactive editor in a terminal.");
     start();
-    const result = await prompts.text({ message, initialValue });
+    const result = await prompts.text({ message, initialValue, placeholder });
     if (typeof result === "symbol") return cancel();
     return result.trim();
   }
@@ -76,6 +81,30 @@ export function taskPicker(update = false) {
       if (match) return match.value;
     }
   }
+  async function suggest(message: string, choices: Choice[], placeholder: string,
+    typed?: (query: string) => Choice | undefined, noMatch = "No matches") {
+    if (!tty) return missing(message, [], "Run the picker in a terminal.");
+    start();
+    const options = choices.map(c => ({ value: c.value, label: display(c.title ?? c.value), hint: display(c.label) }));
+    const result = await prompts.autocomplete<string>({
+      message, placeholder, maxItems: 8, filter: () => true,
+      options() {
+        const query = this.userInput.trim();
+        if (!query) return options;
+        const search = query.toLowerCase();
+        const exact = options.filter(o => o.label.toLowerCase() === search);
+        const rest = options.filter(o => o.label.toLowerCase() !== search && o.label.toLowerCase().includes(search));
+        const custom = typed?.(query);
+        const rows = [...exact, ...rest];
+        if (custom && !exact.some(o => o.value === custom.value))
+          rows.push({ value: custom.value, label: display(custom.title ?? query), hint: display(custom.label) });
+        return rows.length ? rows : [{ value: "", label: display(noMatch + ": " + query), hint: "Edit your search", disabled: true }];
+      },
+      validate: value => value ? undefined : noMatch,
+    });
+    if (typeof result === "symbol") return cancel();
+    return result;
+  }
   async function many(message: string, choices: Choice[], initial: string[] = [], hint = ""): Promise<string[]> {
     if (!choices.length) throw Error("no tools available");
     if (!tty) return missing(message, choices, hint);
@@ -96,7 +125,7 @@ export function taskPicker(update = false) {
   }
   async function consent(message: string) {
     start();
-    const result = await prompts.confirm({ message });
+    const result = await prompts.confirm({ message: display(message) });
     if (typeof result === "symbol") return cancel();
     return result;
   }
@@ -145,8 +174,9 @@ export function taskPicker(update = false) {
     }
   }
   function note(body: string, title: string) {
-    if (started) prompts.note(body, title);
-    else console.error(body);
+    const clean = stripVTControlCharacters(body).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
+    if (started) prompts.note(clean, display(title));
+    else console.error(clean);
   }
   function saved(message: string, args: string[], run = false) {
     const command = (run ? ["sk", "run", ...args] : ["sk", "codemode", "add", ...args]).map(shellArg).join(" ");
@@ -159,6 +189,7 @@ export function taskPicker(update = false) {
     start,
     ask,
     choose,
+    suggest,
     many,
     consent,
     cancel,

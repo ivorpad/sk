@@ -8,15 +8,17 @@ Start in the project where you want the commands. This example repository alread
 
 Run `sk codemode add docs`. Pick `mcporter:context7`, then `resolve-library-id`. Choose **Command text** for both `query` and `libraryName`.
 
-Choose **Add another call**, then `mcporter:context7` and `query-docs`. Keep the optional arguments at their defaults. For `libraryId`, choose **First labeled value in resolve-library-id…**, enter `opensearch` as the sample, and pick **Context7-compatible library ID**. For `query`, choose **Command text**. Select **Save command**. Each `/docs opensearch` resolves the library again and queries the first match. An empty match list stops the command before the docs call.
+Choose **Add another step**, then `mcporter:context7` and `query-docs`. Keep the optional arguments at their defaults. For `libraryId`, choose **First labeled value in resolve-library-id…**, enter `opensearch` as the sample, and pick **Context7-compatible library ID**. For `query`, choose **Command text**. Select **Try /docs** or **Save /docs**. Each `/docs opensearch` resolves the library again and queries the first match. An empty match list stops the command before the docs call.
 
-Run `sk codemode add orly`. Pick **CLI command…** and enter `orly ask - --json --reuse --timeout 10`. For stdin, choose **Command text after a word…**, enter `search`, and save. Invoke `/orly search how do aliases work?` and approve the displayed host command. In Codex the same commands are `$docs` and `$orly`.
+Run `sk codemode add orly`. Select **orly**, then **ask**, then **Use the text after /orly**. Choose **Try /orly**, enter a question, and approve the displayed command. Choose **Save /orly** to keep it. In Codex the same commands are `$docs` and `$orly`.
+
+For the stdin form `/orly search <question>`, choose **ask**, type the fixed arguments `- --json --reuse`, and choose **Connect standard input…**. Pick **Command text after a word…** and enter `search`.
 
 Try both saved jobs from the shell.
 
 ```sh
 sk run docs opensearch
-sk run orly search 'how do aliases work?' --confirm orly.step1
+sk run orly 'how do aliases work?'
 ```
 
 ## Save a specific documentation source

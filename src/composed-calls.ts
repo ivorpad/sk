@@ -1,12 +1,32 @@
 import { isObject } from "./manifest-data.ts";
 import { validMcpName } from "./manifest-layers.ts";
+import { splitArguments } from "./cli-arguments.ts";
 
 export type Source =
   | { from: string; firstLabel?: string; afterWord?: string }
   | { literal: unknown };
+export type CliValue = Source | { param: string };
+export type CliArgument = string | CliValue | { rest: true } | { prefix: string; value: CliValue };
+export type CliCall = { as: string; cli: string[]; args?: CliArgument[]; stdin?: Source };
 export type Call =
   | { as: string; tool: string; args: Record<string, Source> }
-  | { as: string; cli: string[]; stdin: Source };
+  | CliCall;
+
+export function callInputs(call: Call) {
+  if ("tool" in call) return Object.values(call.args);
+  const args = (call.args ?? []).map(a => typeof a === "object" && "prefix" in a ? a.value : a);
+  return call.stdin ? [...args, call.stdin] : args;
+}
+
+export type Trace = (index: number, name: string, args: unknown, result: unknown) => void;
+
+export class StepError extends Error {
+  index: number;
+  constructor(index: number, name: string, cause: unknown) {
+    super("Step " + (index + 1) + " (" + name + "): " + (cause instanceof Error ? cause.message : String(cause)), { cause });
+    this.index = index;
+  }
+}
 
 function readSource(raw: unknown, available: Set<string>): Source {
   if (isObject(raw)) {
@@ -23,6 +43,19 @@ function readSource(raw: unknown, available: Set<string>): Source {
   throw Error("expected a literal, the command input, or a binding to an earlier call");
 }
 
+function readCliValue(value: unknown, available: Set<string>): CliValue {
+  if (isObject(value) && Object.keys(value).length === 1 && validMcpName(value.param)) return {param:value.param};
+  return readSource(value, available);
+}
+
+function readCliArgument(value: unknown, available: Set<string>): CliArgument {
+  if (typeof value === "string" && !value.includes("\0")) return value;
+  if (isObject(value) && value.rest === true && Object.keys(value).length === 1) return {rest:true};
+  if (isObject(value) && typeof value.prefix === "string" && !value.prefix.includes("\0") && Object.keys(value).length === 2)
+    return {prefix:value.prefix, value:readCliValue(value.value, available)};
+  return readCliValue(value, available);
+}
+
 // Each reference is checked before its result name enters the scope.
 export function readCalls(rows: unknown[]): Call[] {
   const available = new Set(["input"]);
@@ -32,10 +65,13 @@ export function readCalls(rows: unknown[]): Call[] {
     if (Object.keys(row).length === 3 && typeof row.tool === "string" && isObject(row.args)) {
       const args = Object.fromEntries(Object.entries(row.args).map(([key, value]) => [key, readSource(value, available)]));
       call = { as: row.as, tool: row.tool, args };
-    } else if (Object.keys(row).length === 3 && Array.isArray(row.cli) && row.cli.length && row.cli[0] &&
+    } else if (Object.keys(row).every(k => ["as", "cli", "args", "stdin"].includes(k)) &&
+        (row.args === undefined || Array.isArray(row.args)) && Array.isArray(row.cli) && row.cli.length && row.cli[0] &&
         row.cli.every(arg => typeof arg === "string" && !arg.includes("\0"))) {
-      call = { as: row.as, cli: row.cli, stdin: readSource(row.stdin, available) };
-    } else throw Error("a named call needs a tool and arguments, or a CLI and stdin");
+      call = { as: row.as, cli: [...row.cli] };
+      if (Array.isArray(row.args)) call.args = row.args.map(v => readCliArgument(v, available));
+      if (row.stdin !== undefined) call.stdin = readSource(row.stdin, available);
+    } else throw Error("a named step needs a tool with arguments or a CLI with valid arguments");
     available.add(row.as);
     return call;
   });
@@ -79,18 +115,54 @@ function argument(source: Source, values: Map<string, unknown>) {
   return value;
 }
 
+export function cliArgv(calls: Call[], input: unknown, words?: string[]) {
+  const slots = calls.flatMap(callInputs);
+  const names = [...new Set(slots.flatMap(arg => typeof arg === "object" && "param" in arg ? [arg.param] : []))];
+  const hasRest = slots.some(arg => typeof arg === "object" && "rest" in arg);
+  const tokens = words ?? ((names.length || hasRest) && typeof input === "string" ? splitArguments(input) : []);
+  if (tokens.length < names.length) throw Error("Supply <" + names[tokens.length] + "> for this command");
+  if (names.length && !hasRest && tokens.length > names.length &&
+      !slots.some(arg => typeof arg === "object" && "from" in arg && arg.from === "input"))
+    throw Error("Expected " + names.length + " named argument(s). Quote values that contain spaces.");
+  function resolveArg(arg: CliArgument, values?: Map<string, unknown>): string[] {
+    if (typeof arg === "object" && "prefix" in arg) return [arg.prefix + resolveArg(arg.value, values)[0]];
+    if (typeof arg === "object" && "rest" in arg) return tokens.slice(names.length);
+    if (typeof arg === "object" && "param" in arg) return [tokens[names.indexOf(arg.param)]];
+    if (!values && typeof arg === "object" && "from" in arg && arg.from !== "input")
+      return ["<result of " + arg.from + ">"];
+    const value = typeof arg === "string" ? arg : "from" in arg && arg.from === "input" && !arg.firstLabel && !arg.afterWord
+      ? input : argument(arg, values ?? new Map([["input", input]]));
+    if (typeof value !== "string" || value.includes("\0")) throw Error("Supply text for this CLI argument");
+    return [value];
+  }
+  return (call: CliCall, values?: Map<string, unknown>) => [...call.cli, ...(call.args ?? []).flatMap(arg => resolveArg(arg, values))];
+}
+
 export async function runCalls(
   calls: Call[], input: unknown,
   tool: (ref: string, args: unknown) => Promise<unknown>,
   cli: (argv: string[], stdin: unknown) => unknown,
+  words?: string[], trace?: Trace,
 ) {
   const values = new Map<string, unknown>([["input", input]]);
+  const resolveArgv = cliArgv(calls, input, words);
   let result: unknown;
-  for (const call of calls) {
-    if ("tool" in call) {
-      const args = Object.fromEntries(Object.entries(call.args).map(([name, source]) => [name, argument(source, values)]));
-      result = await tool(call.tool, args);
-    } else result = await cli(call.cli, argument(call.stdin, values));
+  for (const [index, call] of calls.entries()) {
+    try {
+      if ("tool" in call) {
+        const args = Object.fromEntries(Object.entries(call.args).map(([name, source]) => [name, argument(source, values)]));
+        result = await tool(call.tool, args);
+        if (isObject(result) && result.isError === true) labeledValues(result);
+        trace?.(index, call.tool, args, result);
+      } else {
+        const argv = resolveArgv(call, values);
+        const stdin = call.stdin && argument(call.stdin, values);
+        result = await cli(argv, stdin);
+        trace?.(index, call.cli[0], argv, result);
+      }
+    } catch (error) {
+      throw new StepError(index, call.as, error);
+    }
     values.set(call.as, result);
   }
   return result;

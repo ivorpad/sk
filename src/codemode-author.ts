@@ -41,6 +41,7 @@ import {
   type NpmPin,
 } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
+import type { Trace } from "./composed-calls.ts";
 import type { ServerEntry } from "./mcp-client.ts";
 import { manifestPath } from "./paths.ts";
 import { isObject } from "./manifest-data.ts";
@@ -318,6 +319,7 @@ type Trial = (
   confirmed: Set<string>,
   policies: Map<string, CodePolicy>,
   displayResult?: boolean,
+  trace?: Trace,
 ) => Promise<unknown>;
 
 function sourceChoices(scope?: string): Choice[] {
@@ -624,10 +626,10 @@ export async function author(
         const policy = policies.get(server);
         return (await inspect(server, entry, !hasPorter())).filter(tool =>
           !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
-      }, (calls, input, confirmed) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false), calls => {
+      }, (calls, input, confirmed, trace) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false, trace), calls => {
         manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
-      }, existing);
+      }, existing, dirname(file));
       if (saved) {
         ui.saved(`Saved ${name} in ${file}`, [name], true);
         return 0;

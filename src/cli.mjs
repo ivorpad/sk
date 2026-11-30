@@ -59,15 +59,20 @@ import { agentHomes } from "./paths.ts";
 if (process.argv[2] in AGENTS) await launch(process.argv[2], process.argv.slice(3));
 
 const args = process.argv.slice(2);
+const forwarded = args[0] === "run" || (args[0] === "codemode" && args[1] === "run");
+const optionIndex = flag => {
+  const at = args.indexOf(flag), end = forwarded ? args.indexOf("--") : -1;
+  return end >= 0 && at > end ? -1 : at;
+};
 let runner = process.env.SK_RUNNER || "npx";
-const ri = args.indexOf("--runner");
+const ri = optionIndex("--runner");
 if (ri !== -1) {
   runner = args[ri + 1] || runner;
   args.splice(ri, 2);
 }
 // --out: save the full output to a temp file and print its path, so a long
 // skill is read whole instead of cut off by the agent's tool output limit.
-const oi = args.indexOf("--out");
+const oi = optionIndex("--out");
 const out = oi !== -1;
 if (out) args.splice(oi, 1);
 const [command, ...rest] = args;

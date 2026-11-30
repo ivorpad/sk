@@ -24,6 +24,7 @@ import { applyMode, discover, hasPorter, porter } from "./codemode-config.mjs";
 
 import type { openMcp, ServerEntry } from "./mcp-client.ts";
 import { compositions, executeComposition, positional, referencedTools, toolReference, type Composition } from "./composition.ts";
+import type { Trace } from "./composed-calls.ts";
 import { npmEntry, toolResolver } from "./mcp-registrations.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
@@ -274,6 +275,7 @@ async function runComposition(
   words?: string[],
   choice?: string,
   displayResult = true,
+  trace?: Trace,
 ) {
   const refs = [...new Set(referencedTools(flow))];
   const resolveTool = toolResolver(policies);
@@ -377,7 +379,9 @@ async function runComposition(
     if (required.some((k) => !input || typeof input !== "object" || !Object.hasOwn(input, k)))
       throw Error("required input: " + required.join(", "));
   }
-  const result = target ? await invoke(target, input ?? {}) : await executeComposition(name, flow, input ?? {}, confirmed, invoke);
+  const approve = displayResult && flow.calls && process.stdin.isTTY && process.stdout.isTTY
+    ? async (argv: string[]) => (await import("./task-picker.ts")).confirmHostRun(argv) : undefined;
+  const result = target ? await invoke(target, input ?? {}) : await executeComposition(name, flow, input ?? {}, confirmed, invoke, words, trace, approve);
   if (displayResult) showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
   return result;
 }
@@ -423,12 +427,12 @@ export async function codeMode(command: string, args: string[]) {
             await g.native?.close();
           }
         },
-        async (name, flow, input, confirmed, trialPolicies, displayResult) => {
+        async (name, flow, input, confirmed, trialPolicies, displayResult, trace) => {
           mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
           dir ??= mkdtempSync(join(stateDir(), "cm-"));
           const connections = new Map<string, Gateway>();
           try {
-            return await runComposition(name, flow, input, confirmed, trialPolicies, connections, dir, undefined, undefined, displayResult);
+            return await runComposition(name, flow, input, confirmed, trialPolicies, connections, dir, undefined, undefined, displayResult, trace);
           } finally {
             await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
           }
@@ -463,7 +467,12 @@ export async function codeMode(command: string, args: string[]) {
       return 0;
     }
     if (command === "codemode" && args[0] === "apply") return await applyMode(args.slice(1), policies);
-    const rest = [...args];
+    // A task can pass sk's own option names literally after the standard end-of-options marker.
+    const taskName = command === "run" ? args[0] : command === "codemode" && args[0] === "run" ? args[1] : undefined;
+    const savedTasks = command === "run" || (command === "codemode" && args.includes("run")) ? compositions() : undefined;
+    const separator = taskName && savedTasks?.get(taskName)?.calls?.some(c => "cli" in c && c.args?.length)
+      ? args.indexOf("--") : -1;
+    const rest = separator < 0 ? [...args] : args.slice(0, separator);
     const confirmed = new Set<string>();
     while (rest.includes("--confirm")) {
       const i = rest.indexOf("--confirm"),
@@ -477,10 +486,10 @@ export async function codeMode(command: string, args: string[]) {
     }
     if (
       (command === "run" || (command === "codemode" && rest[0] === "run")) &&
-      compositions().has(command === "run" ? rest[0] : rest[1])
+      savedTasks?.has(command === "run" ? rest[0] : rest[1])
     ) {
       const [name, ...tokens] = command === "run" ? rest : rest.slice(1);
-      const flow = compositions().get(name)!;
+      const flow = savedTasks.get(name)!;
       if ([...policies.values()].some((p) => p.workflows?.has(name))) throw Error("ambiguous workflow " + name);
       let input: unknown, choice: string | undefined;
       const words: string[] = [];
@@ -495,6 +504,7 @@ export async function codeMode(command: string, args: string[]) {
       }
       mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
       dir = mkdtempSync(join(stateDir(), "cm-"));
+      if (separator >= 0) words.push(...args.slice(separator + 1));
       await runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice);
       return 0;
     }

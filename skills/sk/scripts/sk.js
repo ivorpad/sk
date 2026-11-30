@@ -1455,11 +1455,11 @@ function codePolicies(layers2 = manifestLayers()) {
           throw Error(`${file}: ${name}.npm needs a package and an exact version`);
         if (npm && (npm.package !== next.npm.package || npm.version !== next.npm.version))
           throw Error(`conflicting npm pins for ${name} in ${file}`);
-        const { executable: executable2, args: args2 } = next.npm;
-        if (executable2 !== void 0 && !validMcpName(executable2) || args2 !== void 0 && (!Array.isArray(args2) || !args2.every((v) => typeof v === "string")))
+        const { executable: executable3, args: args2 } = next.npm;
+        if (executable3 !== void 0 && !validMcpName(executable3) || args2 !== void 0 && (!Array.isArray(args2) || !args2.every((v) => typeof v === "string")))
           throw Error(`${file}: invalid npm launch settings for ${name}`);
-        if (npm && (npm.executable !== executable2 || JSON.stringify(npm.args ?? []) !== JSON.stringify(args2 ?? []))) throw Error(`conflicting npm launch settings for ${name}`);
-        npm = { package: next.npm.package, version: next.npm.version, ...executable2 && { executable: executable2 }, ...args2 && { args: args2 } };
+        if (npm && (npm.executable !== executable3 || JSON.stringify(npm.args ?? []) !== JSON.stringify(args2 ?? []))) throw Error(`conflicting npm launch settings for ${name}`);
+        npm = { package: next.npm.package, version: next.npm.version, ...executable3 && { executable: executable3 }, ...args2 && { args: args2 } };
       }
       const workflows = new Map(current2.workflows);
       if (next.workflows !== void 0 && !isObject(next.workflows))
@@ -1509,7 +1509,45 @@ var init_manifest_layers = __esm({
   }
 });
 
+// src/cli-arguments.ts
+function splitArguments(line) {
+  const words = [];
+  let word2 = "", quote3 = "", started = false;
+  for (let i2 = 0; i2 < line.length; i2++) {
+    const ch = line[i2];
+    if (!quote3 && /\s/.test(ch)) {
+      if (started) words.push(word2);
+      word2 = "";
+      started = false;
+    } else if (quote3 && ch === quote3) quote3 = "";
+    else if (!quote3 && (ch === "'" || ch === '"')) {
+      quote3 = ch;
+      started = true;
+    } else if (ch === "\\" && quote3 !== "'" && (!quote3 || /["\\]/.test(line[i2 + 1] ?? ""))) {
+      if (++i2 === line.length) throw Error("Finish the escaped argument.");
+      word2 += line[i2];
+      started = true;
+    } else {
+      word2 += ch;
+      started = true;
+    }
+  }
+  if (quote3) throw Error("Close the quoted argument.");
+  if (started) words.push(word2);
+  return words;
+}
+var init_cli_arguments = __esm({
+  "src/cli-arguments.ts"() {
+    "use strict";
+  }
+});
+
 // src/composed-calls.ts
+function callInputs(call) {
+  if ("tool" in call) return Object.values(call.args);
+  const args2 = (call.args ?? []).map((a2) => typeof a2 === "object" && "prefix" in a2 ? a2.value : a2);
+  return call.stdin ? [...args2, call.stdin] : args2;
+}
 function readSource(raw, available) {
   if (isObject(raw)) {
     const keys = Object.keys(raw);
@@ -1524,6 +1562,17 @@ function readSource(raw, available) {
   }
   throw Error("expected a literal, the command input, or a binding to an earlier call");
 }
+function readCliValue(value, available) {
+  if (isObject(value) && Object.keys(value).length === 1 && validMcpName(value.param)) return { param: value.param };
+  return readSource(value, available);
+}
+function readCliArgument(value, available) {
+  if (typeof value === "string" && !value.includes("\0")) return value;
+  if (isObject(value) && value.rest === true && Object.keys(value).length === 1) return { rest: true };
+  if (isObject(value) && typeof value.prefix === "string" && !value.prefix.includes("\0") && Object.keys(value).length === 2)
+    return { prefix: value.prefix, value: readCliValue(value.value, available) };
+  return readCliValue(value, available);
+}
 function readCalls(rows2) {
   const available = /* @__PURE__ */ new Set(["input"]);
   return rows2.map((row) => {
@@ -1532,9 +1581,11 @@ function readCalls(rows2) {
     if (Object.keys(row).length === 3 && typeof row.tool === "string" && isObject(row.args)) {
       const args2 = Object.fromEntries(Object.entries(row.args).map(([key2, value]) => [key2, readSource(value, available)]));
       call = { as: row.as, tool: row.tool, args: args2 };
-    } else if (Object.keys(row).length === 3 && Array.isArray(row.cli) && row.cli.length && row.cli[0] && row.cli.every((arg) => typeof arg === "string" && !arg.includes("\0"))) {
-      call = { as: row.as, cli: row.cli, stdin: readSource(row.stdin, available) };
-    } else throw Error("a named call needs a tool and arguments, or a CLI and stdin");
+    } else if (Object.keys(row).every((k) => ["as", "cli", "args", "stdin"].includes(k)) && (row.args === void 0 || Array.isArray(row.args)) && Array.isArray(row.cli) && row.cli.length && row.cli[0] && row.cli.every((arg) => typeof arg === "string" && !arg.includes("\0"))) {
+      call = { as: row.as, cli: [...row.cli] };
+      if (Array.isArray(row.args)) call.args = row.args.map((v) => readCliArgument(v, available));
+      if (row.stdin !== void 0) call.stdin = readSource(row.stdin, available);
+    } else throw Error("a named step needs a tool with arguments or a CLI with valid arguments");
     available.add(row.as);
     return call;
   });
@@ -1573,23 +1624,64 @@ function argument(source, values) {
   }
   return value;
 }
-async function runCalls(calls, input, tool, cli2) {
+function cliArgv(calls, input, words) {
+  const slots = calls.flatMap(callInputs);
+  const names = [...new Set(slots.flatMap((arg) => typeof arg === "object" && "param" in arg ? [arg.param] : []))];
+  const hasRest = slots.some((arg) => typeof arg === "object" && "rest" in arg);
+  const tokens = words ?? ((names.length || hasRest) && typeof input === "string" ? splitArguments(input) : []);
+  if (tokens.length < names.length) throw Error("Supply <" + names[tokens.length] + "> for this command");
+  if (names.length && !hasRest && tokens.length > names.length && !slots.some((arg) => typeof arg === "object" && "from" in arg && arg.from === "input"))
+    throw Error("Expected " + names.length + " named argument(s). Quote values that contain spaces.");
+  function resolveArg(arg, values) {
+    if (typeof arg === "object" && "prefix" in arg) return [arg.prefix + resolveArg(arg.value, values)[0]];
+    if (typeof arg === "object" && "rest" in arg) return tokens.slice(names.length);
+    if (typeof arg === "object" && "param" in arg) return [tokens[names.indexOf(arg.param)]];
+    if (!values && typeof arg === "object" && "from" in arg && arg.from !== "input")
+      return ["<result of " + arg.from + ">"];
+    const value = typeof arg === "string" ? arg : "from" in arg && arg.from === "input" && !arg.firstLabel && !arg.afterWord ? input : argument(arg, values ?? /* @__PURE__ */ new Map([["input", input]]));
+    if (typeof value !== "string" || value.includes("\0")) throw Error("Supply text for this CLI argument");
+    return [value];
+  }
+  return (call, values) => [...call.cli, ...(call.args ?? []).flatMap((arg) => resolveArg(arg, values))];
+}
+async function runCalls(calls, input, tool, cli2, words, trace) {
   const values = /* @__PURE__ */ new Map([["input", input]]);
+  const resolveArgv = cliArgv(calls, input, words);
   let result;
-  for (const call of calls) {
-    if ("tool" in call) {
-      const args2 = Object.fromEntries(Object.entries(call.args).map(([name, source]) => [name, argument(source, values)]));
-      result = await tool(call.tool, args2);
-    } else result = await cli2(call.cli, argument(call.stdin, values));
+  for (const [index2, call] of calls.entries()) {
+    try {
+      if ("tool" in call) {
+        const args2 = Object.fromEntries(Object.entries(call.args).map(([name, source]) => [name, argument(source, values)]));
+        result = await tool(call.tool, args2);
+        if (isObject(result) && result.isError === true) labeledValues(result);
+        trace?.(index2, call.tool, args2, result);
+      } else {
+        const argv3 = resolveArgv(call, values);
+        const stdin2 = call.stdin && argument(call.stdin, values);
+        result = await cli2(argv3, stdin2);
+        trace?.(index2, call.cli[0], argv3, result);
+      }
+    } catch (error) {
+      throw new StepError(index2, call.as, error);
+    }
     values.set(call.as, result);
   }
   return result;
 }
+var StepError;
 var init_composed_calls = __esm({
   "src/composed-calls.ts"() {
     "use strict";
     init_manifest_data();
     init_manifest_layers();
+    init_cli_arguments();
+    StepError = class extends Error {
+      index;
+      constructor(index2, name, cause) {
+        super("Step " + (index2 + 1) + " (" + name + "): " + (cause instanceof Error ? cause.message : String(cause)), { cause });
+        this.index = index2;
+      }
+    };
   }
 });
 
@@ -1654,7 +1746,7 @@ var init_codemode_runtime = __esm({
 });
 
 // src/composition.ts
-import { spawnSync as spawnSync4 } from "node:child_process";
+import { execFile } from "node:child_process";
 import { statSync as statSync6 } from "node:fs";
 import { dirname as dirname6, relative, resolve as resolve3 } from "node:path";
 function workflowMetadata(spec) {
@@ -1790,33 +1882,39 @@ function positional(value, key2, kind) {
 function referencedTools(flow) {
   return flow.steps.flatMap((s) => "tool" in s ? [s.tool] : []);
 }
-function command(argv3, cwd, input) {
-  const r2 = spawnSync4(argv3[0], argv3.slice(1), {
-    cwd,
-    encoding: "utf8",
-    shell: false,
-    timeout: 25e3,
-    maxBuffer: 16 * 1024 * 1024,
-    input: typeof input === "string" ? input : JSON.stringify(input) + "\n"
-  });
-  if (r2.error || r2.status !== 0)
-    throw Error(
-      `${argv3[0]} failed: ${r2.error?.message || r2.stderr?.trim().slice(0, 500) || `exit ${r2.status ?? r2.signal}`}`
+function command(argv3, cwd, input, timeout = 25e3) {
+  return new Promise((done, reject) => {
+    const child = execFile(
+      argv3[0],
+      argv3.slice(1),
+      { cwd, timeout, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout2, stderr) => {
+        if (error) return reject(Error(argv3[0] + " failed: " + (stderr.trim().slice(0, 500) || error.message)));
+        try {
+          done(JSON.parse(stdout2));
+        } catch {
+          done(stdout2);
+        }
+      }
     );
-  try {
-    return JSON.parse(r2.stdout);
-  } catch {
-    return r2.stdout;
-  }
+    child.stdin?.on("error", (error) => {
+      if (error.code !== "EPIPE") reject(error);
+    });
+    child.stdin?.end(input === void 0 || typeof input === "string" ? input : JSON.stringify(input) + "\n");
+  });
 }
-async function executeComposition(name, flow, input, confirmed, call) {
+async function executeComposition(name, flow, input, confirmed, call, words, trace, approveHost) {
   const cwd = dirname6(flow.file);
   if (flow.calls) {
-    for (const [i2, call2] of flow.calls.entries()) {
-      if ("cli" in call2 && !confirmed.has(name + ".step" + (i2 + 1)))
-        throw Error(`confirm host command ${JSON.stringify(call2.cli)} in ${name}, then pass --confirm ${name}.step${i2 + 1}`);
+    for (const [i2, step2] of flow.calls.entries()) {
+      const token = name + ".step" + (i2 + 1);
+      if ("cli" in step2 && !confirmed.has(token)) {
+        const argv3 = cliArgv(flow.calls, input, words)(step2);
+        if (!approveHost) throw Error(`confirm host command ${JSON.stringify(argv3)} in ${name}, then pass --confirm ${token}`);
+        if (!await approveHost(argv3)) throw Error("Run cancelled");
+      }
     }
-    return runCalls(flow.calls, input, call, (argv3, stdin2) => command(argv3, cwd, stdin2));
+    return runCalls(flow.calls, input, call, (argv3, stdin2) => command(argv3, cwd, stdin2, 0), words, trace);
   }
   const methods = [];
   const lines = ["async (input) => { let value = input; const results = [];"];
@@ -2717,13 +2815,13 @@ var init_sync = __esm({
 });
 
 // src/eval.mjs
-import { spawnSync as spawnSync5 } from "node:child_process";
+import { spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync11, mkdirSync as mkdirSync7, readFileSync as readFileSync11, writeFileSync as writeFileSync6 } from "node:fs";
 import { basename as basename2, join as join12, resolve as resolve6 } from "node:path";
 function golden(dir, c3) {
   const [program, ...args2] = c3.run ?? [];
   if (!program) return { state: "unknown", why: 'no "run"' };
-  const run3 = spawnSync5(existsSync11(join12(dir, program)) ? join12(dir, program) : program, args2, { cwd: dir, encoding: "utf8", input: c3.stdin ?? "", timeout: (c3.timeout ?? 60) * 1e3 });
+  const run3 = spawnSync4(existsSync11(join12(dir, program)) ? join12(dir, program) : program, args2, { cwd: dir, encoding: "utf8", input: c3.stdin ?? "", timeout: (c3.timeout ?? 60) * 1e3 });
   if (run3.error?.code === "ETIMEDOUT") return { state: "fail", why: `${program} did not finish in ${c3.timeout ?? 60} s` };
   if (run3.error) return { state: "unknown", why: `could not run ${program}: ${run3.error.code}` };
   const want = c3.expect ?? {};
@@ -2743,7 +2841,7 @@ function trajectory(dir, c3, { agent, replay, record: record2 }) {
     text2 = readFileSync11(file, "utf8");
   } else {
     const [program, ...args2] = runner2.argv(c3.prompt ?? "", name);
-    const run3 = spawnSync5(program, args2, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: (c3.timeout ?? 300) * 1e3, maxBuffer: 256 * 1024 * 1024 });
+    const run3 = spawnSync4(program, args2, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: (c3.timeout ?? 300) * 1e3, maxBuffer: 256 * 1024 * 1024 });
     if (run3.error) return { state: "unknown", why: `could not run ${program}: ${run3.error.code}` };
     text2 = run3.stdout;
     if (record2) {
@@ -3538,7 +3636,7 @@ __export(ship_exports, {
   spanFor: () => spanFor,
   telemetry: () => telemetry
 });
-import { spawn, spawnSync as spawnSync6 } from "node:child_process";
+import { spawn, spawnSync as spawnSync5 } from "node:child_process";
 import { createHash as createHash9, randomBytes } from "node:crypto";
 import { appendFileSync as appendFileSync2, existsSync as existsSync13, mkdirSync as mkdirSync9, readFileSync as readFileSync13 } from "node:fs";
 import { join as join15 } from "node:path";
@@ -3561,13 +3659,13 @@ function auth(reference) {
     const v = process.env[reference.slice(4)];
     if (v) return v;
   } else if (/^keychain:[\w.-]+$/.test(reference))
-    p = spawnSync6("security", ["find-generic-password", "-s", reference.slice(9), "-w"], {
+    p = spawnSync5("security", ["find-generic-password", "-s", reference.slice(9), "-w"], {
       encoding: "utf8",
       timeout: 5e3,
       stdio: ["ignore", "pipe", "ignore"]
     });
   else if (/^op:\/\/[^\r\n]+$/.test(reference))
-    p = spawnSync6("op", ["read", reference], { encoding: "utf8", timeout: 8e3, stdio: ["ignore", "pipe", "ignore"] });
+    p = spawnSync5("op", ["read", reference], { encoding: "utf8", timeout: 8e3, stdio: ["ignore", "pipe", "ignore"] });
   else throw Error("Use env:NAME, keychain:SERVICE or an op:// credential reference");
   if (p?.status === 0 && p.stdout.trim()) return p.stdout.trim();
   throw Error("OTLP credential is unavailable");
@@ -3792,7 +3890,7 @@ function login(args2) {
   if (!/^[\w.-]+$/.test(service2)) throw Error("Keychain service names use letters, digits, dot, dash and underscore");
   const key2 = readFileSync13(0, "utf8").trim();
   if (!/^[\w.~+/=-]+$/.test(key2)) throw Error("Pipe the API key on stdin: one token with no spaces or quotes");
-  const p = spawnSync6("security", ["-i"], {
+  const p = spawnSync5("security", ["-i"], {
     input: `add-generic-password -U -a sk -s ${service2} -w "${key2}"
 `,
     encoding: "utf8"
@@ -3899,7 +3997,7 @@ import {
   statSync as statSync11,
   writeFileSync as writeFileSync8
 } from "node:fs";
-import { spawnSync as spawnSync7 } from "node:child_process";
+import { spawnSync as spawnSync6 } from "node:child_process";
 import { basename as basename4, join as join16 } from "node:path";
 function writeLocal(rows2) {
   const dir = stateDir();
@@ -4023,7 +4121,7 @@ function sweep() {
   }
 }
 function projectOf(dir) {
-  const git2 = spawnSync7("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", timeout: 2e3, stdio: ["ignore", "pipe", "ignore"] });
+  const git2 = spawnSync6("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", timeout: 2e3, stdio: ["ignore", "pipe", "ignore"] });
   return basename4(git2.status === 0 && git2.stdout.trim() ? git2.stdout.trim() : dir);
 }
 function record(agent, e, loads) {
@@ -6260,15 +6358,15 @@ function getLocation(text2, position) {
           throw earlyReturnException;
         }
       },
-      onSeparator: (sep5, offset, length) => {
+      onSeparator: (sep6, offset, length) => {
         if (position <= offset) {
           throw earlyReturnException;
         }
-        if (sep5 === ":" && previousNode && previousNode.type === "property") {
+        if (sep6 === ":" && previousNode && previousNode.type === "property") {
           previousNode.colonOffset = offset;
           isAtPropertyKey = false;
           previousNode = void 0;
-        } else if (sep5 === ",") {
+        } else if (sep6 === ",") {
           const last = segments[segments.length - 1];
           if (typeof last === "number") {
             segments[segments.length - 1] = last + 1;
@@ -6383,11 +6481,11 @@ function parseTree(text2, errors = [], options2 = ParseOptions.DEFAULT) {
       onValue({ type: getNodeType(value), offset, length, parent: currentParent, value });
       ensurePropertyComplete(offset + length);
     },
-    onSeparator: (sep5, offset, length) => {
+    onSeparator: (sep6, offset, length) => {
       if (currentParent.type === "property") {
-        if (sep5 === ":") {
+        if (sep6 === ":") {
           currentParent.colonOffset = offset;
-        } else if (sep5 === ",") {
+        } else if (sep6 === ",") {
           ensurePropertyComplete(offset);
         }
       }
@@ -7969,7 +8067,7 @@ var init_dist = __esm({
 });
 
 // src/codemode-config.mjs
-import { spawnSync as spawnSync8 } from "node:child_process";
+import { spawnSync as spawnSync7 } from "node:child_process";
 import { createHash as createHash11, randomUUID as randomUUID4 } from "node:crypto";
 import { accessSync as accessSync2, constants as constants2, existsSync as existsSync21, mkdirSync as mkdirSync14, readFileSync as readFileSync21, readdirSync as readdirSync9, realpathSync as realpathSync12, renameSync as renameSync9, rmSync as rmSync8, statSync as statSync13, writeFileSync as writeFileSync12 } from "node:fs";
 import { homedir as homedir6 } from "node:os";
@@ -7985,7 +8083,7 @@ function hasPorter() {
   });
 }
 function porter(args2) {
-  const run3 = spawnSync8("mcporter", args2, { encoding: "utf8", timeout: 45e3, maxBuffer: 32 * 1024 * 1024 });
+  const run3 = spawnSync7("mcporter", args2, { encoding: "utf8", timeout: 45e3, maxBuffer: 32 * 1024 * 1024 });
   if (run3.error?.code === "ENOENT") throw Error("mcporter is unavailable on PATH");
   if (run3.error || run3.status !== 0) throw Error("mcporter could not read the server configuration or schema");
   if (args2.includes("import") && run3.stdout.trim() === "No entries found.") return { entries: [] };
@@ -8232,7 +8330,7 @@ __export(npm_server_exports, {
   npmEntry: () => npmEntry,
   npmExecutables: () => npmExecutables
 });
-import { spawnSync as spawnSync9 } from "node:child_process";
+import { spawnSync as spawnSync8 } from "node:child_process";
 import { createHash as createHash12 } from "node:crypto";
 import { existsSync as existsSync22, mkdirSync as mkdirSync15, mkdtempSync as mkdtempSync2, readFileSync as readFileSync22, renameSync as renameSync10, rmSync as rmSync9, statSync as statSync14 } from "node:fs";
 import { basename as basename7, join as join24, resolve as resolve12 } from "node:path";
@@ -8248,7 +8346,7 @@ function installed(pin) {
     mkdirSync15(root, { recursive: true, mode: 448 });
     const stage = mkdtempSync2(join24(root, ".install-"));
     try {
-      const run3 = spawnSync9(
+      const run3 = spawnSync8(
         "npm",
         ["install", "--prefix", stage, "--no-audit", "--no-fund", "--save-exact", pin.package + "@" + pin.version],
         { encoding: "utf8", timeout: 18e4, maxBuffer: 4 * 1024 * 1024 }
@@ -8435,91 +8533,6 @@ var init_mcp_client = __esm({
   "src/mcp-client.ts"() {
     "use strict";
     init_manifest_layers();
-  }
-});
-
-// src/task-bindings.ts
-import { readFileSync as readFileSync23 } from "node:fs";
-import { dirname as dirname13, resolve as resolve13 } from "node:path";
-function positionalField(tool) {
-  const required = tool?.inputSchema?.required ?? [];
-  const names = required.length ? required : Object.keys(tool?.inputSchema?.properties ?? {});
-  if (names.length !== 1) return {};
-  const schema = tool?.inputSchema?.properties?.[names[0]];
-  return {
-    inputKey: names[0],
-    inputType: typeof schema === "object" && schema ? schema.type : void 0
-  };
-}
-async function parameters(script, file) {
-  const [path, member = "default"] = script.split("#");
-  const { transform } = await import("esbuild");
-  const text2 = (await transform(readFileSync23(resolve13(dirname13(file), path), "utf8"), { loader: /ts$/.test(path) ? "ts" : "js" })).code;
-  const id2 = member.replace(/\$/g, "\\$");
-  const pattern = member === "default" ? /export default (?:async )?(?:function(?:\s+\w+)?\s*)?\(([^)]*)\)/ : new RegExp("(?:function\\s+" + id2 + "\\s*|(?:const|let)\\s+" + id2 + "\\s*=\\s*(?:async\\s*)?)\\(([^)]*)\\)");
-  const args2 = pattern.exec(text2)?.[1].split(",").map((s) => s.trim()) ?? [];
-  return args2.every((n3) => /^[A-Za-z_$][\w$]*$/.test(n3)) ? args2 : [];
-}
-async function draftBindings(steps, schemas, file) {
-  const bindings = {}, notes = [], unresolved2 = [];
-  const first = steps[0];
-  const input = "tool" in first ? positionalField(schemas.get(first.tool)) : {};
-  for (const [i2, s] of steps.entries()) {
-    const prev = i2 ? "step" + i2 : "input";
-    let route = prev, label;
-    if ("tool" in s) {
-      label = s.tool;
-      const required = schemas.get(s.tool)?.inputSchema?.required ?? [];
-      const before = steps[i2 - 1];
-      const fields = before && "tool" in before ? Object.keys(schemas.get(before.tool)?.outputSchema?.properties ?? {}) : [];
-      if (required.length && (!i2 || fields.length)) {
-        const map = {};
-        for (const arg of required) {
-          const matches = fields.includes(arg) ? [arg] : fields.filter((k) => k.toLowerCase().endsWith(arg.toLowerCase()));
-          if (i2 && matches.length !== 1) {
-            unresolved2.push(
-              `step${i2 + 1}.${arg} needs a binding; available fields: ${fields.map((k) => prev + "." + k).join(", ")}`
-            );
-            continue;
-          }
-          map[arg] = prev + "." + (i2 ? matches[0] : arg);
-        }
-        if (i2) bindings[String(i2 + 1)] = map;
-        route = JSON.stringify(map);
-      }
-    } else if ("script" in s) {
-      label = s.script;
-      const args2 = await parameters(s.script, file);
-      if (i2 >= 2 && args2.length === i2) {
-        const paths = args2.map((_, n3) => "step" + (n3 + 1));
-        bindings[String(i2 + 1)] = paths;
-        route = args2.map((n3, j2) => n3 + " \u2190 " + paths[j2]).join(", ");
-      }
-    } else label = s.cli.join(" ");
-    notes.push(`step${i2 + 1}  ${label}  \u2190  ${route}`);
-  }
-  return { ...input, bindings, notes, unresolved: unresolved2 };
-}
-function missingBindings(steps, schemas, bindings, unresolved2) {
-  const missing = new Set(
-    unresolved2.filter((note2) => {
-      const index2 = /^step(\d+)\./.exec(note2)?.[1];
-      return !index2 || !Object.hasOwn(bindings, index2);
-    })
-  );
-  for (const [index2, binding] of Object.entries(bindings)) {
-    const step2 = steps[Number(index2) - 1];
-    if (typeof binding === "string" || !step2 || !("tool" in step2)) continue;
-    if (Array.isArray(binding)) throw Error("positional bindings require a script step");
-    for (const field3 of schemas.get(step2.tool)?.inputSchema?.required ?? []) {
-      if (!Object.hasOwn(binding, field3)) missing.add("step" + index2 + "." + field3 + " needs a binding");
-    }
-  }
-  return [...missing];
-}
-var init_task_bindings = __esm({
-  "src/task-bindings.ts"() {
-    "use strict";
   }
 });
 
@@ -10226,7 +10239,7 @@ function toggleAllItems(selected, items) {
 }
 async function searchMultiselect(options2) {
   const { message, items, maxVisible = 8, initialSelected = [], required = false, lockedSection, searchable = true, showDetail = false, detailLines = 2, showSelectedSummary = true, selectGroups = false, selectAll = false } = options2;
-  return new Promise((resolve18) => {
+  return new Promise((resolve19) => {
     const rl = readline.createInterface({
       input: process.stdin,
       output: silentOutput,
@@ -10406,14 +10419,14 @@ async function searchMultiselect(options2) {
       settled = true;
       render("submit");
       cleanup();
-      resolve18([...lockedValues, ...Array.from(selected)]);
+      resolve19([...lockedValues, ...Array.from(selected)]);
     };
     const cancel2 = () => {
       if (settled) return;
       settled = true;
       render("cancel");
       cleanup();
-      resolve18(cancelSymbol);
+      resolve19(cancelSymbol);
     };
     const closeHandler = () => {
       cancel2();
@@ -10666,7 +10679,7 @@ async function runSearchPrompt(initialQuery = "", owner2, sk = {}) {
   }
   if (initialQuery) triggerSearch(initialQuery);
   render();
-  return new Promise((resolve18) => {
+  return new Promise((resolve19) => {
     function cleanup() {
       if (sk.search) {
         clearTimeout(debounceTimer);
@@ -10681,13 +10694,13 @@ async function runSearchPrompt(initialQuery = "", owner2, sk = {}) {
       if (!key2) return;
       if (key2.name === "escape" || key2.ctrl && key2.name === "c") {
         cleanup();
-        resolve18(null);
+        resolve19(null);
         return;
       }
       if (key2.name === "return") {
         if (sk.search && (loading || !results[selectedIndex])) return;
         cleanup();
-        resolve18(results[selectedIndex] || null);
+        resolve19(results[selectedIndex] || null);
         return;
       }
       if (key2.name === "up") {
@@ -10751,10 +10764,21 @@ var init_skills_find = __esm({
 });
 
 // src/task-picker.ts
+var task_picker_exports = {};
+__export(task_picker_exports, {
+  PickerCancelled: () => PickerCancelled,
+  confirmHostRun: () => confirmHostRun,
+  shellArg: () => shellArg,
+  taskPicker: () => taskPicker
+});
 import { createInterface as createInterface4 } from "node:readline";
 import { stripVTControlCharacters as stripVTControlCharacters3 } from "node:util";
 function shellArg(value) {
   return /^[a-z0-9_@%+=:,./-]+$/i.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
+}
+async function confirmHostRun(argv3) {
+  const answer = await confirm({ message: display2("Run " + argv3.map(shellArg).join(" ") + "?") });
+  return answer === true;
 }
 function taskPicker(update2 = false) {
   const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
@@ -10783,10 +10807,10 @@ function taskPicker(update2 = false) {
     if (r2.done) throw Error("selection cancelled");
     return r2.value.trim() || fallback;
   }
-  async function ask2(message, initialValue) {
+  async function ask2(message, initialValue, placeholder) {
     if (!tty) return missing(message, [], "Run the interactive editor in a terminal.");
     start();
-    const result = await text({ message, initialValue });
+    const result = await text({ message, initialValue, placeholder });
     if (typeof result === "symbol") return cancel2();
     return result.trim();
   }
@@ -10815,6 +10839,32 @@ function taskPicker(update2 = false) {
       if (match) return match.value;
     }
   }
+  async function suggest(message, choices, placeholder, typed, noMatch = "No matches") {
+    if (!tty) return missing(message, [], "Run the picker in a terminal.");
+    start();
+    const options2 = choices.map((c3) => ({ value: c3.value, label: display2(c3.title ?? c3.value), hint: display2(c3.label) }));
+    const result = await autocomplete({
+      message,
+      placeholder,
+      maxItems: 8,
+      filter: () => true,
+      options() {
+        const query = this.userInput.trim();
+        if (!query) return options2;
+        const search3 = query.toLowerCase();
+        const exact = options2.filter((o) => o.label.toLowerCase() === search3);
+        const rest2 = options2.filter((o) => o.label.toLowerCase() !== search3 && o.label.toLowerCase().includes(search3));
+        const custom = typed?.(query);
+        const rows2 = [...exact, ...rest2];
+        if (custom && !exact.some((o) => o.value === custom.value))
+          rows2.push({ value: custom.value, label: display2(custom.title ?? query), hint: display2(custom.label) });
+        return rows2.length ? rows2 : [{ value: "", label: display2(noMatch + ": " + query), hint: "Edit your search", disabled: true }];
+      },
+      validate: (value) => value ? void 0 : noMatch
+    });
+    if (typeof result === "symbol") return cancel2();
+    return result;
+  }
   async function many(message, choices, initial = [], hint = "") {
     if (!choices.length) throw Error("no tools available");
     if (!tty) return missing(message, choices, hint);
@@ -10835,7 +10885,7 @@ function taskPicker(update2 = false) {
   }
   async function consent(message) {
     start();
-    const result = await confirm({ message });
+    const result = await confirm({ message: display2(message) });
     if (typeof result === "symbol") return cancel2();
     return result;
   }
@@ -10879,8 +10929,9 @@ function taskPicker(update2 = false) {
     }
   }
   function note2(body, title) {
-    if (started) note(body, title);
-    else console.error(body);
+    const clean = stripVTControlCharacters3(body).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
+    if (started) note(clean, display2(title));
+    else console.error(clean);
   }
   function saved(message, args2, run3 = false) {
     const command3 = (run3 ? ["sk", "run", ...args2] : ["sk", "codemode", "add", ...args2]).map(shellArg).join(" ");
@@ -10893,6 +10944,7 @@ function taskPicker(update2 = false) {
     start,
     ask: ask2,
     choose,
+    suggest,
     many,
     consent,
     cancel: cancel2,
@@ -10920,76 +10972,493 @@ var init_task_picker = __esm({
   }
 });
 
+// src/task-bindings.ts
+import { readFileSync as readFileSync23 } from "node:fs";
+import { dirname as dirname13, resolve as resolve13 } from "node:path";
+function positionalField(tool) {
+  const required = tool?.inputSchema?.required ?? [];
+  const names = required.length ? required : Object.keys(tool?.inputSchema?.properties ?? {});
+  if (names.length !== 1) return {};
+  const schema = tool?.inputSchema?.properties?.[names[0]];
+  return {
+    inputKey: names[0],
+    inputType: typeof schema === "object" && schema ? schema.type : void 0
+  };
+}
+async function parameters(script, file) {
+  const [path, member = "default"] = script.split("#");
+  const { transform } = await import("esbuild");
+  const text2 = (await transform(readFileSync23(resolve13(dirname13(file), path), "utf8"), { loader: /ts$/.test(path) ? "ts" : "js" })).code;
+  const id2 = member.replace(/\$/g, "\\$");
+  const pattern = member === "default" ? /export default (?:async )?(?:function(?:\s+\w+)?\s*)?\(([^)]*)\)/ : new RegExp("(?:function\\s+" + id2 + "\\s*|(?:const|let)\\s+" + id2 + "\\s*=\\s*(?:async\\s*)?)\\(([^)]*)\\)");
+  const args2 = pattern.exec(text2)?.[1].split(",").map((s) => s.trim()) ?? [];
+  return args2.every((n3) => /^[A-Za-z_$][\w$]*$/.test(n3)) ? args2 : [];
+}
+async function draftBindings(steps, schemas, file) {
+  const bindings = {}, notes = [], unresolved2 = [];
+  const first = steps[0];
+  const input = "tool" in first ? positionalField(schemas.get(first.tool)) : {};
+  for (const [i2, s] of steps.entries()) {
+    const prev = i2 ? "step" + i2 : "input";
+    let route = prev, label;
+    if ("tool" in s) {
+      label = s.tool;
+      const required = schemas.get(s.tool)?.inputSchema?.required ?? [];
+      const before = steps[i2 - 1];
+      const fields = before && "tool" in before ? Object.keys(schemas.get(before.tool)?.outputSchema?.properties ?? {}) : [];
+      if (required.length && (!i2 || fields.length)) {
+        const map = {};
+        for (const arg of required) {
+          const matches = fields.includes(arg) ? [arg] : fields.filter((k) => k.toLowerCase().endsWith(arg.toLowerCase()));
+          if (i2 && matches.length !== 1) {
+            unresolved2.push(
+              `step${i2 + 1}.${arg} needs a binding; available fields: ${fields.map((k) => prev + "." + k).join(", ")}`
+            );
+            continue;
+          }
+          map[arg] = prev + "." + (i2 ? matches[0] : arg);
+        }
+        if (i2) bindings[String(i2 + 1)] = map;
+        route = JSON.stringify(map);
+      }
+    } else if ("script" in s) {
+      label = s.script;
+      const args2 = await parameters(s.script, file);
+      if (i2 >= 2 && args2.length === i2) {
+        const paths = args2.map((_, n3) => "step" + (n3 + 1));
+        bindings[String(i2 + 1)] = paths;
+        route = args2.map((n3, j2) => n3 + " \u2190 " + paths[j2]).join(", ");
+      }
+    } else label = s.cli.join(" ");
+    notes.push(`step${i2 + 1}  ${label}  \u2190  ${route}`);
+  }
+  return { ...input, bindings, notes, unresolved: unresolved2 };
+}
+function missingBindings(steps, schemas, bindings, unresolved2) {
+  const missing = new Set(
+    unresolved2.filter((note2) => {
+      const index2 = /^step(\d+)\./.exec(note2)?.[1];
+      return !index2 || !Object.hasOwn(bindings, index2);
+    })
+  );
+  for (const [index2, binding] of Object.entries(bindings)) {
+    const step2 = steps[Number(index2) - 1];
+    if (typeof binding === "string" || !step2 || !("tool" in step2)) continue;
+    if (Array.isArray(binding)) throw Error("positional bindings require a script step");
+    for (const field3 of schemas.get(step2.tool)?.inputSchema?.required ?? []) {
+      if (!Object.hasOwn(binding, field3)) missing.add("step" + index2 + "." + field3 + " needs a binding");
+    }
+  }
+  return [...missing];
+}
+var init_task_bindings = __esm({
+  "src/task-bindings.ts"() {
+    "use strict";
+  }
+});
+
+// src/cli-discovery.ts
+import { execFile as execFile2 } from "node:child_process";
+import { accessSync as accessSync3, constants as constants3, readdirSync as readdirSync10, readFileSync as readFileSync24, statSync as statSync15 } from "node:fs";
+import { homedir as homedir7 } from "node:os";
+import { basename as basename8, delimiter as delimiter3, dirname as dirname14, resolve as resolve14, sep as sep4 } from "node:path";
+import { stripVTControlCharacters as stripVTControlCharacters4 } from "node:util";
+function executable2(file) {
+  try {
+    accessSync3(file, constants3.X_OK);
+    return statSync15(file).isFile() && (process.platform !== "win32" || /\.(exe|com)$/i.test(file));
+  } catch {
+    return false;
+  }
+}
+function installedClis(cwd) {
+  const commands = /* @__PURE__ */ new Map();
+  for (const dir of new Set((process.env.PATH ?? "").split(delimiter3))) {
+    const parent = resolve14(cwd, dir);
+    let entries;
+    try {
+      entries = readdirSync10(parent, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const item of entries) {
+      if (item.isDirectory() || /[\x00-\x1f\x7f]/.test(item.name)) continue;
+      const file = resolve14(parent, item.name);
+      const name = process.platform === "win32" ? item.name.replace(/\.(exe|com)$/i, "") : item.name;
+      if (!commands.has(name) && executable2(file)) commands.set(name, file);
+    }
+  }
+  return commands;
+}
+function cliPath2(name, cwd, commands) {
+  if (commands.has(name)) return commands.get(name);
+  if (name.includes("/") || name.includes(sep4)) {
+    const file = resolve14(cwd, name);
+    if (executable2(file)) return file;
+  }
+}
+function systemManual(file) {
+  return process.platform !== "win32" && ["/bin", "/sbin", "/usr/bin", "/usr/sbin"].includes(dirname14(file)) && /^[a-z0-9][\w.-]*$/i.test(basename8(file)) && executable2("/usr/bin/man");
+}
+function readHelp(file, args2, cwd) {
+  return new Promise((done) => {
+    const child = execFile2(
+      file,
+      args2,
+      {
+        cwd,
+        timeout: 2200,
+        killSignal: "SIGKILL",
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, LC_ALL: "C", NO_COLOR: "1", PAGER: "cat", MANPAGER: "cat", MANWIDTH: "100" }
+      },
+      (err, stdout2, stderr) => done(err?.killed ? "" : stdout2 + "\n" + stderr)
+    );
+    child.stdin?.end();
+  });
+}
+function parseCliHelp(text2, manual = false) {
+  const hints = empty();
+  const lines = stripVTControlCharacters4(text2).replace(/.\x08/g, "").replaceAll("	", "        ").split(/\r?\n/);
+  let section = "", braces = /* @__PURE__ */ new Set();
+  const unique2 = (items, value) => {
+    if (!items.some((item) => item.name === value.name)) items.push(value);
+  };
+  for (const [i2, line] of lines.entries()) {
+    const s = line.trim();
+    if (!s) continue;
+    const usage3 = /^usage:\s*(.*)/i.exec(s);
+    if (usage3 && !hints.usage) hints.usage = usage3[1] || lines[i2 + 1]?.trim() || "";
+    if (!/^\s/.test(line)) {
+      section = s.replace(/:$/, "").toLowerCase();
+      braces = /* @__PURE__ */ new Set();
+      if (["synopsis", "usage"].includes(section) && !hints.usage) hints.usage = lines[i2 + 1]?.trim() ?? "";
+      continue;
+    }
+    const group = /^\{([\w,-]+)\}\s*$/.exec(s);
+    if (group && /positional|subcommand|command/.test(section)) {
+      braces = new Set(group[1].split(","));
+      for (const name of braces) unique2(hints.actions, { name, detail: "" });
+      continue;
+    }
+    if (/^--?[\w?]/.test(s) && !/example/.test(section)) {
+      const [spec, desc] = s.split(/\s{2,}/, 2);
+      const detail = desc ?? lines[i2 + 1]?.trim() ?? "";
+      const last = spec.split(/,\s*(?=-)/).at(-1) ?? spec;
+      const operand = /^--?[\w?-]+(=|\s+)([^\s,]+)$/.exec(last);
+      for (const flag of spec.match(/(?:^|,\s*)(--?[\w?][\w-]*)/g) ?? []) {
+        const name = flag.replace(/^,\s*/, "");
+        if (!["-h", "--help"].includes(name)) unique2(hints.flags, {
+          name,
+          detail,
+          usage: spec,
+          ...operand && { value: operand[2], joined: operand[1] === "=" && last.startsWith(name + "=") }
+        });
+      }
+      continue;
+    }
+    if (manual && /^(verbs|commands|subcommands)$/.test(section)) {
+      const row2 = /^\s{1,7}([a-z][\w-]*)(?=\s|$)(.*)$/.exec(line);
+      if (row2 && !/[.:;]$/.test(s)) {
+        unique2(hints.actions, { name: row2[1], detail: lines[i2 + 1]?.trim() ?? "", usage: s });
+      }
+      continue;
+    }
+    const [declaration, description] = s.split(/\s{2,}/, 2);
+    const row = /^([a-z][\w-]*):?(?:\s+[<\[].*)?$/i.exec(declaration);
+    const commandSection = /^(?:.*\s)?(?:subcommands|commands|actions|verbs)$/.test(section);
+    if (commandSection && /^[\w-]+(?:,\s*[\w-]+)+,?$/.test(s)) {
+      for (const name of s.split(/,\s*/).filter(Boolean)) unique2(hints.actions, { name, detail: "" });
+    }
+    if (row && section === "positional arguments" && !braces.size) hints.positional ??= row[1];
+    if (row && (braces.has(row[1]) || commandSection)) {
+      const prev = hints.actions.find((a2) => a2.name === row[1]);
+      if (prev && description) prev.detail = description;
+      else unique2(hints.actions, { name: row[1], detail: description ?? "" });
+    }
+  }
+  if (!hints.actions.length && !hints.positional)
+    hints.positional = /<([\w-]+)>/.exec(hints.usage.replace(/\[[^\]]*\]/g, ""))?.[1];
+  return hints;
+}
+function completionHints(file, actions) {
+  const name = basename8(file), result = empty();
+  const dirs = [
+    resolve14(process.env.XDG_CONFIG_HOME || resolve14(homedir7(), ".config"), "fish/completions"),
+    ...[resolve14(dirname14(dirname14(file)), "share"), ...(process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(delimiter3)].map((dir) => resolve14(dir, "fish/vendor_completions.d"))
+  ];
+  for (const dir of new Set(dirs)) {
+    const path = resolve14(dir, name + ".fish");
+    let text2;
+    try {
+      const stat = statSync15(path);
+      if (!stat.isFile() || stat.size > 256e3) continue;
+      text2 = readFileSync24(path, "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text2.split(/\r?\n/)) {
+      if (!/^\s*complete\s/.test(line)) continue;
+      let words;
+      try {
+        words = splitArguments(line);
+      } catch {
+        continue;
+      }
+      const option = (key2) => {
+        const i2 = words.indexOf(key2);
+        return i2 < 0 ? "" : words[i2 + 1] ?? "";
+      };
+      if (option("-c") !== name) continue;
+      const condition = option("-n"), last = actions.at(-1);
+      const root = /^__fish_(?:use_subcommand|no_subcommand)$/.test(condition);
+      const subtree = condition.startsWith("__fish_seen_subcommand_from ") && !!last && condition.split(/\s+/).slice(1).includes(last);
+      if (condition && !(root && !last) && !subtree) continue;
+      const detail = option("-d"), short = option("-s"), long = option("-l");
+      for (const flag of [short && "-" + short, long && "--" + long]) {
+        if (/^--?[\w-]+$/.test(flag)) result.flags.push({ name: flag, detail });
+      }
+      const candidates = option("-a");
+      if (!short && !long && (root || subtree) && /^[\w-]+(?:\s+[\w-]+)*$/.test(candidates)) {
+        for (const action of candidates.split(/\s+/)) {
+          if (/^[a-z][\w-]*$/i.test(action)) result.actions.push({ name: action, detail });
+        }
+      }
+    }
+    if (result.actions.length || result.flags.length) break;
+  }
+  return result;
+}
+async function discoverCli(file, actions, cwd) {
+  const manual = systemManual(file);
+  if (manual && actions.length) return empty();
+  const text2 = manual ? await readHelp("/usr/bin/man", [basename8(file)], cwd) : await readHelp(file, [...actions, "--help"], cwd);
+  const hints = parseCliHelp(text2, manual);
+  const extra = completionHints(file, actions);
+  for (const field3 of ["actions", "flags"]) {
+    for (const hint of extra[field3]) if (!hints[field3].some((h2) => h2.name === hint.name)) hints[field3].push(hint);
+  }
+  return hints;
+}
+var empty;
+var init_cli_discovery = __esm({
+  "src/cli-discovery.ts"() {
+    "use strict";
+    init_cli_arguments();
+    empty = () => ({ actions: [], flags: [], usage: "" });
+  }
+});
+
+// src/cli-picker.ts
+import { basename as basename9 } from "node:path";
+function describeSource(source) {
+  if ("literal" in source) return JSON.stringify(source.literal);
+  if (source.firstLabel) return 'first "' + source.firstLabel + '" in ' + source.from;
+  if (source.afterWord) return 'text after "' + source.afterWord + '"';
+  return source.from === "input" ? "command text" : source.from;
+}
+function showArg(arg) {
+  if (typeof arg === "string") return shellArg(arg);
+  if ("prefix" in arg) return arg.prefix + showArg(arg.value);
+  if ("param" in arg) return "<" + arg.param + ">";
+  if ("rest" in arg) return "<args...>";
+  if ("from" in arg && arg.from === "input" && !arg.afterWord && !arg.firstLabel) return "<text>";
+  return "<" + describeSource(arg) + ">";
+}
+function showCli(call) {
+  return [...call.cli.map(shellArg), ...(call.args ?? []).map(showArg)].join(" ") + (call.stdin ? "  \u2190 stdin: " + describeSource(call.stdin) : "");
+}
+async function pickCli(name, bin, file, ui, before, bind, cwd, readHints, edit3) {
+  if (!executable2(file)) throw Error("Command not found: " + bin);
+  const cli2 = edit3 ? [...edit3.cli] : [bin];
+  const args2 = [...edit3?.args ?? []];
+  let stdin2 = edit3?.stdin;
+  let hints = { actions: [], flags: [], usage: "" };
+  if (readHints) {
+    const manual = systemManual(file);
+    const lookup = () => ui.lookup(
+      "Reading " + cli2.map(shellArg).join(" ") + " help",
+      () => discoverCli(file, cli2.slice(1), cwd),
+      () => "Read CLI help"
+    );
+    hints = await lookup();
+    while (hints.actions.length && !edit3) {
+      const choices = hints.actions.map((a2) => ({
+        value: "action:" + a2.name,
+        title: a2.name,
+        label: [a2.detail, manual ? void 0 : "Read " + [...cli2, a2.name, "--help"].map(shellArg).join(" ")].filter(Boolean).join(" \xB7 ")
+      }));
+      const next = await ui.suggest("Choose an action for " + cli2.join(" "), [
+        ...choices,
+        { value: "skip", title: "Enter arguments directly" }
+      ], "Type an action", (q) => ({ value: "typed:" + q, title: q, label: "Use exactly what you typed" }));
+      if (next === "skip") break;
+      if (next.startsWith("typed:")) {
+        args2.push(...splitArguments(next.slice(6)));
+        break;
+      }
+      const selected = hints.actions.find((a2) => "action:" + a2.name === next);
+      cli2.push(selected.name);
+      if (manual) {
+        const usage3 = selected.usage ?? "";
+        const flags2 = [...new Set(usage3.match(/--?[a-zA-Z][\w-]*/g) ?? [])].map((flag) => ({ name: flag, detail: usage3 }));
+        hints = { actions: [], flags: flags2, usage: usage3 };
+        break;
+      }
+      const nested = await lookup();
+      const repeat2 = nested.actions.length === hints.actions.length && nested.actions.every((a2, i2) => a2.name === hints.actions[i2].name);
+      hints = nested;
+      if (repeat2) break;
+    }
+  }
+  const build2 = () => ({
+    as: edit3?.as ?? basename9(bin),
+    cli: cli2,
+    ...args2.length && { args: args2 },
+    ...stdin2 && { stdin: stdin2 }
+  });
+  for (; ; ) {
+    const text2 = { value: "text", title: "Use the text after /" + name, label: "Pass it as one argument" + (hints.positional ? " (" + hints.positional + ")" : "") };
+    const done = { value: "done", title: args2.length || stdin2 ? "Finish arguments" : "Continue without arguments" };
+    const choices = hints.positional && !args2.length && !stdin2 ? [text2, done] : [done, text2];
+    choices.push(
+      ...hints.flags.map((f) => ({ value: "flag:" + f.name, title: f.name, label: f.detail })),
+      { value: "fixed", title: "Type fixed arguments\u2026", label: "Flags, values, or quoted paths" },
+      { value: "param", title: "Insert one named value\u2026", label: "For example, a file" },
+      { value: "rest", title: "Pass remaining arguments separately", label: "Keep each flag and quoted path" },
+      { value: "stdin", title: "Connect standard input\u2026", label: stdin2 ? describeSource(stdin2) : "Send text or a result to stdin" }
+    );
+    if (before.length) choices.push({ value: "bind", title: "Insert a value from another step\u2026" });
+    if (args2.length) choices.push({ value: "undo", title: "Remove the last argument" });
+    if (stdin2) choices.push({ value: "disconnect", title: "Disconnect standard input" });
+    const selected = await ui.suggest(
+      "Add arguments to " + showCli(build2()),
+      choices,
+      "Type a flag or choose an input",
+      (q) => ({ value: "typed:" + q, title: q, label: "Add these fixed arguments" })
+    );
+    if (selected === "done") return build2();
+    if (selected === "text") {
+      args2.push({ from: "input" });
+      return build2();
+    }
+    if (selected === "rest") {
+      args2.push({ rest: true });
+      return build2();
+    }
+    if (selected === "stdin") {
+      stdin2 = await bind("stdin", before);
+      return build2();
+    }
+    if (selected === "bind") {
+      args2.push(await bind("argument", before));
+      continue;
+    }
+    if (selected === "disconnect") {
+      stdin2 = void 0;
+      continue;
+    }
+    if (selected === "undo") {
+      args2.pop();
+      continue;
+    }
+    if (selected === "param") {
+      const param = await ui.ask("Name this argument", void 0, "file");
+      if (validMcpName(param)) args2.push({ param });
+      else ui.note("Use letters, numbers, hyphens or underscores.", "Argument name");
+      continue;
+    }
+    if (selected.startsWith("flag:")) {
+      const flag = hints.flags.find((f) => f.name === selected.slice(5));
+      if (!flag.value) {
+        args2.push(flag.name);
+        continue;
+      }
+      const choices2 = [text2, { value: "fixed", title: "Type a fixed value\u2026" }];
+      if (before.length) choices2.push({ value: "bind", title: "Use a previous result\u2026" });
+      const pick = await ui.suggest(
+        "Set " + flag.name + " " + flag.value,
+        choices2,
+        flag.value,
+        (q) => ({ value: "typed:" + q, title: q, label: "Use this value" })
+      );
+      const value = pick === "text" ? { from: "input" } : pick === "bind" ? await bind(flag.name, before) : pick === "fixed" ? await ui.ask("Enter a value for " + flag.name) : pick.slice(6);
+      if (flag.joined) args2.push(typeof value === "string" ? flag.name + "=" + value : { prefix: flag.name + "=", value });
+      else args2.push(flag.name, value);
+      continue;
+    }
+    const line = selected === "fixed" ? await ui.ask("Enter fixed arguments", void 0, 'For example: -n "two words"') : selected.slice(6);
+    try {
+      args2.push(...splitArguments(line));
+    } catch (error) {
+      ui.note(String(error), "Edit the arguments");
+    }
+  }
+}
+var init_cli_picker = __esm({
+  "src/cli-picker.ts"() {
+    "use strict";
+    init_cli_arguments();
+    init_cli_discovery();
+    init_manifest_layers();
+    init_task_picker();
+  }
+});
+
 // src/compose-picker.ts
 var compose_picker_exports = {};
 __export(compose_picker_exports, {
   compose: () => compose
 });
-import { basename as basename8 } from "node:path";
-function commandWords(line) {
-  const words = [];
-  let word2 = "", quote3 = "", started = false;
-  for (let i2 = 0; i2 < line.length; i2++) {
-    const ch = line[i2];
-    if (!quote3 && /\s/.test(ch)) {
-      if (started) words.push(word2);
-      word2 = "";
-      started = false;
-    } else if (quote3 && ch === quote3) quote3 = "";
-    else if (!quote3 && (ch === "'" || ch === '"')) {
-      quote3 = ch;
-      started = true;
-    } else if (ch === "\\" && quote3 !== "'" && (!quote3 || /["\\]/.test(line[i2 + 1] ?? ""))) {
-      if (++i2 === line.length) throw Error("Finish the escaped argument.");
-      word2 += line[i2];
-      started = true;
-    } else {
-      word2 += ch;
-      started = true;
-    }
-  }
-  if (quote3) throw Error("Close the quoted argument.");
-  if (started) words.push(word2);
-  if (!words[0]) throw Error("Enter an executable name.");
-  return words;
-}
-function describe(source) {
-  if ("literal" in source) return JSON.stringify(source.literal);
-  if (source.firstLabel) return `first "${source.firstLabel}" in ${source.from}`;
-  if (source.afterWord) return `text after "${source.afterWord}"`;
-  return source.from === "input" ? "command text" : source.from;
-}
 function summary(call) {
-  if ("cli" in call) return call.cli.map(shellArg).join(" ") + "  \u2190  " + describe(call.stdin);
-  const args2 = Object.entries(call.args).map(([k, v]) => k + "=" + describe(v)).join(", ");
+  if ("cli" in call) return showCli(call);
+  const args2 = Object.entries(call.args).map(([k, v]) => k + "=" + describeSource(v)).join(", ");
   return call.as + " = " + call.tool + "(" + args2 + ")";
 }
-async function compose(name, ui, sources, inspect, preview, save3, existing) {
-  const options2 = [...sources, { value: "cli", title: "CLI command\u2026" }];
+function resultText(value, limit) {
+  const text2 = typeof value === "string" ? value : JSON.stringify(value, null, 2) ?? "";
+  return text2.length > limit ? text2.slice(0, limit) + "\u2026" : text2 || "(no output)";
+}
+async function compose(name, ui, sources, inspect, preview, save3, existing, cwd = process.cwd()) {
+  const programs = installedClis(cwd);
+  const rows2 = [...programs].sort(([a2], [b]) => a2.localeCompare(b)).map(([bin, file]) => ({
+    value: "cli:" + bin,
+    title: bin,
+    label: systemManual(file) ? "CLI \xB7 Read installed manual" : "CLI \xB7 Read " + shellArg(bin) + " --help"
+  }));
+  const preferred = rows2.find((row) => row.title === name);
+  const options2 = [...preferred ? [preferred] : [], ...sources, ...rows2.filter((row) => row !== preferred)];
   const calls = [...existing?.calls ?? []];
   const replacing = existing !== void 0 && !existing.calls;
-  const saveTitle = replacing ? "Replace /" + name : "Save command";
   if (replacing) {
     ui.start();
     const current2 = existing.steps.map((step2) => "tool" in step2 ? step2.tool : "script" in step2 ? step2.script : step2.cli.map(shellArg).join(" "));
-    ui.note([...current2, "", "Choose new calls below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
+    ui.note([...current2, "", "Choose the new steps below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
   }
-  const pick = (first) => ui.choose("Choose a call for " + name, first ? [...options2, { value: "collection", title: "Add an MCP tool collection\u2026" }] : options2, "", 12, true);
+  const pick = (first) => ui.suggest("Choose a CLI or MCP tool for /" + name, first ? [...options2, { value: "collection", title: "Add an MCP tool collection\u2026" }] : options2, "Type a name, for example wc", (query) => {
+    const file = cliPath2(query, cwd, programs);
+    if (!file) return;
+    if (!programs.has(query)) return { value: "raw:" + query, title: query, label: "CLI path \xB7 Enter arguments directly" };
+    return { value: "raw:" + query, title: "Enter arguments for " + query + " directly", label: "Skip help lookup" };
+  }, "Command not found");
   const initial = calls.length ? void 0 : await pick(true);
   if (initial === "collection") return false;
   const tools = /* @__PURE__ */ new Map();
   let sampleText = "";
-  async function sample(prefix) {
-    sampleText = await ui.ask("Command text to try", sampleText || void 0);
+  async function sample(prefix, trace) {
+    const needsText = prefix.flatMap(callInputs).some((b) => typeof b === "object" && ("param" in b || "rest" in b || "from" in b && b.from === "input"));
+    if (needsText) sampleText = await ui.ask("Type an example after /" + name, sampleText || void 0);
     const approved = /* @__PURE__ */ new Set();
     for (; ; ) {
       try {
-        return await preview(prefix, sampleText, approved);
+        return await preview(prefix, sampleText, approved, trace);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const token = /then pass --confirm (\S+)$/.exec(message)?.[1];
-        if (!token || approved.has(token)) throw error;
-        if (!await ui.consent("Run this trial? " + message.split(", then pass")[0])) return ui.cancel();
+        if (error instanceof StepError || !token || approved.has(token)) throw error;
+        const host = /^confirm host command (\[.*\]) in \S+, then pass/.exec(message);
+        const prompt = host ? "Run " + JSON.parse(host[1]).map(shellArg).join(" ") + "?" : "Run this example? " + message.split(", then pass")[0];
+        if (!await ui.consent(prompt)) throw new TrialDeclined("Example skipped");
         approved.add(token);
       }
     }
@@ -11034,13 +11503,15 @@ async function compose(name, ui, sources, inspect, preview, save3, existing) {
       }
     }
   }
-  async function add2(source) {
+  async function makeStep(source, index2) {
+    const before = calls.slice(0, index2);
     let call;
-    if (source === "cli") {
-      const cli2 = commandWords(await ui.ask("Command and arguments"));
-      call = { as: basename8(cli2[0]), cli: cli2, stdin: await bind("stdin", calls) };
+    if (source.startsWith("cli:") || source.startsWith("raw:")) {
+      const bin = source.slice(4), file = cliPath2(bin, cwd, programs);
+      if (!file) throw Error("Command not found: " + bin);
+      call = await pickCli(name, bin, file, ui, before, bind, cwd, source.startsWith("cli:"));
     } else {
-      if (!tools.has(source)) tools.set(source, await ui.lookup("Reading " + source, () => inspect(source), (rows2) => rows2.length + " tools"));
+      if (!tools.has(source)) tools.set(source, await ui.lookup("Reading " + source, () => inspect(source), (rows3) => rows3.length + " tools"));
       const catalog2 = tools.get(source);
       const method = await ui.choose("Tool from " + source, catalog2.map((t2) => ({ value: t2.name, label: t2.description?.split("\n")[0] })), "", 12, true);
       const schema = catalog2.find((t2) => t2.name === method).inputSchema;
@@ -11051,39 +11522,79 @@ async function compose(name, ui, sources, inspect, preview, save3, existing) {
         if (include === "select") fields.push(...await ui.many("Include arguments", optional.map((value) => ({ value })), [], ""));
       }
       const args2 = /* @__PURE__ */ Object.create(null);
-      for (const field3 of fields) args2[field3] = await bind(field3, calls, schema.properties?.[field3]);
+      for (const field3 of fields) args2[field3] = await bind(field3, before, schema.properties?.[field3]);
       call = { as: method, tool: source + "." + method, args: args2 };
     }
+    if (calls[index2]) return { ...call, as: calls[index2].as };
     const base2 = call.as.replace(/[^a-z0-9_-]/gi, "-").replace(/^[^a-z0-9]+/i, "").slice(0, 120) || "result";
     call.as = base2;
     for (let n3 = 2; call.as === "input" || calls.some((c3) => c3.as === call.as); n3++) call.as = base2 + "-" + n3;
-    calls.push(call);
+    return call;
   }
   const { default: nodePlop } = await import("node-plop");
   const plop = await nodePlop();
   const generator = plop.setGenerator("compose", {
     prompts: async () => {
-      if (initial) await add2(initial);
+      if (initial) calls.push(await makeStep(initial, calls.length));
+      let tried = false, failed;
       for (; ; ) {
         ui.note(calls.map(summary).join("\n"), "/" + name);
-        const action = await ui.choose("What next?", [
-          { value: "save", title: saveTitle },
-          { value: "add", title: "Add another call" },
-          { value: "try", title: "Try command" },
-          { value: "back", title: "Redo last call" }
+        const save4 = { value: "save", title: (replacing ? "Replace /" : "Save /") + name };
+        const trial = { value: "try", title: "Try /" + name, label: "Run an example now" };
+        const edit3 = { value: "edit", title: failed !== void 0 ? "Edit the failed step" : "Edit a step" };
+        const action = await ui.choose("Choose what to do", [
+          ...failed !== void 0 ? [edit3, trial, save4] : tried ? [save4, trial, edit3] : [trial, save4, edit3],
+          { value: "add", title: "Add another step" }
         ]);
         if (action === "save") return { calls };
         if (action === "try") {
           try {
-            ui.note(JSON.stringify(await sample(calls), null, 2)?.slice(0, 1500) ?? "", "Trial result");
-          } catch (e) {
-            if (e instanceof PickerCancelled) throw e;
-            ui.note(String(e), "Trial failed");
+            const result2 = await sample(calls, (i2, ref, args2, value) => {
+              if (calls.length > 1) ui.note(resultText(args2, 350) + "\n\u2192 " + resultText(value, 350), "Step " + (i2 + 1) + " \xB7 " + ref);
+            });
+            ui.note(resultText(result2, 1500), "Result from /" + name);
+            tried = true;
+            failed = void 0;
+          } catch (error) {
+            if (error instanceof PickerCancelled) throw error;
+            if (error instanceof TrialDeclined) continue;
+            failed = error instanceof StepError ? error.index : calls.length - 1;
+            tried = false;
+            ui.note(error instanceof Error ? error.message : String(error), "Example failed");
           }
-        } else {
-          if (action === "back") calls.pop();
-          await add2(await pick(false));
+          continue;
         }
+        if (action === "add") calls.push(await makeStep(await pick(false), calls.length));
+        else {
+          const index2 = failed ?? (calls.length === 1 ? 0 : Number(await ui.choose(
+            "Choose a step to edit",
+            calls.map((step2, i2) => ({ value: String(i2), title: summary(step2) }))
+          )));
+          const current2 = calls[index2];
+          const file = "cli" in current2 && cliPath2(current2.cli[0], cwd, programs);
+          if ("cli" in current2 && file) {
+            const bin = current2.cli[0];
+            const mode = await ui.choose("Edit " + current2.as, [
+              { value: "action", title: "Choose an action for " + bin, label: systemManual(file) ? "Read installed manual" : "Read " + shellArg(bin) + " --help" },
+              { value: "args", title: "Edit arguments" },
+              { value: "replace", title: "Choose a different CLI or MCP tool" }
+            ]);
+            if (mode === "replace") calls[index2] = await makeStep(await pick(false), index2);
+            else calls[index2] = { ...await pickCli(
+              name,
+              bin,
+              file,
+              ui,
+              calls.slice(0, index2),
+              bind,
+              cwd,
+              mode === "action",
+              mode === "args" ? current2 : void 0
+            ), as: current2.as };
+          } else calls[index2] = await makeStep(await pick(false), index2);
+        }
+        tried = false;
+        failed = void 0;
       }
     },
     actions: [(answers) => {
@@ -11095,12 +11606,17 @@ async function compose(name, ui, sources, inspect, preview, save3, existing) {
   if (result.failures.length) throw Error(result.failures.map((f) => f.error ?? f.message).join("\n"));
   return true;
 }
+var TrialDeclined;
 var init_compose_picker = __esm({
   "src/compose-picker.ts"() {
     "use strict";
     init_manifest_data();
     init_composed_calls();
+    init_cli_discovery();
+    init_cli_picker();
     init_task_picker();
+    TrialDeclined = class extends Error {
+    };
   }
 });
 
@@ -11109,24 +11625,24 @@ var codemode_author_exports = {};
 __export(codemode_author_exports, {
   author: () => author
 });
-import { spawnSync as spawnSync10 } from "node:child_process";
+import { spawnSync as spawnSync9 } from "node:child_process";
 import { randomUUID as randomUUID5 } from "node:crypto";
 import {
   existsSync as existsSync23,
   lstatSync as lstatSync5,
   mkdirSync as mkdirSync16,
-  readFileSync as readFileSync24,
+  readFileSync as readFileSync25,
   realpathSync as realpathSync13,
   renameSync as renameSync11,
   rmSync as rmSync10,
-  statSync as statSync15,
+  statSync as statSync16,
   writeFileSync as writeFileSync13
 } from "node:fs";
-import { basename as basename9, dirname as dirname14, relative as relative6, resolve as resolve14 } from "node:path";
+import { basename as basename10, dirname as dirname15, relative as relative6, resolve as resolve15 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function releases(pkg) {
   if (!validPackage(pkg)) throw Error("expected an npm package name such as chrome-devtools-mcp");
-  const r2 = spawnSync10("npm", ["view", pkg, "dist-tags", "versions", "--json"], {
+  const r2 = spawnSync9("npm", ["view", pkg, "dist-tags", "versions", "--json"], {
     encoding: "utf8",
     timeout: 3e4,
     maxBuffer: 8 * 1024 * 1024
@@ -11148,10 +11664,10 @@ function releases(pkg) {
 }
 function destination() {
   const files4 = layerFiles();
-  return files4.find(([scope, path]) => scope === "directory" && existsSync23(path))?.[1] ?? files4.find(([scope]) => scope === "repository")?.[1] ?? resolve14(".sk.json");
+  return files4.find(([scope, path]) => scope === "directory" && existsSync23(path))?.[1] ?? files4.find(([scope]) => scope === "repository")?.[1] ?? resolve15(".sk.json");
 }
 function commitManifest(file, previous, value, cleanup) {
-  mkdirSync16(dirname14(file), { recursive: true });
+  mkdirSync16(dirname15(file), { recursive: true });
   const target2 = existsSync23(file) ? realpathSync13(file) : file;
   const tmp = target2 + "." + randomUUID5() + ".tmp", lock = target2 + ".codemode-lock";
   mkdirSync16(lock, { mode: 448 });
@@ -11160,7 +11676,7 @@ function commitManifest(file, previous, value, cleanup) {
     const layers2 = layerFiles().filter(([, path]) => path === file && value !== void 0 || existsSync23(path)).map(([name, path]) => ({
       name,
       file: path,
-      value: path === file && value !== void 0 ? value : JSON.parse(readFileSync24(path, "utf8"))
+      value: path === file && value !== void 0 ? value : JSON.parse(readFileSync25(path, "utf8"))
     }));
     codePolicies(layers2);
     const agents2 = layers2.find((l) => l.name === "user")?.value.agents;
@@ -11168,7 +11684,7 @@ function commitManifest(file, previous, value, cleanup) {
     const dropEmpty = cleanup && value && !Object.keys(value).length && !lstatSync5(file).isSymbolicLink();
     if (value && !dropEmpty)
       writeFileSync13(tmp, JSON.stringify(value, null, 2) + "\n", {
-        mode: previous === void 0 ? 384 : statSync15(file).mode,
+        mode: previous === void 0 ? 384 : statSync16(file).mode,
         flag: "wx"
       });
     if (cleanup) applyWorkflowMenus(plans, false);
@@ -11206,14 +11722,14 @@ function removeTask(id2) {
   if (alias2 !== false && !validMcpName(alias2)) throw Error(`invalid picker name for ${id2}`);
   delete owner2.workflows[name];
   if (!Object.keys(owner2.workflows).length) delete owner2.workflows;
-  commitManifest(file, previous, manifest, { root: dirname14(file), names: alias2 === false ? [] : [alias2.toLowerCase()] });
+  commitManifest(file, previous, manifest, { root: dirname15(file), names: alias2 === false ? [] : [alias2.toLowerCase()] });
   console.log(`Removed ${id2} from ${file}`);
 }
 function cleanTasks() {
   let removed = 0;
   for (const [scope, file] of layerFiles()) {
     if (scope === "directory" || scope === "repository")
-      removed += commitManifest(file, read6(file), void 0, { root: dirname14(file) });
+      removed += commitManifest(file, read6(file), void 0, { root: dirname15(file) });
   }
   console.log(removed ? `Cleaned ${removed} stale workflow picker file(s).` : "No stale workflow picker files.");
 }
@@ -11395,7 +11911,7 @@ async function searchNpm(query, signal) {
     installs: row.downloads?.monthly
   }));
 }
-async function selectSource(value, ui, task, policies, inspect, executable2) {
+async function selectSource(value, ui, task, policies, inspect, executable3) {
   let searchedTool;
   if (!value || taskSources().includes(value)) {
     ui.start();
@@ -11427,7 +11943,7 @@ async function selectSource(value, ui, task, policies, inspect, executable2) {
     }
   }
   if (value.includes(":")) {
-    if (executable2) throw Error("--executable requires an npm package");
+    if (executable3) throw Error("--executable requires an npm package");
     const [kind, name2, extra] = value.split(":");
     if (extra !== void 0 || !taskSources().includes(kind) || !validMcpName(name2))
       throw Error("invalid server source " + value);
@@ -11444,9 +11960,9 @@ async function selectSource(value, ui, task, policies, inspect, executable2) {
   const pin = { package: pkg, version: version2 };
   const bins = npmExecutables(pin);
   if (!bins.length) throw Error(pkg + "@" + version2 + " does not publish a server executable");
-  if (executable2 && !bins.includes(executable2))
-    throw Error("unknown executable " + executable2 + "; choose from " + bins.join(", "));
-  pin.executable = executable2 ?? (bins.includes(basename9(pkg)) ? basename9(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
+  if (executable3 && !bins.includes(executable3))
+    throw Error("unknown executable " + executable3 + "; choose from " + bins.join(", "));
+  pin.executable = executable3 ?? (bins.includes(basename10(pkg)) ? basename10(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
     "Server executable",
     bins.map((value2) => ({ value: value2 })),
     "Supply --executable <name>."
@@ -11459,7 +11975,7 @@ async function selectSource(value, ui, task, policies, inspect, executable2) {
 }
 function flags(args2) {
   const steps = [], defaults = /* @__PURE__ */ Object.create(null);
-  let from, bindings, library2, choice2, executable2, confirm2, append2 = false, yes = false;
+  let from, bindings, library2, choice2, executable3, confirm2, append2 = false, yes = false;
   for (let i2 = 0; i2 < args2.length; i2++) {
     const k = args2[i2];
     if (k === "--append") {
@@ -11492,7 +12008,7 @@ function flags(args2) {
       library2 = v.trim();
     }
     if (k === "--choice") choice2 = v;
-    if (k === "--executable") executable2 = v;
+    if (k === "--executable") executable3 = v;
     if (k === "--confirm") confirm2 = v;
     if (k === "--set") {
       const at = v.indexOf("=");
@@ -11502,8 +12018,8 @@ function flags(args2) {
   }
   if (choice2 && !library2) throw Error("--choice needs --library during setup");
   if (confirm2 && !library2) throw Error("--confirm requires --library");
-  if (executable2 && !from) throw Error("--executable requires --from <package@version>");
-  return { steps, from, bindings, defaults, yes, append: append2, library: library2, choice: choice2, executable: executable2, confirm: confirm2 };
+  if (executable3 && !from) throw Error("--executable requires --from <package@version>");
+  return { steps, from, bindings, defaults, yes, append: append2, library: library2, choice: choice2, executable: executable3, confirm: confirm2 };
 }
 async function chooseLibrary(flow, library2, choice2, ui, openResolver, policies, confirm2) {
   const ref = referencedTools(flow).find((ref2) => ref2.endsWith(".resolve-library-id"));
@@ -11591,10 +12107,10 @@ async function author(args2, policies, inspect, trial, openResolver) {
         if (!entry3) throw Error("unknown registered server " + source);
         const policy = policies.get(server);
         return (await inspect(server, entry3, !hasPorter())).filter((tool) => !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
-      }, (calls, input, confirmed) => trial(name, { file, steps: calls, calls }, input, confirmed, policies, false), (calls) => {
+      }, (calls, input, confirmed, trace) => trial(name, { file, steps: calls, calls }, input, confirmed, policies, false, trace), (calls) => {
         manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
-      }, existing);
+      }, existing, dirname15(file));
       if (saved2) {
         ui.saved(`Saved ${name} in ${file}`, [name], true);
         return 0;
@@ -11654,7 +12170,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
         "Use sk codemode add " + name + " --from " + shellArg(source) + " --tool <name>. Repeat --tool to select several."
       );
       replay.push("--from", source);
-      if (src.pin?.executable && src.pin.executable !== basename9(src.pin.package))
+      if (src.pin?.executable && src.pin.executable !== basename10(src.pin.package))
         replay.push("--executable", src.pin.executable);
       for (const tool of selected) replay.push("--tool", tool);
       const oldRefs = base2 ? referencedTools(base2) : [];
@@ -11802,7 +12318,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
         if ("tool" in step2) replay.push("--tool", step2.tool);
         else if ("script" in step2) {
           const [path, member] = step2.script.split("#");
-          replay.push("--script", relative6(process.cwd(), resolve14(dirname14(file), path)) + (member ? "#" + member : ""));
+          replay.push("--script", relative6(process.cwd(), resolve15(dirname15(file), path)) + (member ? "#" + member : ""));
         } else replay.push("--cli", ...step2.cli);
       }
       if (flow.bindings) replay.push("--bindings", JSON.stringify(flow.bindings));
@@ -11867,7 +12383,7 @@ var init_codemode_author = __esm({
     init_manifest_data();
     init_workflow_menus();
     usage2 = "sk codemode update [package or task] [--check]";
-    read6 = (file) => existsSync23(file) ? readFileSync24(file, "utf8") : void 0;
+    read6 = (file) => existsSync23(file) ? readFileSync25(file, "utf8") : void 0;
   }
 });
 
@@ -11876,7 +12392,7 @@ var codemode_exports = {};
 __export(codemode_exports, {
   codeMode: () => codeMode
 });
-import { execFile, spawnSync as spawnSync11 } from "node:child_process";
+import { execFile as execFile3, spawnSync as spawnSync10 } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID as randomUUID6 } from "node:crypto";
 import {
@@ -11885,21 +12401,21 @@ import {
   mkdirSync as mkdirSync17,
   mkdtempSync as mkdtempSync3,
   openSync as openSync4,
-  readFileSync as readFileSync25,
+  readFileSync as readFileSync26,
   readSync as readSync3,
   rmSync as rmSync11,
-  statSync as statSync16,
+  statSync as statSync17,
   writeFileSync as writeFileSync14
 } from "node:fs";
-import { join as join25, resolve as resolve15 } from "node:path";
+import { join as join25, resolve as resolve16 } from "node:path";
 function outputFile() {
   mkdirSync17(resultDir(), { recursive: true, mode: 448 });
   return join25(resultDir(), randomUUID6() + ".json");
 }
 function summary2(file) {
-  if (statSync16(file).size <= 256 * 1024) {
+  if (statSync17(file).size <= 256 * 1024) {
     try {
-      const result = JSON.parse(readFileSync25(file, "utf8"));
+      const result = JSON.parse(readFileSync26(file, "utf8"));
       const content2 = result?.content?.find((item) => item.type === "text")?.text;
       if (typeof content2 === "string") return content2.slice(0, 2048).split(/\r?\n/).slice(0, 20).join("\n").trimEnd();
     } catch {
@@ -11913,8 +12429,8 @@ function summary2(file) {
   }
 }
 function show(file, inline) {
-  console.log(`${file} (${statSync16(file).size} bytes)`);
-  if (inline) process.stdout.write(readFileSync25(file));
+  console.log(`${file} (${statSync17(file).size} bytes)`);
+  if (inline) process.stdout.write(readFileSync26(file));
   else console.log(summary2(file));
 }
 function descriptor(config, server) {
@@ -11922,7 +12438,7 @@ function descriptor(config, server) {
   try {
     r2 = porter(["--config", config, "list", server, "--schema", "--json", "--no-oauth"]);
   } catch (error) {
-    const version2 = spawnSync11("mcporter", ["--version"], { encoding: "utf8", timeout: 3e3 });
+    const version2 = spawnSync10("mcporter", ["--version"], { encoding: "utf8", timeout: 3e3 });
     const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)/.exec(version2.stdout ?? "");
     if (match && Number(match[1]) === 0 && Number(match[2]) < 12) {
       throw Error("listing tools without opening OAuth needs mcporter 0.12.0 or later");
@@ -11954,7 +12470,7 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
       const result = await native2.call(tool, args2, signal);
       const file2 = outputFile();
       writeFileSync14(file2, JSON.stringify(result) + "\n", { mode: 384, flag: "wx" });
-      bytes = statSync16(file2).size;
+      bytes = statSync17(file2).size;
       exit = 0;
       return file2;
     }
@@ -11966,11 +12482,11 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
     try {
       const argv3 = ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args2), "--output", "json", "--no-oauth"];
       if (signal) {
-        const { stdout: stdout2 } = await promisify(execFile)("mcporter", argv3, { signal, timeout: 45e3, maxBuffer: 16 * 1024 * 1024 });
+        const { stdout: stdout2 } = await promisify(execFile3)("mcporter", argv3, { signal, timeout: 45e3, maxBuffer: 16 * 1024 * 1024 });
         writeFileSync14(fd, stdout2);
         r2 = { status: 0, stderr: "", error: void 0 };
       } else {
-        r2 = spawnSync11("mcporter", argv3, { stdio: ["ignore", fd, "pipe"], timeout: 45e3, maxBuffer: 1024 * 1024 });
+        r2 = spawnSync10("mcporter", argv3, { stdio: ["ignore", fd, "pipe"], timeout: 45e3, maxBuffer: 1024 * 1024 });
       }
     } catch (error) {
       discard = true;
@@ -11980,7 +12496,7 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
       if (discard) rmSync11(file, { force: true });
       rmSync11(config, { force: true });
     }
-    bytes = statSync16(file).size;
+    bytes = statSync17(file).size;
     exit = r2.status ?? 1;
     if (exit !== 0)
       throw Error(
@@ -12005,7 +12521,7 @@ function printSkill(server, tools, types, root, workflows) {
   const path = join25(root, name);
   const skill2 = join25(path, "SKILL.md"), definitions = join25(path, "tools.d.ts");
   const marker = "<!-- Generated by sk codemode gen -->";
-  if (existsSync24(path) && (!existsSync24(skill2) || !readFileSync25(skill2, "utf8").includes(marker)))
+  if (existsSync24(path) && (!existsSync24(skill2) || !readFileSync26(skill2, "utf8").includes(marker)))
     throw Error(`existing skill at ${path}`);
   mkdirSync17(path, { recursive: true });
   const lines = tools.map(
@@ -12058,8 +12574,8 @@ function readInput(raw) {
 async function toolResult(ctx, tool, value, signal) {
   const file = await callTool(ctx, tool, value, signal);
   try {
-    if (statSync16(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
-    return JSON.parse(readFileSync25(file, "utf8"));
+    if (statSync17(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
+    return JSON.parse(readFileSync26(file, "utf8"));
   } finally {
     if (signal) rmSync11(file, { force: true });
   }
@@ -12069,7 +12585,7 @@ function showResult(result, inline) {
   writeFileSync14(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
   show(file, inline);
 }
-async function runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice2, displayResult = true) {
+async function runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice2, displayResult = true, trace) {
   const refs = [...new Set(referencedTools(flow))];
   const resolveTool = toolResolver(policies);
   const calls = /* @__PURE__ */ new Map();
@@ -12163,7 +12679,8 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     if (required.some((k) => !input || typeof input !== "object" || !Object.hasOwn(input, k)))
       throw Error("required input: " + required.join(", "));
   }
-  const result = target2 ? await invoke(target2, input ?? {}) : await executeComposition(name, flow, input ?? {}, confirmed, invoke);
+  const approve = displayResult && flow.calls && process.stdin.isTTY && process.stdout.isTTY ? async (argv3) => (await Promise.resolve().then(() => (init_task_picker(), task_picker_exports))).confirmHostRun(argv3) : void 0;
+  const result = target2 ? await invoke(target2, input ?? {}) : await executeComposition(name, flow, input ?? {}, confirmed, invoke, words, trace, approve);
   if (displayResult) showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
   return result;
 }
@@ -12208,12 +12725,12 @@ async function codeMode(command3, args2) {
             await g2.native?.close();
           }
         },
-        async (name, flow, input2, confirmed2, trialPolicies, displayResult) => {
+        async (name, flow, input2, confirmed2, trialPolicies, displayResult, trace) => {
           mkdirSync17(stateDir(), { recursive: true, mode: 448 });
           dir ??= mkdtempSync3(join25(stateDir(), "cm-"));
           const connections = /* @__PURE__ */ new Map();
           try {
-            return await runComposition(name, flow, input2, confirmed2, trialPolicies, connections, dir, void 0, void 0, displayResult);
+            return await runComposition(name, flow, input2, confirmed2, trialPolicies, connections, dir, void 0, void 0, displayResult, trace);
           } finally {
             await Promise.allSettled([...connections.values()].map((g2) => g2.native?.close()));
           }
@@ -12248,7 +12765,10 @@ async function codeMode(command3, args2) {
       return 0;
     }
     if (command3 === "codemode" && args2[0] === "apply") return await applyMode(args2.slice(1), policies);
-    const rest2 = [...args2];
+    const taskName = command3 === "run" ? args2[0] : command3 === "codemode" && args2[0] === "run" ? args2[1] : void 0;
+    const savedTasks = command3 === "run" || command3 === "codemode" && args2.includes("run") ? compositions() : void 0;
+    const separator = taskName && savedTasks?.get(taskName)?.calls?.some((c3) => "cli" in c3 && c3.args?.length) ? args2.indexOf("--") : -1;
+    const rest2 = separator < 0 ? [...args2] : args2.slice(0, separator);
     const confirmed = /* @__PURE__ */ new Set();
     while (rest2.includes("--confirm")) {
       const i2 = rest2.indexOf("--confirm"), value = rest2[i2 + 1];
@@ -12259,9 +12779,9 @@ async function codeMode(command3, args2) {
       confirmed.add(value);
       rest2.splice(i2, 2);
     }
-    if ((command3 === "run" || command3 === "codemode" && rest2[0] === "run") && compositions().has(command3 === "run" ? rest2[0] : rest2[1])) {
+    if ((command3 === "run" || command3 === "codemode" && rest2[0] === "run") && savedTasks?.has(command3 === "run" ? rest2[0] : rest2[1])) {
       const [name, ...tokens] = command3 === "run" ? rest2 : rest2.slice(1);
-      const flow = compositions().get(name);
+      const flow = savedTasks.get(name);
       if ([...policies.values()].some((p) => p.workflows?.has(name))) throw Error("ambiguous workflow " + name);
       let input2, choice2;
       const words = [];
@@ -12276,6 +12796,7 @@ async function codeMode(command3, args2) {
       }
       mkdirSync17(stateDir(), { recursive: true, mode: 448 });
       dir = mkdtempSync3(join25(stateDir(), "cm-"));
+      if (separator >= 0) words.push(...args2.slice(separator + 1));
       await runComposition(name, flow, input2, confirmed, policies, gateways, dir, words, choice2);
       return 0;
     }
@@ -12374,7 +12895,7 @@ async function codeMode(command3, args2) {
           primary.server,
           primary.tools,
           types,
-          scriptOrName ? resolve15(scriptOrName) : library,
+          scriptOrName ? resolve16(scriptOrName) : library,
           primary.policy?.workflows
         );
       return 0;
@@ -12388,7 +12909,7 @@ async function codeMode(command3, args2) {
       code = { tool: workflow.tool };
     } else {
       const script = workflow?.file ?? scriptOrName;
-      code = readFileSync25(script, "utf8").replace(/^\s*export\s+default\s+/, "");
+      code = readFileSync26(script, "utf8").replace(/^\s*export\s+default\s+/, "");
       if (/\.[cm]?ts$/.test(script)) {
         const { transform } = await import("esbuild");
         code = (await transform(code, { loader: "ts", target: "es2022" })).code;
@@ -12451,9 +12972,9 @@ __export(service_exports, {
   service: () => service,
   serviceUnit: () => serviceUnit
 });
-import { spawnSync as spawnSync12 } from "node:child_process";
-import { existsSync as existsSync25, readFileSync as readFileSync26, rmSync as rmSync12 } from "node:fs";
-import { homedir as homedir7 } from "node:os";
+import { spawnSync as spawnSync11 } from "node:child_process";
+import { existsSync as existsSync25, readFileSync as readFileSync27, rmSync as rmSync12 } from "node:fs";
+import { homedir as homedir8 } from "node:os";
 import { join as join26 } from "node:path";
 function serviceUnit(platform, port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Port must be 1 through 65535");
@@ -12469,18 +12990,18 @@ function serviceUnit(platform, port) {
     throw Error("Unsupported newline in service path");
   if (platform === "darwin")
     return {
-      file: join26(homedir7(), "Library", "LaunchAgents", "dev.sk.library.plist"),
+      file: join26(homedir8(), "Library", "LaunchAgents", "dev.sk.library.plist"),
       text: '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>dev.sk.library</string>\n<key>ProgramArguments</key><array>' + argv3.map((v) => "<string>" + xml(v) + "</string>").join("") + "</array>\n<key>EnvironmentVariables</key><dict>" + Object.entries(env4).map(([k, v]) => "<key>" + k + "</key><string>" + xml(v) + "</string>").join("") + "</dict>\n<key>KeepAlive</key><true/>\n</dict></plist>\n"
     };
   if (platform === "linux")
     return {
-      file: join26(process.env.XDG_CONFIG_HOME ?? join26(homedir7(), ".config"), "systemd", "user", "sk-library.service"),
+      file: join26(process.env.XDG_CONFIG_HOME ?? join26(homedir8(), ".config"), "systemd", "user", "sk-library.service"),
       text: "[Unit]\nDescription=sk library MCP server\n[Service]\nExecStart=" + argv3.map(unit).join(" ") + "\n" + Object.entries(env4).map(([k, v]) => "Environment=" + unit(k + "=" + v)).join("\n") + "\nRestart=on-failure\n[Install]\nWantedBy=default.target\n"
     };
   throw Error("Shared HTTP service installation requires launchd or systemd");
 }
 function manage(bin, args2) {
-  const r2 = spawnSync12(bin, args2, { stdio: "inherit", timeout: 15e3 });
+  const r2 = spawnSync11(bin, args2, { stdio: "inherit", timeout: 15e3 });
   if (r2.error || r2.status !== 0) throw Error(bin + " did not complete");
 }
 function service(args2) {
@@ -12489,10 +13010,10 @@ function service(args2) {
   if (!["install", "remove"].includes(verb) || flags2.some((s) => !["--start", "--dry-run"].includes(s)) || verb === "remove" && start)
     throw Error("usage: sk service install [--port 7339] [--start] [--dry-run] | remove [--dry-run]");
   const receipt3 = join26(stateDir(), "service.json");
-  const old = existsSync25(receipt3) ? JSON.parse(readFileSync26(receipt3, "utf8")) : null;
+  const old = existsSync25(receipt3) ? JSON.parse(readFileSync27(receipt3, "utf8")) : null;
   if (verb === "remove" && !old) return 0;
   const { file, text: text2 } = verb === "remove" ? old : serviceUnit(process.platform, port);
-  const now2 = existsSync25(file) ? readFileSync26(file, "utf8") : null;
+  const now2 = existsSync25(file) ? readFileSync27(file, "utf8") : null;
   if (now2 !== null && (!old || now2 !== old.text))
     throw Error("Service unit is owned or edited by another installer: " + file);
   console.log(verb + " " + file);
@@ -12543,35 +13064,35 @@ __export(setup_exports, {
   setup: () => setup,
   tested: () => tested
 });
-import { spawnSync as spawnSync13 } from "node:child_process";
+import { spawnSync as spawnSync12 } from "node:child_process";
 import { createHash as createHash13, randomUUID as randomUUID7 } from "node:crypto";
 import {
-  accessSync as accessSync3,
-  constants as constants3,
+  accessSync as accessSync4,
+  constants as constants4,
   cpSync as cpSync2,
   existsSync as existsSync26,
   lstatSync as lstatSync6,
   mkdirSync as mkdirSync18,
-  readFileSync as readFileSync27,
-  readdirSync as readdirSync10,
+  readFileSync as readFileSync28,
+  readdirSync as readdirSync11,
   readlinkSync as readlinkSync3,
   realpathSync as realpathSync14,
   renameSync as renameSync12,
   rmSync as rmSync13,
   rmdirSync as rmdirSync4,
-  statSync as statSync17,
+  statSync as statSync18,
   symlinkSync as symlinkSync3,
   writeFileSync as writeFileSync15
 } from "node:fs";
-import { homedir as homedir8 } from "node:os";
-import { delimiter as delimiter3, dirname as dirname15, join as join27, resolve as resolve16, relative as relative7, isAbsolute as isAbsolute3 } from "node:path";
+import { homedir as homedir9 } from "node:os";
+import { delimiter as delimiter4, dirname as dirname16, join as join27, resolve as resolve17, relative as relative7, isAbsolute as isAbsolute3 } from "node:path";
 function put3(file, data) {
   if (data === null) {
     rmSync13(file, { force: true });
     return;
   }
   const target2 = existsSync26(file) ? realpathSync14(file) : file;
-  mkdirSync18(dirname15(target2), { mode: 448, recursive: true });
+  mkdirSync18(dirname16(target2), { mode: 448, recursive: true });
   const tmp = target2 + "." + randomUUID7();
   try {
     writeFileSync15(tmp, data, {
@@ -12587,20 +13108,20 @@ function detected(versions = true) {
   const configured = JSON.parse(read7(manifestPath()) ?? "{}");
   return Object.entries(AGENTS2).flatMap(([agent, defaultBin]) => {
     const bin = configured.launch?.[agent] ?? defaultBin;
-    const paths = bin.includes("/") || bin.includes("\\") ? [bin] : (process.env.PATH ?? "").split(delimiter3).flatMap(
+    const paths = bin.includes("/") || bin.includes("\\") ? [bin] : (process.env.PATH ?? "").split(delimiter4).flatMap(
       (dir) => (process.platform === "win32" ? ["", ".exe", ".cmd"] : [""]).map((ext) => join27(dir, bin + ext))
     );
     if (!paths.some((file) => {
       try {
-        accessSync3(file, constants3.X_OK);
-        return statSync17(file).isFile();
+        accessSync4(file, constants4.X_OK);
+        return statSync18(file).isFile();
       } catch {
         return false;
       }
     }))
       return [];
     if (!versions) return [{ agent, bin }];
-    const p = spawnSync13(bin, ["--version"], {
+    const p = spawnSync12(bin, ["--version"], {
       encoding: "utf8",
       timeout: 7e3
     });
@@ -12618,7 +13139,7 @@ function object2(text2, file) {
 function configFiles() {
   const homes = agentHomes();
   return {
-    claude: join27(process.env.CLAUDE_CONFIG_DIR ? homes.claude : homedir8(), ".claude.json"),
+    claude: join27(process.env.CLAUDE_CONFIG_DIR ? homes.claude : homedir9(), ".claude.json"),
     opencode: process.env.OPENCODE_CONFIG ?? ["opencode.jsonc", "opencode.json"].map((n3) => join27(homes.opencode, n3)).find(existsSync26) ?? join27(homes.opencode, "opencode.json")
   };
 }
@@ -12636,9 +13157,9 @@ function treeDigest(dir) {
   function visit3(path, rel) {
     const st = lstatSync6(path);
     hash4.update(JSON.stringify([rel, st.mode & 511, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
-    if (st.isDirectory()) for (const n3 of readdirSync10(path).sort()) visit3(join27(path, n3), join27(rel, n3));
+    if (st.isDirectory()) for (const n3 of readdirSync11(path).sort()) visit3(join27(path, n3), join27(rel, n3));
     else if (st.isSymbolicLink()) hash4.update(readlinkSync3(path));
-    else if (st.isFile()) hash4.update(createHash13("sha256").update(readFileSync27(path)).digest());
+    else if (st.isFile()) hash4.update(createHash13("sha256").update(readFileSync28(path)).digest());
     else throw Error("Unsupported file in skill: " + path);
   }
   visit3(dir, ".");
@@ -12651,7 +13172,7 @@ function adoptions(names) {
     [...names, "shared"].map((a2) => join27(h2[a2], "skills")).filter(existsSync26).map((p) => realpathSync14(p))
   );
   for (const root of roots)
-    for (const n3 of readdirSync10(root)) {
+    for (const n3 of readdirSync11(root)) {
       const src = join27(root, n3);
       if (n3 === "sk" || n3.startsWith(".") || !existsSync26(join27(src, "SKILL.md"))) continue;
       if (entry2(src).isSymbolicLink()) {
@@ -12660,7 +13181,7 @@ function adoptions(names) {
       }
       const dest = join27(library, n3);
       if (src === dest || existsSync26(dest) && realpathSync14(dest) === realpathSync14(src)) continue;
-      const inside2 = relative7(src, resolve16(dest));
+      const inside2 = relative7(src, resolve17(dest));
       if (!inside2.startsWith("..") && !isAbsolute3(inside2)) throw Error("Library is inside " + src);
       const digest3 = treeDigest(src);
       if (byName.has(n3) && byName.get(n3) !== digest3 || entry2(dest) && treeDigest(dest) !== digest3)
@@ -12671,7 +13192,7 @@ function adoptions(names) {
         dest,
         digest: digest3,
         keep: !!entry2(dest),
-        backup: join27(dirname15(root), ".sk-adopt-" + randomUUID7(), n3)
+        backup: join27(dirname16(root), ".sk-adopt-" + randomUUID7(), n3)
       });
     }
   return moves;
@@ -12680,7 +13201,7 @@ function moveSkill(m2) {
   if (entry2(m2.backup)) return;
   if (!entry2(m2.src) || treeDigest(m2.src) !== m2.digest) throw Error("Skill changed before adoption: " + m2.src);
   if (!entry2(m2.dest)) {
-    mkdirSync18(dirname15(m2.dest), { recursive: true });
+    mkdirSync18(dirname16(m2.dest), { recursive: true });
     const stage = m2.dest + ".sk-" + randomUUID7();
     try {
       cpSync2(m2.src, stage, { recursive: true, verbatimSymlinks: true });
@@ -12691,14 +13212,14 @@ function moveSkill(m2) {
     }
   }
   if (treeDigest(m2.dest) !== m2.digest) throw Error("Library copy changed: " + m2.dest);
-  mkdirSync18(dirname15(m2.backup), { recursive: true, mode: 448 });
+  mkdirSync18(dirname16(m2.backup), { recursive: true, mode: 448 });
   renameSync12(m2.src, m2.backup);
 }
 function undoMove(m2) {
   if (!entry2(m2.backup)) return;
   if (entry2(m2.src)) throw Error("Restore destination already exists: " + m2.src);
   renameSync12(m2.backup, m2.src);
-  rmdirSync4(dirname15(m2.backup));
+  rmdirSync4(dirname16(m2.backup));
 }
 function prepareFiles(names, manifest, desired) {
   const files4 = [];
@@ -12875,7 +13396,7 @@ async function setup(command3, args2) {
           }
         }
       }
-      if (o.dir && !statSync17(resolve16(o.dir)).isDirectory()) throw Error("Source is not a directory");
+      if (o.dir && !statSync18(resolve17(o.dir)).isDirectory()) throw Error("Source is not a directory");
       const desired = {
         ...manifest,
         version: manifest.version ?? 1,
@@ -12889,7 +13410,7 @@ async function setup(command3, args2) {
         desired.sources = [
           {
             name: "team",
-            ...o.dir ? { dir: resolve16(o.dir) } : { repo: o.repo, ...o.ref && { ref: o.ref } }
+            ...o.dir ? { dir: resolve17(o.dir) } : { repo: o.repo, ...o.ref && { ref: o.ref } }
           }
         ];
       }
@@ -12941,7 +13462,7 @@ async function setup(command3, args2) {
     for (const f of r2.files) if (read7(f.file) === f.before) put3(f.file, f.after);
     for (const l of r2.links)
       if (!entry2(l)) {
-        mkdirSync18(dirname15(l), { recursive: true });
+        mkdirSync18(dirname16(l), { recursive: true });
         symlinkSync3(skillDir, l, process.platform === "win32" ? "junction" : "dir");
       }
     if (installHooks(false, r2.names) !== 0 || sync([]) !== 0)
@@ -12974,9 +13495,9 @@ var init_setup = __esm({
     init_workflow_menus();
     init_sources();
     cli = cliPath;
-    skillDir = dirname15(dirname15(cli));
+    skillDir = dirname16(dirname16(cli));
     receipt2 = () => join27(stateDir(), "setup.json");
-    read7 = (file) => existsSync26(file) ? readFileSync27(file, "utf8") : null;
+    read7 = (file) => existsSync26(file) ? readFileSync28(file, "utf8") : null;
     entry2 = (file) => lstatSync6(file, { throwIfNoEntry: false });
     same3 = (a2, b) => JSON.stringify(a2) === JSON.stringify(b);
     save = (r2) => put3(receipt2(), JSON.stringify(r2));
@@ -13003,7 +13524,7 @@ __export(doctor_exports, {
 });
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync27, readFileSync as readFileSync28 } from "node:fs";
+import { existsSync as existsSync27, readFileSync as readFileSync29 } from "node:fs";
 import { join as join28 } from "node:path";
 import { createInterface as createInterface5 } from "node:readline";
 async function native(bin, args2, conversation, env4 = process.env) {
@@ -13076,7 +13597,7 @@ async function openCodeCommands(bin, expected) {
       for (let attempt = 0; attempt < 8; attempt++) {
         const list2 = await api("command.list");
         if (list2.includes(JSON.stringify(expected)) || attempt === 7) return list2;
-        await new Promise((resolve18) => setTimeout(resolve18, 250));
+        await new Promise((resolve19) => setTimeout(resolve19, 250));
       }
     }
     throw Error("OpenCode did not start");
@@ -13170,7 +13691,7 @@ async function doctor(args2) {
   const name = flags2.length === 2 && flags2[0] === "--skill" ? flags2[1] : void 0;
   if (flags2.length && !name) throw Error("usage: sk doctor [--skill name] [--json]");
   const receipt3 = join28(stateDir(), "setup.json");
-  const since = existsSync27(receipt3) ? JSON.parse(readFileSync28(receipt3, "utf8")).installedAt : null;
+  const since = existsSync27(receipt3) ? JSON.parse(readFileSync29(receipt3, "utf8")).installedAt : null;
   const all = catalog(), s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
   const { rows: rows2 } = await readUsage(void 0, new Date(Date.now() - 864e5));
@@ -13220,21 +13741,21 @@ var init_doctor = __esm({
 
 // src/cli.mjs
 var cli_exports = {};
-import { spawnSync as spawnSync14 } from "node:child_process";
+import { spawnSync as spawnSync13 } from "node:child_process";
 import {
   cpSync as cpSync3,
   existsSync as existsSync28,
   rmSync as rmSync14,
-  statSync as statSync18,
+  statSync as statSync19,
   mkdirSync as mkdirSync19,
   mkdtempSync as mkdtempSync4,
-  readdirSync as readdirSync11,
-  readFileSync as readFileSync29,
+  readdirSync as readdirSync12,
+  readFileSync as readFileSync30,
   renameSync as renameSync13,
   writeFileSync as writeFileSync16
 } from "node:fs";
-import { homedir as homedir9, tmpdir as tmpdir2 } from "node:os";
-import { join as join29, relative as relative8, resolve as resolve17, sep as sep4 } from "node:path";
+import { homedir as homedir10, tmpdir as tmpdir2 } from "node:os";
+import { join as join29, relative as relative8, resolve as resolve18, sep as sep5 } from "node:path";
 function fail3(message) {
   process.stderr.write(`sk: ${message}
 `);
@@ -13260,12 +13781,12 @@ function run2(cliArgs, { cwd, quiet }) {
     (a2) => windows3 && /\s/.test(a2) ? `"${a2}"` : a2
   );
   if (quiet) {
-    return finished(bin, spawnSync14(bin, argv3, { stdio: "ignore", shell: windows3, cwd, timeout: RUNNER_TIMEOUT }));
+    return finished(bin, spawnSync13(bin, argv3, { stdio: "ignore", shell: windows3, cwd, timeout: RUNNER_TIMEOUT }));
   }
   if (!out) {
-    return finished(bin, spawnSync14(bin, argv3, { stdio: "inherit", shell: windows3, timeout: RUNNER_TIMEOUT }));
+    return finished(bin, spawnSync13(bin, argv3, { stdio: "inherit", shell: windows3, timeout: RUNNER_TIMEOUT }));
   }
-  const result = spawnSync14(bin, argv3, {
+  const result = spawnSync13(bin, argv3, {
     stdio: ["ignore", "pipe", "inherit"],
     shell: windows3,
     maxBuffer: 64 * 1024 * 1024,
@@ -13283,23 +13804,23 @@ function save2(text2) {
 function use(target2, extra) {
   target2 = alias(target2);
   if (!target2) fail3("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const local = named2(target2) ?? (existsSync28(join29(resolve17(target2), "SKILL.md")) ? resolve17(target2) : void 0);
+  const local = named2(target2) ?? (existsSync28(join29(resolve18(target2), "SKILL.md")) ? resolve18(target2) : void 0);
   if (local && extra.length === 0) return useLocal(local);
   if (local) return skills("use", local, ...extra);
   if (target2.includes("/")) return skills("use", target2, ...extra);
   fail3(`no skill named ${target2} in ${library} or .claude/skills; run: node sk.mjs find ${target2}`);
 }
 function useLocal(dir) {
-  const skillDir2 = join29(mkdtempSync4(join29(tmpdir2(), "skills-use-")), dir.split(sep4).filter(Boolean).at(-1));
+  const skillDir2 = join29(mkdtempSync4(join29(tmpdir2(), "skills-use-")), dir.split(sep5).filter(Boolean).at(-1));
   cpSync3(dir, skillDir2, { recursive: true, dereference: true });
   const parts = [
     "You are being given a Skill to execute for the user's next request.",
     "Use the following SKILL.md as your instructions:",
     `<SKILL.md>
-${readFileSync29(join29(skillDir2, "SKILL.md"), "utf8")}
+${readFileSync30(join29(skillDir2, "SKILL.md"), "utf8")}
 </SKILL.md>`
   ];
-  if (readdirSync11(skillDir2).some((n3) => n3 !== "SKILL.md")) {
+  if (readdirSync12(skillDir2).some((n3) => n3 !== "SKILL.md")) {
     parts.push(
       `Supporting files for this skill were downloaded to:
 ${skillDir2}
@@ -13338,7 +13859,7 @@ function remote(target2, extra) {
   return { source: target2, skill: void 0 };
 }
 function resolveDir(target2, extra) {
-  if (existsSync28(join29(resolve17(target2), "SKILL.md"))) return resolve17(target2);
+  if (existsSync28(join29(resolve18(target2), "SKILL.md"))) return resolve18(target2);
   const local = named2(target2);
   if (local) return local;
   if (!target2.includes("/")) {
@@ -13352,7 +13873,7 @@ function resolveDir(target2, extra) {
     quiet: true
   });
   const root = join29(tmp, ".claude", "skills");
-  const found = existsSync28(root) ? readdirSync11(root).filter((n3) => existsSync28(join29(root, n3, "SKILL.md"))) : [];
+  const found = existsSync28(root) ? readdirSync12(root).filter((n3) => existsSync28(join29(root, n3, "SKILL.md"))) : [];
   if (status !== 0 || found.length === 0) {
     fail3(`could not fetch ${skill2 ?? "a skill"} from ${source}; use: node sk.mjs use ${target2} ${extra.join(" ")} --out`);
   }
@@ -13376,7 +13897,7 @@ function link(target2, extra) {
   writeFileSync16(join29(staged2, MARK3), JSON.stringify(owner(dir)));
   cpSync3(dir, staged2, { recursive: true, dereference: true });
   const skillFile = join29(staged2, "SKILL.md");
-  const text2 = readFileSync29(skillFile, "utf8");
+  const text2 = readFileSync30(skillFile, "utf8");
   const invocable = modelInvocable(text2);
   if (invocable !== text2) writeFileSync16(skillFile, invocable);
   rmSync14(path, { recursive: true, force: true });
@@ -13407,7 +13928,7 @@ function isOurs(path) {
 }
 function readMark2(path) {
   try {
-    return JSON.parse(readFileSync29(join29(path, MARK3), "utf8"));
+    return JSON.parse(readFileSync30(join29(path, MARK3), "utf8"));
   } catch {
     return {};
   }
@@ -13422,7 +13943,7 @@ function alive(pid) {
   }
 }
 function fetchedRoot(dir) {
-  const parts = relative8(tmpdir2(), dir).split(sep4);
+  const parts = relative8(tmpdir2(), dir).split(sep5);
   const fetched = parts.length === 4 && /^sk-/.test(parts[0]) && parts[1] === ".claude" && parts[2] === "skills";
   return fetched ? join29(tmpdir2(), parts[0]) : void 0;
 }
@@ -13432,7 +13953,7 @@ function unlink(given) {
   const path = join29(claudeSkills, name);
   if (!isOurs(path)) fail3(`${path} was not made by sk link; leaving it alone`);
   rmSync14(join29(path, "SKILL.md"), { force: true });
-  const rest2 = readdirSync11(path).filter((n3) => n3 !== MARK3);
+  const rest2 = readdirSync12(path).filter((n3) => n3 !== MARK3);
   if (rest2.length === 0) rmSync14(path, { recursive: true, force: true });
   console.log(`Unlinked ${name}`);
   if (rest2.length > 0) console.log(`Kept ${rest2.join(", ")} in ${path} for this session`);
@@ -13445,7 +13966,7 @@ function prune(flags2) {
   let ending;
   if (hook2) {
     try {
-      const event = JSON.parse(readFileSync29(0, "utf8"));
+      const event = JSON.parse(readFileSync30(0, "utf8"));
       if (event.hook_event_name === "SessionEnd") ending = event.session_id;
     } catch {
     }
@@ -13459,12 +13980,12 @@ function prune(flags2) {
   const verb = dry ? "would remove" : "removed";
   let links = 0;
   if (existsSync28(claudeSkills)) {
-    for (const entry3 of readdirSync11(claudeSkills)) {
+    for (const entry3 of readdirSync12(claudeSkills)) {
       const path = join29(claudeSkills, entry3);
       if (!isOurs(path)) continue;
       const { pid, session } = readMark2(path);
       const ended = ending !== void 0 && session === ending;
-      if (!ended && (pid ? alive(pid) : statSync18(join29(path, MARK3)).mtimeMs > cutoff)) {
+      if (!ended && (pid ? alive(pid) : statSync19(join29(path, MARK3)).mtimeMs > cutoff)) {
         say(`kept ${path}${pid ? ` (session ${pid} running)` : ""}`);
         continue;
       }
@@ -13474,12 +13995,12 @@ function prune(flags2) {
     }
   }
   let dirs = 0;
-  for (const entry3 of ending === void 0 ? readdirSync11(tmp) : []) {
+  for (const entry3 of ending === void 0 ? readdirSync12(tmp) : []) {
     if (!/^(sk-|skills-use-)/.test(entry3)) continue;
     const path = join29(tmp, entry3);
     let st;
     try {
-      st = statSync18(path);
+      st = statSync19(path);
     } catch {
       continue;
     }
@@ -13490,7 +14011,7 @@ function prune(flags2) {
   say(`${verb} ${dirs} temp folder(s) older than ${hours}h from ${tmp} and ${links} linked skill folder(s)`);
   return 0;
 }
-var args, runner, ri, oi, out, command2, rest, claudeSkills, SKILLS_CLI, RUNNER_TIMEOUT, MARK3;
+var args, forwarded, optionIndex, runner, ri, oi, out, command2, rest, claudeSkills, SKILLS_CLI, RUNNER_TIMEOUT, MARK3;
 var init_cli = __esm({
   async "src/cli.mjs"() {
     "use strict";
@@ -13510,13 +14031,18 @@ var init_cli = __esm({
     init_paths();
     if (process.argv[2] in AGENTS2) await launch(process.argv[2], process.argv.slice(3));
     args = process.argv.slice(2);
+    forwarded = args[0] === "run" || args[0] === "codemode" && args[1] === "run";
+    optionIndex = (flag) => {
+      const at = args.indexOf(flag), end = forwarded ? args.indexOf("--") : -1;
+      return end >= 0 && at > end ? -1 : at;
+    };
     runner = process.env.SK_RUNNER || "npx";
-    ri = args.indexOf("--runner");
+    ri = optionIndex("--runner");
     if (ri !== -1) {
       runner = args[ri + 1] || runner;
       args.splice(ri, 2);
     }
-    oi = args.indexOf("--out");
+    oi = optionIndex("--out");
     out = oi !== -1;
     if (out) args.splice(oi, 1);
     [command2, ...rest] = args;

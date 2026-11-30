@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { validLibraryId } from "./context7-task.ts";
-import { readCalls, runCalls, type Call } from "./composed-calls.ts";
+import { cliArgv, readCalls, runCalls, type Call, type Trace } from "./composed-calls.ts";
 import { isObject } from "./manifest-data.ts";
 import { manifestLayers, validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
@@ -192,24 +192,18 @@ export function referencedTools(flow: Composition) {
   return flow.steps.flatMap((s) => ("tool" in s ? [s.tool] : []));
 }
 
-function command(argv: string[], cwd: string, input: unknown) {
-  const r = spawnSync(argv[0], argv.slice(1), {
-    cwd,
-    encoding: "utf8",
-    shell: false,
-    timeout: 25_000,
-    maxBuffer: 16 * 1024 * 1024,
-    input: typeof input === "string" ? input : JSON.stringify(input) + "\n",
+function command(argv: string[], cwd: string, input: unknown, timeout = 25_000): Promise<unknown> {
+  return new Promise((done, reject) => {
+    const child = execFile(argv[0], argv.slice(1), { cwd, timeout, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) return reject(Error(argv[0] + " failed: " + (stderr.trim().slice(0, 500) || error.message)));
+        try { done(JSON.parse(stdout)); } catch { done(stdout); }
+      });
+    child.stdin?.on("error", error => {
+      if ((error as NodeJS.ErrnoException).code !== "EPIPE") reject(error);
+    });
+    child.stdin?.end(input === undefined || typeof input === "string" ? input : JSON.stringify(input) + "\n");
   });
-  if (r.error || r.status !== 0)
-    throw Error(
-      `${argv[0]} failed: ${r.error?.message || r.stderr?.trim().slice(0, 500) || `exit ${r.status ?? r.signal}`}`,
-    );
-  try {
-    return JSON.parse(r.stdout);
-  } catch {
-    return r.stdout;
-  }
 }
 
 export async function executeComposition(
@@ -218,14 +212,20 @@ export async function executeComposition(
   input: unknown,
   confirmed: Set<string>,
   call: (ref: string, input: unknown) => Promise<unknown>,
+  words?: string[], trace?: Trace,
+  approveHost?: (argv: string[]) => Promise<boolean>,
 ) {
   const cwd = dirname(flow.file);
   if (flow.calls) {
-    for (const [i, call] of flow.calls.entries()) {
-      if ("cli" in call && !confirmed.has(name + ".step" + (i + 1)))
-        throw Error(`confirm host command ${JSON.stringify(call.cli)} in ${name}, then pass --confirm ${name}.step${i + 1}`);
+    for (const [i, step] of flow.calls.entries()) {
+      const token = name + ".step" + (i + 1);
+      if ("cli" in step && !confirmed.has(token)) {
+        const argv = cliArgv(flow.calls, input, words)(step);
+        if (!approveHost) throw Error(`confirm host command ${JSON.stringify(argv)} in ${name}, then pass --confirm ${token}`);
+        if (!await approveHost(argv)) throw Error("Run cancelled");
+      }
     }
-    return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin));
+    return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin, 0), words, trace);
   }
   const methods: McpTool[] = [];
   const lines = ["async (input) => { let value = input; const results = [];"];
