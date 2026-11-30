@@ -17,7 +17,7 @@ test("setup dry-run, adoption, update and uninstall restore config and the origi
     writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const env = {
     HOME: root,
-    PATH: bin,
+    PATH: bin, SK_DISCOVERY_SYSTEM_PATHS: "0",
     SK_STATE: join(root, "state"),
     SK_MANIFEST: join(root, "manifest.json"),
     SKILLS_HOME: join(root, "library"),
@@ -68,7 +68,7 @@ for (const scenario of ["missing backup", "edited backup", "edited harness", "ha
     const bin = join(root, "bin");
     mkdirSync(bin);
     writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    const env = { HOME: root, PATH: bin, SK_STATE: join(root, "state"),
+    const env = { HOME: root, PATH: bin, SK_DISCOVERY_SYSTEM_PATHS: "0", SK_STATE: join(root, "state"),
       SK_MANIFEST: join(root, "manifest.json"), SKILLS_HOME: join(root, "library") };
     function run(...args) {
       const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8" });

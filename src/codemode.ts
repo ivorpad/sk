@@ -20,7 +20,7 @@ import { library } from "./library.ts";
 import { stateDir } from "./paths.ts";
 import { appendUsage } from "./telemetry.mjs";
 import { codePolicies, validMcpName as valid, type CodePolicy, type CodeWorkflow } from "./manifest-layers.ts";
-import { applyMode, discover, hasPorter, porter } from "./codemode-config.mjs";
+import { applyMode, discover, hasPorter, porter, porterPath } from "./codemode-config.mjs";
 
 import type { openMcp, ServerEntry } from "./mcp-client.ts";
 import { compositions, executeComposition, positional, referencedTools, toolReference, type Composition } from "./composition.ts";
@@ -78,7 +78,7 @@ function descriptor(config: string, server: string): McpTool[] {
   try {
     r = porter(["--config", config, "list", server, "--schema", "--json", "--no-oauth"]);
   } catch (error) {
-    const version = spawnSync("mcporter", ["--version"], {encoding:"utf8", timeout:3_000});
+    const version = spawnSync(porterPath(), ["--version"], {encoding:"utf8", timeout:3_000});
     const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)/.exec(version.stdout ?? "");
     if (match && Number(match[1]) === 0 && Number(match[2]) < 12) {
       throw Error("listing tools without opening OAuth needs mcporter 0.12.0 or later");
@@ -133,11 +133,11 @@ async function callTool({ native, dir, server, entry, policy, tools, confirmed, 
       const argv = ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args), "--output", "json", "--no-oauth"];
       if (signal) {
         // Typeahead can supersede this call while mcporter is waiting on the server.
-        const { stdout } = await promisify(execFile)("mcporter", argv, { signal, timeout: 45_000, maxBuffer: 16 * 1024 * 1024 });
+        const { stdout } = await promisify(execFile)(porterPath(), argv, { signal, timeout: 45_000, maxBuffer: 16 * 1024 * 1024 });
         writeFileSync(fd, stdout);
         r = { status: 0, stderr: "", error: undefined };
       } else {
-        r = spawnSync("mcporter", argv, { stdio: ["ignore", fd, "pipe"], timeout: 45_000, maxBuffer: 1024 * 1024 });
+        r = spawnSync(porterPath(), argv, { stdio: ["ignore", fd, "pipe"], timeout: 45_000, maxBuffer: 1024 * 1024 });
       }
     } catch (error) {
       discard = true;
@@ -575,7 +575,7 @@ export async function codeMode(command: string, args: string[]) {
     mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
     dir = mkdtempSync(join(stateDir(), "cm-"));
     let failures = 0;
-    for (const server of listing && !names.length ? [...servers.keys()].filter(valid).sort() : names) {
+    for (const server of listing && !names.length ? [...servers.keys()].filter(name => valid(name) || /^[\w@-]+:[\w-]+$/.test(name)).sort() : names) {
       try {
         const policy = policies.get(server);
         const context = await gateway(
@@ -585,7 +585,7 @@ export async function codeMode(command: string, args: string[]) {
           policy,
           confirmed,
           multi,
-          !!policy?.npm || !withPorter,
+          !!policy?.npm || !withPorter || server.includes(":"),
         );
         gateways.set(server, context);
         if (listing) console.log(`${server}: ${context.tools.map((t) => t.name).join(", ")}`);

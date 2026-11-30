@@ -1,11 +1,15 @@
 // sk init, add and remove: the manifest and the agents' hooks, without editing JSON by hand.
 import { existsSync, readFileSync } from "node:fs";
 import { bundleNames } from "./bundles.mjs";
+import { catalog } from "./sources.mjs";
 import { manifestPath } from "./paths.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { installHooks } from "./hook-install.mjs";
 import { installRecord } from "./telemetry.mjs";
 import { now } from "./sync.mjs";
+import { requireRepositoryGit } from "./source.mjs";
+import { importSkill, needsImport } from "./skill-import.mjs";
+export { outdated } from "./skill-import.mjs";
 
 import { tiers, isTier } from "./manifest-data.ts";
 
@@ -39,6 +43,7 @@ export function init(args) {
   if ([repo, dir, ref, name].includes(null) || rest.length > 0 || (repo && dir)) {
     return fail("usage: init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]");
   }
+  if (repo) requireRepositoryGit();
   const file = manifestPath();
   const text = read(file);
   const manifest = text === undefined ? { version: 1, skills: {} } : JSON.parse(text);
@@ -70,12 +75,12 @@ export function init(args) {
 }
 
 // Sync against a proposed selection. A failed install has no manifest write to undo.
-function edit(change) {
+function edit(change, { create = false } = {}) {
   const file = manifestPath();
-  if (!existsSync(file)) return fail(`no manifest at ${file}; run: sk init`);
-  const text = readFileSync(file, "utf8");
-  const before = JSON.parse(text);
-  const manifest = structuredClone(before);
+  if (!existsSync(file) && !create) return fail(`no manifest at ${file}; run: sk init`);
+  const text = read(file);
+  const before = text === undefined ? undefined : JSON.parse(text);
+  const manifest = structuredClone(before ?? { version: 1, skills: {} });
   manifest.skills ??= {};
   const previous = new Set(Object.keys(manifest.skills));
   const beforeBundles = new Set(Object.keys(manifest.bundles ?? {}));
@@ -93,25 +98,31 @@ function edit(change) {
   for (const name of Object.keys(manifest.bundles ?? {})) if (!beforeBundles.has(name)) installRecord(name, "add");
   for (const name of beforeBundles) if (!Object.hasOwn(manifest.bundles ?? {}, name)) installRecord(name, "remove");
   console.log(said);
+  if (!before) console.log("Run sk setup to put the library in your agents.");
   return 0;
 }
 
 // add <name>... [--tier always-on|core|domain] [--from <source>]
-export function add(args) {
+export async function add(args) {
+  const bundles = bundleNames();
+  const available = catalog(undefined, { includeSelf: true });
+  if (needsImport(args, bundles, available)) return importSkill(args);
   args = [...args];
   const tier = take(args, "--tier") ?? "core";
   const from = take(args, "--from");
   if (!isTier(tier) || from === null || args.length === 0 || args.some((a) => a.startsWith("--"))) {
     return fail(`usage: add <skill name>... [--tier ${tiers.join("|")}] [--from <source>]`);
   }
-  const bundles = bundleNames();
   return edit((skills, manifest) => {
-    for (const name of args) {
+    for (const target of args) {
+      const local = target.includes("/") ? available.find(skill => skill.path === target) : undefined;
+      const name = local?.name ?? target;
       const table = bundles.has(name) ? (manifest.bundles ??= {}) : skills;
-      Object.defineProperty(table, name, {value:{ ...table[name], tier, ...(from && { from }) }, writable:true, configurable:true, enumerable:true});
+      Object.defineProperty(table, name, {value:{ ...table[name], tier, ...(local && { path: local.path }), ...(from && { from }) }, writable:true, configurable:true, enumerable:true});
+      if (local) console.log("Using local " + target + "; for the repository use https://github.com/" + target);
     }
     return `Added ${args.join(", ")} as ${tier}${from ? ` from ${from}` : ""}`;
-  });
+  }, { create: true });
 }
 
 // remove <name>...

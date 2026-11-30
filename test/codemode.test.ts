@@ -111,7 +111,8 @@ test("native discovery, filtered generation, bounded result files, apply and byt
     `#!/usr/bin/env node
 const fs=require("node:fs"), a=process.argv.slice(2), config=a.includes("--config")?a[a.indexOf("--config")+1]:null;
 const emit=value=>console.log(JSON.stringify(value));
-if(a.includes("import")){
+if(a.includes("--version")){ console.log("0.17.1");process.exit(0) }
+else if(a.includes("import")){
   const kind=a[a.indexOf("import")+1],txt=fs.readFileSync(a[a.indexOf("--path")+1],"utf8");
   const present=kind==="codex"?txt.includes("[mcp_servers.codex]"):txt.includes('"'+kind+'":');
   emit({entries:present?[{name:kind,entry:{command:"test"}}]:[]});

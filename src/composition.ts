@@ -35,7 +35,7 @@ export function workflowMetadata(spec?: Record<string, unknown>) {
 }
 
 export function toolReference(ref: string) {
-  const match = /^(?:(mcporter|(?:claude|codex)(?:@[a-zA-Z0-9_-]+)?|cursor|opencode):)?([\w-]+)\.([\w-]+)$/.exec(ref);
+  const match = /^(?:(mcporter|(?:claude|codex|cursor|opencode)(?:@[a-zA-Z0-9_-]+)?):)?([\w-]+)\.([\w-]+)$/.exec(ref);
   if (!match || !validMcpName(match[2]) || !validMcpName(match[3]))
     throw Error(`invalid tool reference ${ref}; use server.tool or source:server.tool`);
   return { source: match[1] ?? "all", server: match[2], tool: match[3] };

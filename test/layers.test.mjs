@@ -200,7 +200,7 @@ test("add and remove install in every agent's folder at once, and a skill that c
   assert.equal(added.status, 0, added.stderr);
   for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["deploy", "rollback"], agent);
   const before = readFileSync(w.manifest, "utf8");
-  const bad = w.sk("add", "no-such-skill");
+  const bad = w.sk("add", "no-such-skill", "--from", "team");
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /no-such-skill: 0 skills match[\s\S]*the manifest is back as it was/);
   assert.equal(readFileSync(w.manifest, "utf8"), before);

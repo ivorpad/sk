@@ -21,6 +21,11 @@ import { dataDir } from "./paths.ts";
 // Thrown when sync must not go on. The message is for the person, and nothing was changed.
 export class Refusal extends Error {}
 
+export function requireRepositoryGit() {
+  if (!git(undefined, ["--version"], 5_000).ok)
+    throw new Refusal("git is required for a repository library");
+}
+
 // https://github.com/You/Skills.git, git@github.com:you/skills, ssh://git@github.com/you/skills,
 // a user name or token before the host and a trailing slash are all one repository.
 function canonical(repo) {

@@ -18,7 +18,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { claudeCommandName, hasClaudeSubcommands } from "./menu.ts";
-import { agentHomes, stateDir } from "./paths.ts";
+import { agentHomes, agentTargets, manifestPath, selectedAgentNames, stateDir, type AgentSelection } from "./paths.ts";
 import { compositions } from "./composition.ts";
 import { codePolicies, layerFiles, manifestLayers, type CodeWorkflow } from "./manifest-layers.ts";
 
@@ -113,26 +113,39 @@ function current(file: string): Entry | undefined {
   return asFile(read(file));
 }
 
-function workflowScopes(manifest: string) {
+function workflowScopes(manifest: string, selection?: AgentSelection, personalOnly = false) {
   const roots = new Set<string | undefined>([undefined]);
   for (const [level, file] of layerFiles(manifest)) {
-    if (level !== "user") roots.add(resolve(dirname(file)));
+    if (level !== "user" && !personalOnly) roots.add(resolve(dirname(file)));
   }
-  return [...roots].map((root) => {
+  const explicit = selection !== undefined && (!Array.isArray(selection) || selection.some(item => typeof item !== "string"));
+  return [...roots].flatMap((root) => {
     const key = root ?? "user";
-    const h: Homes = root
+    const homes: Homes = root
       ? { claude: join(root, ".claude"), codex: join(root, ".agents"), cursor: join(root, ".cursor"), opencode: join(root, ".opencode") }
       : agentHomes();
-    const receipt = join(stateDir(), "workflow-menus", hash(JSON.stringify([key, ...clients.map((c) => h[c])])) + ".json");
-    return { key, root, h, receipt };
+    if (!root && explicit) return agentTargets(selection).map(target => ({ key, root, h: agentHomes(target), clients: [target.agent],
+      receipt: join(stateDir(), "workflow-menus", hash(JSON.stringify([key, target.agent, target.dir])) + ".json") }));
+    const receipt = join(stateDir(), "workflow-menus", hash(JSON.stringify([key, ...clients.map((c) => homes[c])])) + ".json");
+    return [{ key, root, h: homes, clients: [...clients], receipt }];
   });
 }
 
-export function hasWorkflowMenuReceipt(manifest: string) {
-  return workflowScopes(manifest).some(({ receipt }) => existsSync(receipt));
+function configuredAgents(manifest: string): AgentSelection | undefined {
+  for (const file of new Set([manifest, manifestPath()])) {
+    if (existsSync(file)) {
+      const value = JSON.parse(read(file));
+      if (value.agents !== undefined) return value.agents;
+    }
+  }
 }
 
-export function planWorkflowMenus(manifest: string, allowed: readonly string[] = clients, remove = false, layers = remove ? [] : manifestLayers(manifest), cleanup?: PickerCleanup) {
+export function hasWorkflowMenuReceipt(manifest: string) {
+  return workflowScopes(manifest, configuredAgents(manifest)).some(({ receipt }) => existsSync(receipt));
+}
+
+export function planWorkflowMenus(manifest: string, selection: AgentSelection = configuredAgents(manifest) ?? clients, remove = false, layers = remove ? [] : manifestLayers(manifest), cleanup?: PickerCleanup) {
+  const allowed: readonly string[] = selectedAgentNames(selection);
   const merged = codePolicies(layers);
   const byScope = new Map<string, Map<string, Workflow>>();
   const names = new Map<string, Workflow>();
@@ -163,7 +176,8 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
     }
   }
   const plans: Scope[] = [];
-  for (const { key, root, h, receipt } of workflowScopes(manifest)) {
+  const explicit = !Array.isArray(selection) || selection.some(item => typeof item !== "string");
+  for (const { key, root, h, receipt, clients: scopeClients } of workflowScopes(manifest, selection, remove && explicit)) {
     if (cleanup && root !== cleanup.root) continue;
     const before: string[] = existsSync(receipt) ? JSON.parse(read(receipt)) : [];
     if (!Array.isArray(before) || !before.every((n) => typeof n === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n)))
@@ -176,7 +190,7 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
     if (!before.length && !byScope.has(key) && !cleanup?.names?.length) continue;
     const destinations = new Map<string, string>();
     for (const name of active) {
-      for (const { client, file } of files(h, name)) {
+      for (const { client, file } of files(h, name).filter(path => scopeClients.includes(path.client))) {
         if (!allowed.includes(client)) continue;
         const other = destinations.get(file);
         if (other) throw Error(`workflow pickers ${other} and ${name} both use ${file}; choose a different picker name`);
@@ -187,14 +201,14 @@ export function planWorkflowMenus(manifest: string, allowed: readonly string[] =
       const workflow = selected.get(name);
       if (cleanup && workflow) continue;
       const tracked = before.includes(name) || !!cleanup?.names?.includes(name);
-      const paths = files(h, name);
+      const paths = files(h, name).filter(path => scopeClients.includes(path.client));
       // The first enabled client owns the one body. Cursor already indexes both the
       // project's .agents/skills and the default personal ~/.codex/skills.
       const primary = paths.find(({ client }) => allowed.includes(client))?.file;
-      const cursorReadsCodex = allowed.includes("codex") && (root !== undefined || resolve(h.codex) === join(homedir(), ".codex"));
+      const cursorReadsCodex = allowed.includes("codex") && scopeClients.includes("codex") && (root !== undefined || resolve(h.codex) === join(homedir(), ".codex"));
       // Older releases exposed a flat Claude command that Cursor imported a second time.
       const { legacy, alternate } = claudePaths(h.claude, name);
-      const knownPaths = [...paths, ...[legacy, alternate].map(file => ({ client: "claude" as const, file }))];
+      const knownPaths = [...paths, ...(scopeClients.includes("claude") ? [legacy, alternate].map(file => ({ client: "claude" as const, file })) : [])];
       for (const { client, file } of knownPaths) {
         // A personal skill directory can link outside the managed home. Only
         // inspect an alternate that could contain an earlier managed entry.

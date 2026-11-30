@@ -15,6 +15,7 @@ import { manifestPath, stateDir } from "./paths.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import { hasWorkflowMenuReceipt } from "./workflow-menus.ts";
 import { lockPath, quietly } from "./sync.mjs";
+import { findAgentBinary } from "./profiles.ts";
 
 export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
 const FRESH = 600_000;
@@ -54,7 +55,7 @@ export function launch(agent, args) {
   }
   let program = AGENTS[agent];
   try {
-    program = JSON.parse(read(manifestPath()) || "{}").launch?.[agent] ?? program;
+    program = findAgentBinary(agent, false)?.path ?? JSON.parse(read(manifestPath()) || "{}").launch?.[agent] ?? program;
   } catch {}
   return new Promise(() => {
     const child = spawn(program, args, { stdio: "inherit", shell: process.platform === "win32" });

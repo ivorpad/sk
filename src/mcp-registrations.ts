@@ -50,9 +50,9 @@ export function toolResolver(policies: Map<string, CodePolicy>) {
       const entry = from(s).get(server);
       return entry ? [{ entry, source: s, ref: s + ":" + server + "." + tool }] : [];
     });
-    if (!matches.length && source === "all") {
-      const archived = appliedServers().get(server);
-      if (archived) return { entry: archived as ServerEntry, native: !withPorter, reference: ref };
+    if (!matches.length) {
+      const archived = appliedServers(source).get(server);
+      if (archived) return { entry: archived as ServerEntry, native: !withPorter || nativeStdio(archived as ServerEntry), reference: ref };
     }
     if (!matches.length) throw Error("unknown MCP server " + (source === "all" ? server : source + ":" + server));
     if (matches.some((m) => !isDeepStrictEqual(m.entry, matches[0].entry)))

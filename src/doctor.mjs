@@ -8,6 +8,7 @@ import { stateDir, agentHomes } from "./paths.ts";
 import { catalog } from "./sources.mjs";
 import { claudeCommandId, claudeCommandName, folder } from "./menu.ts";
 import { readUsage } from "./stats.mjs";
+import { discoveryReport } from "./mcp-inventory.ts";
 
 async function native(bin, args, conversation, env = process.env) {
   const child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "ignore"] });
@@ -180,8 +181,26 @@ export async function doctor(args) {
   const flags = [...args],
     json = flags.includes("--json");
   if (json) flags.splice(flags.indexOf("--json"), 1);
+  const discover = flags.includes("--discover");
+  if (discover) flags.splice(flags.indexOf("--discover"), 1);
   const name = flags.length === 2 && flags[0] === "--skill" ? flags[1] : undefined;
-  if (flags.length && !name) throw Error("usage: sk doctor [--skill name] [--json]");
+  if ((flags.length && !name) || (discover && name)) throw Error("usage: sk doctor [--discover | --skill name] [--json]");
+  if (discover || (!name && !detected(false).length)) {
+    const report = discoveryReport();
+    if (json) console.log(JSON.stringify(report, null, 2));
+    else {
+      for (const agent of report.agents) {
+        console.log(agent.bin ? agent.agent + " " + agent.bin.path + (agent.bin.onPath ? "" : " (off PATH)") : agent.agent + " was not found. Searched " + agent.searched.join(", "));
+        for (const profile of agent.profiles) console.log("  " + profile.id + " " + profile.dir + " (" + (agent.bin ? profile.tier : "config only") + ")");
+      }
+      if (!report.agents.some(agent => agent.bin)) console.log("Install a supported agent, for example npm i -g @openai/codex, then run sk setup.");
+      console.log("mcporter " + report.mcporter.state + ": " + report.mcporter.reason);
+      for (const server of report.mcp) console.log(server.name + " " + server.defs.map(def => def.registration + ":" + server.name).join(", ") + (server.conflict ? " (conflicting definitions)" : ""));
+      for (const profile of report.windowsProfiles) console.log(profile.dir + ": " + profile.reason + " (read-only)");
+      for (const warning of report.warnings) console.log(warning.file + ": " + warning.problem);
+    }
+    return discover ? 0 : 1;
+  }
   const receipt = join(stateDir(), "setup.json");
   const since = existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")).installedAt : null;
   const all = catalog(),

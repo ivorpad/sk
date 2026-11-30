@@ -303,7 +303,7 @@ type Trial = (
 ) => Promise<unknown>;
 
 function sourceChoices(scope?: string): Choice[] {
-  const rows = (scope ? [scope] : taskSources()).flatMap((kind) =>
+  const rows = (scope ? [scope] : taskSources({ aliases: false })).flatMap((kind) =>
     [...taskServers(kind)].filter(([name]) => validMcpName(name)).map(([name, entry]) => ({ kind, name, entry })),
   );
   return rows.map(({ kind, name, entry }) => ({
@@ -327,7 +327,7 @@ async function findTool(
   const matches: Choice[] = [];
   const unavailable: string[] = [];
   const native = !hasPorter();
-  for (const source of taskSources()) {
+  for (const source of taskSources({ aliases: false })) {
     for (const [server, entry] of taskServers(source)) {
       if (!validMcpName(server)) continue;
       const policy = policies.get(server);

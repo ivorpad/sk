@@ -62,7 +62,7 @@ test("bare add can cancel or replace a legacy task without disturbing its metada
   const config = join(root, "mcporter.json");
   writeFileSync(config, '{"mcpServers":{}}');
   writeFileSync(join(root, "cat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const env = { ...process.env, PATH: root, SK_MANIFEST: join(root, "user.json"), SK_STATE: join(root, "state"),
+  const env = { ...process.env, PATH: root, SK_DISCOVERY_SYSTEM_PATHS: "0", SK_MANIFEST: join(root, "user.json"), SK_STATE: join(root, "state"),
     MCPORTER_CONFIG: config, NO_COLOR: "1" };
 
   async function pick(answers: [string, string[]][]) {
@@ -105,7 +105,7 @@ test("check the exact CLI name, enter fixed words, try the user's text and run t
   mkdirSync(bin);
   const config = join(root, "mcporter.json");
   writeFileSync(config, '{"mcpServers":{}}');
-  const env = { ...process.env, PATH: bin, MCPORTER_CONFIG: config, HOME: root, CODEX_HOME: join(root, "codex"),
+  const env = { ...process.env, PATH: bin, SK_DISCOVERY_SYSTEM_PATHS: "0", MCPORTER_CONFIG: config, HOME: root, CODEX_HOME: join(root, "codex"),
     SK_STATE: join(root, "state"), SK_MANIFEST: join(root, "user.json"), NO_COLOR: "1", EVENTS: log };
   writeFileSync(join(bin, "quill"), "#!" + process.execPath + "\n" + [
     'const fs = require("node:fs"), argv = process.argv.slice(2);',
@@ -158,7 +158,7 @@ test("save and edit fixed arguments without launching the CLI or losing later in
   const config = join(root, "mcporter.json"), manifest = join(root, ".sk.json"), log = join(root, "events");
   writeFileSync(config, '{"mcpServers":{}}');
   writeFileSync(join(root, "quill-helper"), '#!/bin/sh\nprintf x >> "$EVENTS"\n', {mode: 0o755});
-  const env = {...process.env, PATH: root, HOME: root, MCPORTER_CONFIG: config, SK_STATE: join(root, "state"),
+  const env = {...process.env, PATH: root, SK_DISCOVERY_SYSTEM_PATHS: "0", HOME: root, MCPORTER_CONFIG: config, SK_STATE: join(root, "state"),
     SK_MANIFEST: join(root, "user.json"), EVENTS: log, NO_COLOR: "1"};
   const command = ["codemode", "add", "count"];
   await terminalRun(root, env, command, [

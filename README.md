@@ -146,10 +146,10 @@ Install the CLI with npm.
 npm install -g github:ivorpad/sk
 ```
 
-Then, with your skills in a git repository:
+With your skills in a Git repository, run
 
 ```
-sk init --repo https://github.com/you/skills.git --hooks
+sk setup --repo https://github.com/you/skills.git
 sk add vault finish-task        # installs in every agent's folder at once
 sk claude                       # or: sk codex, sk opencode, sk cursor
 ```
@@ -157,6 +157,10 @@ sk claude                       # or: sk codex, sk opencode, sk cursor
 `sk claude [args]` brings the skills up to date and starts Claude Code with your arguments passed through, and likewise for the others. It never holds a start up: the network gets five seconds, a problem is one line on stderr and the agent starts anyway, and when the manifest and lock file haven't changed since a start in the last ten minutes it skips the check. `"launch": {"cursor": "cursor-agent"}` in the manifest names the program when it isn't the usual one. If you start an agent directly, the `SessionStart` hook that `init --hooks` adds does the same refresh.
 
 `sk sync` is the same install by hand, with `--dry-run` to see what would change.
+
+`sk setup` lets you pick agent profiles and prints the command that repeats your choices. Use `sk doctor --discover --json` to see the executables, profiles and MCP registrations it found.
+
+`sk add ./my-skill` imports a directory and `sk add owner/repo --skill pdf` imports a skill from a repository. Both work before setup and alongside a team library. `sk outdated` lists imported skills and their status. `sk add --update pdf` refreshes a clean copy. If you have edited it, sk asks for `--force` before replacing it.
 
 ### The manifest
 
@@ -180,7 +184,7 @@ The first source is the team's. Later ones, a personal repository or a plain fol
 
 - A source can carry `sk.json` at its root, `{ "skills": { "deploy": { "tier": "always-on" } } }`: the skills everyone using that source gets, without listing them. Your manifest adds to those and can't remove them.
 - A name two sources both have is never picked for you. sync stops and asks for `sk add <name> --from <source>`. A skill the team lists can't be replaced by one of yours with the same name, and sync says when yours is being left out for that reason.
-- sk only ever reads a source. It has no command that pushes, so a personal skill can't end up in the team's repository through it.
+- Imports go to a writable directory source outside Git. With only a team repository configured, sk adds a personal source at `$SKILLS_HOME` or `~/.skills`.
 - With no sources, the one layer is the folder `SKILLS_HOME` points at, as it stands.
 
 ### Versions
@@ -433,7 +437,7 @@ The [runnable MCP examples](examples/codemode/README.md) include direct mcporter
 
 Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write a TypeScript or JavaScript async arrow function. sk strips TypeScript annotations before isolated execution. It can pass results between typed methods such as `codemode.resolve_library_id` and `codemode.query_docs` and return selected fields. Cloudflare’s DynamicWorkerExecutor runs it in a local workerd isolate. The host holds MCP credentials and calls the selected transport. Each call writes its full result to a private file and prints the path, byte count and up to 20 lines. The usage log records the server, method, exit status, size and elapsed time. For tools with unconfirmed side effects, obtain approval and pass `--confirm <tool>` for each approved method. [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/)
 
-For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Apply saves a timestamped backup alongside each config and retains the transport privately in sk state. `sk codemode apply --undo` restores the original bytes and reports conflicts if a file changed after apply.
+For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Limit the change to one profile with `--profile codex@work`. Apply saves a private backup beside each config. Saved tasks read their registration from the verified backup. `sk codemode apply --undo` restores the original bytes of an untouched config, preserves unrelated edits and leaves the 0600 backup in place.
 
 ### Register your own workflow
 

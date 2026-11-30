@@ -62,7 +62,7 @@ import { isDeepStrictEqual } from "node:util";
 import { adaptation, materialize } from "./adapt.mjs";
 import { stamp } from "./stamp.mjs";
 import { library, skillsIn } from "./library.ts";
-import { agentHomes, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
+import { agentHomes, agentTargets, selectedAgentNames, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
 import { selections } from "./bundles.mjs";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { layerFiles } from "./manifest-layers.ts";
@@ -86,15 +86,9 @@ export function agents(only) {
   // The folder itself, not a link to it: a second profile whose skills folder
   // links to the first one's must find the links sync recorded under the first.
   const at = (name) => canonicalFolder(join(homes[name], "skills"));
-  const table = [
-    { name: "claude", write: at("claude"), reads: [] },
-    { name: "codex", write: at("codex"), reads: [at("shared")] },
-    { name: "opencode", write: at("opencode"), reads: [at("claude"), at("shared")] },
-    { name: "cursor", write: at("cursor"), reads: [at("shared"), at("claude"), at("codex")] },
-  ];
-  const unknown = (only ?? []).filter((n) => !table.some((a) => a.name === n));
-  if (unknown.length > 0) throw new Error(`"agents" names ${unknown.join(", ")}; sync knows ${table.map((a) => a.name).join(", ")}`);
-  return only ? table.filter((a) => only.includes(a.name)) : table;
+  const reads = { claude: [], codex: [at("shared")], opencode: [at("claude"), at("shared")], cursor: [at("shared"), at("claude"), at("codex")] };
+  return agentTargets(only).map(target => ({ name: target.agent, id: target.id, home: target.dir,
+    write: canonicalFolder(join(target.dir, "skills")), reads: reads[target.agent] }));
 }
 
 function real(path) {
@@ -187,9 +181,9 @@ function plan(manifest, state, lock, sources, { unattended, prune, scope, known 
   problems.push(...exposes.problems, ...menuWanted(manifest).problems);
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
 
-  const allAgents = scope?.agents ?? agents();
-  const table = manifest.agents ? allAgents.filter(a => manifest.agents.includes(a.name)) : allAgents;
-  if (manifest.agents) agents(manifest.agents);
+  const allAgents = scope?.agents ?? [...agents(), ...agents(manifest.agents)];
+  const allowed = selectedAgentNames(manifest.agents);
+  const table = scope?.agents ? allAgents.filter(a => allowed.includes(a.name)) : agents(manifest.agents);
   const adaptedRoot = join(scope?.stateDir ?? dataDir(),"adapted");
   const active = new Map(table.map((a) => [a.write, a]));
   // What each folder holds once the removals below are done: name -> where it
@@ -240,7 +234,7 @@ function plan(manifest, state, lock, sources, { unattended, prune, scope, known 
   const made = new Map(state.links.map((l) => [l.path, l.target]));
   const whole = new Set([real(library), real(join(dataDir(), "library")), ...sources.map((l) => real(l.home))].filter(Boolean));
   const exposed = [];
-  for (const folder of allAgents.map((a) => a.write)) {
+  for (const folder of new Set([...allAgents.map((a) => a.write), ...state.links.map(l => dirname(l.path))])) {
     const agent = active.get(folder);
     const wantedHere = new Set(agent ? skills.map((s) => leads(agent, s).real) : []);
     for (const [name, leadsTo] of listing(folder)) {
@@ -409,14 +403,15 @@ function expose(manifest, sources, { dry }) {
 }
 
 // Carry only the selection changes into the latest manifest. A picker may have saved during a fetch.
-function mergeSelections(current, before, after) {
+function mergeSelections(current, before = {}, after) {
   let merged = current;
-  for (const key of ["skills", "bundles"]) {
+  for (const key of ["version", "skills", "bundles", "source", "sources"]) {
     if (isDeepStrictEqual(before[key], after[key]) || isDeepStrictEqual(current[key], after[key])) continue;
     if (!isDeepStrictEqual(current[key], before[key]))
       throw Error("The " + key + " selection changed during sync. Retry the command.");
     if (merged === current) merged = { ...current };
-    merged[key] = after[key];
+    if (after[key] === undefined) delete merged[key];
+    else merged[key] = after[key];
   }
   return merged;
 }
@@ -434,7 +429,7 @@ function commitSelections(p, file, original, workflowMenus, install) {
   }
   if (desired === original) return install(workflowMenus);
   return withManifestLock(file, (target) => {
-    const current = JSON.parse(readFileSync(target, "utf8"));
+    const current = readJson(target, {});
     const merged = mergeSelections(current, original, desired);
     const plans = planWorkflowMenus(file, current.agents);
     if (merged === current) install(plans);
@@ -463,7 +458,7 @@ function apply(p, manifestFile, stateFile, stateDir) {
     const links = [...p.state.links.filter((l) => !gone.has(l.path)), ...added];
     if (added.length > 0 || links.length !== p.state.links.length) writeJson(stateFile, { links });
   }
-  const lockFile = p.scope?.lockFile ?? lockPath(real(manifestFile));
+  const lockFile = p.scope?.lockFile ?? lockPath(real(manifestFile) ?? manifestFile);
   if (JSON.stringify(readJson(lockFile, null)) !== JSON.stringify(p.locked)) writeJson(lockFile, p.locked);
 
   const changed = new Set([...p.stamps.map((s) => s.skill), ...p.copies.map((c) => c.skill)]);
@@ -580,7 +575,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
   const scopes = [];
   let workflowMenus;
   try {
-    if (!existsSync(manifestFile)) {
+    if (!existsSync(manifestFile) && !selection) {
       const projectWorkflows = !selection && manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
       if (!projectWorkflows.length) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
       const notes = applyWorkflowMenus(projectWorkflows, dry);
@@ -588,9 +583,9 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
       else for (const note of notes) say(note);
       return 0;
     }
-    original = readJson(manifestFile);
+    original = readJson(manifestFile, {});
     const manifest = selection ? mergeSelections(original, selection.before, selection.after) : original;
-    const target = real(manifestFile);
+    const target = real(manifestFile) ?? manifestFile;
     workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state = readJson(stateFile, { links: [] });
     const lock = readJson(lockPath(target), {});

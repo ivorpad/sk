@@ -31,13 +31,13 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { version } from "./distribution.ts";
-import { agentHomes } from "./paths.ts";
+import { agentHomes, agentTargets, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
 import type { LibrarySkill } from "./library.ts";
 
 type MenuSkill = LibrarySkill & { id: string };
-type MenuOptions = { dry: boolean; unattended: boolean; sourceRoot?: string };
-type MenuManifest = { menu?: unknown; agents?: string[] };
+type MenuOptions = { dry: boolean; unattended: boolean; sourceRoot?: string; targets?: AgentSelection };
+type MenuManifest = { menu?: unknown; agents?: AgentSelection };
 type FileMenu = {
   root: string;
   top: string;
@@ -126,7 +126,7 @@ export const menuAgents = () => [...Object.keys(TARGETS), "claude"];
 export function wanted(manifest: MenuManifest) {
   const menu = manifest.menu;
   if (menu === undefined || menu === false) return { agents: [], problems: [] };
-  const allowed = manifest.agents ?? [...menuAgents(), ...SERVED];
+  const allowed: readonly string[] = manifest.agents ? selectedAgentNames(manifest.agents) : [...menuAgents(), ...SERVED];
   if (menu === true) return { agents: menuAgents().filter((a) => allowed.includes(a)), problems: [] };
   if (!Array.isArray(menu) || menu.some((a) => typeof a !== "string")) return { agents: [], problems: ['"menu" is true, false, or a list of agents such as ["codex", "cursor"]'] };
   const problems = [];
@@ -290,7 +290,7 @@ function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unat
         if (!dry) {
           if (kept) {
             copyFileSync(file, backup);
-            chmodSync(backup, statSync(file).mode & 0o777);
+            chmodSync(backup, 0o600);
           }
           rewrite(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${block}`);
         }
@@ -451,10 +451,12 @@ export function claudeCommandId(home: string, name: string): string | undefined 
 }
 
 // Called by sync once the sources are in place. `skills` is the catalog.
-export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unattended, sourceRoot }: MenuOptions) {
+export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unattended, sourceRoot, targets }: MenuOptions) {
   const { agents } = wanted(manifest);
-  const homes = agentHomes();
-  return menuAgents().flatMap((agent) => {
+  const selected = targets ?? (manifest.agents && !Array.isArray(manifest.agents) ? manifest.agents : undefined);
+  return agentTargets(selected).filter(target => menuAgents().includes(target.agent)).flatMap((profile) => {
+    const agent = profile.agent;
+    const homes = agentHomes(profile);
     if (agent === "claude") return claudeCommands(homes.claude, skills, agents.includes(agent), { dry, unattended });
     const target = TARGETS[agent](homes);
     return agents.includes(agent) ? build(agent, target, skills, { dry, unattended, sourceRoot }) : clear(agent, target, { dry, unattended });

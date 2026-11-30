@@ -40,9 +40,11 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { cliPath, version } from "./distribution.ts";
 import { library } from "./library.ts";
 import { catalog } from "./sources.mjs";
+import { Refusal } from "./source.mjs";
 import { skill } from "./skill.mjs";
 import { mcp } from "./mcp.mjs";
 import { sync } from "./sync.mjs";
@@ -52,11 +54,11 @@ import { hook, openCodeStream } from "./hook.mjs";
 import { index } from "./index.mjs";
 import { AGENTS, launch } from "./launch.mjs";
 import { lint } from "./lint.mjs";
-import { add, init, remove } from "./manifest.mjs";
+import { add, init, outdated, remove } from "./manifest.mjs";
 import { agentHomes } from "./paths.ts";
 
 // sk <agent> [args...] starts that agent, and its arguments are the agent's, not sk's.
-if (process.argv[2] in AGENTS) await launch(process.argv[2], process.argv.slice(3));
+if (Object.hasOwn(AGENTS, process.argv[2])) await launch(process.argv[2], process.argv.slice(3));
 
 const args = process.argv.slice(2);
 const forwarded = args[0] === "run" || (args[0] === "codemode" && args[1] === "run");
@@ -79,10 +81,29 @@ const [command, ...rest] = args;
 // Claude Code watches this folder and picks up a new skill mid-session.
 const claudeSkills = join(agentHomes().claude, "skills");
 
-function fail(message) {
+function fail(message, status = 2) {
   process.stderr.write(`sk: ${message}\n`);
-  process.exit(2);
+  process.exit(status);
 }
+
+const help = `Usage: sk <command> [arguments]
+
+  sk setup                 Connect a library to your agents
+  sk find <words>          Search for a skill
+  sk use <skill>           Load a skill for this request
+  sk add <skill>           Install a skill in your configured agents
+  sk codemode add <task>   Create or edit a saved task
+  sk run <task> [args]     Run a saved task
+
+Run sk help --all for the full command list.`;
+const fullHelp = `
+Library       init, sync, remove, outdated, index, skill write
+Installation  doctor, update, uninstall, service install|remove
+Agent launch  claude, codex, cursor, opencode
+Code Mode     codemode list|remove|clean|update|types|gen|run|apply, tool
+Usage         stats, telemetry
+Development   lint, eval
+Integration   hook, mcp, link, unlink, prune`;
 
 // The skills CLI release sk was checked against. Unpinned, the runner asks the
 // registry for the latest on every call.
@@ -102,6 +123,32 @@ function finished(bin, result) {
   return result.status ?? 1;
 }
 
+async function findResult(bin, result, words) {
+  const errors = result.stderr?.toString() ?? "";
+  const printed = result.stdout?.toString() ?? "";
+  const networkError = /\b(?:EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT)\b|fetch failed|network is unreachable/i;
+  let unreachable = result.error?.code === "ETIMEDOUT" || networkError.test(errors) || (result.status !== 0 && networkError.test(printed));
+  // skills@1.9.0 reports both a registry outage and a genuine empty search as "No skills found".
+  if (!unreachable && result.status === 0 && /^No skills found for /m.test(stripVTControlCharacters(printed))) {
+    const url = new URL("/api/search", process.env.SKILLS_API_URL || "https://skills.sh");
+    url.searchParams.set("q", words.join(" "));
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(Math.min(RUNNER_TIMEOUT, 5000)) });
+      unreachable = !response.ok;
+      await response.body?.cancel();
+    } catch { unreachable = true; }
+  }
+  if (unreachable) {
+    console.error("sk: skills.sh unreachable");
+    return 0;
+  }
+  if (errors) process.stderr.write(errors);
+  const status = finished(bin, result);
+  if (out) save(printed);
+  else process.stdout.write(printed);
+  return status;
+}
+
 function run(cliArgs, { cwd, quiet }) {
   const [bin, pre] = {
     npx: ["npx", ["--yes"]],
@@ -116,15 +163,17 @@ function run(cliArgs, { cwd, quiet }) {
   if (quiet) {
     return finished(bin, spawnSync(bin, argv, { stdio: "ignore", shell: windows, cwd, timeout: RUNNER_TIMEOUT }));
   }
-  if (!out) {
+  const search = cliArgs[0] === "find";
+  if (!out && !search) {
     return finished(bin, spawnSync(bin, argv, { stdio: "inherit", shell: windows, timeout: RUNNER_TIMEOUT }));
   }
   const result = spawnSync(bin, argv, {
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", search ? "pipe" : "inherit"],
     shell: windows,
     maxBuffer: 64 * 1024 * 1024,
     timeout: RUNNER_TIMEOUT,
   });
+  if (search) return findResult(bin, result, cliArgs.slice(1));
   const status = finished(bin, result);
   save(result.stdout?.toString() ?? "");
   return status;
@@ -140,7 +189,12 @@ function save(text) {
 function use(target, extra) {
   target = alias(target);
   if (!target) fail("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const local = named(target) ?? (existsSync(join(resolve(target), "SKILL.md")) ? resolve(target) : undefined);
+  const dir = resolve(target.replace(/^~(?=$|[\/\\])/, homedir()));
+  const fromLibrary = named(target);
+  if (fromLibrary && /^[\w.-]+\/[\w.-]+$/.test(target) && !target.startsWith(".")) {
+    console.error(`Using the library skill ${target}. For the repository, use https://github.com/${target}.`);
+  }
+  const local = fromLibrary ?? (existsSync(join(dir, "SKILL.md")) ? dir : undefined);
   if (local && extra.length === 0) return useLocal(local);
   if (local) return skills("use", local, ...extra);
   if (target.includes("/")) return skills("use", target, ...extra);
@@ -404,11 +458,20 @@ function prune(flags) {
 }
 
 switch (command) {
+  case "help":
+  case "--help":
+  case "-h":
+    if (rest.length && !(rest.length === 1 && rest[0] === "--all")) fail("usage: sk help [--all]");
+    console.log(help + (rest.includes("--all") ? "\n" + fullHelp : ""));
+    break;
   case "find": {
     try {
       const {search} = await import("./find.mjs");
       const {registry,words} = await search(rest);
-      if (registry) { console.log("\nRegistry (skills.sh):"); process.exitCode = skills("find",...words); }
+      if (registry) {
+        console.log("\nRegistry (skills.sh):");
+        process.exitCode = await skills("find", ...words);
+      }
     } catch (e) { fail(e.message); }
     break;
   }
@@ -423,10 +486,11 @@ switch (command) {
   case "index":
     process.exit(index(rest));
   case "init":
-    process.exit(init(rest));
+    try { process.exitCode = init(rest); } catch (error) { fail(error.message); }
+    break;
   case "add": {
     if (rest.length === 1 && ["--help", "-h"].includes(rest[0])) {
-      console.log("sk add <skill>... [--from <source>] [--tier always-on|core|domain]\nsk add <invocation> [--tool [source:]server.tool] [--script file.ts] [--cli program args...]");
+      console.log("sk add <skill>... [--from <source>] [--tier always-on|core|domain]\nsk add <path|repo> [--skill <name>] [--as <name>] [--all-paths]\nsk add --update <name> [--force]\nsk add <invocation> [--tool [source:]server.tool] [--script file.ts] [--cli program args...]");
       break;
     }
     if (rest.some(arg => ["--tool", "--script", "--cli"].includes(arg))) {
@@ -434,8 +498,13 @@ switch (command) {
       process.exitCode = await codeMode("codemode", ["add", ...rest]);
       break;
     }
-    process.exit(add(rest));
+    try { process.exitCode = await add(rest); }
+    catch (error) { fail(error.message, error instanceof Refusal ? 1 : 2); }
+    break;
   }
+  case "outdated":
+    try { process.exitCode = await outdated(rest); } catch (error) { fail(error.message); }
+    break;
   case "remove":
     process.exit(remove(rest));
   case "lint":
@@ -471,12 +540,12 @@ switch (command) {
       else if (command === "telemetry") process.exitCode = await (await import("./ship.ts")).telemetry(rest);
       else if (command === "service") process.exitCode = await (await import("./service.mjs")).service(rest);
       else {
-        process.exitCode = await (await import("./setup.mjs")).setup(command,rest);
-        if (command==="setup" && process.exitCode===0 && !rest.includes("--dry-run")) {
+        const { setup } = await import("./setup.mjs");
+        process.exitCode = await setup(command, rest, async () => {
           const { codePolicies } = await import("./manifest-layers.ts");
           const { npmEntry } = await import("./npm-server.ts");
-          for (const p of codePolicies().values()) if (p.npm) npmEntry(p.npm);
-        }
+          for (const policy of codePolicies().values()) if (policy.npm) npmEntry(policy.npm);
+        });
       }
     } catch (error) { fail(error.message); }
     break;
@@ -494,7 +563,6 @@ switch (command) {
     mcp(rest);
     break;
   default:
-    fail(
-      "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | add <name> --tool [server.tool] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | run <task> [arguments...] | codemode add|remove|clean|update|gen|types|run|list|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]",
-    );
+    if (command) fail(`unknown command ${command}. Run sk help --all for the command list.`);
+    fail(help);
 }

@@ -244,7 +244,7 @@ function isObject(value) {
 function isSource(value) {
   if (!isObject(value) || typeof value.name !== "string" || !value.name) return false;
   const fields = ["dir", "repo", "path", "ref", "branch", "commit"];
-  return fields.every((field3) => value[field3] == null || typeof value[field3] === "string") && Boolean(value.dir || value.repo);
+  return fields.every((field4) => value[field4] == null || typeof value[field4] === "string") && Boolean(value.dir || value.repo);
 }
 function manifestSources(manifest, defaultLibrary) {
   if (!isObject(manifest)) throw new Error("the manifest must be an object");
@@ -256,8 +256,8 @@ function manifestSources(manifest, defaultLibrary) {
   }
   if (!Array.isArray(list2)) throw new Error('the manifest needs a "sources" list');
   if (!list2.every(isSource)) throw new Error('every source needs a "name" and either a "repo" or a "dir" with string source fields');
-  const names = list2.map((source) => source.name);
-  if (new Set(names).size !== names.length) throw new Error(`two sources share a name: ${names.join(", ")}`);
+  const names2 = list2.map((source) => source.name);
+  if (new Set(names2).size !== names2.length) throw new Error(`two sources share a name: ${names2.join(", ")}`);
   return list2;
 }
 var tiers;
@@ -270,14 +270,49 @@ var init_manifest_data = __esm({
 
 // src/paths.ts
 import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { isAbsolute, join as join2, resolve } from "node:path";
+import { realpathSync as realpathSync2 } from "node:fs";
 function base(xdg, unix, win) {
-  const directory = env[xdg];
-  if (directory) return join2(directory, "sk");
+  const directory2 = env[xdg];
+  if (directory2) return join2(directory2, "sk");
   if (windows) return join2(win[0] || join2(homedir2(), "AppData", win[1]), "sk", win[2] ?? "");
   return join2(homedir2(), ...unix, "sk");
 }
-var env, windows, manifestPath, stateDir, dataDir, agentHomes;
+function profileDirectory(path) {
+  const expanded2 = path === "~" ? homedir2() : path.startsWith("~/") || path.startsWith("~\\") ? join2(homedir2(), path.slice(2)) : path;
+  if (!isAbsolute(expanded2)) throw Error("agent profile directory must be absolute: " + path);
+  try {
+    return realpathSync2(expanded2);
+  } catch {
+    return resolve(expanded2);
+  }
+}
+function agentTargets(selection) {
+  const homes = agentHomes();
+  const input = selection ?? agentNames;
+  const targets = [];
+  const add2 = (agent, id2, dir) => {
+    if (!agentNames.includes(agent)) throw Error('"agents" names ' + agent + "; sync knows " + agentNames.join(", "));
+    if (!id2 || !/^[a-z0-9][a-z0-9_-]*$/i.test(id2)) throw Error("invalid agent profile id: " + id2);
+    if (typeof dir !== "string") throw Error("agent profile directory must be a string");
+    const target2 = { agent, id: id2, dir: profileDirectory(dir) };
+    if (!targets.some((old) => old.agent === agent && old.dir === target2.dir)) targets.push(target2);
+  };
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      if (typeof item === "string") add2(item, "default", homes[item]);
+      else if (item && typeof item === "object") add2(item.agent, item.id, item.dir);
+      else throw Error('"agents" must list agent names or physical profiles');
+    }
+  } else {
+    for (const [agent, profiles] of Object.entries(input)) {
+      if (!profiles || typeof profiles !== "object" || Array.isArray(profiles)) throw Error('"agents".' + agent + " must map profile ids to directories");
+      for (const [id2, dir] of Object.entries(profiles)) add2(agent, id2, dir);
+    }
+  }
+  return targets;
+}
+var env, windows, manifestPath, stateDir, dataDir, agentNames, agentHomes, selectedAgentNames;
 var init_paths = __esm({
   "src/paths.ts"() {
     "use strict";
@@ -286,14 +321,17 @@ var init_paths = __esm({
     manifestPath = () => env.SK_MANIFEST || join2(base("XDG_CONFIG_HOME", [".config"], [env.APPDATA, "Roaming"]), "manifest.json");
     stateDir = () => env.SK_STATE || base("XDG_STATE_HOME", [".local", "state"], [env.LOCALAPPDATA, "Local", "state"]);
     dataDir = () => env.SK_DATA || base("XDG_DATA_HOME", [".local", "share"], [env.LOCALAPPDATA, "Local", "data"]);
-    agentHomes = () => ({
+    agentNames = ["claude", "codex", "opencode", "cursor"];
+    agentHomes = (target2) => ({
       claude: env.CLAUDE_CONFIG_DIR || join2(homedir2(), ".claude"),
       codex: env.CODEX_HOME || join2(homedir2(), ".codex"),
-      opencode: join2(env.XDG_CONFIG_HOME || join2(homedir2(), ".config"), "opencode"),
+      opencode: env.OPENCODE_CONFIG_DIR || join2(env.XDG_CONFIG_HOME || (windows ? env.APPDATA || join2(homedir2(), "AppData", "Roaming") : join2(homedir2(), ".config")), "opencode"),
       cursor: join2(homedir2(), ".cursor"),
       // ~/.agents/skills, which Codex, OpenCode and Cursor all read.
-      shared: join2(homedir2(), ".agents")
+      shared: join2(homedir2(), ".agents"),
+      ...target2 && { [target2.agent]: target2.dir }
     });
+    selectedAgentNames = (selection) => [...new Set(agentTargets(selection).map((target2) => target2.agent))];
   }
 });
 
@@ -302,6 +340,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync as existsSync2, mkdirSync, mkdtempSync, readdirSync as readdirSync2, rmSync, statSync as statSync2 } from "node:fs";
 import { homedir as homedir3, tmpdir } from "node:os";
 import { dirname, join as join3 } from "node:path";
+function requireRepositoryGit() {
+  if (!git(void 0, ["--version"], 5e3).ok)
+    throw new Refusal("git is required for a repository library");
+}
 function canonical(repo) {
   return String(repo).trim().replace(/^[^@/\s]+@([^:/]+):/, "https://$1/").replace(/^[a-z+]+:\/\/(?:[^/@\s]+@)?/i, "https://").replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase();
 }
@@ -335,8 +377,8 @@ function prepare(source, { dry, unattended, timeout }) {
   const result = { dir, root: dir, head: null, target: null, ref: branch, kind: "branch", notes, done: () => {
   }, move: () => {
   } };
-  const pick = (at) => {
-    const find = (name) => git(at, ["rev-parse", "--verify", "--quiet", name]).out;
+  const pick = (at2) => {
+    const find = (name) => git(at2, ["rev-parse", "--verify", "--quiet", name]).out;
     if (source.commit) return find(`${source.commit}^{commit}`);
     const tip = find(`refs/remotes/origin/${branch}`);
     const tag = find(`refs/tags/${branch}^{commit}`);
@@ -344,7 +386,7 @@ function prepare(source, { dry, unattended, timeout }) {
     result.kind = tag ? "tag" : "branch";
     return tip || tag;
   };
-  const missing = (at) => new Refusal(`${plain(source.repo)} has no ${source.commit ? `commit ${source.commit}` : `branch or tag ${branch}`} that ${at} knows of`);
+  const missing = (at2) => new Refusal(`${plain(source.repo)} has no ${source.commit ? `commit ${source.commit}` : `branch or tag ${branch}`} that ${at2} knows of`);
   if (!existsSync2(join3(dir, ".git"))) {
     if (!managed) throw new Refusal(`${dir} is not a git checkout; clone ${plain(source.repo)} there, or drop "path" to let sync keep its own`);
     if (existsSync2(dir) && readdirSync2(dir).length > 0) throw new Refusal(`${dir} exists and is not a git checkout; move it away`);
@@ -441,7 +483,7 @@ var init_source = __esm({
 });
 
 // src/sources.mjs
-import { existsSync as existsSync3, readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync2, realpathSync as realpathSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 function libraries() {
   let roots = [];
@@ -456,7 +498,7 @@ function unique(roots) {
   return roots.filter((root) => {
     let key2 = root;
     try {
-      key2 = realpathSync2(root);
+      key2 = realpathSync3(root);
     } catch {
     }
     return !seen.has(key2) && seen.add(key2);
@@ -505,7 +547,7 @@ var init_sources = __esm({
 // src/skill.mjs
 import { createHash } from "node:crypto";
 import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync3, statSync as statSync3, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join4, resolve } from "node:path";
+import { dirname as dirname2, join as join4, resolve as resolve2 } from "node:path";
 function files() {
   const skill2 = readFileSync3(scriptAsset("../SKILL.md"), "utf8");
   const note2 = "<!-- Generated by `sk skill write` from the sk package. Edit it there, not here. -->\n";
@@ -543,7 +585,7 @@ function skill(args2) {
     process.stderr.write("sk: usage: skill write <folder> [--force]\n");
     return 2;
   }
-  const dir = resolve(target2);
+  const dir = resolve2(target2);
   if (existsSync4(dir) && !statSync3(dir).isDirectory()) {
     process.stderr.write(`sk: ${dir} is a file; skill write needs a folder
 `);
@@ -598,7 +640,7 @@ child.on("exit", (code, signal) => process.exit(code ?? 128 + (constants.signals
 });
 
 // src/mcp.mjs
-import { existsSync as existsSync5, readFileSync as readFileSync4, realpathSync as realpathSync3 } from "node:fs";
+import { existsSync as existsSync5, readFileSync as readFileSync4, realpathSync as realpathSync4 } from "node:fs";
 import { createServer } from "node:http";
 import { join as join5 } from "node:path";
 function mcp(flags2) {
@@ -608,7 +650,7 @@ function mcp(flags2) {
   const handedOver = (s) => {
     let dir = s.dir;
     try {
-      dir = realpathSync3(s.dir);
+      dir = realpathSync4(s.dir);
     } catch {
     }
     return [
@@ -685,10 +727,10 @@ function mcp(flags2) {
       return { jsonrpc: "2.0", id: msg.id, error: { code: e.code ?? -32603, message: e.message ?? String(e) } };
     }
   };
-  const names = () => libraries().filter((root) => existsSync5(root)).flatMap((root) => folders(root).flatMap((top) => existsSync5(join5(root, top, "SKILL.md")) ? [`${root}/${top}`] : folders(join5(root, top)).map((sub) => `${root}/${top}/${sub}`))).join("\n");
+  const names2 = () => libraries().filter((root) => existsSync5(root)).flatMap((root) => folders(root).flatMap((top) => existsSync5(join5(root, top, "SKILL.md")) ? [`${root}/${top}`] : folders(join5(root, top)).map((sub) => `${root}/${top}/${sub}`))).join("\n");
   const scan = () => {
     try {
-      return names();
+      return names2();
     } catch {
       return null;
     }
@@ -702,8 +744,8 @@ function mcp(flags2) {
       onChange();
     }, 5e3).unref();
   };
-  const at = flags2.indexOf("--http");
-  if (at !== -1) return serveHttp(flags2[at + 1], makeHandlers, answer, watch);
+  const at2 = flags2.indexOf("--http");
+  if (at2 !== -1) return serveHttp(flags2[at2 + 1], makeHandlers, answer, watch);
   const withResources = flags2.includes("--resources");
   const handlers = makeHandlers(withResources, flags2.includes("--text"));
   const send2 = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}
@@ -903,17 +945,17 @@ var init_adapt = __esm({
 // src/stamp.mjs
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { readdirSync as readdirSync3, readFileSync as readFileSync6, realpathSync as realpathSync4, statSync as statSync4 } from "node:fs";
+import { readdirSync as readdirSync3, readFileSync as readFileSync6, realpathSync as realpathSync5, statSync as statSync4 } from "node:fs";
 import { join as join7 } from "node:path";
 function stamp(dir) {
-  const git2 = (...a2) => spawnSync2("git", ["-C", dir, ...a2], { encoding: "utf8", timeout: 3e4 });
-  const version2 = git2("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
-  const dirty = version2 === null || git2("status", "--porcelain", "--", ".").stdout.trim() !== "";
+  const git3 = (...a2) => spawnSync2("git", ["-C", dir, ...a2], { encoding: "utf8", timeout: 3e4 });
+  const version3 = git3("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
+  const dirty = version3 === null || git3("status", "--porcelain", "--", ".").stdout.trim() !== "";
   const hash4 = createHash2("sha256");
   for (const name of shippedPaths(dir)) {
     hash4.update(`${name}\0`).update(readFileSync6(join7(dir, name))).update("\0");
   }
-  return { version: version2, dirty, digest: hash4.digest("hex").slice(0, 16) };
+  return { version: version3, dirty, digest: hash4.digest("hex").slice(0, 16) };
 }
 function shippedPaths(dir) {
   const listed = spawnSync2("git", ["-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."], {
@@ -922,22 +964,22 @@ function shippedPaths(dir) {
     maxBuffer: 64 * 1024 * 1024
   });
   const parents = /* @__PURE__ */ new Set();
-  function visit3(rel) {
+  function visit2(rel) {
     const file = join7(dir, rel);
     const st = statSync4(file, { throwIfNoEntry: false });
     if (!st) return [];
     if (st.isFile()) return [rel];
     if (!st.isDirectory()) return [];
-    const target2 = realpathSync4(file);
+    const target2 = realpathSync5(file);
     if (parents.has(target2)) return [];
     parents.add(target2);
     try {
-      return readdirSync3(file).filter((n3) => ![".git", "node_modules", ".DS_Store"].includes(n3)).flatMap((n3) => visit3(rel ? rel + "/" + n3 : n3));
+      return readdirSync3(file).filter((n3) => ![".git", "node_modules", ".DS_Store"].includes(n3)).flatMap((n3) => visit2(rel ? rel + "/" + n3 : n3));
     } finally {
       parents.delete(target2);
     }
   }
-  const paths = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean).flatMap(visit3) : visit3("");
+  const paths = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean).flatMap(visit2) : visit2("");
   return [...new Set(paths)].sort();
 }
 var init_stamp = __esm({
@@ -956,25 +998,25 @@ function selections(manifest, known, origin) {
   const picked2 = /* @__PURE__ */ new Map();
   const bundles = new Map(Object.entries(manifest.bundles ?? {}));
   const available = [...known.values()].flat();
-  for (const [name, entry3] of Object.entries(manifest.skills ?? {})) {
+  for (const [name, entry4] of Object.entries(manifest.skills ?? {})) {
     if (!available.some((s) => s.name === name) && available.some((s) => s.bundle === name || s.name.startsWith(name + ":")))
-      bundles.set(name, entry3);
-    else picked2.set(name, { ...entry3, origin, tier: entry3.tier ?? "core" });
+      bundles.set(name, entry4);
+    else picked2.set(name, { ...entry4, origin, tier: entry4.tier ?? "core" });
   }
-  for (const [bundle, entry3] of bundles) {
+  for (const [bundle, entry4] of bundles) {
     let members = 0;
     for (const [source, skills2] of known) {
-      if (entry3.from && source !== entry3.from) continue;
+      if (entry4.from && source !== entry4.from) continue;
       for (const skill2 of skills2) {
         if (skill2.bundle !== bundle && !skill2.name.startsWith(bundle + ":")) continue;
         members++;
         const previous = picked2.get(skill2.name);
         if (previous?.bundle && (previous.from !== source || previous.path !== skill2.path))
           throw Error(`multiple bundle members named ${skill2.name}; choose a source with --from`);
-        if (!previous) picked2.set(skill2.name, { ...entry3, origin, bundle, from: source, path: skill2.path, tier: entry3.tier ?? "core" });
+        if (!previous) picked2.set(skill2.name, { ...entry4, origin, bundle, from: source, path: skill2.path, tier: entry4.tier ?? "core" });
       }
     }
-    if (!members) throw Error(`no skills in bundle ${bundle}${entry3.from ? " from " + entry3.from : ""}`);
+    if (!members) throw Error(`no skills in bundle ${bundle}${entry4.from ? " from " + entry4.from : ""}`);
   }
   return picked2;
 }
@@ -989,12 +1031,12 @@ var init_bundles = __esm({
 // src/menu.ts
 import { createHash as createHash3 } from "node:crypto";
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync as existsSync7, lstatSync, mkdirSync as mkdirSync4, readdirSync as readdirSync4, readFileSync as readFileSync7, realpathSync as realpathSync5, renameSync as renameSync2, rmdirSync, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync3 } from "node:fs";
+import { chmodSync, copyFileSync, existsSync as existsSync7, lstatSync, mkdirSync as mkdirSync4, readdirSync as readdirSync4, readFileSync as readFileSync7, realpathSync as realpathSync6, renameSync as renameSync2, rmdirSync, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname4, join as join8, sep } from "node:path";
 function wanted(manifest) {
   const menu2 = manifest.menu;
   if (menu2 === void 0 || menu2 === false) return { agents: [], problems: [] };
-  const allowed2 = manifest.agents ?? [...menuAgents(), ...SERVED];
+  const allowed2 = manifest.agents ? selectedAgentNames(manifest.agents) : [...menuAgents(), ...SERVED];
   if (menu2 === true) return { agents: menuAgents().filter((a2) => allowed2.includes(a2)), problems: [] };
   if (!Array.isArray(menu2) || menu2.some((a2) => typeof a2 !== "string")) return { agents: [], problems: ['"menu" is true, false, or a list of agents such as ["codex", "cursor"]'] };
   const problems = [];
@@ -1037,13 +1079,13 @@ function put(file, text2, dry) {
   return true;
 }
 function fold(dir, stop) {
-  for (let at = dir; at.startsWith(stop) && at.length >= stop.length; at = dirname4(at)) {
+  for (let at2 = dir; at2.startsWith(stop) && at2.length >= stop.length; at2 = dirname4(at2)) {
     try {
-      rmdirSync(at);
+      rmdirSync(at2);
     } catch (e) {
       if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) return;
     }
-    if (at === stop) return;
+    if (at2 === stop) return;
   }
 }
 function drop(root, path, files4) {
@@ -1073,7 +1115,7 @@ function build(agent, target2, skills2, { dry, unattended, sourceRoot }) {
   const mark = readMark(root);
   if (!mark && existsSync7(root) && readdirSync4(root).length > 0) return [`${root} holds files sync did not put there, so ${agent} gets no library menu; move it away`];
   if (skills2.length === 0 && mark && mark.entries.length > 0) return [`the library reads as empty, so ${agent}'s menu of ${mark.entries.length} entries is left as it is`];
-  const names = /* @__PURE__ */ new Map();
+  const names2 = /* @__PURE__ */ new Map();
   const taken = /* @__PURE__ */ new Map();
   for (const s of skills2) {
     const name = folder(s.id);
@@ -1081,15 +1123,15 @@ function build(agent, target2, skills2, { dry, unattended, sourceRoot }) {
     if (taken.has(key2)) said.push(`${s.id} and ${taken.get(key2).id} would share the menu entry ${name}; ${s.id} is left out of ${agent}'s menu`);
     else {
       taken.set(key2, s);
-      names.set(name, s);
+      names2.set(name, s);
     }
   }
-  const over = target2.limit?.([...names.keys()]);
+  const over = target2.limit?.([...names2.keys()]);
   if (over) said.push(over);
   let written = 0;
   const files4 = /* @__PURE__ */ new Set();
-  for (const [file, text2] of Object.entries(target2.extra([...names.keys()], sourceRoot))) if (put(join8(root, file), text2, dry)) written++;
-  for (const [name, s] of names) {
+  for (const [file, text2] of Object.entries(target2.extra([...names2.keys()], sourceRoot))) if (put(join8(root, file), text2, dry)) written++;
+  for (const [name, s] of names2) {
     let changed = false;
     for (const [file, text2] of Object.entries(target2.entry(s))) {
       files4.add(file);
@@ -1097,33 +1139,33 @@ function build(agent, target2, skills2, { dry, unattended, sourceRoot }) {
     }
     if (changed) written++;
   }
-  const entries = [...names.keys()].map((name) => target2.place(name).split(sep).join("/")).sort();
+  const entries = [...names2.keys()].map((name) => target2.place(name).split(sep).join("/")).sort();
   const gone = (mark?.entries ?? []).filter((path) => !entries.includes(path));
   if (!dry) for (const path of gone) drop(root, path, target2.files);
   if (!dry && (written > 0 || gone.length > 0 || !mark || mark.entries.join("\n") !== entries.join("\n"))) put(join8(root, MARK2), `${JSON.stringify({ by: `sk ${version}`, agent, entries })}
 `, dry);
-  if (written > 0 || gone.length > 0) said.push(`${verb} bring ${agent}'s library menu up to date: ${written} written, ${gone.length} removed, ${names.size} skills in ${root}`);
+  if (written > 0 || gone.length > 0) said.push(`${verb} bring ${agent}'s library menu up to date: ${written} written, ${gone.length} removed, ${names2.size} skills in ${root}`);
   if (target2.config) {
     const { file, table, named: named3, header, block: block2 } = target2.config;
     const text2 = read(file) ?? "";
     if (!named3.test(text2)) {
       if (unattended) said.push(`${agent} lists the library once ${file} has ${table} with enabled = true; run sk sync by hand to add it`);
       else {
-        const backup = `${file}.bak-sk-menu`;
-        const kept = text2 && !existsSync7(backup);
+        const backup3 = `${file}.bak-sk-menu`;
+        const kept = text2 && !existsSync7(backup3);
         if (!dry) {
           if (kept) {
-            copyFileSync(file, backup);
-            chmodSync(backup, statSync5(file).mode & 511);
+            copyFileSync(file, backup3);
+            chmodSync(backup3, 384);
           }
           rewrite(file, `${text2}${text2 && !text2.endsWith("\n") ? "\n" : ""}${block2}`);
         }
-        said.push(`${verb} add ${table} to ${file}${kept ? ` (the file as it was: ${backup})` : ""}`);
+        said.push(`${verb} add ${table} to ${file}${kept ? ` (the file as it was: ${backup3})` : ""}`);
       }
     } else {
-      const at = header.exec(text2);
-      if (!at) said.push(`${file} names lib@sk in its own way, so sync adds nothing there; ${agent} lists the library when that entry has enabled = true`);
-      else if (/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text2.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0])) said.push(`${table} is switched off in ${file}, so ${agent} does not list the library`);
+      const at2 = header.exec(text2);
+      if (!at2) said.push(`${file} names lib@sk in its own way, so sync adds nothing there; ${agent} lists the library when that entry has enabled = true`);
+      else if (/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text2.slice(at2.index + at2[0].length).split(/^[ \t]*\[/m)[0])) said.push(`${table} is switched off in ${file}, so ${agent} does not list the library`);
     }
   }
   return said;
@@ -1164,16 +1206,16 @@ function ownedCommand(text2) {
 function hasClaudeSubcommands(dir) {
   if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
   try {
-    return readdirSync4(dir, { withFileTypes: true }).some((entry3) => entry3.name !== "SKILL.md" && (entry3.isDirectory() || /\.md$/i.test(entry3.name)));
+    return readdirSync4(dir, { withFileTypes: true }).some((entry4) => entry4.name !== "SKILL.md" && (entry4.isDirectory() || /\.md$/i.test(entry4.name)));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
     return false;
   }
 }
-function claudeCommands(home, skills2, enabled, { dry, unattended }) {
+function claudeCommands(home2, skills2, enabled, { dry, unattended }) {
   if (!enabled && unattended || enabled && !skills2.length) return [];
-  const root = join8(home, "commands");
-  const skillsRoot = join8(home, "skills");
+  const root = join8(home2, "commands");
+  const skillsRoot = join8(home2, "skills");
   const owned3 = /* @__PURE__ */ new Map(), folders2 = /* @__PURE__ */ new Map();
   const occupied = /* @__PURE__ */ new Set(), namespaces = /* @__PURE__ */ new Set();
   for (const dir of [root, skillsRoot]) {
@@ -1236,11 +1278,11 @@ function claudeCommands(home, skills2, enabled, { dry, unattended }) {
   if (written || removed) notes.push((dry ? "would" : "did") + " update Claude short commands: " + written + " written, " + removed + " removed");
   return notes;
 }
-function claudeCommandId(home, name) {
+function claudeCommandId(home2, name) {
   if (!/^[a-z0-9_-][a-z0-9._-]*$/i.test(name)) return;
-  const dir = join8(home, "commands", name);
+  const dir = join8(home2, "commands", name);
   const files4 = lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? [join8(dir, "SKILL.md"), dir + ".md"] : [dir + ".md"];
-  const skill2 = join8(home, "skills", name);
+  const skill2 = join8(home2, "skills", name);
   if (lstatSync(skill2, { throwIfNoEntry: false })?.isDirectory()) files4.push(join8(skill2, "SKILL.md"));
   for (const file of files4) {
     if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
@@ -1251,10 +1293,12 @@ function claudeCommandId(home, name) {
     }
   }
 }
-function menus(manifest, skills2, { dry, unattended, sourceRoot }) {
+function menus(manifest, skills2, { dry, unattended, sourceRoot, targets }) {
   const { agents: agents2 } = wanted(manifest);
-  const homes = agentHomes();
-  return menuAgents().flatMap((agent) => {
+  const selected2 = targets ?? (manifest.agents && !Array.isArray(manifest.agents) ? manifest.agents : void 0);
+  return agentTargets(selected2).filter((target2) => menuAgents().includes(target2.agent)).flatMap((profile) => {
+    const agent = profile.agent;
+    const homes = agentHomes(profile);
     if (agent === "claude") return claudeCommands(homes.claude, skills2, agents2.includes(agent), { dry, unattended });
     const target2 = TARGETS[agent](homes);
     return agents2.includes(agent) ? build(agent, target2, skills2, { dry, unattended, sourceRoot }) : clear(agent, target2, { dry, unattended });
@@ -1272,7 +1316,7 @@ var init_menu = __esm({
     codexEntry = (codexHome, id2) => join8(codexHome, "plugins", "cache", "sk", "lib", "local", "skills", shard(folder(id2)), folder(id2), "SKILL.md");
     real = (path) => {
       try {
-        return realpathSync5(path);
+        return realpathSync6(path);
       } catch {
         return path;
       }
@@ -1281,13 +1325,13 @@ var init_menu = __esm({
       codex: (homes) => ({
         root: join8(homes.codex, "plugins", "cache", "sk", "lib", "local"),
         place: (name) => join8("skills", shard(name), name),
-        extra: (names, sourceRoot) => {
+        extra: (names2, sourceRoot) => {
           const commit2 = sourceRoot ? spawnSync3("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3e3 }) : void 0;
           const manifest = {
             name: "lib",
             version: commit2?.status === 0 ? commit2.stdout.trim() : "unversioned",
             description: "The sk skill library: one entry per skill, loaded when called by name.",
-            skills: [...new Set(names.map(shard))].sort().map((c3) => `./skills/${c3}`)
+            skills: [...new Set(names2.map(shard))].sort().map((c3) => `./skills/${c3}`)
           };
           return { ".codex-plugin/plugin.json": JSON.stringify(manifest, null, 2) + "\n" };
         },
@@ -1308,9 +1352,9 @@ var init_menu = __esm({
           // The table as sync wrote it and nothing added to it, with or without the comment above it.
           written: /(?:\n# The sk skill library in the \$ picker[^\n]*)?\n\[plugins\."lib@sk"\]\nenabled = true\n(?=\n*(?:\[|$))/
         },
-        limit: (names) => {
+        limit: (names2) => {
           const count3 = /* @__PURE__ */ new Map();
-          for (const n3 of names) count3.set(shard(n3), (count3.get(shard(n3)) ?? 0) + 1);
+          for (const n3 of names2) count3.set(shard(n3), (count3.get(shard(n3)) ?? 0) + 1);
           const over = [...count3].filter(([, n3]) => n3 * 2 + 1 > CODEX_FOLDERS).map(([c3]) => c3);
           return over.length > 0 ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and the skills that start with ${over.join(", ")} need more: some will be missing from its $ picker` : void 0;
         }
@@ -1355,20 +1399,20 @@ function libraryMatches(result) {
   const unique2 = /* @__PURE__ */ new Map();
   let title = "", id2 = "";
   for (const line of text2.split(/\r?\n/)) {
-    const field3 = /^- (Title|Context7-compatible library ID|Description):\s*(.+?)\s*$/i.exec(line);
-    if (!field3) continue;
-    switch (field3[1].toLowerCase()) {
+    const field4 = /^- (Title|Context7-compatible library ID|Description):\s*(.+?)\s*$/i.exec(line);
+    if (!field4) continue;
+    switch (field4[1].toLowerCase()) {
       case "title":
-        title = field3[2];
+        title = field4[2];
         id2 = "";
         break;
       case "context7-compatible library id":
-        id2 = field3[2];
+        id2 = field4[2];
         if (validLibraryId(id2) && !unique2.has(id2)) unique2.set(id2, { id: id2, title, description: "" });
         break;
       case "description": {
         const match = unique2.get(id2);
-        if (match) match.description = field3[2];
+        if (match) match.description = field4[2];
         break;
       }
     }
@@ -1412,8 +1456,8 @@ __export(manifest_layers_exports, {
   validPackage: () => validPackage,
   validVersion: () => validVersion
 });
-import { existsSync as existsSync8, readFileSync as readFileSync8, realpathSync as realpathSync6 } from "node:fs";
-import { dirname as dirname5, join as join9, resolve as resolve2 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync8, realpathSync as realpathSync7 } from "node:fs";
+import { dirname as dirname5, join as join9, resolve as resolve3 } from "node:path";
 function validMcpName(name) {
   return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name);
 }
@@ -1428,7 +1472,7 @@ function layerFiles(user = manifestPath(), cwd = process.cwd()) {
   if (existsSync8(join9(root, ".git"))) files4.unshift(["repository", join9(root, ".sk.json")]);
   const seen = /* @__PURE__ */ new Set();
   return files4.filter(([, file]) => {
-    const target2 = existsSync8(file) ? realpathSync6(file) : resolve2(file);
+    const target2 = existsSync8(file) ? realpathSync7(file) : resolve3(file);
     if (seen.has(target2)) return false;
     seen.add(target2);
     return true;
@@ -1437,10 +1481,10 @@ function layerFiles(user = manifestPath(), cwd = process.cwd()) {
 function manifestLayers(user = manifestPath(), cwd = process.cwd()) {
   return layerFiles(user, cwd).filter(([, file]) => existsSync8(file)).map(([name, file]) => ({ name, file, value: JSON.parse(readFileSync8(file, "utf8")) }));
 }
-function toolNames(value, field3) {
+function toolNames(value, field4) {
   if (value === void 0) return void 0;
   if (Array.isArray(value) && value.every((name) => typeof name === "string")) return value;
-  throw Error(`${field3} must be a list of tool names`);
+  throw Error(`${field4} must be a list of tool names`);
 }
 function codePolicies(layers2 = manifestLayers()) {
   const policies = /* @__PURE__ */ new Map();
@@ -1460,11 +1504,11 @@ function codePolicies(layers2 = manifestLayers()) {
           throw Error(`${file}: ${name}.npm needs a package and an exact version`);
         if (npm && (npm.package !== next.npm.package || npm.version !== next.npm.version))
           throw Error(`conflicting npm pins for ${name} in ${file}`);
-        const { executable: executable3, args: args2 } = next.npm;
-        if (executable3 !== void 0 && !validMcpName(executable3) || args2 !== void 0 && (!Array.isArray(args2) || !args2.every((v) => typeof v === "string")))
+        const { executable: executable4, args: args2 } = next.npm;
+        if (executable4 !== void 0 && !validMcpName(executable4) || args2 !== void 0 && (!Array.isArray(args2) || !args2.every((v) => typeof v === "string")))
           throw Error(`${file}: invalid npm launch settings for ${name}`);
-        if (npm && (npm.executable !== executable3 || JSON.stringify(npm.args ?? []) !== JSON.stringify(args2 ?? []))) throw Error(`conflicting npm launch settings for ${name}`);
-        npm = { package: next.npm.package, version: next.npm.version, ...executable3 && { executable: executable3 }, ...args2 && { args: args2 } };
+        if (npm && (npm.executable !== executable4 || JSON.stringify(npm.args ?? []) !== JSON.stringify(args2 ?? []))) throw Error(`conflicting npm launch settings for ${name}`);
+        npm = { package: next.npm.package, version: next.npm.version, ...executable4 && { executable: executable4 }, ...args2 && { args: args2 } };
       }
       const workflows = new Map(current2.workflows);
       if (next.workflows !== void 0 && !isObject(next.workflows))
@@ -1472,7 +1516,7 @@ function codePolicies(layers2 = manifestLayers()) {
       for (const [id2, workflow] of Object.entries(next.workflows ?? {})) {
         const path = isObject(workflow) ? workflow.file : workflow;
         const tool = isObject(workflow) ? workflow.tool : void 0;
-        const script = typeof path === "string" && /\.[cm]?[jt]s$/.test(path) ? resolve2(dirname5(file), path) : void 0;
+        const script = typeof path === "string" && /\.[cm]?[jt]s$/.test(path) ? resolve3(dirname5(file), path) : void 0;
         if (!validMcpName(id2) || !(tool === void 0 ? script : validMcpName(tool) && path === void 0))
           throw Error(`${file}: invalid workflow ${id2}, expected a script file or MCP tool`);
         const others = isObject(workflow) ? workflow.servers : void 0;
@@ -1631,16 +1675,16 @@ function argument(source, values) {
 }
 function cliArgv(calls, input, words) {
   const slots = calls.flatMap(callInputs);
-  const names = [...new Set(slots.flatMap((arg) => typeof arg === "object" && "param" in arg ? [arg.param] : []))];
+  const names2 = [...new Set(slots.flatMap((arg) => typeof arg === "object" && "param" in arg ? [arg.param] : []))];
   const hasRest = slots.some((arg) => typeof arg === "object" && "rest" in arg);
-  const tokens = words ?? ((names.length || hasRest) && typeof input === "string" ? splitArguments(input) : []);
-  if (tokens.length < names.length) throw Error("Supply <" + names[tokens.length] + "> for this command");
-  if (names.length && !hasRest && tokens.length > names.length && !slots.some((arg) => typeof arg === "object" && "from" in arg && arg.from === "input"))
-    throw Error("Expected " + names.length + " named argument(s). Quote values that contain spaces.");
+  const tokens = words ?? ((names2.length || hasRest) && typeof input === "string" ? splitArguments(input) : []);
+  if (tokens.length < names2.length) throw Error("Supply <" + names2[tokens.length] + "> for this command");
+  if (names2.length && !hasRest && tokens.length > names2.length && !slots.some((arg) => typeof arg === "object" && "from" in arg && arg.from === "input"))
+    throw Error("Expected " + names2.length + " named argument(s). Quote values that contain spaces.");
   function resolveArg(arg, values) {
     if (typeof arg === "object" && "prefix" in arg) return [arg.prefix + resolveArg(arg.value, values)[0]];
-    if (typeof arg === "object" && "rest" in arg) return tokens.slice(names.length);
-    if (typeof arg === "object" && "param" in arg) return [tokens[names.indexOf(arg.param)]];
+    if (typeof arg === "object" && "rest" in arg) return tokens.slice(names2.length);
+    if (typeof arg === "object" && "param" in arg) return [tokens[names2.indexOf(arg.param)]];
     if (!values && typeof arg === "object" && "from" in arg && arg.from !== "input")
       return ["<result of " + arg.from + ">"];
     const value = typeof arg === "string" ? arg : "from" in arg && arg.from === "input" && !arg.firstLabel && !arg.afterWord ? input : argument(arg, values ?? /* @__PURE__ */ new Map([["input", input]]));
@@ -1718,9 +1762,9 @@ async function runIsolate(code, providers, call, input = {}) {
     workerLoaders: { LOADER: {} },
     bindings: { ACCESS: access },
     serviceBindings: {
-      GATEWAY: async (request) => {
+      GATEWAY: async (request2) => {
         try {
-          const { server, tool, args: args2 } = await request.json();
+          const { server, tool, args: args2 } = await request2.json();
           if (!call) throw Error("no gateway supplied");
           return Response.json(await call(server, tool, args2));
         } catch (e) {
@@ -1753,7 +1797,7 @@ var init_codemode_runtime = __esm({
 // src/composition.ts
 import { execFile } from "node:child_process";
 import { statSync as statSync6 } from "node:fs";
-import { dirname as dirname6, relative, resolve as resolve3 } from "node:path";
+import { dirname as dirname6, relative, resolve as resolve4 } from "node:path";
 function workflowMetadata(spec) {
   const metadata = { ...spec };
   delete metadata.steps;
@@ -1761,7 +1805,7 @@ function workflowMetadata(spec) {
   return metadata;
 }
 function toolReference(ref) {
-  const match = /^(?:(mcporter|(?:claude|codex)(?:@[a-zA-Z0-9_-]+)?|cursor|opencode):)?([\w-]+)\.([\w-]+)$/.exec(ref);
+  const match = /^(?:(mcporter|(?:claude|codex|cursor|opencode)(?:@[a-zA-Z0-9_-]+)?):)?([\w-]+)\.([\w-]+)$/.exec(ref);
   if (!match || !validMcpName(match[2]) || !validMcpName(match[3]))
     throw Error(`invalid tool reference ${ref}; use server.tool or source:server.tool`);
   return { source: match[1] ?? "all", server: match[2], tool: match[3] };
@@ -1844,7 +1888,7 @@ function registrationSteps(args2, file) {
     if (flag === "--script") {
       const [part, member, extra] = values[0].split("#");
       if (extra !== void 0 || member === "") throw Error("use path.ts#exportName");
-      const path = resolve3(part);
+      const path = resolve4(part);
       if (!statSync6(path, { throwIfNoEntry: false })?.isFile()) throw Error(`script not found: ${path}`);
       steps.push(step({ script: relative(dirname6(file), path) + (member ? "#" + member : "") }));
     } else steps.push(step(flag === "--cli" ? { cli: values } : { tool: values[0] }));
@@ -1938,7 +1982,7 @@ async function executeComposition(name, flow, input, confirmed, call, words, tra
       );
     if ("script" in s) {
       const [module, member = "default"] = s.script.split("#");
-      const path = resolve3(cwd, module);
+      const path = resolve4(cwd, module);
       const { build: build2 } = await import("esbuild");
       const result2 = await build2({
         stdin: {
@@ -2000,7 +2044,7 @@ import {
   mkdirSync as mkdirSync5,
   readFileSync as readFileSync9,
   readlinkSync,
-  realpathSync as realpathSync7,
+  realpathSync as realpathSync8,
   renameSync as renameSync3,
   rmSync as rmSync4,
   rmdirSync as rmdirSync2,
@@ -2008,7 +2052,7 @@ import {
   writeFileSync as writeFileSync4
 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname7, isAbsolute, join as join10, relative as relative2, resolve as resolve4 } from "node:path";
+import { dirname as dirname7, isAbsolute as isAbsolute2, join as join10, relative as relative2, resolve as resolve5 } from "node:path";
 function signed(body, yaml = false) {
   return body + (yaml ? "# sk-workflow " + hash(body) : "<!-- sk-workflow " + hash(body) + " -->") + "\n";
 }
@@ -2016,21 +2060,21 @@ function owned(text2) {
   const body = text2.slice(0, text2.lastIndexOf("\n", text2.length - 2) + 1);
   return text2 === signed(body) || text2 === signed(body, true);
 }
-function claudePaths(home, name) {
+function claudePaths(home2, name) {
   const alias2 = claudeCommandName(name);
-  const dir = join10(home, "commands", alias2);
+  const dir = join10(home2, "commands", alias2);
   const command3 = join10(dir, "SKILL.md");
-  const skill2 = join10(home, "skills", alias2, "SKILL.md");
+  const skill2 = join10(home2, "skills", alias2, "SKILL.md");
   const namespace = hasClaudeSubcommands(dir);
   return { selected: namespace ? skill2 : command3, alternate: namespace ? command3 : skill2, legacy: dir + ".md" };
 }
-function files2(home, name) {
+function files2(home2, name) {
   return [
-    { client: "codex", file: join10(home.codex, "skills", name, "SKILL.md") },
-    { client: "codex", file: join10(home.codex, "skills", name, "agents", "openai.yaml") },
-    { client: "cursor", file: join10(home.cursor, "skills", name, "SKILL.md") },
-    { client: "claude", file: claudePaths(home.claude, name).selected },
-    { client: "opencode", file: join10(home.opencode, "commands", name + ".md") }
+    { client: "codex", file: join10(home2.codex, "skills", name, "SKILL.md") },
+    { client: "codex", file: join10(home2.codex, "skills", name, "agents", "openai.yaml") },
+    { client: "cursor", file: join10(home2.cursor, "skills", name, "SKILL.md") },
+    { client: "claude", file: claudePaths(home2.claude, name).selected },
+    { client: "opencode", file: join10(home2.opencode, "commands", name + ".md") }
   ];
 }
 function content(name, workflow) {
@@ -2051,21 +2095,21 @@ function content(name, workflow) {
   ].join("\n");
   return signed(body);
 }
-function replace(file, entry3, existing) {
+function replace(file, entry4, existing) {
   mkdirSync5(dirname7(file), { recursive: true });
   const tmp = file + "." + randomUUID2() + ".tmp";
   try {
-    if (entry3.kind === "link") {
+    if (entry4.kind === "link") {
       if (!existing) {
-        symlinkSync(entry3.value, file, "file");
+        symlinkSync(entry4.value, file, "file");
         return;
       }
-      symlinkSync(entry3.value, tmp, "file");
-    } else writeFileSync4(tmp, entry3.value, { mode: 384, flag: "wx" });
+      symlinkSync(entry4.value, tmp, "file");
+    } else writeFileSync4(tmp, entry4.value, { mode: 384, flag: "wx" });
     if (existing) renameSync3(tmp, file);
     else linkSync(tmp, file);
   } catch (error) {
-    if (error.code !== "EEXIST" || !same(current(file), entry3)) throw error;
+    if (error.code !== "EEXIST" || !same(current(file), entry4)) throw error;
   } finally {
     rmSync4(tmp, { force: true });
   }
@@ -2073,8 +2117,8 @@ function replace(file, entry3, existing) {
 function inside(root, file) {
   let parent = dirname7(file);
   while (!lstatSync2(parent, { throwIfNoEntry: false })) parent = dirname7(parent);
-  const path = relative2(realpathSync7(root), realpathSync7(parent));
-  if (isAbsolute(path) || path.split(/[\\/]/)[0] === "..") throw Error(`workflow picker path leads outside ${root}: ${file}`);
+  const path = relative2(realpathSync8(root), realpathSync8(parent));
+  if (isAbsolute2(path) || path.split(/[\\/]/)[0] === "..") throw Error(`workflow picker path leads outside ${root}: ${file}`);
 }
 function current(file) {
   const info = lstatSync2(file, { throwIfNoEntry: false });
@@ -2083,28 +2127,45 @@ function current(file) {
   if (!info.isFile()) throw Error(`existing workflow picker path is not a regular file: ${file}`);
   return asFile(read2(file));
 }
-function workflowScopes(manifest) {
+function workflowScopes(manifest, selection, personalOnly = false) {
   const roots = /* @__PURE__ */ new Set([void 0]);
   for (const [level, file] of layerFiles(manifest)) {
-    if (level !== "user") roots.add(resolve4(dirname7(file)));
+    if (level !== "user" && !personalOnly) roots.add(resolve5(dirname7(file)));
   }
-  return [...roots].map((root) => {
+  const explicit = selection !== void 0 && (!Array.isArray(selection) || selection.some((item) => typeof item !== "string"));
+  return [...roots].flatMap((root) => {
     const key2 = root ?? "user";
-    const h2 = root ? { claude: join10(root, ".claude"), codex: join10(root, ".agents"), cursor: join10(root, ".cursor"), opencode: join10(root, ".opencode") } : agentHomes();
-    const receipt3 = join10(stateDir(), "workflow-menus", hash(JSON.stringify([key2, ...clients.map((c3) => h2[c3])])) + ".json");
-    return { key: key2, root, h: h2, receipt: receipt3 };
+    const homes = root ? { claude: join10(root, ".claude"), codex: join10(root, ".agents"), cursor: join10(root, ".cursor"), opencode: join10(root, ".opencode") } : agentHomes();
+    if (!root && explicit) return agentTargets(selection).map((target2) => ({
+      key: key2,
+      root,
+      h: agentHomes(target2),
+      clients: [target2.agent],
+      receipt: join10(stateDir(), "workflow-menus", hash(JSON.stringify([key2, target2.agent, target2.dir])) + ".json")
+    }));
+    const receipt2 = join10(stateDir(), "workflow-menus", hash(JSON.stringify([key2, ...clients.map((c3) => homes[c3])])) + ".json");
+    return [{ key: key2, root, h: homes, clients: [...clients], receipt: receipt2 }];
   });
 }
-function hasWorkflowMenuReceipt(manifest) {
-  return workflowScopes(manifest).some(({ receipt: receipt3 }) => existsSync9(receipt3));
+function configuredAgents(manifest) {
+  for (const file of /* @__PURE__ */ new Set([manifest, manifestPath()])) {
+    if (existsSync9(file)) {
+      const value = JSON.parse(read2(file));
+      if (value.agents !== void 0) return value.agents;
+    }
+  }
 }
-function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers2 = remove2 ? [] : manifestLayers(manifest), cleanup) {
+function hasWorkflowMenuReceipt(manifest) {
+  return workflowScopes(manifest, configuredAgents(manifest)).some(({ receipt: receipt2 }) => existsSync9(receipt2));
+}
+function planWorkflowMenus(manifest, selection = configuredAgents(manifest) ?? clients, remove3 = false, layers2 = remove3 ? [] : manifestLayers(manifest), cleanup) {
+  const allowed2 = selectedAgentNames(selection);
   const merged = codePolicies(layers2);
   const byScope = /* @__PURE__ */ new Map();
-  const names = /* @__PURE__ */ new Map();
+  const names2 = /* @__PURE__ */ new Map();
   for (const layer of layers2) {
-    const root = layer.name === "user" ? "user" : resolve4(dirname7(layer.file));
-    const selected = byScope.get(root) ?? /* @__PURE__ */ new Map();
+    const root = layer.name === "user" ? "user" : resolve5(dirname7(layer.file));
+    const selected2 = byScope.get(root) ?? /* @__PURE__ */ new Map();
     const entries = [];
     for (const [server, policy] of codePolicies([layer])) {
       for (const [id2, spec] of policy.workflows ?? []) entries.push({
@@ -2118,47 +2179,48 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers
       entries.push({ workflow: { id: id2, spec }, picker: spec.picker });
     }
     for (const { workflow, picker } of entries) {
-      byScope.set(root, selected);
+      byScope.set(root, selected2);
       if (picker === false) continue;
       const { id: id2, spec, server } = workflow;
       const name = (picker ?? id2).toLowerCase();
-      const other = names.get(name);
+      const other = names2.get(name);
       if (other && (other.server !== server || other.id !== id2 || other.spec.file !== spec.file || other.spec.tool !== spec.tool))
         throw Error(`workflow picker "${name}" is claimed by ${other.server ? other.server + "." : ""}${other.id} and ${server ? server + "." : ""}${id2}; choose a different picker name`);
-      selected.set(name, workflow);
-      names.set(name, workflow);
+      selected2.set(name, workflow);
+      names2.set(name, workflow);
     }
   }
   const plans = [];
-  for (const { key: key2, root, h: h2, receipt: receipt3 } of workflowScopes(manifest)) {
+  const explicit = !Array.isArray(selection) || selection.some((item) => typeof item !== "string");
+  for (const { key: key2, root, h: h2, receipt: receipt2, clients: scopeClients } of workflowScopes(manifest, selection, remove3 && explicit)) {
     if (cleanup && root !== cleanup.root) continue;
-    const before = existsSync9(receipt3) ? JSON.parse(read2(receipt3)) : [];
+    const before = existsSync9(receipt2) ? JSON.parse(read2(receipt2)) : [];
     if (!Array.isArray(before) || !before.every((n3) => typeof n3 === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n3)))
-      throw Error(`invalid workflow picker receipt: ${receipt3}`);
-    const selected = byScope.get(key2) ?? /* @__PURE__ */ new Map();
-    const active = [...selected.keys()].sort();
-    const candidates = new Set(cleanup ? cleanup.names ?? before : [...before, ...active]);
-    const after = cleanup ? before.filter((name) => !candidates.has(name) || selected.has(name)) : active;
+      throw Error(`invalid workflow picker receipt: ${receipt2}`);
+    const selected2 = byScope.get(key2) ?? /* @__PURE__ */ new Map();
+    const active = [...selected2.keys()].sort();
+    const candidates2 = new Set(cleanup ? cleanup.names ?? before : [...before, ...active]);
+    const after = cleanup ? before.filter((name) => !candidates2.has(name) || selected2.has(name)) : active;
     const actions = [];
     if (!before.length && !byScope.has(key2) && !cleanup?.names?.length) continue;
     const destinations = /* @__PURE__ */ new Map();
     for (const name of active) {
-      for (const { client, file } of files2(h2, name)) {
+      for (const { client, file } of files2(h2, name).filter((path) => scopeClients.includes(path.client))) {
         if (!allowed2.includes(client)) continue;
         const other = destinations.get(file);
         if (other) throw Error(`workflow pickers ${other} and ${name} both use ${file}; choose a different picker name`);
         destinations.set(file, name);
       }
     }
-    for (const name of candidates) {
-      const workflow = selected.get(name);
+    for (const name of candidates2) {
+      const workflow = selected2.get(name);
       if (cleanup && workflow) continue;
       const tracked = before.includes(name) || !!cleanup?.names?.includes(name);
-      const paths = files2(h2, name);
+      const paths = files2(h2, name).filter((path) => scopeClients.includes(path.client));
       const primary = paths.find(({ client }) => allowed2.includes(client))?.file;
-      const cursorReadsCodex = allowed2.includes("codex") && (root !== void 0 || resolve4(h2.codex) === join10(homedir5(), ".codex"));
+      const cursorReadsCodex = allowed2.includes("codex") && scopeClients.includes("codex") && (root !== void 0 || resolve5(h2.codex) === join10(homedir5(), ".codex"));
       const { legacy, alternate } = claudePaths(h2.claude, name);
-      const knownPaths = [...paths, ...[legacy, alternate].map((file) => ({ client: "claude", file }))];
+      const knownPaths = [...paths, ...scopeClients.includes("claude") ? [legacy, alternate].map((file) => ({ client: "claude", file })) : []];
       for (const { client, file } of knownPaths) {
         if (file === alternate && (!tracked || !lstatSync2(dirname7(file), { throwIfNoEntry: false })?.isDirectory())) continue;
         const install = workflow && allowed2.includes(client) && primary !== void 0 && file !== alternate;
@@ -2187,13 +2249,13 @@ function planWorkflowMenus(manifest, allowed2 = clients, remove2 = false, layers
         actions.push({ file, before: old, after: next });
       }
     }
-    plans.push({ receipt: receipt3, before, after, actions, pruneRoot: cleanup?.root });
+    plans.push({ receipt: receipt2, before, after, actions, pruneRoot: cleanup?.root });
   }
   return plans;
 }
 function applyWorkflowMenus(plans, dry) {
   const notes = [];
-  for (const { receipt: receipt3, before, after, actions, pruneRoot } of plans) {
+  for (const { receipt: receipt2, before, after, actions, pruneRoot } of plans) {
     if (actions.length)
       notes.push(
         `${dry ? "would update" : "updated"} ${actions.length} workflow picker file(s) for ${[.../* @__PURE__ */ new Set([...before, ...after])].join(", ")}`
@@ -2201,7 +2263,7 @@ function applyWorkflowMenus(plans, dry) {
     if (dry) continue;
     const combined = [.../* @__PURE__ */ new Set([...before, ...after])].sort();
     if (JSON.stringify(combined) !== JSON.stringify(before))
-      replace(receipt3, asFile(JSON.stringify(combined) + "\n"), existsSync9(receipt3));
+      replace(receipt2, asFile(JSON.stringify(combined) + "\n"), existsSync9(receipt2));
     for (const { file, before: old, after: next } of actions) {
       const observed = current(file);
       if (same(observed, next)) continue;
@@ -2220,8 +2282,8 @@ function applyWorkflowMenus(plans, dry) {
         }
       }
     }
-    if (!after.length) rmSync4(receipt3, { force: true });
-    else if (combined.length !== after.length) replace(receipt3, asFile(JSON.stringify(after) + "\n"), true);
+    if (!after.length) rmSync4(receipt2, { force: true });
+    else if (combined.length !== after.length) replace(receipt2, asFile(JSON.stringify(after) + "\n"), true);
   }
   return notes;
 }
@@ -2243,11 +2305,11 @@ var init_workflow_menus = __esm({
 
 // src/manifest-file.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync10, mkdirSync as mkdirSync6, realpathSync as realpathSync8, renameSync as renameSync4, rmdirSync as rmdirSync3, rmSync as rmSync5, statSync as statSync7, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync10, mkdirSync as mkdirSync6, realpathSync as realpathSync9, renameSync as renameSync4, rmdirSync as rmdirSync3, rmSync as rmSync5, statSync as statSync7, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname8 } from "node:path";
 function withManifestLock(file, work) {
   mkdirSync6(dirname8(file), { recursive: true });
-  const target2 = existsSync10(file) ? realpathSync8(file) : file;
+  const target2 = existsSync10(file) ? realpathSync9(file) : file;
   const lock = target2 + ".codemode-lock";
   const deadline = Date.now() + 5e3;
   const wait = new Int32Array(new SharedArrayBuffer(4));
@@ -2297,7 +2359,7 @@ import {
   readdirSync as readdirSync5,
   readFileSync as readFileSync10,
   readlinkSync as readlinkSync2,
-  realpathSync as realpathSync9,
+  realpathSync as realpathSync10,
   renameSync as renameSync5,
   rmdirSync as rmdirSync4,
   rmSync as rmSync6,
@@ -2306,24 +2368,23 @@ import {
   writeFileSync as writeFileSync6
 } from "node:fs";
 import { createHash as createHash5 } from "node:crypto";
-import { dirname as dirname9, isAbsolute as isAbsolute2, join as join11, relative as relative3, resolve as resolve5 } from "node:path";
+import { dirname as dirname9, isAbsolute as isAbsolute3, join as join11, relative as relative3, resolve as resolve6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function agents(only) {
   const homes = agentHomes();
-  const at = (name) => canonicalFolder(join11(homes[name], "skills"));
-  const table = [
-    { name: "claude", write: at("claude"), reads: [] },
-    { name: "codex", write: at("codex"), reads: [at("shared")] },
-    { name: "opencode", write: at("opencode"), reads: [at("claude"), at("shared")] },
-    { name: "cursor", write: at("cursor"), reads: [at("shared"), at("claude"), at("codex")] }
-  ];
-  const unknown = (only ?? []).filter((n3) => !table.some((a2) => a2.name === n3));
-  if (unknown.length > 0) throw new Error(`"agents" names ${unknown.join(", ")}; sync knows ${table.map((a2) => a2.name).join(", ")}`);
-  return only ? table.filter((a2) => only.includes(a2.name)) : table;
+  const at2 = (name) => canonicalFolder(join11(homes[name], "skills"));
+  const reads2 = { claude: [], codex: [at2("shared")], opencode: [at2("claude"), at2("shared")], cursor: [at2("shared"), at2("claude"), at2("codex")] };
+  return agentTargets(only).map((target2) => ({
+    name: target2.agent,
+    id: target2.id,
+    home: target2.dir,
+    write: canonicalFolder(join11(target2.dir, "skills")),
+    reads: reads2[target2.agent]
+  }));
 }
 function real2(path) {
   try {
-    return realpathSync9(path);
+    return realpathSync10(path);
   } catch {
     return void 0;
   }
@@ -2331,7 +2392,7 @@ function real2(path) {
 function canonicalFolder(path) {
   const resolved = real2(path);
   if (resolved || dirname9(path) === path) return resolved ?? path;
-  return resolve5(canonicalFolder(dirname9(path)), relative3(dirname9(path), path));
+  return resolve6(canonicalFolder(dirname9(path)), relative3(dirname9(path), path));
 }
 function linkText(path) {
   try {
@@ -2356,57 +2417,57 @@ function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scop
   for (const layer of scope ? [] : sources) {
     const defaults = readJson(join11(layer.root, "sk.json"), {});
     const listed = defaults.skills ?? {};
-    for (const [name, entry3] of Object.entries(listed)) {
+    for (const [name, entry4] of Object.entries(listed)) {
       if (wanted2.has(name)) problems.push(`${name}: listed by both ${wanted2.get(name).from} and ${layer.name}`);
-      else wanted2.set(name, { ...entry3, tier: entry3.tier ?? "always-on", from: layer.name, listed: layer.name, origin: "source " + layer.name });
+      else wanted2.set(name, { ...entry4, tier: entry4.tier ?? "always-on", from: layer.name, listed: layer.name, origin: "source " + layer.name });
     }
   }
-  for (const [name, entry3] of scope?.selected ?? selections(manifest, known, "user")) {
+  for (const [name, entry4] of scope?.selected ?? selections(manifest, known, "user")) {
     const team = wanted2.get(name);
-    if (team && entry3.from && entry3.from !== team.from) {
-      problems.push(`${name}: ${team.from} lists it for everyone, so the one in ${entry3.from} cannot take its name; rename yours`);
-    } else if (!team) wanted2.set(name, entry3);
+    if (team && entry4.from && entry4.from !== team.from) {
+      problems.push(`${name}: ${team.from} lists it for everyone, so the one in ${entry4.from} cannot take its name; rename yours`);
+    } else if (!team) wanted2.set(name, entry4);
   }
   const hidden = [...wanted2].filter(([, e]) => e.listed).flatMap(([name, e]) => sources.filter((l) => l.name !== e.listed && known.get(l.name).some((s) => s.name === name)).map((l) => `${name}: ${e.listed} lists it for everyone, so the ${name} in ${l.name} is not installed; rename it to use it`));
-  const skills2 = [...wanted2].flatMap(([name, entry3]) => {
+  const skills2 = [...wanted2].flatMap(([name, entry4]) => {
     if ([".", ".."].includes(name) || /[\\/]/.test(name)) {
       problems.push(`invalid skill name: ${name}`);
       return [];
     }
-    if (!isTier(entry3.tier)) problems.push(`${name}: tier must be one of ${tiers.join(", ")}`);
-    if (entry3.from && !known.has(entry3.from)) {
-      problems.push(`${name}: no source named ${entry3.from}; sources are ${[...known.keys()].join(", ")}`);
+    if (!isTier(entry4.tier)) problems.push(`${name}: tier must be one of ${tiers.join(", ")}`);
+    if (entry4.from && !known.has(entry4.from)) {
+      problems.push(`${name}: no source named ${entry4.from}; sources are ${[...known.keys()].join(", ")}`);
       return [];
     }
-    const hits = sources.filter((layer2) => !entry3.from || layer2.name === entry3.from).flatMap((layer2) => known.get(layer2.name).filter((s2) => entry3.path ? s2.path === entry3.path : s2.name === name).map((s2) => ({ layer: layer2, s: s2 })));
+    const hits = sources.filter((layer2) => !entry4.from || layer2.name === entry4.from).flatMap((layer2) => known.get(layer2.name).filter((s2) => entry4.path ? s2.path === entry4.path : s2.name === name).map((s2) => ({ layer: layer2, s: s2 })));
     const from = [...new Set(hits.map((h2) => h2.layer.name))];
     if (from.length > 1) {
       problems.push(`${name}: both ${from.join(" and ")} have a skill of that name; choose one with: sk add ${name} --from <source>`);
       return [];
     }
     if (hits.length !== 1) {
-      const where = entry3.from ?? sources.map((l) => l.name).join(", ");
+      const where = entry4.from ?? sources.map((l) => l.name).join(", ");
       problems.push(`${name}: ${hits.length} skills match in ${where}${hits.length ? `: ${hits.map((h2) => h2.s.path).join(", ")}; set "path"` : ""}`);
       return [];
     }
     const { layer, s } = hits[0];
     const dir = join11(layer.home, s.path);
     const alone = sources.flatMap((l) => known.get(l.name).filter((k) => k.name === name)).length === 1;
-    return [{ name, entry: entry3, source: layer.name, read: s.dir, dir, real: real2(dir) ?? dir, path: s.path, alone, ...stamp(s.dir) }];
+    return [{ name, entry: entry4, source: layer.name, read: s.dir, dir, real: real2(dir) ?? dir, path: s.path, alone, ...stamp(s.dir) }];
   });
   const exposes = exposure(manifest, sources);
   problems.push(...exposes.problems, ...wanted(manifest).problems);
   if (problems.length > 0) throw new Error(problems.join("\nsk: "));
-  const allAgents = scope?.agents ?? agents();
-  const table = manifest.agents ? allAgents.filter((a2) => manifest.agents.includes(a2.name)) : allAgents;
-  if (manifest.agents) agents(manifest.agents);
+  const allAgents = scope?.agents ?? [...agents(), ...agents(manifest.agents)];
+  const allowed2 = selectedAgentNames(manifest.agents);
+  const table = scope?.agents ? allAgents.filter((a2) => allowed2.includes(a2.name)) : agents(manifest.agents);
   const adaptedRoot = join11(scope?.stateDir ?? dataDir(), "adapted");
   const active = new Map(table.map((a2) => [a2.write, a2]));
   const folders2 = /* @__PURE__ */ new Map();
   const listing = (folder2) => {
     if (!folders2.has(folder2)) {
-      const names = existsSync11(folder2) ? readdirSync5(folder2).filter((n3) => !n3.startsWith(".")) : [];
-      folders2.set(folder2, new Map(names.map((n3) => [n3, real2(join11(folder2, n3))])));
+      const names2 = existsSync11(folder2) ? readdirSync5(folder2).filter((n3) => !n3.startsWith(".")) : [];
+      folders2.set(folder2, new Map(names2.map((n3) => [n3, real2(join11(folder2, n3))])));
     }
     return folders2.get(folder2);
   };
@@ -2437,7 +2498,7 @@ function plan(manifest, state2, lock, sources, { unattended, prune: prune2, scop
   const made = new Map(state2.links.map((l) => [l.path, l.target]));
   const whole = new Set([real2(library), real2(join11(dataDir(), "library")), ...sources.map((l) => real2(l.home))].filter(Boolean));
   const exposed = [];
-  for (const folder2 of allAgents.map((a2) => a2.write)) {
+  for (const folder2 of /* @__PURE__ */ new Set([...allAgents.map((a2) => a2.write), ...state2.links.map((l) => dirname9(l.path))])) {
     const agent = active.get(folder2);
     const wantedHere = new Set(agent ? skills2.map((s) => leads(agent, s).real) : []);
     for (const [name, leadsTo] of listing(folder2)) {
@@ -2512,7 +2573,7 @@ function exposure(manifest, sources) {
   const paths = [];
   for (const [agent, where] of Object.entries(wanted2)) {
     if (!known.includes(agent)) problems.push(`"exposeLibrary" names ${agent}; sync knows ${known.join(", ")}`);
-    else if (typeof where !== "string" || !isAbsolute2(tilde(where))) problems.push(`"exposeLibrary".${agent} must be an absolute path, or one under ~`);
+    else if (typeof where !== "string" || !isAbsolute3(tilde(where))) problems.push(`"exposeLibrary".${agent} must be an absolute path, or one under ~`);
     else paths.push({ agent, path: tilde(where) });
   }
   for (const layer of sources) if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(layer.name)) problems.push(`source name "${layer.name}" must be letters, digits, dot, dash or underscore to be part of the exposed library`);
@@ -2552,10 +2613,10 @@ function expose(manifest, sources, { dry }) {
       if (!dry) rmSync6(lib);
     } else if (existsSync11(lib) && readdirSync5(lib).some((n3) => linkText(join11(lib, n3)) === void 0)) throw new Error(`${lib} holds files sync did not put there; move it away`);
     if (!dry) mkdirSync7(lib, { recursive: true });
-    const names = new Set(sources.map((l) => l.name));
+    const names2 = new Set(sources.map((l) => l.name));
     for (const layer of sources) point(join11(lib, layer.name), layer.home);
     for (const name of existsSync11(lib) && linkText(lib) === void 0 ? readdirSync5(lib) : []) {
-      if (names.has(name)) continue;
+      if (names2.has(name)) continue;
       if (!dry) rmSync6(join11(lib, name));
       said.push(`${verb} remove ${join11(lib, name)} (no source of that name now)`);
     }
@@ -2580,30 +2641,31 @@ function expose(manifest, sources, { dry }) {
   }
   return said;
 }
-function mergeSelections(current2, before, after) {
+function mergeSelections(current2, before = {}, after) {
   let merged = current2;
-  for (const key2 of ["skills", "bundles"]) {
+  for (const key2 of ["version", "skills", "bundles", "source", "sources"]) {
     if (isDeepStrictEqual(before[key2], after[key2]) || isDeepStrictEqual(current2[key2], after[key2])) continue;
     if (!isDeepStrictEqual(current2[key2], before[key2]))
       throw Error("The " + key2 + " selection changed during sync. Retry the command.");
     if (merged === current2) merged = { ...current2 };
-    merged[key2] = after[key2];
+    if (after[key2] === void 0) delete merged[key2];
+    else merged[key2] = after[key2];
   }
   return merged;
 }
 function commitSelections(p, file, original, workflowMenus, install) {
   let desired = p.manifest;
-  if (Object.values(desired.skills ?? {}).some((entry3) => "digest" in entry3)) {
-    const skills2 = Object.fromEntries(Object.entries(desired.skills).map(([name, entry3]) => {
+  if (Object.values(desired.skills ?? {}).some((entry4) => "digest" in entry4)) {
+    const skills2 = Object.fromEntries(Object.entries(desired.skills).map(([name, entry4]) => {
       const drop2 = ["version", "dirty", "digest"];
       if (p.skills.find((s) => s.name === name)?.alone) drop2.push("path");
-      return [name, Object.fromEntries(Object.entries(entry3).filter(([key2]) => !drop2.includes(key2)))];
+      return [name, Object.fromEntries(Object.entries(entry4).filter(([key2]) => !drop2.includes(key2)))];
     }));
     desired = { ...desired, skills: skills2 };
   }
   if (desired === original) return install(workflowMenus);
   return withManifestLock(file, (target2) => {
-    const current2 = JSON.parse(readFileSync10(target2, "utf8"));
+    const current2 = readJson(target2, {});
     const merged = mergeSelections(current2, original, desired);
     const plans = planWorkflowMenus(file, current2.agents);
     if (merged === current2) install(plans);
@@ -2629,7 +2691,7 @@ function apply(p, manifestFile, stateFile, stateDir2) {
     const links = [...p.state.links.filter((l) => !gone.has(l.path)), ...added];
     if (added.length > 0 || links.length !== p.state.links.length) writeJson(stateFile, { links });
   }
-  const lockFile = p.scope?.lockFile ?? lockPath(real2(manifestFile));
+  const lockFile = p.scope?.lockFile ?? lockPath(real2(manifestFile) ?? manifestFile);
   if (JSON.stringify(readJson(lockFile, null)) !== JSON.stringify(p.locked)) writeJson(lockFile, p.locked);
   const changed = /* @__PURE__ */ new Set([...p.stamps.map((s) => s.skill), ...p.copies.map((c3) => c3.skill)]);
   const ts = (/* @__PURE__ */ new Date()).toISOString();
@@ -2728,7 +2790,7 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, selection, 
   const scopes = [];
   let workflowMenus;
   try {
-    if (!existsSync11(manifestFile)) {
+    if (!existsSync11(manifestFile) && !selection) {
       const projectWorkflows = !selection && manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
       if (!projectWorkflows.length) throw new Error(`no manifest at ${manifestFile}; run: sk init, or pass --manifest <file>`);
       const notes = applyWorkflowMenus(projectWorkflows, dry);
@@ -2736,9 +2798,9 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, selection, 
       else for (const note2 of notes) say(note2);
       return 0;
     }
-    original = readJson(manifestFile);
+    original = readJson(manifestFile, {});
     const manifest = selection ? mergeSelections(original, selection.before, selection.after) : original;
-    const target2 = real2(manifestFile);
+    const target2 = real2(manifestFile) ?? manifestFile;
     workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state2 = readJson(stateFile, { links: [] });
     const lock = readJson(lockPath(target2), {});
@@ -2750,7 +2812,7 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, selection, 
     const groups = /* @__PURE__ */ new Map();
     for (const [name, file] of layerFiles(manifestFile)) {
       if (name === "user") continue;
-      const root = dirname9(resolve5(file));
+      const root = dirname9(resolve6(file));
       const byRoot = groups.get(root) ?? [];
       if (existsSync11(file)) {
         const value = selection && real2(file) === target2 ? manifest : readJson(file);
@@ -2762,16 +2824,16 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, selection, 
       const scopeDir = join11(stateDir2, "scopes", createHash5("sha256").update(root).digest("hex"));
       const localState = join11(scopeDir, "sync.json"), lockFile = join11(scopeDir, "lock.json");
       if (!configs.length && !existsSync11(localState)) continue;
-      const selected = /* @__PURE__ */ new Map();
+      const selected2 = /* @__PURE__ */ new Map();
       for (const { name, file, value } of configs) {
-        for (const [id2, entry3] of selections(value, known, `${name} ${file}`)) {
+        for (const [id2, entry4] of selections(value, known, `${name} ${file}`)) {
           const previous = inherited.get(id2);
           if (!previous) {
-            selected.set(id2, entry3);
-            inherited.set(id2, entry3);
+            selected2.set(id2, entry4);
+            inherited.set(id2, entry4);
           } else {
-            if (previous.from && entry3.from && previous.from !== entry3.from || previous.path && entry3.path && previous.path !== entry3.path) throw Error(`conflicting selections of ${id2} in ${previous.origin} and ${entry3.origin}`);
-            (previous.alsoFrom ??= []).push(entry3.origin);
+            if (previous.from && entry4.from && previous.from !== entry4.from || previous.path && entry4.path && previous.path !== entry4.path) throw Error(`conflicting selections of ${id2} in ${previous.origin} and ${entry4.origin}`);
+            (previous.alsoFrom ??= []).push(entry4.origin);
           }
         }
       }
@@ -2779,11 +2841,11 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, selection, 
       const scopedAgents = agents().map((a2) => {
         const write2 = join11(root, homes[a2.name], "skills");
         for (const candidate of [dirname9(write2), write2]) {
-          if (existsSync11(candidate) && relative3(root, realpathSync9(candidate)).split(/[\\/]/)[0] === "..") throw Error(`project skill folder leads outside ${root}: ${candidate}`);
+          if (existsSync11(candidate) && relative3(root, realpathSync10(candidate)).split(/[\\/]/)[0] === "..") throw Error(`project skill folder leads outside ${root}: ${candidate}`);
         }
         return { name: a2.name, write: write2, reads: [a2.write, ...a2.reads] };
       });
-      const scope = { stateDir: scopeDir, lockFile, agents: scopedAgents, selected };
+      const scope = { stateDir: scopeDir, lockFile, agents: scopedAgents, selected: selected2 };
       const oldLock = readJson(lockFile, {});
       const project = plan({ agents: manifest.agents, skills: {} }, readJson(localState, { links: [] }), oldLock, sources, { unattended, prune: false, scope, known });
       project.scope = scope;
@@ -2839,13 +2901,13 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, selection, 
   } finally {
     done();
   }
-  const git2 = sources.filter((l) => l.repo);
-  const moved = git2.filter((l) => l.head !== null && l.head !== l.target);
+  const git3 = sources.filter((l) => l.repo);
+  const moved = git3.filter((l) => l.head !== null && l.head !== l.target);
   const identical = p.skips.length + p.clashes.length + p.exposed.length === 0;
   const provenance = p.skills.map((s) => ({ skill: s.name, layer: [s.entry.origin, ...s.entry.alsoFrom ?? []].join(", "), ...s.entry.bundle && { bundle: s.entry.bundle } }));
   if (json) {
     const { removals, links, skips, reach, stamps, exposed, clashes, copies } = p;
-    const from = git2.map((l) => ({ name: l.name, checkout: l.home, ref: l.ref, kind: l.kind, from: l.head, to: l.target, notes: l.notes }));
+    const from = git3.map((l) => ({ name: l.name, checkout: l.home, ref: l.ref, kind: l.kind, from: l.head, to: l.target, notes: l.notes }));
     say(JSON.stringify({ dryRun: Boolean(dry), sources: from, provenance, identical, removals, links, copies: copies.map(({ agent, skill: skill2, change }) => ({ agent, skill: skill2, change: change.id })), skips, clashes, reach, stamps, exposed, notes: p.notes }, null, 1));
     return 0;
   }
@@ -2866,11 +2928,11 @@ function run({ dry, unattended, frozen, prune: prune2, manifestFile, selection, 
   for (const s of p.stamps) {
     say(`${verb} stamp ${s.skill} ${s.to?.slice(0, 12) ?? "no commit"}${s.dirty ? " dirty" : ""} ${s.digest}`);
   }
-  const changes2 = moved.length + p.copies.length + p.removals.length + p.links.length + p.stamps.length + p.notes.filter((n3) => /^(did|would) /.test(n3)).length;
+  const changes = moved.length + p.copies.length + p.removals.length + p.links.length + p.stamps.length + p.notes.filter((n3) => /^(did|would) /.test(n3)).length;
   const reached = (a2) => p.reach.filter((r2) => r2.agent === a2).length;
-  const at = git2.length > 0 ? ` from ${git2.map((l) => `${l.name} ${l.ref}@${l.target.slice(0, 12)}`).join(", ")}` : "";
+  const at2 = git3.length > 0 ? ` from ${git3.map((l) => `${l.name} ${l.ref}@${l.target.slice(0, 12)}`).join(", ")}` : "";
   say(
-    `${p.skills.length} skills in ${manifestFile}${at}: ${changes2} change(s)${dry ? " pending (dry run, nothing written)" : ""}, ${p.skips.length} skipped, ${receipts} receipt(s). Reachable: ${p.agents.map((a2) => `${a2} ${reached(a2)}`).join(", ")}. ` + (identical ? "Every agent gets the same skills" : `Not the same in every agent: ${p.skips.length} skipped, ${p.clashes.length} other cop${p.clashes.length === 1 ? "y" : "ies"} under a manifest name, ${p.exposed.length} link(s) to the whole library`)
+    `${p.skills.length} skills in ${manifestFile}${at2}: ${changes} change(s)${dry ? " pending (dry run, nothing written)" : ""}, ${p.skips.length} skipped, ${receipts} receipt(s). Reachable: ${p.agents.map((a2) => `${a2} ${reached(a2)}`).join(", ")}. ` + (identical ? "Every agent gets the same skills" : `Not the same in every agent: ${p.skips.length} skipped, ${p.clashes.length} other cop${p.clashes.length === 1 ? "y" : "ies"} under a manifest name, ${p.exposed.length} link(s) to the whole library`)
   );
   return 0;
 }
@@ -2900,7 +2962,7 @@ var init_sync = __esm({
 // src/eval.mjs
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync12, mkdirSync as mkdirSync8, readFileSync as readFileSync11, writeFileSync as writeFileSync7 } from "node:fs";
-import { basename as basename2, join as join12, resolve as resolve6 } from "node:path";
+import { basename as basename2, join as join12, resolve as resolve7 } from "node:path";
 function golden(dir, c3) {
   const [program, ...args2] = c3.run ?? [];
   if (!program) return { state: "unknown", why: 'no "run"' };
@@ -2966,7 +3028,7 @@ function evaluate(args2) {
 `);
     return 2;
   }
-  const dir = existsSync12(join12(resolve6(targets[0]), "SKILL.md")) ? resolve6(targets[0]) : libraries().flatMap((root) => skillsIn(root)).find((s) => s.name === targets[0] || s.path === targets[0])?.dir;
+  const dir = existsSync12(join12(resolve7(targets[0]), "SKILL.md")) ? resolve7(targets[0]) : libraries().flatMap((root) => skillsIn(root)).find((s) => s.name === targets[0] || s.path === targets[0])?.dir;
   if (!dir) {
     process.stderr.write(`sk: no skill at or named ${targets[0]}
 `);
@@ -3003,7 +3065,7 @@ function evaluate(args2) {
     return 2;
   }
   const results = cases.map((c3) => {
-    const outcome = c3.type === "golden" ? golden(dir, c3) : c3.type === "trajectory" ? trajectory(dir, c3, { agent, replay: replay && resolve6(replay), record: record2 && resolve6(record2) }) : c3.type === "judged" ? { state: "pending", why: "for the author to judge" } : { state: "unknown", why: `type ${JSON.stringify(c3.type)} is not golden, trajectory or judged` };
+    const outcome = c3.type === "golden" ? golden(dir, c3) : c3.type === "trajectory" ? trajectory(dir, c3, { agent, replay: replay && resolve7(replay), record: record2 && resolve7(record2) }) : c3.type === "judged" ? { state: "pending", why: "for the author to judge" } : { state: "unknown", why: `type ${JSON.stringify(c3.type)} is not golden, trajectory or judged` };
     return { id: String(c3.id), type: c3.type, ...outcome };
   });
   const count3 = (state2) => results.filter((r2) => r2.state === state2).length;
@@ -3109,17 +3171,18 @@ import {
   existsSync as existsSync13,
   lstatSync as lstatSync4,
   mkdirSync as mkdirSync9,
+  readdirSync as readdirSync6,
   readFileSync as readFileSync12,
-  realpathSync as realpathSync10,
+  realpathSync as realpathSync11,
   renameSync as renameSync6,
   rmSync as rmSync7,
   statSync as statSync9,
   writeFileSync as writeFileSync8
 } from "node:fs";
-import { delimiter, dirname as dirname10, join as join13, resolve as resolve7 } from "node:path";
+import { basename as basename3, delimiter, dirname as dirname10, join as join13, resolve as resolve8 } from "node:path";
 function put2(file, text2, mode = 384) {
   mkdirSync9(dirname10(file), { recursive: true, mode: 448 });
-  const target2 = existsSync13(file) ? realpathSync10(file) : file;
+  const target2 = existsSync13(file) ? realpathSync11(file) : file;
   const tmp = target2 + "." + randomUUID4();
   try {
     writeFileSync8(tmp, text2, { mode, flag: "wx" });
@@ -3130,11 +3193,11 @@ function put2(file, text2, mode = 384) {
   }
 }
 function executable() {
-  const self = realpathSync10(cliPath);
+  const self = realpathSync11(cliPath);
   for (const dir of (process.env.PATH || "").split(delimiter)) {
     try {
       const bin = join13(dir, "sk");
-      if (realpathSync10(bin) === self) return [process.execPath, bin];
+      if (realpathSync11(bin) === self) return [process.execPath, bin];
     } catch {
     }
   }
@@ -3160,13 +3223,13 @@ function configJSON(text2, file) {
   if (!object(config) || config.hooks !== void 0 && !object(config.hooks)) throw Error(file + " needs a hooks object");
   return config;
 }
-function rewrite2(agent, before, argv3, file, remove2 = false, original = null) {
+function rewrite2(agent, before, argv3, file, remove3 = false, original = null) {
   if (agent === "opencode")
     return generated + "const argv = " + JSON.stringify(argv3) + ";\n" + readFileSync12(scriptAsset("opencode-hook.txt"), "utf8");
   const config = configJSON(before, file);
   const baseline = configJSON(original, file);
   const was = structuredClone(config);
-  if (!remove2 && agent === "cursor") config.version ??= 1;
+  if (!remove3 && agent === "cursor") config.version ??= 1;
   config.hooks ??= {};
   for (const { event, args: args2, async } of desiredHooks(agent)) {
     const groups = config.hooks[event] ?? [];
@@ -3179,7 +3242,7 @@ function rewrite2(agent, before, argv3, file, remove2 = false, original = null) 
       if (agent === "codex" && process.platform !== "win32") {
         for (const k of envKeys.filter((k2) => process.env[k2])) {
           prefix = prefix.replace(new RegExp("(?:^| )" + k + "=" + word.source + "\\s+"), " ").trimStart();
-          prefix += k + "=" + quote2(resolve7(process.env[k])) + " ";
+          prefix += k + "=" + quote2(resolve8(process.env[k])) + " ";
         }
       }
       return {
@@ -3198,7 +3261,7 @@ function rewrite2(agent, before, argv3, file, remove2 = false, original = null) 
       if (agent === "cursor") {
         const inner = /^\{ (.*) <&3 3<&- >\/dev\/null 2>&1 & \} 3<&0$/.exec(group?.command)?.[1] ?? group?.command;
         if (!owned2(inner, args2)) updated.push(group);
-        else if (!remove2 && !added) {
+        else if (!remove3 && !added) {
           updated.push({ ...group, ...cursorEntry() });
           added = true;
         }
@@ -3210,15 +3273,15 @@ function rewrite2(agent, before, argv3, file, remove2 = false, original = null) 
         continue;
       }
       const hooks = [];
-      for (const entry3 of group.hooks) {
-        const match = owned2(entry3?.command, args2);
+      for (const entry4 of group.hooks) {
+        const match = owned2(entry4?.command, args2);
         if (!match) {
-          hooks.push(entry3);
+          hooks.push(entry4);
           continue;
         }
         prefix ||= match.prefix;
-        if (!remove2 && !added && !legacy) {
-          const fresh = { ...entry3, ...hook2() };
+        if (!remove3 && !added && !legacy) {
+          const fresh = { ...entry4, ...hook2() };
           if (!async) delete fresh.async;
           hooks.push(fresh);
           added = true;
@@ -3226,25 +3289,31 @@ function rewrite2(agent, before, argv3, file, remove2 = false, original = null) 
       }
       if (hooks.length || !group.hooks.length) updated.push({ ...group, hooks });
     }
-    if (!remove2 && !added) updated.push(agent === "cursor" ? cursorEntry() : { hooks: [hook2()] });
+    if (!remove3 && !added) updated.push(agent === "cursor" ? cursorEntry() : { hooks: [hook2()] });
     if (updated.length || baseline.hooks?.[event] || was.hooks?.[event]?.length === 0) config.hooks[event] = updated;
     else delete config.hooks[event];
   }
-  if (remove2) {
+  if (remove3) {
     if (!Object.keys(config.hooks).length && !baseline.hooks) delete config.hooks;
     if (agent === "cursor" && config.version === 1 && baseline.version === void 0) delete config.version;
     if (same2(config, baseline)) return original;
   }
   return same2(was, config) ? before : JSON.stringify(config, null, 2) + "\n";
 }
-function hookReceipt(agent) {
-  const file = join13(agentHomes()[agent], { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" }[agent]);
-  return join13(stateDir(), "hook-installs", hash2(file) + ".json");
+function physical(file) {
+  try {
+    return realpathSync11(file);
+  } catch {
+    const parent = dirname10(file);
+    return parent === file ? file : join13(physical(parent), basename3(file));
+  }
 }
-function installHooks(remove2 = false, only) {
-  const homes = agentHomes();
+function hookReceipt(agent, dir = agentHomes()[agent]) {
+  return join13(stateDir(), "hook-installs", hash2(physical(join13(dir, hookFiles[agent]))) + ".json");
+}
+function installHooks(remove3 = false, only) {
+  const targets = agentTargets(only ?? JSON.parse(read3(manifestPath()) ?? "{}").agents);
   const argv3 = executable();
-  const files4 = { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" };
   const plans = [];
   const root = join13(stateDir(), "hook-installs");
   const lock = join13(root, "setup.lock");
@@ -3269,18 +3338,29 @@ function installHooks(remove2 = false, only) {
       writeFileSync8(lock, String(process.pid), { flag: "wx", mode: 384 });
     }
     acquired = true;
-    for (const [agent, name] of Object.entries(files4)) {
-      if (only && !only.includes(agent)) continue;
-      const file = join13(homes[agent], name);
-      const receipt3 = join13(stateDir(), "hook-installs", hash2(file) + ".json");
-      const saved = JSON.parse(read3(receipt3));
-      if (!existsSync13(homes[agent]) && !saved) {
-        if (!remove2) console.log("Skipped " + agent + " (no profile at " + homes[agent] + ")");
+    const seen = /* @__PURE__ */ new Set();
+    for (const { agent, dir } of targets) {
+      const lexical2 = join13(dir, hookFiles[agent]);
+      if (lstatSync4(lexical2, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync13(lexical2)) throw Error(lexical2 + " is a broken symlink");
+      const file = physical(lexical2);
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const receipt2 = hookReceipt(agent, dir);
+      const oldReceipts = [join13(root, hash2(lexical2) + ".json"), ...readdirSync6(root).filter((name) => name.endsWith(".json")).map((name) => join13(root, name))].filter((path) => path !== receipt2 && existsSync13(path)).filter((path) => {
+        if (path === join13(root, hash2(lexical2) + ".json")) return true;
+        const value = JSON.parse(read3(path));
+        const source = value.file ?? value.backup?.replace(/\.bak-sk(?:-[a-f0-9-]+)?$/, "");
+        return source && physical(source) === file;
+      });
+      const candidates2 = [receipt2, ...oldReceipts].filter((path) => existsSync13(path)).map((path) => JSON.parse(read3(path)));
+      const installed2 = new Set(candidates2.map((value) => value.installed));
+      const saved = candidates2.find((value) => !installed2.has(value.original)) ?? candidates2[0] ?? null;
+      if (!existsSync13(dir) && !saved) {
+        if (!remove3) console.log("Skipped " + agent + " (no profile at " + dir + ")");
         continue;
       }
-      if (lstatSync4(file, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync13(file)) throw Error(file + " is a broken symlink");
       const before = read3(file);
-      if (remove2 && !saved) continue;
+      if (remove3 && !saved) continue;
       const priorBackup = file + ".bak-sk";
       let original = saved?.backup ? read3(saved.backup) : null;
       if (saved && fingerprint(original) !== saved.original) throw Error(file + " backup is missing or changed");
@@ -3294,53 +3374,57 @@ function installHooks(remove2 = false, only) {
         );
         if (legacy) {
           const old = read3(priorBackup);
-          const clean = rewrite2(agent, before, argv3, file, true, old);
-          original = clean === before ? before : clean;
+          const clean3 = rewrite2(agent, before, argv3, file, true, old);
+          original = clean3 === before ? before : clean3;
         }
       }
       let after;
-      if (!remove2) after = rewrite2(agent, before, argv3, file);
+      if (!remove3) after = rewrite2(agent, before, argv3, file);
       else if (before === null || fingerprint(before) === saved.installed && saved.exact !== false || agent === "opencode")
         after = before === null ? null : original;
       else after = rewrite2(agent, before, argv3, file, true, original);
       const exact = !saved || agent === "opencode" || fingerprint(before) === saved.installed && saved.exact !== false || rewrite2(agent, before, argv3, file, true, original) === original;
-      plans.push({ file, receipt: receipt3, saved, before, after, original, exact });
+      plans.push({ file, receipt: receipt2, oldReceipts, saved, before, after, original, exact });
     }
-    for (const { file, receipt: receipt3, saved, before, after, original, exact } of plans) {
-      if (before !== after || !remove2 && !saved) {
+    for (const { file, receipt: receipt2, oldReceipts, saved, before, after, original, exact } of plans) {
+      if (before !== after || !remove3 && (!saved || oldReceipts.length)) {
         if (read3(file) !== before) throw Error(file + " changed during hook setup");
-        if (!remove2) {
-          let backup = saved?.backup ?? null;
+        if (!remove3) {
+          let backup3 = saved?.backup ?? null;
           if (!saved && original !== null) {
-            backup = file + ".bak-sk";
-            if (!existsSync13(backup)) writeFileSync8(backup, original, { mode: 384, flag: "wx" });
-            else if (read3(backup) !== original) {
-              backup += "-" + randomUUID4();
-              writeFileSync8(backup, original, { mode: 384, flag: "wx" });
+            backup3 = file + ".bak-sk";
+            if (!existsSync13(backup3)) writeFileSync8(backup3, original, { mode: 384, flag: "wx" });
+            else if (read3(backup3) !== original) {
+              backup3 += "-" + randomUUID4();
+              writeFileSync8(backup3, original, { mode: 384, flag: "wx" });
             }
           }
+          if (backup3) chmodSync2(backup3, 384);
           put2(
-            receipt3,
+            receipt2,
             JSON.stringify({
-              backup,
+              file,
+              backup: backup3,
               exact,
               original: fingerprint(original),
               previous: fingerprint(before),
               installed: fingerprint(after)
             })
           );
+          for (const old of oldReceipts) rmSync7(old, { force: true });
         }
         if (before === after) continue;
         if (after === null) rmSync7(file);
         else put2(file, after, existsSync13(file) ? statSync9(file).mode & 511 : 384);
       }
-      if (remove2) {
+      if (remove3) {
         if (saved.backup) rmSync7(saved.backup);
-        rmSync7(receipt3);
+        rmSync7(receipt2);
+        for (const old of oldReceipts) rmSync7(old, { force: true });
       }
-      console.log((remove2 ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
+      console.log((remove3 ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
     }
-    if (!remove2 && existsSync13(homes.codex)) console.log("Open /hooks in Codex and trust the new entries.");
+    if (!remove3 && targets.some((t2) => t2.agent === "codex" && existsSync13(t2.dir))) console.log("Open /hooks in Codex and trust the new entries.");
     return 0;
   } catch (error) {
     process.stderr.write("sk: " + error.message + "\n");
@@ -3349,7 +3433,7 @@ function installHooks(remove2 = false, only) {
     if (acquired) rmSync7(lock, { force: true });
   }
 }
-var hash2, read3, fingerprint, quote2, object, same2, generated, envKeys, word, prefixPattern;
+var hash2, read3, fingerprint, quote2, object, same2, generated, envKeys, word, prefixPattern, hookFiles;
 var init_hook_install = __esm({
   "src/hook-install.mjs"() {
     "use strict";
@@ -3366,16 +3450,17 @@ var init_hook_install = __esm({
     envKeys = ["SK_STATE", "SK_MANIFEST", "SKILLS_HOME", "SK_DATA", "CODEX_HOME"];
     word = /(?:[^\s"';&|`$]+|'[^']*'|"(?:[^"\\$\x60]|\\.)*"|\\.)+/;
     prefixPattern = new RegExp("^(?:[A-Za-z_][A-Za-z_0-9]*=" + word.source + "\\s+)*");
+    hookFiles = { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" };
   }
 });
 
 // src/classify.mjs
 import { createHash as createHash7 } from "node:crypto";
-import { closeSync, openSync, readSync, realpathSync as realpathSync11, statSync as statSync10 } from "node:fs";
-import { basename as basename3, join as join14, resolve as resolve8 } from "node:path";
+import { closeSync, openSync, readSync, realpathSync as realpathSync12, statSync as statSync10 } from "node:fs";
+import { basename as basename4, join as join14, resolve as resolve9 } from "node:path";
 function canonical2(path) {
   try {
-    return realpathSync11(path);
+    return realpathSync12(path);
   } catch {
     return path;
   }
@@ -3464,45 +3549,45 @@ function inputs(tool, args2, cwd) {
     if (typeof patch === "string")
       return {
         write: true,
-        paths: [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((m2) => resolve8(cwd, m2[1].trim()))
+        paths: [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((m2) => resolve9(cwd, m2[1].trim()))
       };
   }
   if (shells.has(kind) && typeof cmd === "string") {
     const { segments, program } = commandShape(cmd);
-    let base2 = resolve8(cwd, args2.workdir ?? args2.working_directory ?? args2.workingDirectory ?? args2.cwd ?? ".");
+    let base2 = resolve9(cwd, args2.workdir ?? args2.working_directory ?? args2.workingDirectory ?? args2.cwd ?? ".");
     const paths2 = [], readPaths = [], runPaths = [];
     const parts = [...segments];
     for (let i2 = 0; i2 < parts.length; i2++) {
       const [command3, ...args3] = parts[i2];
-      const tool2 = basename3(command3);
+      const tool2 = basename4(command3);
       if (tool2 === "cd") {
-        if (args3.length === 1) base2 = resolve8(base2, args3[0]);
+        if (args3.length === 1) base2 = resolve9(base2, args3[0]);
         continue;
       }
       const nested = args3.indexOf("-c");
       if (nested >= 0 && args3[nested + 1] && i2 < 64) parts.push(...commandShape(args3[nested + 1]).segments);
       const operands = args3.map((p) => p.replace(/^--[\w-]+=/, ""));
-      const candidates = [command3, ...operands].map((p) => resolve8(base2, p));
+      const candidates2 = [command3, ...operands].map((p) => resolve9(base2, p));
       if (command3.includes("/") || command3.includes("\\")) {
-        paths2.push(candidates[0]);
-        runPaths.push(candidates[0]);
+        paths2.push(candidates2[0]);
+        runPaths.push(candidates2[0]);
       }
       const printRange = args3[0] === "-n" && /^(?:\d+|\$)(?:,(?:\d+|\$))?p$/.test(args3[1]) && args3.length >= 3;
       if (fileReaders.has(tool2) || printRange) {
-        paths2.push(...candidates);
-        readPaths.push(...candidates);
+        paths2.push(...candidates2);
+        readPaths.push(...candidates2);
         for (let j2 = 0; j2 < args3.length; j2++)
-          if (args3[j2 - 1] === "-f" || /^--file=/.test(args3[j2])) runPaths.push(resolve8(base2, operands[j2]));
-        if (/\|\s*[^|&;\s]+\s*$/.test(cmd) && i2 === segments.length - 2) runPaths.push(...candidates);
+          if (args3[j2 - 1] === "-f" || /^--file=/.test(args3[j2])) runPaths.push(resolve9(base2, operands[j2]));
+        if (/\|\s*[^|&;\s]+\s*$/.test(cmd) && i2 === segments.length - 2) runPaths.push(...candidates2);
       } else if (!fileOperations.has(tool2)) {
-        paths2.push(...candidates);
-        runPaths.push(...candidates);
+        paths2.push(...candidates2);
+        runPaths.push(...candidates2);
       }
     }
     return { shell: true, paths: paths2, readPaths, runPaths, length: program ? cmd.length : null };
   }
   if (typeof file !== "string" || !(reads.has(kind) || writes.has(kind))) return { paths: [] };
-  const paths = [resolve8(cwd, file)];
+  const paths = [resolve9(cwd, file)];
   return { paths, readPaths: reads.has(kind) ? paths : [], write: writes.has(kind) };
 }
 function classify(call, files4, start, wasWritten) {
@@ -3525,9 +3610,9 @@ function classify(call, files4, start, wasWritten) {
     if (!st.isFile()) continue;
     const made = wasWritten(id2) || start && st.birthtimeMs > start;
     if (!made && !(start && st.ctimeMs > start)) continue;
-    const candidates = files4.filter((f) => f.size === st.size);
-    const digest3 = candidates.length && fingerprint2(path).digest;
-    const copy = candidates.find((f) => f.digest === digest3);
+    const candidates2 = files4.filter((f) => f.size === st.size);
+    const digest3 = candidates2.length && fingerprint2(path).digest;
+    const copy = candidates2.find((f) => f.digest === digest3);
     if (copy) evidence.push({ class: "copy", path: copy.path, runnable: copy.runnable });
     else if (made) evidence.push({ class: "session-file" });
   }
@@ -3890,7 +3975,7 @@ function spanFor({ row, traceId, spanId, parentId, tokens, start }, seq = 0) {
     const n3 = row[k];
     if (typeof n3 === "number" && Number.isFinite(n3)) attributes["sk." + k] = n3;
   }
-  const at = Date.parse(row.ts);
+  const at2 = Date.parse(row.ts);
   const duration = typeof row.durationMs === "number" && Number.isFinite(row.durationMs) ? Math.max(0, row.durationMs) : 0;
   return {
     name: event === "verdict" ? `verdict: ${attributes["sk.skill"] ?? "unknown"}` : event === "turn" && attributes["sk.project"] ? `turn: ${attributes["sk.project"]}` : String(attributes["sk.skill"] ?? attributes["sk.tool"] ?? event),
@@ -3899,8 +3984,8 @@ function spanFor({ row, traceId, spanId, parentId, tokens, start }, seq = 0) {
     ...parentId && { parentSpanContext: { traceId, spanId: parentId, traceFlags: 1 } },
     resource,
     instrumentationScope: { name: "sk" },
-    startTime: clock(start ? Date.parse(start) : Math.max(0, at - duration)),
-    endTime: clock(at),
+    startTime: clock(start ? Date.parse(start) : Math.max(0, at2 - duration)),
+    endTime: clock(at2),
     status: { code: row.outcome === "failure" ? 2 : 0 },
     attributes,
     links: [],
@@ -3909,19 +3994,19 @@ function spanFor({ row, traceId, spanId, parentId, tokens, start }, seq = 0) {
 }
 function dispatch(placed) {
   for (let i2 = 0; i2 < placed.length; ) {
-    const batch = [];
+    const batch2 = [];
     let size = 0;
     while (i2 < placed.length) {
       const next = JSON.stringify(placed[i2]).length;
-      if (batch.length && size + next > 2e5) break;
+      if (batch2.length && size + next > 2e5) break;
       size += next;
-      batch.push(placed[i2++]);
+      batch2.push(placed[i2++]);
     }
     const proc = spawn(process.execPath, [cliPath, "telemetry", "send"], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
-      env: { ...process.env, SK_SPANS: JSON.stringify(batch) }
+      env: { ...process.env, SK_SPANS: JSON.stringify(batch2) }
     });
     proc.on("error", () => {
     });
@@ -4071,7 +4156,7 @@ import {
   existsSync as existsSync15,
   fstatSync as fstatSync2,
   fchmodSync,
-  readdirSync as readdirSync6,
+  readdirSync as readdirSync7,
   mkdirSync as mkdirSync11,
   openSync as openSync3,
   readFileSync as readFileSync14,
@@ -4081,7 +4166,7 @@ import {
   writeFileSync as writeFileSync9
 } from "node:fs";
 import { spawnSync as spawnSync6 } from "node:child_process";
-import { basename as basename4, join as join16 } from "node:path";
+import { basename as basename5, join as join16 } from "node:path";
 function writeLocal(rows2) {
   const dir = stateDir();
   mkdirSync11(dir, { recursive: true, mode: 448 });
@@ -4101,9 +4186,9 @@ function commit(entries) {
   if (!outbox) {
     outbox = [];
     const send2 = () => {
-      const batch = outbox;
+      const batch2 = outbox;
       outbox = null;
-      if (batch?.length) dispatch(batch);
+      if (batch2?.length) dispatch(batch2);
     };
     process.once("exit", send2);
     setImmediate(send2);
@@ -4194,7 +4279,7 @@ function sweep() {
   const now2 = Date.now(), day = 864e5;
   if (now2 - (statSync12(marker, { throwIfNoEntry: false })?.mtimeMs ?? 0) < day) return;
   writeFileSync9(marker, "", { mode: 384 });
-  for (const name of readdirSync6(dir).filter((n3) => /^[a-f0-9]{64}$/.test(n3))) {
+  for (const name of readdirSync7(dir).filter((n3) => /^[a-f0-9]{64}$/.test(n3))) {
     const file = join16(dir, name);
     const st = statSync12(file, { throwIfNoEntry: false });
     if (st && now2 - st.mtimeMs > day && !existsSync15(file + ".lock")) {
@@ -4204,8 +4289,8 @@ function sweep() {
   }
 }
 function projectOf(dir) {
-  const git2 = spawnSync6("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", timeout: 2e3, stdio: ["ignore", "pipe", "ignore"] });
-  return basename4(git2.status === 0 && git2.stdout.trim() ? git2.stdout.trim() : dir);
+  const git3 = spawnSync6("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", timeout: 2e3, stdio: ["ignore", "pipe", "ignore"] });
+  return basename5(git3.status === 0 && git3.stdout.trim() ? git3.stdout.trim() : dir);
 }
 function record(agent, e, loads) {
   const name = e.hook_event_name;
@@ -4368,25 +4453,25 @@ var init_telemetry = __esm({
 });
 
 // src/hook.mjs
-import { appendFileSync as appendFileSync4, existsSync as existsSync16, mkdirSync as mkdirSync12, readdirSync as readdirSync7, readFileSync as readFileSync15, realpathSync as realpathSync12 } from "node:fs";
-import { basename as basename5, dirname as dirname11, join as join17, relative as relative4, sep as sep2, resolve as resolve9 } from "node:path";
+import { appendFileSync as appendFileSync4, existsSync as existsSync16, mkdirSync as mkdirSync12, readdirSync as readdirSync8, readFileSync as readFileSync15, realpathSync as realpathSync13 } from "node:fs";
+import { basename as basename6, dirname as dirname11, join as join17, relative as relative4, sep as sep2, resolve as resolve10 } from "node:path";
 function real3(path) {
   try {
-    return realpathSync12(path);
+    return realpathSync13(path);
   } catch {
     return void 0;
   }
 }
 function identify(dir) {
-  const at = real3(dir);
+  const at2 = real3(dir);
   for (const root of libraries().map(real3).filter(Boolean)) {
-    if (at && (at + sep2).startsWith(root + sep2)) {
-      return { dir: at, skill: basename5(at), path: relative4(root, at).split(sep2).join("/"), source: "library", ...stamp(at) };
+    if (at2 && (at2 + sep2).startsWith(root + sep2)) {
+      return { dir: at2, skill: basename6(at2), path: relative4(root, at2).split(sep2).join("/"), source: "library", ...stamp(at2) };
     }
-    const known = skillsIn(root).find((s) => real3(s.dir) === at);
-    if (known) return { dir: at, skill: known.name, path: known.path, source: "library", ...stamp(at) };
+    const known = skillsIn(root).find((s) => real3(s.dir) === at2);
+    if (known) return { dir: at2, skill: known.name, path: known.path, source: "library", ...stamp(at2) };
   }
-  return { dir: at, skill: basename5(at), path: null, source: "user", ...stamp(at) };
+  return { dir: at2, skill: basename6(at2), path: null, source: "user", ...stamp(at2) };
 }
 function inLibrary(name) {
   for (const root of libraries()) {
@@ -4412,7 +4497,7 @@ function unresolved(name, trigger, via) {
 function claudeFolder(name, cwd) {
   const config = agentHomes().claude;
   const roots = [config];
-  for (let at = typeof cwd === "string" ? cwd : ""; at && dirname11(at) !== at; at = dirname11(at)) roots.push(join17(at, ".claude"));
+  for (let at2 = typeof cwd === "string" ? cwd : ""; at2 && dirname11(at2) !== at2; at2 = dirname11(at2)) roots.push(join17(at2, ".claude"));
   for (const dir of roots.map((r2) => join17(r2, "skills", name))) {
     const mark = join17(dir, ".sk-link");
     if (existsSync16(mark)) return { dir: JSON.parse(readFileSync15(mark, "utf8")).source, linked: true, aliases: [dir] };
@@ -4457,28 +4542,28 @@ function claude(event) {
   return [];
 }
 function codexHolds(dir, roots) {
-  const at = real3(dir);
+  const at2 = real3(dir);
   return roots.some((root) => {
-    let names = [];
+    let names2 = [];
     try {
-      names = readdirSync7(root);
+      names2 = readdirSync8(root);
     } catch {
     }
-    return names.some((n3) => {
-      const entry3 = real3(join17(root, n3));
-      return entry3 && at && (at === entry3 || (at + sep2).startsWith(entry3 + sep2));
+    return names2.some((n3) => {
+      const entry4 = real3(join17(root, n3));
+      return entry4 && at2 && (at2 === entry4 || (at2 + sep2).startsWith(entry4 + sep2));
     });
   });
 }
 function injected(name, dir) {
-  const at = real3(dir) ?? dir;
-  const file = join17(at, "SKILL.md");
+  const at2 = real3(dir) ?? dir;
+  const file = join17(at2, "SKILL.md");
   return [
     "<skill>",
     `<name>${name}</name>`,
     `<path>${file}</path>`,
     `The user called the skill "${name}" with $${name}. It is not installed in Codex: sk hands it over for this request only.`,
-    `Follow it as your instructions for this request. Its other files are in ${at}; read relative paths from there.`,
+    `Follow it as your instructions for this request. Its other files are in ${at2}; read relative paths from there.`,
     `Its SKILL.md follows in full. If it is cut short below, read the rest from the file named after "Full hook output saved to", or from ${file}, before you act.`,
     "",
     readFileSync15(file, "utf8").trimEnd(),
@@ -4489,12 +4574,12 @@ function codex(event, inject) {
   if (event.hook_event_name !== "UserPromptSubmit") return [];
   const homes = agentHomes();
   const prompt = typeof event.prompt === "string" ? event.prompt : "";
-  const names = new Set(
+  const names2 = new Set(
     [...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*){0,2})/g)].map((m2) => m2[1])
   );
   const roots = [join17(homes.codex, "skills"), join17(homes.shared, "skills")];
   const records = [];
-  for (const name of names) {
+  for (const name of names2) {
     const own = roots.map((r2) => join17(r2, name)).find((d) => existsSync16(join17(d, "SKILL.md")));
     const dir = own ?? inLibrary(name);
     const picked2 = !dir && name.startsWith("lib:") && existsSync16(codexEntry(homes.codex, name.slice(4))) ? catalog().find((s) => s.id === name.slice(4))?.dir : void 0;
@@ -4521,12 +4606,12 @@ function extraLoads(agent, event) {
   if (agent === "cursor" && event.hook_event_name === "beforeSubmitPrompt" || agent === "opencode" && event.hook_event_name === "session.inbox.enqueued") {
     const match = /^\s*\/(?:lib:)?([\w.:-]+)(?:\s|$)/.exec(event.prompt ?? "");
     const handedOver = agent === "opencode" && /^The user called the skill "([\w.:-]+)" from the sk library\./.exec(event.prompt ?? "");
-    const names = [...Array.isArray(event.skill_names) ? event.skill_names : [], match?.[1], handedOver?.[1]].filter(Boolean);
-    const loads = names.flatMap((n3) => picked(n3, "slash"));
+    const names2 = [...Array.isArray(event.skill_names) ? event.skill_names : [], match?.[1], handedOver?.[1]].filter(Boolean);
+    const loads = names2.flatMap((n3) => picked(n3, "slash"));
     if (agent === "cursor" && Array.isArray(event.attachments)) {
       for (const a2 of event.attachments)
-        if (typeof a2?.file_path === "string" && basename5(a2.file_path) === "SKILL.md")
-          loads.push(...fromFiles(agent, [resolve9(event.cwd ?? ".", a2.file_path)], "user"));
+        if (typeof a2?.file_path === "string" && basename6(a2.file_path) === "SKILL.md")
+          loads.push(...fromFiles(agent, [resolve10(event.cwd ?? ".", a2.file_path)], "user"));
     }
     return loads;
   }
@@ -4535,7 +4620,7 @@ function extraLoads(agent, event) {
   return fromFiles(agent, paths, "agent");
 }
 function fromFiles(agent, paths, trigger) {
-  const files4 = paths.filter((p) => basename5(p) === "SKILL.md" && existsSync16(p)).map(real3).filter(Boolean);
+  const files4 = paths.filter((p) => basename6(p) === "SKILL.md" && existsSync16(p)).map(real3).filter(Boolean);
   if (!files4.length) return [];
   const homes = agentHomes();
   return catalog().flatMap((s) => {
@@ -4683,21 +4768,310 @@ var init_index = __esm({
   }
 });
 
+// src/profiles.ts
+import { spawnSync as spawnSync7 } from "node:child_process";
+import { createHash as createHash10 } from "node:crypto";
+import { accessSync as accessSync2, constants as constants2, existsSync as existsSync18, lstatSync as lstatSync5, mkdirSync as mkdirSync13, mkdtempSync as mkdtempSync2, readFileSync as readFileSync17, readdirSync as readdirSync9, realpathSync as realpathSync14, rmSync as rmSync9, statSync as statSync13 } from "node:fs";
+import { homedir as homedir6, release, tmpdir as tmpdir2 } from "node:os";
+import { basename as basename7, delimiter as delimiter2, dirname as dirname12, isAbsolute as isAbsolute4, join as join19, resolve as resolve11 } from "node:path";
+function isWindowsProfilePath(path) {
+  if (process.platform !== "linux") return false;
+  let current2 = resolve11(path);
+  while (!existsSync18(current2) && dirname12(current2) !== current2) current2 = dirname12(current2);
+  return /^\/mnt\/[a-z](?:\/|$)/i.test(normalized(current2));
+}
+function agentProfileHome(agent) {
+  return resolve11(agentHomes()[agent]);
+}
+function defaultHome(agent) {
+  if (agent === "opencode") return join19(process.env.XDG_CONFIG_HOME || (windows2 ? process.env.APPDATA || join19(home(), "AppData", "Roaming") : join19(home(), ".config")), "opencode");
+  return join19(home(), "." + agent);
+}
+function profileId(agent, dir) {
+  if (normalized(dir) === normalized(defaultHome(agent))) return "default";
+  const prefix = agent === "opencode" ? "opencode" : "." + agent;
+  const name = basename7(dir);
+  if (!name.startsWith(prefix + "-") && !name.startsWith(prefix + "_")) return "env";
+  const suffix = name.slice(prefix.length + 1);
+  const id2 = /^[a-z0-9][a-z0-9_-]*$/i.test(suffix) ? suffix : suffix.replace(/[^a-z0-9_-]+/gi, "-").replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, "");
+  if (!id2) return "profile-" + createHash10("sha256").update(normalized(dir)).digest("hex").slice(0, 8);
+  return id2 === "default" || id2 === "project" ? "profile-" + id2 : id2;
+}
+function binaryNames(name) {
+  return windows2 && !/\.(?:cmd|exe|bat)$/i.test(name) ? [name + ".exe", name + ".cmd", name] : [name];
+}
+function executable2(path) {
+  try {
+    accessSync2(path, windows2 ? constants2.F_OK : constants2.X_OK);
+    return statSync13(path).isFile();
+  } catch {
+    return false;
+  }
+}
+function knownBins(npmPrefix) {
+  const h2 = home();
+  const dirs = [join19(h2, ".local", "bin"), join19(h2, ".bun", "bin"), join19(h2, ".volta", "bin"), join19(h2, ".asdf", "shims"), join19(h2, ".local", "share", "mise", "shims")];
+  const prefix = process.env.npm_config_prefix || process.env.NPM_CONFIG_PREFIX || npmPrefix;
+  if (prefix) dirs.push(windows2 ? prefix : join19(prefix, "bin"));
+  if (windows2 && process.env.APPDATA) dirs.push(join19(process.env.APPDATA, "npm"));
+  if (systemLocations()) dirs.push(dirname12(process.execPath), "/opt/homebrew/bin", "/usr/local/bin");
+  return [...new Set(dirs)];
+}
+function candidates(names2, extra, npmPrefix) {
+  const pathDirs2 = (process.env.PATH || "").split(delimiter2).filter(Boolean);
+  const onPath = pathDirs2.flatMap((dir) => names2.flatMap((name) => binaryNames(name).map((bin) => resolve11(dir, bin))));
+  const known = knownBins(npmPrefix).flatMap((dir) => names2.flatMap((name) => binaryNames(name).map((bin) => join19(dir, bin))));
+  return [.../* @__PURE__ */ new Set([...onPath, ...extra, ...known])].map((path) => ({ path, onPath: onPath.includes(path) }));
+}
+function version2(path) {
+  const probe = mkdtempSync2(join19(tmpdir2(), "sk-version-"));
+  const config = join19(probe, "config"), data = join19(probe, "data"), state2 = join19(probe, "state"), cache = join19(probe, "cache"), temporary = join19(probe, "tmp");
+  for (const dir of [config, data, state2, cache, temporary]) mkdirSync13(dir);
+  try {
+    const result = spawnSync7(path, ["--version"], {
+      encoding: "utf8",
+      timeout: 5e3,
+      maxBuffer: 128 * 1024,
+      windowsHide: true,
+      cwd: probe,
+      env: {
+        ...process.env,
+        HOME: probe,
+        USERPROFILE: probe,
+        XDG_CONFIG_HOME: config,
+        XDG_DATA_HOME: data,
+        XDG_STATE_HOME: state2,
+        XDG_CACHE_HOME: cache,
+        CLAUDE_CONFIG_DIR: join19(probe, ".claude"),
+        CODEX_HOME: join19(probe, ".codex"),
+        OPENCODE_CONFIG_DIR: join19(config, "opencode"),
+        OPENCODE_CONFIG: join19(config, "opencode.json"),
+        CURSOR_CONFIG_DIR: join19(probe, ".cursor"),
+        APPDATA: config,
+        LOCALAPPDATA: data,
+        TMPDIR: temporary,
+        TMP: temporary,
+        TEMP: temporary,
+        npm_config_cache: cache,
+        npm_config_logs_max: "0",
+        npm_config_update_notifier: "false"
+      }
+    });
+    const output = result.stdout || "";
+    const parsed = output.match(/(?:^|\s)v?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1] ?? null;
+    return { result, parsed };
+  } finally {
+    rmSync9(probe, { recursive: true, force: true });
+  }
+}
+function npmGlobalPrefix() {
+  const npm = candidates(["npm"], []).find((item) => executable2(item.path));
+  if (!npm) return void 0;
+  const st = statSync13(npm.path);
+  const key2 = [home(), process.env.PATH, process.env.SK_DISCOVERY_SYSTEM_PATHS, npm.path, st.dev, st.ino, st.size, st.mtimeMs].join("\n");
+  if (npmPrefixes.has(key2)) return npmPrefixes.get(key2);
+  const cache = mkdtempSync2(join19(tmpdir2(), "sk-npm-prefix-"));
+  try {
+    const result = spawnSync7(npm.path, ["prefix", "-g"], {
+      encoding: "utf8",
+      timeout: 5e3,
+      maxBuffer: 128 * 1024,
+      windowsHide: true,
+      env: { ...process.env, npm_config_cache: cache, npm_config_logs_max: "0", npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false" }
+    });
+    const output = result.stdout?.trim();
+    const prefix = result.status === 0 && output && isAbsolute4(output) && !output.includes("\n") ? output : void 0;
+    npmPrefixes.set(key2, prefix);
+    return prefix;
+  } finally {
+    rmSync9(cache, { recursive: true, force: true });
+  }
+}
+function launchNames() {
+  try {
+    const data = JSON.parse(readFileSync17(manifestPath(), "utf8"));
+    if (data && typeof data === "object" && "launch" in data && data.launch && typeof data.launch === "object") return data.launch;
+  } catch {
+  }
+  return {};
+}
+function installedBinary(agent, probe, launch2, npmPrefix) {
+  const h2 = home();
+  const extra = {
+    claude: [join19(h2, ".claude", "local", windows2 ? "claude.exe" : "claude")],
+    codex: [],
+    cursor: systemLocations() && process.platform === "darwin" ? ["/Applications/Cursor.app/Contents/Resources/app/bin/cursor"] : windows2 && process.env.LOCALAPPDATA ? [join19(process.env.LOCALAPPDATA, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd")] : [],
+    opencode: [join19(h2, ".opencode", "bin", windows2 ? "opencode.exe" : "opencode")]
+  };
+  const names2 = typeof launch2 === "string" && launch2 ? [launch2] : programs[agent];
+  const choices = typeof launch2 === "string" && /[/\\]/.test(launch2) ? [{ path: resolve11(launch2.replace(/^~(?=[/\\])/, h2)), onPath: false }] : candidates(names2, typeof launch2 === "string" ? [] : extra[agent], npmPrefix);
+  const found = choices.find((item) => executable2(item.path));
+  const probed = found && probe ? version2(found.path) : null;
+  const bin = found ? { ...found, version: probed?.result.status === 0 ? probed.parsed : null } : null;
+  return { bin, searched: choices.map((item) => item.path) };
+}
+function findAgentBinary(agent, versions = false) {
+  return installedBinary(agent, versions, launchNames()[agent], npmGlobalPrefix()).bin;
+}
+function profileMarker(agent, dir, id2) {
+  if (agent === "claude") return existsSync18(id2 === "default" ? join19(home(), ".claude.json") : join19(dir, ".claude.json"));
+  if (agent === "codex") return ["config.toml", "auth.json"].some((name) => existsSync18(join19(dir, name)));
+  if (agent === "cursor") return ["cli-config.json", "mcp.json"].some((name) => existsSync18(join19(dir, name)));
+  return ["opencode.json", "opencode.jsonc"].some((name) => existsSync18(join19(dir, name)));
+}
+function namesIn(dir) {
+  try {
+    return readdirSync9(dir).sort();
+  } catch {
+    return [];
+  }
+}
+function discoverProfiles(agent, installed2 = false, now2 = Date.now()) {
+  const base2 = defaultHome(agent);
+  const active = agentProfileHome(agent);
+  const prefix = agent === "opencode" ? "opencode" : "." + agent;
+  const siblings = agent === "cursor" ? [] : namesIn(dirname12(base2)).filter((name) => name.startsWith(prefix + "-") || name.startsWith(prefix + "_")).map((name) => join19(dirname12(base2), name));
+  const isLink = (path) => {
+    try {
+      return Number(lstatSync5(path).isSymbolicLink());
+    } catch {
+      return 1;
+    }
+  };
+  siblings.sort((a2, b) => isLink(a2) - isLink(b));
+  const paths = [.../* @__PURE__ */ new Set([base2, active, ...siblings])];
+  const seen = /* @__PURE__ */ new Set();
+  const profiles = paths.flatMap((dir) => {
+    const real4 = normalized(dir);
+    if (seen.has(real4)) return [];
+    seen.add(real4);
+    const id2 = profileId(agent, dir);
+    const marker = profileMarker(agent, dir, id2);
+    const isActive = real4 === normalized(active);
+    if (!marker && !(installed2 && (id2 === "default" || isActive))) return [];
+    if (!marker && directory(dir) && id2 !== "default" && !isActive) return [];
+    const files4 = ["history.jsonl", "sessions", "projects", "auth.json", ".claude.json", "mcp.json", "cli-config.json", "config.toml", "opencode.json", "opencode.jsonc"];
+    const timestamps = files4.flatMap((file) => {
+      const path = agent === "claude" && id2 === "default" && file === ".claude.json" ? join19(home(), file) : join19(dir, file);
+      try {
+        return [statSync13(path).mtimeMs];
+      } catch {
+        return [];
+      }
+    });
+    const last = timestamps.length ? Math.max(...timestamps) : null;
+    const used = agent === "claude" ? ["projects", "history.jsonl"].some((name) => existsSync18(join19(dir, name))) : agent === "codex" ? ["sessions", "auth.json"].some((name) => existsSync18(join19(dir, name))) : true;
+    const tier = !marker ? "new" : used ? "active" : "stub";
+    const readOnly = isWindowsProfilePath(dir);
+    const ticked = installed2 && !readOnly && (id2 === "default" || tier === "active" && last !== null && now2 - last < 90 * 864e5);
+    const skills2 = namesIn(join19(dir, "skills")).filter((name) => !name.startsWith(".") && existsSync18(join19(dir, "skills", name, "SKILL.md")));
+    return [{ agent, id: id2, dir, tier, ticked, lastUsed: last === null ? null : new Date(last).toISOString(), skills: skills2, ...readOnly && { readOnly: true } }];
+  });
+  for (const [id2, matches] of Map.groupBy(profiles, (profile) => profile.id)) {
+    const rank = (profile) => basename7(profile.dir) === prefix + "-" + id2 ? 0 : basename7(profile.dir) === prefix + "_" + id2 ? 1 : 2;
+    matches.sort((a2, b) => rank(a2) - rank(b) || a2.dir.localeCompare(b.dir));
+    for (const profile of matches.slice(1)) profile.id = id2 + "-" + createHash10("sha256").update(normalized(profile.dir)).digest("hex").slice(0, 8);
+  }
+  return profiles;
+}
+function discoverAgents(options2 = {}) {
+  const probe = options2.versions !== false;
+  const launch2 = launchNames();
+  const prefix = npmGlobalPrefix();
+  return agentNames.map((agent) => {
+    const found = installedBinary(agent, probe, launch2[agent], prefix);
+    return { agent, ...found, profiles: discoverProfiles(agent, found.bin !== null, options2.now) };
+  });
+}
+function mcporterState() {
+  const environment2 = [home(), process.env.PATH, process.env.APPDATA, process.env.npm_config_prefix, process.env.NPM_CONFIG_PREFIX, process.env.SK_DISCOVERY_SYSTEM_PATHS].join("\n");
+  if (cachedPorter?.environment === environment2 && cachedPorter.value.path) {
+    try {
+      const st2 = statSync13(cachedPorter.value.path);
+      if (cachedPorter.fingerprint === [st2.dev, st2.ino, st2.size, st2.mtimeMs].join(":")) return cachedPorter.value;
+    } catch {
+    }
+  }
+  const found = candidates(["mcporter"], [], npmGlobalPrefix()).find((item) => executable2(item.path));
+  const empty = { path: null, version: null, canImport: false, noOAuth: false };
+  if (!found) return { state: "missing", ...empty, reason: "mcporter is missing; install with npm i -g mcporter" };
+  const { result, parsed } = version2(found.path);
+  if (result.error || result.status !== 0 || !parsed || !/^\d+\.\d+\.\d+/.test(parsed)) return {
+    state: "broken",
+    ...empty,
+    path: found.path,
+    version: parsed,
+    reason: result.error?.code === "ETIMEDOUT" ? "mcporter --version timed out" : result.status === 0 ? "mcporter --version did not report a version" : "mcporter --version exited " + (result.status ?? result.signal ?? "with an error")
+  };
+  const [major, minor] = parsed.split(".").map(Number);
+  const canImport = major > 0 || minor >= 4;
+  const noOAuth = major > 0 || minor >= 12;
+  const value = {
+    state: noOAuth ? "ok" : "old",
+    path: found.path,
+    version: parsed,
+    canImport,
+    noOAuth,
+    reason: noOAuth ? "discovery and --no-oauth supported" : canImport ? "mcporter needs 0.12.0 for --no-oauth; upgrade with npm i -g mcporter" : "mcporter needs 0.4.0 for import; upgrade with npm i -g mcporter"
+  };
+  const st = statSync13(found.path);
+  cachedPorter = { environment: environment2, fingerprint: [st.dev, st.ino, st.size, st.mtimeMs].join(":"), value };
+  return value;
+}
+function windowsProfilesInWsl() {
+  if (process.platform !== "linux" || !/microsoft/i.test(release()) && !process.env.WSL_DISTRO_NAME) return [];
+  return namesIn("/mnt/c/Users").filter((name) => !["Public", "Default", "Default User", "All Users"].includes(name)).flatMap((name) => {
+    const dir = join19("/mnt/c/Users", name);
+    return directory(dir) && [".claude", ".codex", ".cursor", ".config/opencode", "AppData/Roaming/opencode", "AppData/Local/opencode"].some((folder2) => directory(join19(dir, folder2))) ? [{ dir, readOnly: true, reason: "Windows agents, set up from Windows" }] : [];
+  });
+}
+var programs, home, windows2, normalized, directory, systemLocations, npmPrefixes, cachedPorter;
+var init_profiles = __esm({
+  "src/profiles.ts"() {
+    "use strict";
+    init_paths();
+    programs = {
+      claude: ["claude"],
+      codex: ["codex"],
+      cursor: ["cursor-agent", "cursor"],
+      opencode: ["opencode"]
+    };
+    home = () => homedir6();
+    windows2 = process.platform === "win32";
+    normalized = (path) => {
+      try {
+        return realpathSync14(path);
+      } catch {
+        return resolve11(path);
+      }
+    };
+    directory = (path) => {
+      try {
+        return statSync13(path).isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    systemLocations = () => process.env.SK_DISCOVERY_SYSTEM_PATHS !== "0";
+    npmPrefixes = /* @__PURE__ */ new Map();
+  }
+});
+
 // src/launch.mjs
 import { spawn as spawn2 } from "node:child_process";
-import { createHash as createHash10 } from "node:crypto";
-import { existsSync as existsSync18, mkdirSync as mkdirSync13, readFileSync as readFileSync17, writeFileSync as writeFileSync11 } from "node:fs";
-import { join as join19 } from "node:path";
+import { createHash as createHash11 } from "node:crypto";
+import { existsSync as existsSync19, mkdirSync as mkdirSync14, readFileSync as readFileSync18, writeFileSync as writeFileSync11 } from "node:fs";
+import { join as join20 } from "node:path";
 function refresh2() {
   const manifest = manifestPath();
-  const configured = layerFiles(manifest).some(([, file2]) => existsSync18(file2));
+  const configured = layerFiles(manifest).some(([, file2]) => existsSync19(file2));
   if (!configured && !hasWorkflowMenuReceipt(manifest)) return;
   const key2 = () => {
-    const hash4 = createHash10("sha256");
+    const hash4 = createHash11("sha256");
     for (const [, file2] of layerFiles(manifest)) hash4.update(file2).update("\0").update(read4(file2)).update("\0");
     return hash4.update(read4(lockPath(manifest))).digest("hex");
   };
-  const file = join19(stateDir(), "launch.json");
+  const file = join20(stateDir(), "launch.json");
   let last = {};
   try {
     last = JSON.parse(read4(file) || "{}");
@@ -4710,7 +5084,7 @@ function refresh2() {
 `);
     return;
   }
-  mkdirSync13(stateDir(), { recursive: true });
+  mkdirSync14(stateDir(), { recursive: true });
   writeFileSync11(file, `${JSON.stringify({ key: key2(), at: Date.now() })}
 `);
 }
@@ -4723,7 +5097,7 @@ function launch(agent, args2) {
   }
   let program = AGENTS2[agent];
   try {
-    program = JSON.parse(read4(manifestPath()) || "{}").launch?.[agent] ?? program;
+    program = findAgentBinary(agent, false)?.path ?? JSON.parse(read4(manifestPath()) || "{}").launch?.[agent] ?? program;
   } catch {
   }
   return new Promise(() => {
@@ -4750,15 +5124,16 @@ var init_launch = __esm({
     init_manifest_layers();
     init_workflow_menus();
     init_sync();
+    init_profiles();
     AGENTS2 = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
     FRESH = 6e5;
-    read4 = (file) => existsSync18(file) ? readFileSync17(file, "utf8") : "";
+    read4 = (file) => existsSync19(file) ? readFileSync18(file, "utf8") : "";
   }
 });
 
 // src/lint.mjs
-import { existsSync as existsSync19, readdirSync as readdirSync8, readFileSync as readFileSync18, statSync as statSync13 } from "node:fs";
-import { basename as basename6, join as join20, relative as relative5, resolve as resolve10, sep as sep3 } from "node:path";
+import { existsSync as existsSync20, readdirSync as readdirSync10, readFileSync as readFileSync19, statSync as statSync14 } from "node:fs";
+import { basename as basename8, join as join21, relative as relative5, resolve as resolve12, sep as sep3 } from "node:path";
 function frontmatter2(text2) {
   const block2 = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text2);
   const fields = {};
@@ -4778,13 +5153,13 @@ function frontmatter2(text2) {
   return { fields, body: text2.slice(block2[0].length) };
 }
 function files3(dir, rel = "") {
-  return readdirSync8(join20(dir, rel), { withFileTypes: true }).flatMap((e) => {
+  return readdirSync10(join21(dir, rel), { withFileTypes: true }).flatMap((e) => {
     if ([".git", "node_modules"].includes(e.name)) return [];
     const path = rel ? `${rel}/${e.name}` : e.name;
     let isDir = e.isDirectory();
     if (e.isSymbolicLink()) {
       try {
-        isDir = statSync13(join20(dir, path)).isDirectory();
+        isDir = statSync14(join21(dir, path)).isDirectory();
       } catch {
         return [];
       }
@@ -4793,7 +5168,7 @@ function files3(dir, rel = "") {
   });
 }
 function check(dir) {
-  const text2 = readFileSync18(join20(dir, "SKILL.md"), "utf8");
+  const text2 = readFileSync19(join21(dir, "SKILL.md"), "utf8");
   const fm = frontmatter2(text2);
   const skill2 = { dir, text: text2, fm, body: fm.body, words: prose(fm.body), all: files3(dir) };
   const reference = /^metadata:\s*\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+sk-kind:[ \t]*["']?reference\b/m.test(`${/^---\r?\n([\s\S]*?)\r?\n---/.exec(text2)?.[1] ?? ""}
@@ -4801,8 +5176,8 @@ function check(dir) {
   return RULES.filter(([rule]) => !(reference && PROCEDURE.includes(rule))).flatMap(([rule, level, run3]) => run3(skill2).map((message) => ({ rule, level, message })));
 }
 function expand(target2) {
-  const dir = resolve10(target2);
-  if (existsSync19(join20(dir, "SKILL.md"))) return [dir];
+  const dir = resolve12(target2);
+  if (existsSync20(join21(dir, "SKILL.md"))) return [dir];
   const inside2 = skillsIn(dir).map((s) => s.dir);
   if (inside2.length > 0) return inside2;
   const named3 = libraries().flatMap((root) => skillsIn(root).filter((s) => s.name === target2 || s.path === target2)).map((s) => s.dir);
@@ -4830,16 +5205,16 @@ function lint(args2) {
     dirs = libraries().flatMap((root) => skillsIn(root).map((s) => s.dir));
   } else {
     const file = manifestPath();
-    if (!existsSync19(file)) {
+    if (!existsSync20(file)) {
       process.stderr.write(`sk: no manifest at ${file}; name a folder, or use --all for the whole library
 `);
       return 2;
     }
-    const wanted2 = Object.entries(JSON.parse(readFileSync18(file, "utf8")).skills ?? {});
+    const wanted2 = Object.entries(JSON.parse(readFileSync19(file, "utf8")).skills ?? {});
     const known = libraries().flatMap((root) => skillsIn(root));
-    dirs = wanted2.flatMap(([name, entry3]) => known.filter((s) => entry3.path ? s.path === entry3.path : s.name === name).slice(0, 1).map((s) => s.dir));
+    dirs = wanted2.flatMap(([name, entry4]) => known.filter((s) => entry4.path ? s.path === entry4.path : s.name === name).slice(0, 1).map((s) => s.dir));
   }
-  const results = dirs.map((dir) => ({ skill: basename6(dir), dir, findings: check(dir) }));
+  const results = dirs.map((dir) => ({ skill: basename8(dir), dir, findings: check(dir) }));
   const count3 = (level) => results.reduce((n3, r2) => n3 + r2.findings.filter((f) => f.level === level).length, 0);
   const failed = (r2) => r2.findings.some((f) => f.level === "error" || flags2.includes("--strict"));
   if (flags2.includes("--json")) {
@@ -4867,7 +5242,7 @@ var init_lint = __esm({
     RULES = [
       ["frontmatter", "error", ({ fm }) => fm.missing ? ["SKILL.md has no frontmatter block"] : []],
       ["name", "error", ({ fm }) => fm.missing || /^[a-z0-9]+(-[a-z0-9]+)*$/.test(fm.fields.name ?? "") ? [] : [`name "${fm.fields.name ?? ""}" is not lowercase words joined by hyphens`]],
-      ["name-folder", "warning", ({ fm, dir }) => fm.fields.name && fm.fields.name !== basename6(dir) ? [`name "${fm.fields.name}" differs from the folder "${basename6(dir)}"`] : []],
+      ["name-folder", "warning", ({ fm, dir }) => fm.fields.name && fm.fields.name !== basename8(dir) ? [`name "${fm.fields.name}" differs from the folder "${basename8(dir)}"`] : []],
       [
         "description",
         "error",
@@ -4947,7 +5322,7 @@ var init_lint = __esm({
           return ok ? [] : ["no error recovery table (a table of what fails and what to do then)"];
         }
       ],
-      ["mcp-json", "error", ({ all }) => all.filter((f) => basename6(f) === ".mcp.json").map((f) => `${f}: a skill must not install tool servers`)],
+      ["mcp-json", "error", ({ all }) => all.filter((f) => basename8(f) === ".mcp.json").map((f) => `${f}: a skill must not install tool servers`)],
       ["overlays", "error", ({ all }) => all.some((f) => f.startsWith("overlays/")) ? ["overlays/ holds per-model wording; keep one model-neutral SKILL.md"] : []],
       [
         "reference-eager",
@@ -4961,14 +5336,14 @@ var init_lint = __esm({
         "reference-depth",
         "error",
         ({ dir, all }) => {
-          const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename6(f));
+          const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename8(f));
           const deep = all.filter((f) => f.endsWith(".md") && f !== "SKILL.md" && !human(f)).flatMap((f) => {
-            const text2 = prose(readFileSync18(join20(dir, f), "utf8"));
-            const links = [...text2.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m2) => m2[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename6(l) !== "SKILL.md" && !human(l));
+            const text2 = prose(readFileSync19(join21(dir, f), "utf8"));
+            const links = [...text2.matchAll(/\]\(([^)#\s]+\.md)(#[^)]*)?\)/g)].map((m2) => m2[1]).filter((l) => !/^[a-z]+:\/\//i.test(l) && basename8(l) !== "SKILL.md" && !human(l));
             return links.length > 0 ? [`${f} links to ${links[0]}`] : [];
           });
           const out2 = deep.length > 0 ? [`${deep.length} reference file(s) link to another, first: ${deep[0]}; reference files are one level deep`] : [];
-          const far = [...readFileSync18(join20(dir, "SKILL.md"), "utf8").matchAll(/(?<![\w./-])((?:[\w.-]+\/){2,}[\w.-]+\.md)\b/g)].map((m2) => m2[1]).filter((path) => all.includes(path));
+          const far = [...readFileSync19(join21(dir, "SKILL.md"), "utf8").matchAll(/(?<![\w./-])((?:[\w.-]+\/){2,}[\w.-]+\.md)\b/g)].map((m2) => m2[1]).filter((path) => all.includes(path));
           if (far.length > 0) out2.push(`SKILL.md points at ${far[0]}, more than one folder down; keep reference files one level deep`);
           return out2;
         }
@@ -4985,8 +5360,3090 @@ var init_lint = __esm({
   }
 });
 
+// node_modules/picocolors/picocolors.js
+var require_picocolors = __commonJS({
+  "node_modules/picocolors/picocolors.js"(exports, module) {
+    var p = process || {};
+    var argv3 = p.argv || [];
+    var env4 = p.env || {};
+    var isColorSupported = !(!!env4.NO_COLOR || argv3.includes("--no-color")) && (!!env4.FORCE_COLOR || argv3.includes("--color") || p.platform === "win32" || (p.stdout || {}).isTTY && env4.TERM !== "dumb" || !!env4.CI);
+    var formatter = (open, close, replace2 = open) => (input) => {
+      let string = "" + input, index2 = string.indexOf(close, open.length);
+      return ~index2 ? open + replaceClose(string, close, replace2, index2) + close : open + string + close;
+    };
+    var replaceClose = (string, close, replace2, index2) => {
+      let result = "", cursor2 = 0;
+      do {
+        result += string.substring(cursor2, index2) + replace2;
+        cursor2 = index2 + close.length;
+        index2 = string.indexOf(close, cursor2);
+      } while (~index2);
+      return result + string.substring(cursor2);
+    };
+    var createColors = (enabled = isColorSupported) => {
+      let f = enabled ? formatter : () => String;
+      return {
+        isColorSupported: enabled,
+        reset: f("\x1B[0m", "\x1B[0m"),
+        bold: f("\x1B[1m", "\x1B[22m", "\x1B[22m\x1B[1m"),
+        dim: f("\x1B[2m", "\x1B[22m", "\x1B[22m\x1B[2m"),
+        italic: f("\x1B[3m", "\x1B[23m"),
+        underline: f("\x1B[4m", "\x1B[24m"),
+        inverse: f("\x1B[7m", "\x1B[27m"),
+        hidden: f("\x1B[8m", "\x1B[28m"),
+        strikethrough: f("\x1B[9m", "\x1B[29m"),
+        black: f("\x1B[30m", "\x1B[39m"),
+        red: f("\x1B[31m", "\x1B[39m"),
+        green: f("\x1B[32m", "\x1B[39m"),
+        yellow: f("\x1B[33m", "\x1B[39m"),
+        blue: f("\x1B[34m", "\x1B[39m"),
+        magenta: f("\x1B[35m", "\x1B[39m"),
+        cyan: f("\x1B[36m", "\x1B[39m"),
+        white: f("\x1B[37m", "\x1B[39m"),
+        gray: f("\x1B[90m", "\x1B[39m"),
+        bgBlack: f("\x1B[40m", "\x1B[49m"),
+        bgRed: f("\x1B[41m", "\x1B[49m"),
+        bgGreen: f("\x1B[42m", "\x1B[49m"),
+        bgYellow: f("\x1B[43m", "\x1B[49m"),
+        bgBlue: f("\x1B[44m", "\x1B[49m"),
+        bgMagenta: f("\x1B[45m", "\x1B[49m"),
+        bgCyan: f("\x1B[46m", "\x1B[49m"),
+        bgWhite: f("\x1B[47m", "\x1B[49m"),
+        blackBright: f("\x1B[90m", "\x1B[39m"),
+        redBright: f("\x1B[91m", "\x1B[39m"),
+        greenBright: f("\x1B[92m", "\x1B[39m"),
+        yellowBright: f("\x1B[93m", "\x1B[39m"),
+        blueBright: f("\x1B[94m", "\x1B[39m"),
+        magentaBright: f("\x1B[95m", "\x1B[39m"),
+        cyanBright: f("\x1B[96m", "\x1B[39m"),
+        whiteBright: f("\x1B[97m", "\x1B[39m"),
+        bgBlackBright: f("\x1B[100m", "\x1B[49m"),
+        bgRedBright: f("\x1B[101m", "\x1B[49m"),
+        bgGreenBright: f("\x1B[102m", "\x1B[49m"),
+        bgYellowBright: f("\x1B[103m", "\x1B[49m"),
+        bgBlueBright: f("\x1B[104m", "\x1B[49m"),
+        bgMagentaBright: f("\x1B[105m", "\x1B[49m"),
+        bgCyanBright: f("\x1B[106m", "\x1B[49m"),
+        bgWhiteBright: f("\x1B[107m", "\x1B[49m")
+      };
+    };
+    module.exports = createColors();
+    module.exports.createColors = createColors;
+  }
+});
+
+// src/vendor/skills-ui.mjs
+import * as readline from "readline";
+import { Writable } from "stream";
+import { stripVTControlCharacters } from "node:util";
+function approxStringWidth(plain3) {
+  let width = 0;
+  for (const ch of plain3) {
+    const code = ch.codePointAt(0);
+    if (code === 0) continue;
+    width += code >= 4352 && code <= 4447 || code >= 8986 && code <= 8987 || code >= 9001 && code <= 9002 || code >= 9193 && code <= 9196 || code === 9200 || code === 9203 || code >= 9725 && code <= 9726 || code >= 9748 && code <= 9749 || code >= 9800 && code <= 9811 || code >= 9855 && code <= 9855 || code >= 9875 && code <= 9875 || code >= 9889 && code <= 9889 || code >= 9898 && code <= 9899 || code >= 9917 && code <= 9918 || code >= 9924 && code <= 9925 || code >= 9934 && code <= 9934 || code >= 9940 && code <= 9940 || code >= 9962 && code <= 9962 || code >= 9970 && code <= 9971 || code >= 9973 && code <= 9973 || code >= 9978 && code <= 9978 || code >= 9981 && code <= 9981 || code >= 9989 && code <= 9989 || code >= 9994 && code <= 9995 || code >= 10024 && code <= 10024 || code >= 10060 && code <= 10060 || code >= 10062 && code <= 10062 || code >= 10067 && code <= 10069 || code >= 10071 && code <= 10071 || code >= 10133 && code <= 10135 || code >= 10160 && code <= 10160 || code >= 10175 && code <= 10175 || code >= 11035 && code <= 11036 || code >= 11088 && code <= 11088 || code >= 11093 && code <= 11093 || code >= 11904 && code <= 42191 && code !== 12351 || code >= 43360 && code <= 43388 || code >= 44032 && code <= 55203 || code >= 63744 && code <= 64255 || code >= 65040 && code <= 65049 || code >= 65072 && code <= 65135 || code >= 65280 && code <= 65376 || code >= 65504 && code <= 65510 || code >= 126976 && code <= 129535 ? 2 : 1;
+  }
+  return width;
+}
+function visualRowsForLine(line, columns) {
+  const plain3 = stripVTControlCharacters(line);
+  const cols = Math.max(1, columns);
+  const w = approxStringWidth(plain3);
+  return Math.max(1, Math.ceil(w / cols));
+}
+function countVisualRowsForLines(lines, columns) {
+  const cols = columns !== void 0 && columns > 0 ? columns : process.stdout.columns && process.stdout.columns > 0 ? process.stdout.columns : 80;
+  return lines.reduce((sum2, line) => sum2 + visualRowsForLine(line, cols), 0);
+}
+function truncateToWidth(text2, width) {
+  let truncated = "";
+  for (const char of text2) {
+    if (approxStringWidth(truncated + char) > width) break;
+    truncated += char;
+  }
+  return truncated;
+}
+function formatDetailLines(detail, width, maxLines) {
+  const safeWidth = Math.max(1, width);
+  const normalized2 = detail?.replace(/\s+/g, " ").trim() ?? "";
+  const lines = [];
+  let remaining = normalized2;
+  while (remaining && lines.length < maxLines) {
+    if (approxStringWidth(remaining) <= safeWidth) {
+      lines.push(remaining);
+      remaining = "";
+      break;
+    }
+    const candidate = truncateToWidth(remaining, safeWidth);
+    const breakAt = candidate.lastIndexOf(" ");
+    if (breakAt > 0) {
+      lines.push(candidate.slice(0, breakAt).trimEnd());
+      remaining = remaining.slice(breakAt).trimStart();
+    } else {
+      lines.push(candidate);
+      remaining = remaining.slice(candidate.length).trimStart();
+    }
+  }
+  if (remaining && lines.length > 0) {
+    const last = lines.length - 1;
+    lines[last] = `${truncateToWidth(lines[last], Math.max(0, safeWidth - 1)).trimEnd()}\u2026`;
+  }
+  while (lines.length < maxLines) lines.push("");
+  return lines;
+}
+function buildSearchEntries(items, selectGroups, collapsedGroups = /* @__PURE__ */ new Set()) {
+  if (!selectGroups) return items.map((item) => ({
+    type: "item",
+    item
+  }));
+  const entries = [];
+  let index2 = 0;
+  while (index2 < items.length) {
+    const item = items[index2];
+    if (!item.group) {
+      entries.push({
+        type: "item",
+        item
+      });
+      index2 += 1;
+      continue;
+    }
+    const groupItems = [];
+    while (index2 < items.length && items[index2].group === item.group) {
+      groupItems.push(items[index2]);
+      index2 += 1;
+    }
+    const collapsed = collapsedGroups.has(item.group);
+    entries.push({
+      type: "group",
+      group: item.group,
+      items: groupItems,
+      collapsed
+    });
+    if (!collapsed) entries.push(...groupItems.map((groupItem) => ({
+      type: "item",
+      item: groupItem
+    })));
+  }
+  return entries;
+}
+function toggleSearchEntry(selected2, entry4) {
+  if (entry4?.type === "group") {
+    const allSelected = entry4.items.every((item) => selected2.has(item.value));
+    for (const item of entry4.items) if (allSelected) selected2.delete(item.value);
+    else selected2.add(item.value);
+  } else if (entry4?.type === "item") {
+    if (selected2.has(entry4.item.value)) selected2.delete(entry4.item.value);
+    else selected2.add(entry4.item.value);
+  }
+}
+function getSelectAllState(selected2, items) {
+  const selectedCount = items.filter((item) => selected2.has(item.value)).length;
+  if (selectedCount === 0) return "none";
+  if (selectedCount === items.length) return "all";
+  return "partial";
+}
+function toggleAllItems(selected2, items) {
+  const shouldClear = getSelectAllState(selected2, items) === "all";
+  for (const item of items) if (shouldClear) selected2.delete(item.value);
+  else selected2.add(item.value);
+}
+async function searchMultiselect(options2) {
+  const { message, items, maxVisible = 8, initialSelected = [], required = false, lockedSection, searchable = true, showDetail = false, detailLines = 2, showSelectedSummary = true, selectGroups = false, selectAll = false } = options2;
+  return new Promise((resolve27) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: silentOutput,
+      terminal: false
+    });
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    readline.emitKeypressEvents(process.stdin, rl);
+    let query = "";
+    let cursor2 = 0;
+    const selected2 = new Set(initialSelected);
+    const collapsedGroups = /* @__PURE__ */ new Set();
+    let lastRenderHeight = 0;
+    const lockedValues = lockedSection ? lockedSection.items.map((i2) => i2.value) : [];
+    const filter = (item, q) => {
+      if (!q) return true;
+      const lowerQ = q.toLowerCase();
+      return item.label.toLowerCase().includes(lowerQ) || String(item.value).toLowerCase().includes(lowerQ);
+    };
+    const getFiltered = () => {
+      return items.filter((item) => filter(item, query));
+    };
+    const render = (state2 = "active") => {
+      const lines = [];
+      const filtered = getFiltered();
+      const entries = buildSearchEntries(filtered, selectGroups, collapsedGroups);
+      const hasSelectAll = selectAll && items.length > 0;
+      const entryCursor = cursor2 - (hasSelectAll ? 1 : 0);
+      const icon = state2 === "active" ? S_STEP_ACTIVE : state2 === "cancel" ? S_STEP_CANCEL : S_STEP_SUBMIT;
+      lines.push(`${icon}  ${pc.bold(message)}`);
+      if (state2 === "active") {
+        if (lockedSection && lockedSection.items.length > 0) {
+          lines.push(`${S_BAR}`);
+          const lockedTitle = `${pc.bold(lockedSection.title)} ${pc.dim("\u2500\u2500 always included")}`;
+          lines.push(`${S_BAR}  ${S_BAR_H}${S_BAR_H} ${lockedTitle} ${S_BAR_H.repeat(12)}`);
+          for (const item of lockedSection.items) lines.push(`${S_BAR}    ${S_BULLET} ${pc.bold(item.label)}`);
+          if (lockedSection.hiddenCount && lockedSection.hiddenCount > 0) lines.push(`${S_BAR}    ${pc.dim(`\u2026and ${lockedSection.hiddenCount} more`)}`);
+          lines.push(`${S_BAR}`);
+          lines.push(`${S_BAR}  ${S_BAR_H}${S_BAR_H} ${pc.bold("Additional agents")} ${S_BAR_H.repeat(29)}`);
+        }
+        if (searchable) {
+          const searchLine = `${S_BAR}  ${pc.dim("Search:")} ${query}${pc.inverse(" ")}`;
+          lines.push(searchLine);
+          lines.push(`${S_BAR}  ${pc.dim("\u2191\u2193 move, space select, ctrl+a select all, enter confirm")}`);
+          lines.push(`${S_BAR}`);
+        }
+        if (hasSelectAll) {
+          const selectedCount = items.filter((item) => selected2.has(item.value)).length;
+          const selectAllState = getSelectAllState(selected2, items);
+          const radio = selectAllState === "all" ? S_RADIO_ACTIVE : selectAllState === "partial" ? pc.yellow("\u25D0") : S_RADIO_INACTIVE;
+          const isCursor = cursor2 === 0;
+          const prefix = isCursor ? pc.cyan("\u276F") : " ";
+          const label = isCursor ? pc.underline(pc.bold("Select All")) : pc.bold("Select All");
+          lines.push(`${S_BAR} ${prefix} ${radio} ${label} ${pc.dim(`(${selectedCount}/${items.length})`)}`);
+          lines.push(`${S_BAR}   ${S_BAR_H.repeat(36)}`);
+        }
+        const columns = process.stdout.columns && process.stdout.columns > 0 ? process.stdout.columns : 80;
+        const buildFooterLines = (includeDetail2, includeSelectedSummary2) => {
+          const footerLines = [];
+          if (includeDetail2) {
+            const entry4 = entries[entryCursor];
+            const detail = hasSelectAll && cursor2 === 0 ? `Select or clear all ${items.length} ${options2.unit ?? "skills"}.` : entry4?.type === "group" ? `Select all ${entry4.items.length} ${options2.unit ?? "skills"} in ${entry4.group}.` : entry4?.item.detail;
+            const detailWidth = Math.max(1, columns - 5);
+            footerLines.push(`${S_BAR}`);
+            footerLines.push(`${S_BAR}  ${pc.dim("Description")}`);
+            for (const line of formatDetailLines(detail, detailWidth, detailLines)) footerLines.push(`${S_BAR}  ${pc.dim(line)}`);
+          }
+          if (includeSelectedSummary2) {
+            footerLines.push(`${S_BAR}`);
+            const allSelectedLabels = [...lockedSection ? lockedSection.items.map((i2) => i2.label) : [], ...items.filter((item) => selected2.has(item.value)).map((item) => item.label)];
+            if (allSelectedLabels.length === 0) footerLines.push(`${S_BAR}  ${pc.dim("Selected: (none)")}`);
+            else {
+              const summary3 = allSelectedLabels.length <= 3 ? allSelectedLabels.join(", ") : `${allSelectedLabels.slice(0, 3).join(", ")} +${allSelectedLabels.length - 3} more`;
+              footerLines.push(`${S_BAR}  ${pc.green("Selected:")} ${summary3}`);
+            }
+          }
+          if (!searchable) {
+            footerLines.push(`${S_BAR}`);
+            footerLines.push(`${S_BAR}  ${pc.dim("\u2191\u2193 move, \u2190\u2192 collapse/expand, space select, enter confirm")}`);
+          }
+          footerLines.push(`${pc.dim("\u2514")}`);
+          return footerLines;
+        };
+        const buildItemLines = (visibleLimit) => {
+          if (filtered.length === 0) return [`${S_BAR}  ${pc.dim("No matches found")}`];
+          const itemLines = [];
+          const visibleStart = Math.max(0, Math.min(entryCursor - Math.floor(visibleLimit / 2), entries.length - visibleLimit));
+          const visibleEnd = Math.min(entries.length, visibleStart + visibleLimit);
+          const visibleEntries = entries.slice(visibleStart, visibleEnd);
+          for (let i2 = 0; i2 < visibleEntries.length; i2++) {
+            const entry4 = visibleEntries[i2];
+            const isCursor = visibleStart + i2 === entryCursor;
+            if (entry4.type === "group") {
+              const selectedCount = entry4.items.filter((item2) => selected2.has(item2.value)).length;
+              const radio2 = selectedCount === entry4.items.length ? S_RADIO_ACTIVE : selectedCount > 0 ? pc.yellow("\u25D0") : S_RADIO_INACTIVE;
+              const label2 = isCursor ? pc.underline(pc.bold(entry4.group)) : pc.bold(entry4.group);
+              const prefix2 = isCursor ? pc.cyan("\u276F") : " ";
+              const disclosure = pc.dim(entry4.collapsed ? "\u25B8" : "\u25BE");
+              itemLines.push(`${S_BAR} ${prefix2} ${disclosure} ${radio2} ${label2}`);
+              continue;
+            }
+            const item = entry4.item;
+            const radio = selected2.has(item.value) ? S_RADIO_ACTIVE : S_RADIO_INACTIVE;
+            const label = isCursor ? pc.underline(item.label) : item.label;
+            const hint = item.hint ? pc.dim(` (${item.hint})`) : "";
+            const prefix = isCursor ? pc.cyan("\u276F") : " ";
+            const groupItems = selectGroups && item.group ? filtered.filter((i3) => i3.group === item.group) : [];
+            const isLastInGroup = groupItems.at(-1) === item;
+            const tree = groupItems.length > 0 ? `${pc.dim(isLastInGroup ? "\u2514\u2500" : "\u251C\u2500")} ` : "";
+            itemLines.push(`${S_BAR} ${prefix} ${tree}${radio} ${label}${hint}`);
+          }
+          const hiddenBefore = visibleStart;
+          const hiddenAfter = entries.length - visibleEnd;
+          if (hiddenBefore > 0 || hiddenAfter > 0) {
+            const parts = [];
+            if (hiddenBefore > 0) parts.push(`\u2191 ${hiddenBefore} more`);
+            if (hiddenAfter > 0) parts.push(`\u2193 ${hiddenAfter} more`);
+            itemLines.push(`${S_BAR}  ${pc.dim(parts.join("  "))}`);
+          }
+          return itemLines;
+        };
+        const terminalRows = process.stdout.rows && process.stdout.rows > 0 ? process.stdout.rows : void 0;
+        const maxFrameRows = terminalRows ? Math.max(1, terminalRows - 1) : void 0;
+        const fitFrame = (includeDetail2, includeSelectedSummary2) => {
+          const footerLines = buildFooterLines(includeDetail2, includeSelectedSummary2);
+          let visibleLimit = Math.max(1, maxVisible);
+          let itemLines = buildItemLines(visibleLimit);
+          let frameRows = countVisualRowsForLines([
+            ...lines,
+            ...itemLines,
+            ...footerLines
+          ], columns);
+          while (maxFrameRows && frameRows > maxFrameRows && visibleLimit > 1) {
+            visibleLimit -= 1;
+            itemLines = buildItemLines(visibleLimit);
+            frameRows = countVisualRowsForLines([
+              ...lines,
+              ...itemLines,
+              ...footerLines
+            ], columns);
+          }
+          return {
+            itemLines,
+            footerLines,
+            frameRows
+          };
+        };
+        let includeDetail = showDetail;
+        let includeSelectedSummary = showSelectedSummary;
+        let fitted = fitFrame(includeDetail, includeSelectedSummary);
+        if (maxFrameRows && fitted.frameRows > maxFrameRows && includeDetail) {
+          includeDetail = false;
+          fitted = fitFrame(includeDetail, includeSelectedSummary);
+        }
+        if (maxFrameRows && fitted.frameRows > maxFrameRows && includeSelectedSummary) {
+          includeSelectedSummary = false;
+          fitted = fitFrame(includeDetail, includeSelectedSummary);
+        }
+        lines.push(...fitted.itemLines, ...fitted.footerLines);
+      } else if (state2 === "submit") {
+        const allSelectedLabels = [...lockedSection ? lockedSection.items.map((i2) => i2.label) : [], ...items.filter((item) => selected2.has(item.value)).map((item) => item.label)];
+        lines.push(`${S_BAR}  ${pc.dim(allSelectedLabels.join(", "))}`);
+      } else if (state2 === "cancel") lines.push(`${S_BAR}  ${pc.strikethrough(pc.dim("Cancelled"))}`);
+      const clearPreviousFrame = lastRenderHeight > 0 ? `\x1B[${lastRenderHeight}A\x1B[J` : "";
+      process.stdout.write(clearPreviousFrame + lines.join("\n") + "\n");
+      lastRenderHeight = countVisualRowsForLines(lines, process.stdout.columns);
+    };
+    const cleanup = () => {
+      rl.removeListener("close", closeHandler);
+      process.stdin.removeListener("keypress", keypressHandler);
+      if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      rl.close();
+    };
+    let settled = false;
+    const submit = () => {
+      if (settled) return;
+      if (required && selected2.size === 0 && lockedValues.length === 0) return;
+      settled = true;
+      render("submit");
+      cleanup();
+      resolve27([...lockedValues, ...Array.from(selected2)]);
+    };
+    const cancel2 = () => {
+      if (settled) return;
+      settled = true;
+      render("cancel");
+      cleanup();
+      resolve27(cancelSymbol);
+    };
+    const closeHandler = () => {
+      cancel2();
+    };
+    const keypressHandler = (_str, key2) => {
+      if (!key2) return;
+      const entries = buildSearchEntries(getFiltered(), selectGroups, collapsedGroups);
+      const hasSelectAll = selectAll && items.length > 0;
+      const cursorOffset = hasSelectAll ? 1 : 0;
+      const entry4 = entries[cursor2 - cursorOffset];
+      if (key2.name === "return") {
+        submit();
+        return;
+      }
+      if (key2.name === "escape" || key2.ctrl && key2.name === "c") {
+        cancel2();
+        return;
+      }
+      if (key2.name === "up") {
+        cursor2 = Math.max(0, cursor2 - 1);
+        render();
+        return;
+      }
+      if (key2.name === "down") {
+        cursor2 = Math.min(entries.length + cursorOffset - 1, cursor2 + 1);
+        render();
+        return;
+      }
+      if (selectGroups && key2.name === "right") {
+        if (entry4?.type === "group" && entry4.collapsed) {
+          collapsedGroups.delete(entry4.group);
+          render();
+        }
+        return;
+      }
+      if (selectGroups && key2.name === "left") {
+        const group = entry4?.type === "group" ? entry4.group : entry4?.item.group;
+        if (group) {
+          collapsedGroups.add(group);
+          cursor2 = buildSearchEntries(getFiltered(), selectGroups, collapsedGroups).findIndex((collapsedEntry) => collapsedEntry.type === "group" && collapsedEntry.group === group) + cursorOffset;
+          render();
+        }
+        return;
+      }
+      if (key2.name === "space") {
+        if (hasSelectAll && cursor2 === 0) toggleAllItems(selected2, items);
+        else toggleSearchEntry(selected2, entry4);
+        render();
+        return;
+      }
+      if (key2.ctrl && key2.name === "a") {
+        const filtered = getFiltered();
+        const allSelected = filtered.every((item) => selected2.has(item.value));
+        for (const item of filtered) if (allSelected) selected2.delete(item.value);
+        else selected2.add(item.value);
+        render();
+        return;
+      }
+      if (key2.name === "backspace") {
+        query = query.slice(0, -1);
+        cursor2 = 0;
+        render();
+        return;
+      }
+      if (searchable && key2.sequence && !key2.ctrl && !key2.meta && key2.sequence.length === 1) {
+        query += key2.sequence;
+        cursor2 = 0;
+        render();
+        return;
+      }
+    };
+    process.stdin.on("keypress", keypressHandler);
+    rl.on("close", closeHandler);
+    if (process.stdin.readableEnded || process.stdin.destroyed) {
+      cancel2();
+      return;
+    }
+    render();
+  });
+}
+var import_picocolors, env2, argv, isTTY, colorEnabled, pc, silentOutput, S_STEP_ACTIVE, S_STEP_CANCEL, S_STEP_SUBMIT, S_RADIO_ACTIVE, S_RADIO_INACTIVE, S_BULLET, S_BAR, S_BAR_H, cancelSymbol;
+var init_skills_ui = __esm({
+  "src/vendor/skills-ui.mjs"() {
+    "use strict";
+    import_picocolors = __toESM(require_picocolors(), 1);
+    env2 = process.env;
+    argv = process.argv;
+    isTTY = process.stdout.isTTY === true;
+    colorEnabled = !(env2.NO_COLOR || argv.includes("--no-color")) && !!(env2.FORCE_COLOR || argv.includes("--color") || env2.CI || isTTY && env2.TERM !== "dumb");
+    pc = import_picocolors.default.createColors(colorEnabled);
+    silentOutput = new Writable({ write(_chunk, _encoding, callback) {
+      callback();
+    } });
+    S_STEP_ACTIVE = pc.green("\u25C6");
+    S_STEP_CANCEL = pc.red("\u25A0");
+    S_STEP_SUBMIT = pc.green("\u25C7");
+    S_RADIO_ACTIVE = pc.green("\u25CF");
+    S_RADIO_INACTIVE = pc.dim("\u25CB");
+    pc.green("\u2713");
+    S_BULLET = pc.green("\u2022");
+    S_BAR = pc.dim("\u2502");
+    S_BAR_H = pc.dim("\u2500");
+    cancelSymbol = /* @__PURE__ */ Symbol("cancel");
+  }
+});
+
+// src/vendor/skills-find.mjs
+import * as readline2 from "readline";
+function stripTerminalEscapes(str) {
+  return str.replace(OSC_RE, "").replace(DCS_PM_APC_RE, "").replace(CSI_RE, "").replace(SIMPLE_ESC_RE, "").replace(C1_RE, "").replace(CONTROL_RE, "");
+}
+function sanitizeMetadata(str) {
+  return stripTerminalEscapes(str).replace(/[\r\n]+/g, " ").trim();
+}
+function formatInstalls(count3) {
+  if (!count3 || count3 <= 0) return "";
+  if (count3 >= 1e6) return `${(count3 / 1e6).toFixed(1).replace(/\.0$/, "")}M installs`;
+  if (count3 >= 1e3) return `${(count3 / 1e3).toFixed(1).replace(/\.0$/, "")}K installs`;
+  return `${count3} install${count3 === 1 ? "" : "s"}`;
+}
+async function searchSkillsAPI(query, owner2) {
+  try {
+    const params = new URLSearchParams({ q: query });
+    if (owner2) params.set("owner", owner2);
+    const url = `${SEARCH_API_BASE}/api/search?${params.toString()}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    return (await res.json()).skills.map((skill2) => ({
+      name: sanitizeMetadata(skill2.name),
+      slug: sanitizeMetadata(skill2.id),
+      source: sanitizeMetadata(skill2.source || ""),
+      installs: skill2.installs
+    }));
+  } catch {
+    return [];
+  }
+}
+async function searchSkills(query, owner2) {
+  const exact = await searchSkillsAPI(query, owner2);
+  const terms = [...new Set(query.trim().split(/\s+/).filter(Boolean))];
+  if (exact.length >= MIN_EXACT_RESULTS || terms.length < 2 || terms.length > MAX_FALLBACK_TERMS) return {
+    skills: exact,
+    exactCount: exact.length
+  };
+  const subqueries = terms.map((_, i2) => terms.filter((_2, j2) => j2 !== i2).join(" "));
+  const partialLists = await Promise.all(subqueries.map((q) => searchSkillsAPI(q, owner2)));
+  const seen = new Set(exact.map((skill2) => skill2.slug));
+  const candidates2 = /* @__PURE__ */ new Map();
+  for (const list2 of partialLists) list2.forEach((skill2, rank) => {
+    if (seen.has(skill2.slug)) return;
+    const entry4 = candidates2.get(skill2.slug);
+    if (entry4) {
+      entry4.hits++;
+      entry4.bestRank = Math.min(entry4.bestRank, rank);
+    } else candidates2.set(skill2.slug, {
+      skill: skill2,
+      hits: 1,
+      bestRank: rank
+    });
+  });
+  const partial = [...candidates2.values()].sort((a2, b) => b.hits - a2.hits || a2.bestRank - b.bestRank || (b.skill.installs || 0) - (a2.skill.installs || 0)).slice(0, Math.max(0, MAX_MERGED_RESULTS - exact.length)).map((entry4) => entry4.skill);
+  return {
+    skills: [...exact, ...partial],
+    exactCount: exact.length
+  };
+}
+async function runSearchPrompt(initialQuery = "", owner2, sk = {}) {
+  let results = [];
+  let selectedIndex = 0;
+  let query = initialQuery;
+  let loading = false;
+  let debounceTimer = null;
+  let request2, failed = false;
+  let lastRenderedLines = 0;
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  readline2.emitKeypressEvents(process.stdin);
+  process.stdin.resume();
+  process.stdout.write(HIDE_CURSOR);
+  function render() {
+    if (lastRenderedLines > 0) process.stdout.write(MOVE_UP(lastRenderedLines) + MOVE_TO_COL(1));
+    process.stdout.write(CLEAR_DOWN);
+    const lines = [];
+    const cursor2 = `${BOLD}_${RESET}`;
+    lines.push(`${TEXT}${sk.label ?? "Search skills:"}${RESET} ${query}${cursor2}`);
+    lines.push("");
+    if (!query || query.length < 2) lines.push(`${DIM}Start typing to search (min 2 chars)${RESET}`);
+    else if (results.length === 0 && loading) lines.push(`${DIM}Searching\u2026${RESET}`);
+    else if (results.length === 0) lines.push(`${DIM}${failed ? sk.failed ?? "Search failed" : sk.none ?? "No skills found"}${RESET}`);
+    else {
+      const offset = sk.search ? Math.max(0, selectedIndex - 7) : 0;
+      const visible = results.slice(offset, offset + 8);
+      for (let i2 = 0; i2 < visible.length; i2++) {
+        const skill2 = visible[i2];
+        const isSelected = offset + i2 === selectedIndex;
+        const arrow = isSelected ? `${BOLD}>${RESET}` : " ";
+        const name = isSelected ? `${BOLD}${skill2.name}${RESET}` : `${TEXT}${skill2.name}${RESET}`;
+        const source = skill2.source ? ` ${DIM}${skill2.source}${RESET}` : "";
+        const installs = formatInstalls(skill2.installs);
+        const installsBadge = installs ? ` ${CYAN}${installs}${RESET}` : "";
+        const loadingIndicator = loading && i2 === 0 ? ` ${DIM}\u2026${RESET}` : "";
+        lines.push(`  ${arrow} ${name}${source}${installsBadge}${loadingIndicator}`);
+      }
+    }
+    lines.push("");
+    lines.push(`${DIM}up/down navigate | enter select | esc cancel${RESET}`);
+    for (const line of lines) process.stdout.write(line + "\n");
+    lastRenderedLines = lines.length;
+  }
+  function triggerSearch(q) {
+    if (sk.search) {
+      request2?.abort();
+      request2 = new AbortController();
+      results = [];
+      selectedIndex = 0;
+      failed = false;
+    }
+    const signal = request2?.signal;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    loading = false;
+    if (!q || q.length < 2) {
+      results = [];
+      selectedIndex = 0;
+      render();
+      return;
+    }
+    loading = true;
+    render();
+    const debounceMs = Math.max(150, 350 - q.length * 50);
+    debounceTimer = setTimeout(async () => {
+      try {
+        const found = await (sk.search ?? searchSkills)(q, owner2, signal);
+        if (signal?.aborted) return;
+        results = found.skills;
+        selectedIndex = 0;
+      } catch {
+        if (signal?.aborted) return;
+        failed = !!sk.search;
+        results = [];
+      } finally {
+        if (!signal?.aborted) {
+          loading = false;
+          debounceTimer = null;
+          render();
+        }
+      }
+    }, debounceMs);
+  }
+  if (initialQuery) triggerSearch(initialQuery);
+  render();
+  return new Promise((resolve27) => {
+    function cleanup() {
+      if (sk.search) {
+        clearTimeout(debounceTimer);
+        request2?.abort();
+      }
+      process.stdin.removeListener("keypress", handleKeypress);
+      if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      process.stdout.write(SHOW_CURSOR);
+      process.stdin.pause();
+    }
+    function handleKeypress(_ch, key2) {
+      if (!key2) return;
+      if (key2.name === "escape" || key2.ctrl && key2.name === "c") {
+        cleanup();
+        resolve27(null);
+        return;
+      }
+      if (key2.name === "return") {
+        if (sk.search && (loading || !results[selectedIndex])) return;
+        cleanup();
+        resolve27(results[selectedIndex] || null);
+        return;
+      }
+      if (key2.name === "up") {
+        selectedIndex = Math.max(0, selectedIndex - 1);
+        render();
+        return;
+      }
+      if (key2.name === "down") {
+        selectedIndex = Math.min(Math.max(0, results.length - 1), selectedIndex + 1);
+        render();
+        return;
+      }
+      if (key2.name === "backspace") {
+        if (query.length > 0) {
+          query = query.slice(0, -1);
+          triggerSearch(query);
+        }
+        return;
+      }
+      if (key2.sequence && !key2.ctrl && !key2.meta && key2.sequence.length === 1) {
+        const char = key2.sequence;
+        if (char >= " " && char <= "~") {
+          query += char;
+          triggerSearch(query);
+        }
+      }
+    }
+    process.stdin.on("keypress", handleKeypress);
+  });
+}
+var env3, argv2, isTTY2, colorEnabled2, sgr, RESET, BOLD, DIM, TEXT, CYAN, SEARCH_API_BASE, CSI_RE, OSC_RE, DCS_PM_APC_RE, SIMPLE_ESC_RE, C1_RE, CONTROL_RE, MIN_EXACT_RESULTS, MAX_FALLBACK_TERMS, MAX_MERGED_RESULTS, HIDE_CURSOR, SHOW_CURSOR, CLEAR_DOWN, MOVE_UP, MOVE_TO_COL;
+var init_skills_find = __esm({
+  "src/vendor/skills-find.mjs"() {
+    "use strict";
+    env3 = process.env;
+    argv2 = process.argv;
+    isTTY2 = process.stdout.isTTY === true;
+    colorEnabled2 = !(env3.NO_COLOR || argv2.includes("--no-color")) && !!(env3.FORCE_COLOR || argv2.includes("--color") || env3.CI || isTTY2 && env3.TERM !== "dumb");
+    sgr = (code) => colorEnabled2 ? `\x1B[${code}m` : "";
+    RESET = sgr("0");
+    BOLD = sgr("1");
+    DIM = sgr("38;5;102");
+    TEXT = sgr("38;5;145");
+    CYAN = sgr("36");
+    SEARCH_API_BASE = process.env.SKILLS_API_URL || "https://skills.sh";
+    CSI_RE = /\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/g;
+    OSC_RE = /\x1b\][\s\S]*?(?:\x07|\x1b\\)/g;
+    DCS_PM_APC_RE = /\x1b[P^_][\s\S]*?(?:\x1b\\)/g;
+    SIMPLE_ESC_RE = /\x1b[\x20-\x7e]/g;
+    C1_RE = /[\x80-\x9f]/g;
+    CONTROL_RE = /[\x00-\x06\x07\x08\x0b\x0c\x0d-\x1a\x1c-\x1f\x7f]/g;
+    MIN_EXACT_RESULTS = 10;
+    MAX_FALLBACK_TERMS = 6;
+    MAX_MERGED_RESULTS = 25;
+    HIDE_CURSOR = "\x1B[?25l";
+    SHOW_CURSOR = "\x1B[?25h";
+    CLEAR_DOWN = "\x1B[J";
+    MOVE_UP = (n3) => `\x1B[${n3}A`;
+    MOVE_TO_COL = (n3) => `\x1B[${n3}G`;
+  }
+});
+
+// node_modules/fast-string-truncated-width/dist/utils.js
+var getCodePointsLength, isFullWidth, isWideNotCJKTNotEmoji;
+var init_utils = __esm({
+  "node_modules/fast-string-truncated-width/dist/utils.js"() {
+    getCodePointsLength = /* @__PURE__ */ (() => {
+      const SURROGATE_PAIR_RE = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+      return (input) => {
+        let surrogatePairsNr = 0;
+        SURROGATE_PAIR_RE.lastIndex = 0;
+        while (SURROGATE_PAIR_RE.test(input)) {
+          surrogatePairsNr += 1;
+        }
+        return input.length - surrogatePairsNr;
+      };
+    })();
+    isFullWidth = (x) => {
+      return x === 12288 || x >= 65281 && x <= 65376 || x >= 65504 && x <= 65510;
+    };
+    isWideNotCJKTNotEmoji = (x) => {
+      return x === 8987 || x === 9001 || x >= 12272 && x <= 12287 || x >= 12289 && x <= 12350 || x >= 12441 && x <= 12543 || x >= 12549 && x <= 12591 || x >= 12593 && x <= 12686 || x >= 12688 && x <= 12771 || x >= 12783 && x <= 12830 || x >= 12832 && x <= 12871 || x >= 12880 && x <= 19903 || x >= 65040 && x <= 65049 || x >= 65072 && x <= 65106 || x >= 65108 && x <= 65126 || x >= 65128 && x <= 65131 || x >= 127488 && x <= 127490 || x >= 127504 && x <= 127547 || x >= 127552 && x <= 127560 || x >= 131072 && x <= 196605 || x >= 196608 && x <= 262141;
+    };
+  }
+});
+
+// node_modules/fast-string-truncated-width/dist/index.js
+var ANSI_RE, CONTROL_RE2, CJKT_WIDE_RE, TAB_RE, EMOJI_RE, LATIN_RE, MODIFIER_RE, NO_TRUNCATION, getStringTruncatedWidth, dist_default;
+var init_dist = __esm({
+  "node_modules/fast-string-truncated-width/dist/index.js"() {
+    init_utils();
+    ANSI_RE = /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]|\u001b\]8;[^;]*;.*?(?:\u0007|\u001b\u005c)/y;
+    CONTROL_RE2 = /[\x00-\x08\x0A-\x1F\x7F-\x9F]{1,1000}/y;
+    CJKT_WIDE_RE = /(?:(?![\uFF61-\uFF9F\uFF00-\uFFEF])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Tangut}]){1,1000}/yu;
+    TAB_RE = /\t{1,1000}/y;
+    EMOJI_RE = new RegExp("[\\u{1F1E6}-\\u{1F1FF}]{2}|\\u{1F3F4}[\\u{E0061}-\\u{E007A}]{2}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]{1,3}\\u{E007F}|(?:\\p{Emoji}\\uFE0F\\u20E3?|\\p{Emoji_Modifier_Base}\\p{Emoji_Modifier}?|\\p{Emoji_Presentation})(?:\\u200D(?:\\p{Emoji_Modifier_Base}\\p{Emoji_Modifier}?|\\p{Emoji_Presentation}|\\p{Emoji}\\uFE0F\\u20E3?))*", "yu");
+    LATIN_RE = /(?:[\x20-\x7E\xA0-\xFF](?!\uFE0F)){1,1000}/y;
+    MODIFIER_RE = new RegExp("\\p{M}+", "gu");
+    NO_TRUNCATION = { limit: Infinity, ellipsis: "" };
+    getStringTruncatedWidth = (input, truncationOptions = {}, widthOptions = {}) => {
+      const LIMIT = truncationOptions.limit ?? Infinity;
+      const ELLIPSIS = truncationOptions.ellipsis ?? "";
+      const ELLIPSIS_WIDTH = truncationOptions?.ellipsisWidth ?? (ELLIPSIS ? getStringTruncatedWidth(ELLIPSIS, NO_TRUNCATION, widthOptions).width : 0);
+      const ANSI_WIDTH = 0;
+      const CONTROL_WIDTH = widthOptions.controlWidth ?? 0;
+      const TAB_WIDTH = widthOptions.tabWidth ?? 8;
+      const EMOJI_WIDTH = widthOptions.emojiWidth ?? 2;
+      const FULL_WIDTH_WIDTH = 2;
+      const REGULAR_WIDTH = widthOptions.regularWidth ?? 1;
+      const WIDE_WIDTH = widthOptions.wideWidth ?? FULL_WIDTH_WIDTH;
+      const PARSE_BLOCKS = [
+        [LATIN_RE, REGULAR_WIDTH],
+        [ANSI_RE, ANSI_WIDTH],
+        [CONTROL_RE2, CONTROL_WIDTH],
+        [TAB_RE, TAB_WIDTH],
+        [EMOJI_RE, EMOJI_WIDTH],
+        [CJKT_WIDE_RE, WIDE_WIDTH]
+      ];
+      let indexPrev = 0;
+      let index2 = 0;
+      let length = input.length;
+      let lengthExtra = 0;
+      let truncationEnabled = false;
+      let truncationIndex = length;
+      let truncationLimit = Math.max(0, LIMIT - ELLIPSIS_WIDTH);
+      let unmatchedStart = 0;
+      let unmatchedEnd = 0;
+      let width = 0;
+      let widthExtra = 0;
+      outer: while (true) {
+        if (unmatchedEnd > unmatchedStart || index2 >= length && index2 > indexPrev) {
+          const unmatched = input.slice(unmatchedStart, unmatchedEnd) || input.slice(indexPrev, index2);
+          lengthExtra = 0;
+          for (const char of unmatched.replaceAll(MODIFIER_RE, "")) {
+            const codePoint = char.codePointAt(0) || 0;
+            if (isFullWidth(codePoint)) {
+              widthExtra = FULL_WIDTH_WIDTH;
+            } else if (isWideNotCJKTNotEmoji(codePoint)) {
+              widthExtra = WIDE_WIDTH;
+            } else {
+              widthExtra = REGULAR_WIDTH;
+            }
+            if (width + widthExtra > truncationLimit) {
+              truncationIndex = Math.min(truncationIndex, Math.max(unmatchedStart, indexPrev) + lengthExtra);
+            }
+            if (width + widthExtra > LIMIT) {
+              truncationEnabled = true;
+              break outer;
+            }
+            lengthExtra += char.length;
+            width += widthExtra;
+          }
+          unmatchedStart = unmatchedEnd = 0;
+        }
+        if (index2 >= length) {
+          break outer;
+        }
+        for (let i2 = 0, l = PARSE_BLOCKS.length; i2 < l; i2++) {
+          const [BLOCK_RE, BLOCK_WIDTH] = PARSE_BLOCKS[i2];
+          BLOCK_RE.lastIndex = index2;
+          if (BLOCK_RE.test(input)) {
+            lengthExtra = BLOCK_RE === CJKT_WIDE_RE ? getCodePointsLength(input.slice(index2, BLOCK_RE.lastIndex)) : BLOCK_RE === EMOJI_RE ? 1 : BLOCK_RE.lastIndex - index2;
+            widthExtra = lengthExtra * BLOCK_WIDTH;
+            if (width + widthExtra > truncationLimit) {
+              truncationIndex = Math.min(truncationIndex, index2 + Math.floor((truncationLimit - width) / BLOCK_WIDTH));
+            }
+            if (width + widthExtra > LIMIT) {
+              truncationEnabled = true;
+              break outer;
+            }
+            width += widthExtra;
+            unmatchedStart = indexPrev;
+            unmatchedEnd = index2;
+            index2 = indexPrev = BLOCK_RE.lastIndex;
+            continue outer;
+          }
+        }
+        index2 += 1;
+      }
+      return {
+        width: truncationEnabled ? truncationLimit : width,
+        index: truncationEnabled ? truncationIndex : length,
+        truncated: truncationEnabled,
+        ellipsed: truncationEnabled && LIMIT >= ELLIPSIS_WIDTH
+      };
+    };
+    dist_default = getStringTruncatedWidth;
+  }
+});
+
+// node_modules/fast-string-width/dist/index.js
+var NO_TRUNCATION2, fastStringWidth, dist_default2;
+var init_dist2 = __esm({
+  "node_modules/fast-string-width/dist/index.js"() {
+    init_dist();
+    NO_TRUNCATION2 = {
+      limit: Infinity,
+      ellipsis: "",
+      ellipsisWidth: 0
+    };
+    fastStringWidth = (input, options2 = {}) => {
+      return dist_default(input, NO_TRUNCATION2, options2).width;
+    };
+    dist_default2 = fastStringWidth;
+  }
+});
+
+// node_modules/fast-wrap-ansi/lib/main.js
+function wrapAnsi(string, columns, options2) {
+  return String(string).normalize().split(CRLF_OR_LF).map((line) => exec(line, columns, options2)).join("\n");
+}
+var ESC, CSI, END_CODE, ANSI_ESCAPE_BELL, ANSI_CSI, ANSI_OSC, ANSI_SGR_TERMINATOR, ANSI_ESCAPE_LINK, GROUP_REGEX, getClosingCode, wrapAnsiCode, wrapAnsiHyperlink, wrapWord, stringVisibleTrimSpacesRight, exec, CRLF_OR_LF;
+var init_main = __esm({
+  "node_modules/fast-wrap-ansi/lib/main.js"() {
+    init_dist2();
+    ESC = "\x1B";
+    CSI = "\x9B";
+    END_CODE = 39;
+    ANSI_ESCAPE_BELL = "\x07";
+    ANSI_CSI = "[";
+    ANSI_OSC = "]";
+    ANSI_SGR_TERMINATOR = "m";
+    ANSI_ESCAPE_LINK = `${ANSI_OSC}8;;`;
+    GROUP_REGEX = new RegExp(`(?:\\${ANSI_CSI}(?<code>\\d+)m|\\${ANSI_ESCAPE_LINK}(?<uri>.*)${ANSI_ESCAPE_BELL})`, "y");
+    getClosingCode = (openingCode) => {
+      if (openingCode >= 30 && openingCode <= 37)
+        return 39;
+      if (openingCode >= 90 && openingCode <= 97)
+        return 39;
+      if (openingCode >= 40 && openingCode <= 47)
+        return 49;
+      if (openingCode >= 100 && openingCode <= 107)
+        return 49;
+      if (openingCode === 1 || openingCode === 2)
+        return 22;
+      if (openingCode === 3)
+        return 23;
+      if (openingCode === 4)
+        return 24;
+      if (openingCode === 7)
+        return 27;
+      if (openingCode === 8)
+        return 28;
+      if (openingCode === 9)
+        return 29;
+      if (openingCode === 0)
+        return 0;
+      return void 0;
+    };
+    wrapAnsiCode = (code) => `${ESC}${ANSI_CSI}${code}${ANSI_SGR_TERMINATOR}`;
+    wrapAnsiHyperlink = (url) => `${ESC}${ANSI_ESCAPE_LINK}${url}${ANSI_ESCAPE_BELL}`;
+    wrapWord = (rows2, word2, columns) => {
+      const characters = word2[Symbol.iterator]();
+      let isInsideEscape = false;
+      let isInsideLinkEscape = false;
+      let lastRow = rows2.at(-1);
+      let visible = lastRow === void 0 ? 0 : dist_default2(lastRow);
+      let currentCharacter = characters.next();
+      let nextCharacter = characters.next();
+      let rawCharacterIndex = 0;
+      while (!currentCharacter.done) {
+        const character = currentCharacter.value;
+        const characterLength = dist_default2(character);
+        if (visible + characterLength <= columns) {
+          rows2[rows2.length - 1] += character;
+        } else {
+          rows2.push(character);
+          visible = 0;
+        }
+        if (character === ESC || character === CSI) {
+          isInsideEscape = true;
+          isInsideLinkEscape = word2.startsWith(ANSI_ESCAPE_LINK, rawCharacterIndex + 1);
+        }
+        if (isInsideEscape) {
+          if (isInsideLinkEscape) {
+            if (character === ANSI_ESCAPE_BELL) {
+              isInsideEscape = false;
+              isInsideLinkEscape = false;
+            }
+          } else if (character === ANSI_SGR_TERMINATOR) {
+            isInsideEscape = false;
+          }
+        } else {
+          visible += characterLength;
+          if (visible === columns && !nextCharacter.done) {
+            rows2.push("");
+            visible = 0;
+          }
+        }
+        currentCharacter = nextCharacter;
+        nextCharacter = characters.next();
+        rawCharacterIndex += character.length;
+      }
+      lastRow = rows2.at(-1);
+      if (!visible && lastRow !== void 0 && lastRow.length && rows2.length > 1) {
+        rows2[rows2.length - 2] += rows2.pop();
+      }
+    };
+    stringVisibleTrimSpacesRight = (string) => {
+      const words = string.split(" ");
+      let last = words.length;
+      while (last) {
+        if (dist_default2(words[last - 1])) {
+          break;
+        }
+        last--;
+      }
+      if (last === words.length) {
+        return string;
+      }
+      return words.slice(0, last).join(" ") + words.slice(last).join("");
+    };
+    exec = (string, columns, options2 = {}) => {
+      if (options2.trim !== false && string.trim() === "") {
+        return "";
+      }
+      let returnValue = "";
+      let escapeCode;
+      let escapeUrl;
+      const words = string.split(" ");
+      let rows2 = [""];
+      let rowLength = 0;
+      for (let index2 = 0; index2 < words.length; index2++) {
+        const word2 = words[index2];
+        if (options2.trim !== false) {
+          const row = rows2.at(-1) ?? "";
+          const trimmed = row.trimStart();
+          if (row.length !== trimmed.length) {
+            rows2[rows2.length - 1] = trimmed;
+            rowLength = dist_default2(trimmed);
+          }
+        }
+        if (index2 !== 0) {
+          if (rowLength >= columns && (options2.wordWrap === false || options2.trim === false)) {
+            rows2.push("");
+            rowLength = 0;
+          }
+          if (rowLength || options2.trim === false) {
+            rows2[rows2.length - 1] += " ";
+            rowLength++;
+          }
+        }
+        const wordLength = dist_default2(word2);
+        if (options2.hard && wordLength > columns) {
+          const remainingColumns = columns - rowLength;
+          const breaksStartingThisLine = 1 + Math.floor((wordLength - remainingColumns - 1) / columns);
+          const breaksStartingNextLine = Math.floor((wordLength - 1) / columns);
+          if (breaksStartingNextLine < breaksStartingThisLine) {
+            rows2.push("");
+          }
+          wrapWord(rows2, word2, columns);
+          rowLength = dist_default2(rows2.at(-1) ?? "");
+          continue;
+        }
+        if (rowLength + wordLength > columns && rowLength && wordLength) {
+          if (options2.wordWrap === false && rowLength < columns) {
+            wrapWord(rows2, word2, columns);
+            rowLength = dist_default2(rows2.at(-1) ?? "");
+            continue;
+          }
+          rows2.push("");
+          rowLength = 0;
+        }
+        if (rowLength + wordLength > columns && options2.wordWrap === false) {
+          wrapWord(rows2, word2, columns);
+          rowLength = dist_default2(rows2.at(-1) ?? "");
+          continue;
+        }
+        rows2[rows2.length - 1] += word2;
+        rowLength += wordLength;
+      }
+      if (options2.trim !== false) {
+        rows2 = rows2.map((row) => stringVisibleTrimSpacesRight(row));
+      }
+      const preString = rows2.join("\n");
+      let inSurrogate = false;
+      for (let i2 = 0; i2 < preString.length; i2++) {
+        const character = preString[i2];
+        returnValue += character;
+        if (!inSurrogate) {
+          inSurrogate = character >= "\uD800" && character <= "\uDBFF";
+          if (inSurrogate) {
+            continue;
+          }
+        } else {
+          inSurrogate = false;
+        }
+        if (character === ESC || character === CSI) {
+          GROUP_REGEX.lastIndex = i2 + 1;
+          const groupsResult = GROUP_REGEX.exec(preString);
+          const groups = groupsResult?.groups;
+          if (groups?.code !== void 0) {
+            const code = Number.parseFloat(groups.code);
+            escapeCode = code === END_CODE ? void 0 : code;
+          } else if (groups?.uri !== void 0) {
+            escapeUrl = groups.uri.length === 0 ? void 0 : groups.uri;
+          }
+        }
+        if (preString[i2 + 1] === "\n") {
+          if (escapeUrl) {
+            returnValue += wrapAnsiHyperlink("");
+          }
+          const closingCode = escapeCode ? getClosingCode(escapeCode) : void 0;
+          if (escapeCode && closingCode) {
+            returnValue += wrapAnsiCode(closingCode);
+          }
+        } else if (character === "\n") {
+          if (escapeCode && getClosingCode(escapeCode)) {
+            returnValue += wrapAnsiCode(escapeCode);
+          }
+          if (escapeUrl) {
+            returnValue += wrapAnsiHyperlink(escapeUrl);
+          }
+        }
+      }
+      return returnValue;
+    };
+    CRLF_OR_LF = /\r?\n/;
+  }
+});
+
+// node_modules/sisteransi/dist/index.js
+var ESC2, CSI2, cursor, erase, clear2;
+var init_dist3 = __esm({
+  "node_modules/sisteransi/dist/index.js"() {
+    ESC2 = "\x1B";
+    CSI2 = `${ESC2}[`;
+    cursor = {
+      to(x, y) {
+        if (!y)
+          return `${CSI2}${x + 1}G`;
+        return `${CSI2}${y + 1};${x + 1}H`;
+      },
+      move(x, y) {
+        let ret = "";
+        if (x < 0)
+          ret += `${CSI2}${-x}D`;
+        else if (x > 0)
+          ret += `${CSI2}${x}C`;
+        if (y < 0)
+          ret += `${CSI2}${-y}A`;
+        else if (y > 0)
+          ret += `${CSI2}${y}B`;
+        return ret;
+      },
+      up: (count3 = 1) => `${CSI2}${count3}A`,
+      down: (count3 = 1) => `${CSI2}${count3}B`,
+      forward: (count3 = 1) => `${CSI2}${count3}C`,
+      backward: (count3 = 1) => `${CSI2}${count3}D`,
+      nextLine: (count3 = 1) => `${CSI2}E`.repeat(count3),
+      prevLine: (count3 = 1) => `${CSI2}F`.repeat(count3),
+      left: `${CSI2}G`,
+      hide: `${CSI2}?25l`,
+      show: `${CSI2}?25h`,
+      save: `${ESC2}7`,
+      restore: `${ESC2}8`
+    };
+    erase = {
+      screen: `${CSI2}2J`,
+      up: (count3 = 1) => `${CSI2}1J`.repeat(count3),
+      down: (count3 = 1) => `${CSI2}J`.repeat(count3),
+      line: `${CSI2}2K`,
+      lineEnd: `${CSI2}K`,
+      lineStart: `${CSI2}1K`,
+      lines(count3) {
+        let clear3 = "";
+        for (let i2 = 0; i2 < count3; i2++)
+          clear3 += this.line + (i2 < count3 - 1 ? cursor.up() : "");
+        if (count3)
+          clear3 += cursor.left;
+        return clear3;
+      }
+    };
+    clear2 = {
+      screen: `${ESC2}c`
+    };
+  }
+});
+
+// node_modules/@clack/core/dist/index.mjs
+import { styleText } from "node:util";
+import { stdout, stdin } from "node:process";
+import * as f$1 from "node:readline";
+import f__default from "node:readline";
+import { ReadStream } from "node:tty";
+function findCursor(o, s, l) {
+  if (!l.some((r2) => !r2.disabled))
+    return o;
+  const t2 = o + s, n3 = Math.max(l.length - 1, 0), e = t2 < 0 ? n3 : t2 > n3 ? 0 : t2;
+  return l[e]?.disabled ? findCursor(e, s < 0 ? -1 : 1, l) : e;
+}
+function isAccessible(n3) {
+  if (n3 !== void 0) return n3;
+  if (settings.accessible !== void 0) return settings.accessible;
+  const e = process.env.ACCESSIBLE;
+  return e !== void 0 && e !== "" && e !== "0" && e !== "false";
+}
+function isActionKey(n3, e) {
+  if (typeof n3 == "string")
+    return settings.aliases.get(n3) === e;
+  for (const s of n3)
+    if (s !== void 0 && isActionKey(s, e))
+      return true;
+  return false;
+}
+function diffLines(i2, s) {
+  if (i2 === s) return;
+  const e = i2.split(`
+`), t2 = s.split(`
+`), r2 = Math.max(e.length, t2.length), f = [];
+  for (let n3 = 0; n3 < r2; n3++)
+    e[n3] !== t2[n3] && f.push(n3);
+  return {
+    lines: f,
+    numLinesBefore: e.length,
+    numLinesAfter: t2.length,
+    numLines: r2
+  };
+}
+function setRawMode(e, r2) {
+  const o = e;
+  o.isTTY && o.setRawMode(r2);
+}
+function block({
+  input: e = stdin,
+  output: r2 = stdout,
+  overwrite: o = true,
+  hideCursor: n3 = true
+} = {}) {
+  const s = f$1.createInterface({
+    input: e,
+    output: r2,
+    prompt: "",
+    tabSize: 1
+  });
+  f$1.emitKeypressEvents(e, s), e instanceof ReadStream && e.isTTY && e.setRawMode(true);
+  const t2 = (l, { name: i2, sequence: p }) => {
+    const w = String(l);
+    if (isActionKey([w, i2, p], "cancel")) {
+      n3 && r2.write(cursor.show), process.exit(0);
+      return;
+    }
+    if (!o) return;
+    const c3 = i2 === "return" ? 0 : -1, a2 = i2 === "return" ? -1 : 0;
+    f$1.moveCursor(r2, c3, a2, () => {
+      f$1.clearLine(r2, 1, () => {
+        e.once("keypress", t2);
+      });
+    });
+  };
+  return n3 && r2.write(cursor.hide), e.once("keypress", t2), () => {
+    e.off("keypress", t2), n3 && r2.write(cursor.show), e instanceof ReadStream && e.isTTY && !R && e.setRawMode(false), s.terminal = false, s.close();
+  };
+}
+function wrapTextWithPrefix(e, r2, o, n3 = o, s = o, t2) {
+  const l = getColumns(e ?? stdout), i2 = dist_default2(o);
+  return wrapAnsi(r2, l - i2, {
+    hard: true,
+    trim: false
+  }).split(`
+`).map((c3, a2, g2) => {
+    const m2 = t2 ? t2(c3, a2) : c3;
+    return a2 === 0 ? `${n3}${m2}` : a2 === g2.length - 1 ? `${s}${m2}` : `${o}${m2}`;
+  }).join(`
+`);
+}
+function runValidation(e, a2) {
+  if ("~standard" in e) {
+    const n3 = e["~standard"].validate(a2);
+    return n3 instanceof Promise ? n3.then((r2) => r2.issues?.at(0)?.message) : n3.issues?.at(0)?.message;
+  }
+  return e(a2);
+}
+function p$1(l, e) {
+  if (l === void 0 || e.length === 0)
+    return 0;
+  const i2 = e.findIndex((s) => s.value === l);
+  return i2 !== -1 ? i2 : 0;
+}
+function m(l, e) {
+  return (e.label ?? String(e.value)).toLowerCase().includes(l.toLowerCase());
+}
+function g(l, e) {
+  if (e)
+    return l ? e : e[0];
+}
+var a$1, t, settings, R, CANCEL_SYMBOL, getColumns, getRows, C$1, T$1, r, n$1, n2;
+var init_dist4 = __esm({
+  "node_modules/@clack/core/dist/index.mjs"() {
+    init_main();
+    init_dist3();
+    init_dist2();
+    a$1 = ["up", "down", "left", "right", "space", "enter", "cancel"];
+    t = [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December"
+    ];
+    settings = {
+      actions: new Set(a$1),
+      aliases: /* @__PURE__ */ new Map([
+        // vim support
+        ["k", "up"],
+        ["j", "down"],
+        ["h", "left"],
+        ["l", "right"],
+        ["", "cancel"],
+        // opinionated defaults!
+        ["escape", "cancel"]
+      ]),
+      messages: {
+        cancel: "Canceled",
+        error: "Something went wrong"
+      },
+      withGuide: true,
+      accessible: void 0,
+      date: {
+        monthNames: [...t],
+        messages: {
+          required: "Please enter a valid date",
+          invalidMonth: "There are only 12 months in a year",
+          invalidDay: (n3, e) => `There are only ${n3} days in ${e}`,
+          afterMin: (n3) => `Date must be on or after ${n3.toISOString().slice(0, 10)}`,
+          beforeMax: (n3) => `Date must be on or before ${n3.toISOString().slice(0, 10)}`
+        }
+      }
+    };
+    R = globalThis.process.platform.startsWith("win");
+    CANCEL_SYMBOL = /* @__PURE__ */ Symbol("clack:cancel");
+    getColumns = (e) => "columns" in e && typeof e.columns == "number" ? e.columns : 80;
+    getRows = (e) => "rows" in e && typeof e.rows == "number" ? e.rows : 20;
+    C$1 = class C {
+      input;
+      output;
+      _abortSignal;
+      rl;
+      opts;
+      _render;
+      _track = false;
+      _prevFrame = "";
+      _subscribers = /* @__PURE__ */ new Map();
+      _cursor = 0;
+      state = "initial";
+      error = "";
+      value;
+      userInput = "";
+      /**
+       * Whether accessible (static, screen-reader friendly) output is enabled for
+       * this prompt, resolved from the `accessible` option, the global setting,
+       * and the `ACCESSIBLE` env var.
+       */
+      get accessible() {
+        return isAccessible(this.opts.accessible);
+      }
+      constructor(t2, e = true) {
+        const { input: i2 = stdin, output: s = stdout, render: r2, signal: n3, ...o } = t2;
+        this.opts = o, this.onKeypress = this.onKeypress.bind(this), this.close = this.close.bind(this), this.render = this.render.bind(this), this._render = r2.bind(this), this._track = e, this._abortSignal = n3, this.input = i2, this.output = s;
+      }
+      /**
+       * Unsubscribe all listeners
+       */
+      unsubscribe() {
+        this._subscribers.clear();
+      }
+      /**
+       * Set a subscriber with opts
+       * @param event - The event name
+       */
+      setSubscriber(t2, e) {
+        const i2 = this._subscribers.get(t2) ?? [];
+        i2.push(e), this._subscribers.set(t2, i2);
+      }
+      /**
+       * Subscribe to an event
+       * @param event - The event name
+       * @param cb - The callback
+       */
+      on(t2, e) {
+        this.setSubscriber(t2, { cb: e });
+      }
+      /**
+       * Subscribe to an event once
+       * @param event - The event name
+       * @param cb - The callback
+       */
+      once(t2, e) {
+        this.setSubscriber(t2, { cb: e, once: true });
+      }
+      /**
+       * Emit an event with data
+       * @param event - The event name
+       * @param data - The data to pass to the callback
+       */
+      emit(t2, ...e) {
+        const i2 = this._subscribers.get(t2) ?? [], s = [];
+        for (const r2 of i2)
+          r2.cb(...e), r2.once && s.push(() => i2.splice(i2.indexOf(r2), 1));
+        for (const r2 of s)
+          r2();
+      }
+      prompt() {
+        return new Promise((t2) => {
+          if (this._abortSignal) {
+            if (this._abortSignal.aborted)
+              return this.state = "cancel", this.close(), t2(CANCEL_SYMBOL);
+            this._abortSignal.addEventListener(
+              "abort",
+              () => {
+                this.state = "cancel", this.close();
+              },
+              { once: true }
+            );
+          }
+          this.rl = f__default.createInterface({
+            input: this.input,
+            tabSize: 2,
+            prompt: "",
+            escapeCodeTimeout: 50,
+            terminal: true
+          }), this.rl.prompt(), this.opts.initialUserInput !== void 0 && this._setUserInput(this.opts.initialUserInput, true), this.input.on("keypress", this.onKeypress), setRawMode(this.input, true), this.output.on("resize", this.render), this.render(), this.once("submit", () => {
+            this.output.write(cursor.show), this.output.off("resize", this.render), setRawMode(this.input, false), t2(this.value);
+          }), this.once("cancel", () => {
+            this.output.write(cursor.show), this.output.off("resize", this.render), setRawMode(this.input, false), t2(CANCEL_SYMBOL);
+          });
+        });
+      }
+      _isActionKey(t2, e) {
+        return t2 === "	";
+      }
+      _shouldSubmit(t2, e) {
+        return true;
+      }
+      _setValue(t2) {
+        this.value = t2, this.emit("value", this.value);
+      }
+      _setUserInput(t2, e) {
+        this.userInput = t2 ?? "", this.emit("userInput", this.userInput), e && this._track && this.rl && (this.rl.write(this.userInput), this._cursor = this.rl.cursor);
+      }
+      _clearUserInput() {
+        this.rl?.write(null, { ctrl: true, name: "u" }), this._setUserInput("");
+      }
+      async onKeypress(t2, e) {
+        if (this.state !== "validating") {
+          if (this._track && e.name !== "return" && (e.name && this._isActionKey(t2, e) && this.rl?.write(null, { ctrl: true, name: "h" }), this._cursor = this.rl?.cursor ?? 0, this._setUserInput(this.rl?.line)), this.state === "error" && (this.state = "active"), e?.name && (!this._track && settings.aliases.has(e.name) && this.emit("cursor", settings.aliases.get(e.name)), settings.actions.has(e.name) && this.emit("cursor", e.name)), t2 && (t2.toLowerCase() === "y" || t2.toLowerCase() === "n") && this.emit("confirm", t2.toLowerCase() === "y"), this.emit("key", t2, e), e?.name === "return" && this._shouldSubmit(t2, e)) {
+            if (this.opts.validate) {
+              const i2 = runValidation(this.opts.validate, this.value);
+              let s;
+              i2 instanceof Promise ? (this.state = "validating", this.render(), s = await i2) : s = i2, s && (this.error = s instanceof Error ? s.message : s, this.state = "error", this.rl?.write(this.userInput));
+            }
+            this.state !== "error" && (this.state = "submit");
+          }
+          isActionKey([t2, e?.name, e?.sequence], "cancel") && (this.state = "cancel"), (this.state === "submit" || this.state === "cancel") && this.emit("finalize"), this.render(), (this.state === "submit" || this.state === "cancel") && this.close();
+        }
+      }
+      close() {
+        this.input.unpipe(), this.input.removeListener("keypress", this.onKeypress), this.output.write(`
+`), setRawMode(this.input, false), this.rl?.close(), this.rl = void 0, this.emit(`${this.state}`, this.value), this.unsubscribe();
+      }
+      restoreCursor() {
+        const t2 = wrapAnsi(this._prevFrame, getColumns(this.output), { hard: true, trim: false }).split(`
+`).length - 1;
+        this.output.write(cursor.move(-999, t2 * -1));
+      }
+      render() {
+        const t2 = wrapAnsi(this._render(this) ?? "", getColumns(this.output), {
+          hard: true,
+          trim: false
+        });
+        if (t2 !== this._prevFrame) {
+          if (this.state === "initial")
+            this.output.write(cursor.hide);
+          else {
+            const e = diffLines(this._prevFrame, t2), i2 = getRows(this.output);
+            if (this.restoreCursor(), e) {
+              const s = Math.max(0, e.numLinesAfter - i2), r2 = Math.max(0, e.numLinesBefore - i2);
+              let n3 = e.lines.find((o) => o >= s);
+              if (n3 === void 0) {
+                this._prevFrame = t2;
+                return;
+              }
+              if (e.lines.length === 1) {
+                this.output.write(cursor.move(0, n3 - r2)), this.output.write(erase.lines(1));
+                const o = t2.split(`
+`);
+                this.output.write(o[n3]), this._prevFrame = t2, this.output.write(cursor.move(0, o.length - n3 - 1));
+                return;
+              } else if (e.lines.length > 1) {
+                if (s < r2)
+                  n3 = s;
+                else {
+                  const h2 = n3 - r2;
+                  h2 > 0 && this.output.write(cursor.move(0, h2));
+                }
+                this.output.write(erase.down());
+                const m2 = t2.split(`
+`).slice(n3);
+                this.output.write(m2.join(`
+`)), this._prevFrame = t2;
+                return;
+              }
+            }
+            this.output.write(erase.down());
+          }
+          this.output.write(t2), this.state === "initial" && (this.state = "active"), this._prevFrame = t2;
+        }
+      }
+    };
+    T$1 = class T extends C$1 {
+      filteredOptions;
+      multiple;
+      isNavigating = false;
+      selectedValues = [];
+      focusedValue;
+      #e = 0;
+      #s = "";
+      #t;
+      #i;
+      #n;
+      #l;
+      get cursor() {
+        return this.#e;
+      }
+      get userInputWithCursor() {
+        if (!this.userInput)
+          return styleText(["inverse", "hidden"], "_");
+        if (this._cursor >= this.userInput.length)
+          return `${this.userInput}\u2588`;
+        const e = this.userInput.slice(0, this.cursor), t2 = this.userInput.slice(this.cursor, this.cursor + 1), i2 = this.userInput.slice(this.cursor + 1);
+        return `${e}${styleText("inverse", t2)}${i2}`;
+      }
+      get options() {
+        return typeof this.#i == "function" ? this.#i() : this.#i;
+      }
+      constructor(e) {
+        super(e), this.#i = e.options, this.#n = e.placeholder, this.#l = e.completeOnTab === true;
+        const t2 = this.options;
+        this.filteredOptions = [...t2], this.multiple = e.multiple === true, this.#t = typeof e.options == "function" ? e.filter : e.filter ?? m;
+        let i2;
+        if (e.initialValue && Array.isArray(e.initialValue) ? this.multiple ? i2 = e.initialValue : i2 = e.initialValue.slice(0, 1) : !this.multiple && this.options.length > 0 && (i2 = [this.options[0]?.value]), i2)
+          for (const s of i2) {
+            const n3 = t2.findIndex((r2) => r2.value === s);
+            n3 !== -1 && (this.toggleSelected(s), this.#e = n3);
+          }
+        this.focusedValue = this.options[this.#e]?.value, this.on("key", (s, n3) => this.#u(s, n3)), this.on("userInput", (s) => this.#o(s));
+      }
+      _isActionKey(e, t2) {
+        return e === "	" || this.multiple && this.isNavigating && t2.name === "space" && e !== void 0 && e !== "";
+      }
+      #u(e, t2) {
+        const i2 = t2.name === "up", s = t2.name === "down", n3 = t2.name === "return", r2 = this.userInput === "" || this.userInput === "	", u3 = this.#n, d = this.options, c3 = u3 !== void 0 && u3 !== "" && d.some(
+          (o) => !o.disabled && (this.#t ? this.#t(u3, o) : true)
+        );
+        if (t2.name === "tab" && r2 && c3) {
+          this.userInput === "	" && this._clearUserInput(), this._setUserInput(u3, true), this.isNavigating = false;
+          return;
+        }
+        if (t2.name === "tab" && this.#l && !this.multiple && this.focusedValue !== void 0) {
+          const o = String(this.focusedValue);
+          this._clearUserInput(), this._setUserInput(o, true), this.isNavigating = false;
+          return;
+        }
+        i2 || s ? (this.#e = findCursor(this.#e, i2 ? -1 : 1, this.filteredOptions), this.focusedValue = this.filteredOptions[this.#e]?.value, this.multiple || (this.selectedValues = [this.focusedValue]), this.isNavigating = true) : n3 ? this.value = g(this.multiple, this.selectedValues) : this.multiple ? this.focusedValue !== void 0 && (t2.name === "tab" || this.isNavigating && t2.name === "space") ? this.toggleSelected(this.focusedValue) : this.isNavigating = false : (this.focusedValue && (this.selectedValues = [this.focusedValue]), this.isNavigating = false);
+      }
+      deselectAll() {
+        this.selectedValues = [];
+      }
+      toggleSelected(e) {
+        this.filteredOptions.length !== 0 && (this.multiple ? this.selectedValues.includes(e) ? this.selectedValues = this.selectedValues.filter((t2) => t2 !== e) : this.selectedValues = [...this.selectedValues, e] : this.selectedValues = [e]);
+      }
+      #o(e) {
+        if (e !== this.#s) {
+          this.#s = e;
+          const t2 = this.options;
+          e && this.#t ? this.filteredOptions = t2.filter((n3) => this.#t?.(e, n3)) : this.filteredOptions = [...t2];
+          const i2 = p$1(this.focusedValue, this.filteredOptions);
+          this.#e = findCursor(i2, 0, this.filteredOptions);
+          const s = this.filteredOptions[this.#e];
+          s && !s.disabled ? this.focusedValue = s.value : this.focusedValue = void 0, this.multiple || (this.focusedValue !== void 0 ? this.toggleSelected(this.focusedValue) : this.deselectAll());
+        }
+      }
+    };
+    r = class extends C$1 {
+      get cursor() {
+        return this.value ? 0 : 1;
+      }
+      get _value() {
+        return this.cursor === 0;
+      }
+      constructor(t2) {
+        super(t2, false), this.value = !!t2.initialValue, this.on("userInput", () => {
+          this.value = this._value;
+        }), this.on("confirm", (i2) => {
+          this.output.write(cursor.move(0, -1)), this.value = i2, this.state = "submit", this.close();
+        }), this.on("cursor", () => {
+          this.value = !this.value;
+        });
+      }
+    };
+    n$1 = class n extends C$1 {
+      options;
+      cursor = 0;
+      get _selectedValue() {
+        return this.options[this.cursor];
+      }
+      changeValue() {
+        const e = this._selectedValue;
+        this.value = e === void 0 ? void 0 : e.value;
+      }
+      constructor(e) {
+        super(e, false), this.options = e.options;
+        const o = this.options.findIndex(({ value: s }) => s === e.initialValue), t2 = o === -1 ? 0 : o;
+        this.cursor = this.options[t2]?.disabled ? findCursor(t2, 1, this.options) : t2, this.changeValue(), this.on("cursor", (s) => {
+          switch (s) {
+            case "left":
+            case "up":
+              this.cursor = findCursor(this.cursor, -1, this.options);
+              break;
+            case "down":
+            case "right":
+              this.cursor = findCursor(this.cursor, 1, this.options);
+              break;
+          }
+          this.changeValue();
+        });
+      }
+    };
+    n2 = class extends C$1 {
+      get userInputWithCursor() {
+        if (this.state === "submit")
+          return this.userInput;
+        const t2 = this.userInput;
+        if (this.cursor >= t2.length)
+          return `${this.userInput}\u2588`;
+        const r2 = t2.slice(0, this.cursor), s = t2.slice(this.cursor, this.cursor + 1), e = t2.slice(this.cursor + 1);
+        return `${r2}${styleText("inverse", s)}${e}`;
+      }
+      get cursor() {
+        return this._cursor;
+      }
+      constructor(t2) {
+        super({
+          ...t2,
+          initialUserInput: t2.initialUserInput ?? t2.initialValue
+        }), this.on("userInput", (r2) => {
+          this._setValue(r2);
+        }), this.on("finalize", () => {
+          this.value || (this.value = t2.defaultValue), this.value === void 0 && (this.value = "");
+        });
+      }
+    };
+  }
+});
+
+// node_modules/@clack/prompts/dist/index.mjs
+import { styleText as styleText2, stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
+import process$1 from "node:process";
+function isUnicodeSupported() {
+  if (process$1.platform !== "win32") {
+    return process$1.env.TERM !== "linux";
+  }
+  return Boolean(process$1.env.CI) || Boolean(process$1.env.WT_SESSION) || Boolean(process$1.env.TERMINUS_SUBLIME) || process$1.env.ConEmuTask === "{cmd::Cmder}" || process$1.env.TERM_PROGRAM === "Terminus-Sublime" || process$1.env.TERM_PROGRAM === "vscode" || process$1.env.TERM === "xterm-256color" || process$1.env.TERM === "alacritty" || process$1.env.TERMINAL_EMULATOR === "JetBrains-JediTerm";
+}
+function formatInstructionFooter(e, o, r2) {
+  const s = r2 ? `${styleText2("cyan", S_BAR2)}  ` : "", n3 = wrapTextWithPrefix(e, o.join(" \u2022 "), s).split(`
+`);
+  return r2 && n3.push(styleText2("cyan", S_BAR_END)), n3;
+}
+function E(t2) {
+  return t2.label ?? String(t2.value ?? "");
+}
+function P(t2, c3) {
+  if (!t2)
+    return true;
+  const n3 = (c3.label ?? String(c3.value ?? "")).toLowerCase(), i2 = (c3.hint ?? "").toLowerCase(), r2 = String(c3.value).toLowerCase(), o = t2.toLowerCase();
+  return n3.includes(o) || i2.includes(o) || r2.includes(o);
+}
+function j(t2, c3) {
+  const n3 = [];
+  for (const i2 of c3)
+    t2.includes(i2.value) && n3.push(i2);
+  return n3;
+}
+var unicode, isCI, unicodeOr, S_STEP_ACTIVE2, S_STEP_CANCEL2, S_STEP_ERROR, S_STEP_SUBMIT2, S_BAR_START, S_BAR2, S_BAR_END, S_BAR_START_RIGHT, S_BAR_END_RIGHT, S_RADIO_ACTIVE2, S_RADIO_INACTIVE2, S_CHECKBOX_ACTIVE, S_CHECKBOX_SELECTED, S_CHECKBOX_INACTIVE, S_PASSWORD_MASK, S_BAR_H2, S_CORNER_TOP_RIGHT, S_CONNECT_LEFT, S_CORNER_BOTTOM_RIGHT, S_CORNER_BOTTOM_LEFT, S_CORNER_TOP_LEFT, S_INFO, S_SUCCESS, S_WARN, S_ERROR, symbol, symbolBar, E$1, limitOptions, autocomplete, confirm, MULTISELECT_INSTRUCTIONS, log, cancel, intro, outro, W, C2, note, Y, Z, spinner, u2, SELECT_INSTRUCTIONS, c2, select, i, text;
+var init_dist5 = __esm({
+  "node_modules/@clack/prompts/dist/index.mjs"() {
+    init_dist4();
+    init_dist4();
+    init_main();
+    init_dist2();
+    init_dist3();
+    unicode = isUnicodeSupported();
+    isCI = () => process.env.CI === "true";
+    unicodeOr = (e, o) => unicode ? e : o;
+    S_STEP_ACTIVE2 = unicodeOr("\u25C6", "*");
+    S_STEP_CANCEL2 = unicodeOr("\u25A0", "x");
+    S_STEP_ERROR = unicodeOr("\u25B2", "x");
+    S_STEP_SUBMIT2 = unicodeOr("\u25C7", "o");
+    S_BAR_START = unicodeOr("\u250C", "T");
+    S_BAR2 = unicodeOr("\u2502", "|");
+    S_BAR_END = unicodeOr("\u2514", "\u2014");
+    S_BAR_START_RIGHT = unicodeOr("\u2510", "T");
+    S_BAR_END_RIGHT = unicodeOr("\u2518", "\u2014");
+    S_RADIO_ACTIVE2 = unicodeOr("\u25CF", ">");
+    S_RADIO_INACTIVE2 = unicodeOr("\u25CB", " ");
+    S_CHECKBOX_ACTIVE = unicodeOr("\u25FB", "[\u2022]");
+    S_CHECKBOX_SELECTED = unicodeOr("\u25FC", "[+]");
+    S_CHECKBOX_INACTIVE = unicodeOr("\u25FB", "[ ]");
+    S_PASSWORD_MASK = unicodeOr("\u25AA", "\u2022");
+    S_BAR_H2 = unicodeOr("\u2500", "-");
+    S_CORNER_TOP_RIGHT = unicodeOr("\u256E", "+");
+    S_CONNECT_LEFT = unicodeOr("\u251C", "+");
+    S_CORNER_BOTTOM_RIGHT = unicodeOr("\u256F", "+");
+    S_CORNER_BOTTOM_LEFT = unicodeOr("\u2570", "+");
+    S_CORNER_TOP_LEFT = unicodeOr("\u256D", "+");
+    S_INFO = unicodeOr("\u25CF", "\u2022");
+    S_SUCCESS = unicodeOr("\u25C6", "*");
+    S_WARN = unicodeOr("\u25B2", "!");
+    S_ERROR = unicodeOr("\u25A0", "x");
+    symbol = (e) => {
+      switch (e) {
+        case "initial":
+        case "active":
+          return styleText2("cyan", S_STEP_ACTIVE2);
+        case "cancel":
+          return styleText2("red", S_STEP_CANCEL2);
+        case "error":
+          return styleText2("yellow", S_STEP_ERROR);
+        case "submit":
+          return styleText2("green", S_STEP_SUBMIT2);
+        case "validating":
+          return styleText2("dim", S_STEP_ACTIVE2);
+      }
+    };
+    symbolBar = (e) => {
+      switch (e) {
+        case "initial":
+        case "active":
+          return styleText2("cyan", S_BAR2);
+        case "cancel":
+          return styleText2("red", S_BAR2);
+        case "error":
+          return styleText2("yellow", S_BAR2);
+        case "submit":
+          return styleText2("green", S_BAR2);
+      }
+    };
+    E$1 = (l, e, w, p, b, C3 = false) => {
+      let r2 = e, O = 0;
+      if (C3)
+        for (let i2 = p - 1; i2 >= w; i2--) {
+          const m2 = l[i2];
+          if (m2 && (r2 -= m2.length), O++, r2 <= b) break;
+        }
+      else
+        for (let i2 = w; i2 < p; i2++) {
+          const m2 = l[i2];
+          if (m2 && (r2 -= m2.length), O++, r2 <= b) break;
+        }
+      return { lineCount: r2, removals: O };
+    };
+    limitOptions = ({
+      cursor: l,
+      options: e,
+      style: w,
+      output: p = process.stdout,
+      maxItems: b = Number.POSITIVE_INFINITY,
+      columnPadding: C3 = 0,
+      rowPadding: r2 = 4
+    }) => {
+      const i2 = getColumns(p) - C3, m2 = getRows(p), M = styleText2("dim", "..."), v = Math.max(m2 - r2, 0), a2 = Math.max(Math.min(b, v), 5);
+      let f = 0;
+      l >= a2 - 3 && (f = Math.max(
+        Math.min(l - a2 + 3, e.length - a2),
+        0
+      ));
+      let d = a2 < e.length && f > 0, c3 = a2 < e.length && f + a2 < e.length;
+      const I = Math.min(
+        f + a2,
+        e.length
+      ), s = [];
+      let g2 = 0;
+      d && g2++, c3 && g2++;
+      const T2 = f + (d ? 1 : 0), W2 = I - (c3 ? 1 : 0);
+      for (let t2 = T2; t2 < W2; t2++) {
+        const n3 = e[t2], o = n3 !== void 0 ? w(n3, t2 === l) : "", h2 = wrapAnsi(o, i2, {
+          hard: true,
+          trim: false
+        }).split(`
+`);
+        s.push(h2), g2 += h2.length;
+      }
+      if (g2 > v) {
+        let t2 = 0, n3 = 0, o = g2;
+        const h2 = l - T2;
+        let u3 = v;
+        const L = () => E$1(s, o, 0, h2, u3), y = () => E$1(
+          s,
+          o,
+          h2 + 1,
+          s.length,
+          u3,
+          true
+        );
+        d ? ({ lineCount: o, removals: t2 } = L(), o > u3 && (c3 || (u3 -= 1), { lineCount: o, removals: n3 } = y())) : (c3 || (u3 -= 1), { lineCount: o, removals: n3 } = y(), o > u3 && (u3 -= 1, { lineCount: o, removals: t2 } = L())), t2 > 0 && (d = true, s.splice(0, t2)), n3 > 0 && (c3 = true, s.splice(s.length - n3, n3));
+      }
+      const x = [];
+      d && x.push(M);
+      for (const t2 of s)
+        for (const n3 of t2)
+          x.push(n3);
+      return c3 && x.push(M), x;
+    };
+    autocomplete = (t2) => new T$1({
+      options: t2.options,
+      initialValue: t2.initialValue !== void 0 ? [t2.initialValue] : void 0,
+      initialUserInput: t2.initialUserInput,
+      placeholder: t2.placeholder,
+      completeOnTab: t2.completeOnTab,
+      filter: t2.filter ?? ((n3, i2) => P(n3, i2)),
+      signal: t2.signal,
+      input: t2.input,
+      output: t2.output,
+      validate: t2.validate,
+      render() {
+        const n3 = t2.withGuide ?? settings.withGuide, i2 = n3 ? [`${styleText2("gray", S_BAR2)}`, `${symbol(this.state)}  ${t2.message}`] : [`${symbol(this.state)}  ${t2.message}`], r2 = this.userInput, o = this.options, m2 = t2.placeholder, p = r2 === "" && m2 !== void 0, $ = (l, s) => {
+          const a2 = E(l), u3 = l.hint && l.value === this.focusedValue ? styleText2("dim", ` (${l.hint})`) : "";
+          switch (s) {
+            case "active":
+              return `${styleText2("green", S_RADIO_ACTIVE2)} ${a2}${u3}`;
+            case "inactive":
+              return `${styleText2("dim", S_RADIO_INACTIVE2)} ${styleText2("dim", a2)}`;
+            case "disabled":
+              return `${styleText2("gray", S_RADIO_INACTIVE2)} ${styleText2(["strikethrough", "gray"], a2)}`;
+          }
+        };
+        switch (this.state) {
+          case "submit": {
+            const l = j(this.selectedValues, o), s = l.length > 0 ? `  ${styleText2("dim", l.map(E).join(", "))}` : "", a2 = n3 ? styleText2("gray", S_BAR2) : "";
+            return `${i2.join(`
+`)}
+${a2}${s}`;
+          }
+          case "cancel": {
+            const l = r2 ? `  ${styleText2(["strikethrough", "dim"], r2)}` : "", s = n3 ? styleText2("gray", S_BAR2) : "";
+            return `${i2.join(`
+`)}
+${s}${l}`;
+          }
+          default: {
+            const l = this.state === "error" ? "yellow" : "cyan", s = n3 ? `${styleText2(l, S_BAR2)}  ` : "", a2 = n3 ? styleText2(l, S_BAR_END) : "";
+            let u3 = "";
+            if (this.isNavigating || p) {
+              const d = p ? m2 : r2;
+              u3 = d !== "" ? ` ${styleText2("dim", d)}` : "";
+            } else
+              u3 = ` ${this.userInputWithCursor}`;
+            const V = this.filteredOptions.length !== o.length ? styleText2(
+              "dim",
+              ` (${this.filteredOptions.length} match${this.filteredOptions.length === 1 ? "" : "es"})`
+            ) : "", b = this.filteredOptions.length === 0 && r2 ? [`${s}${styleText2("yellow", "No matches found")}`] : [], y = this.state === "error" ? [`${s}${styleText2("yellow", this.error)}`] : [];
+            n3 && i2.push(`${s.trimEnd()}`), i2.push(
+              `${s}${styleText2("dim", "Search:")}${u3}${V}`,
+              ...b,
+              ...y
+            );
+            const S = [
+              `${styleText2("dim", "\u2191/\u2193")} to select`,
+              ...t2.completeOnTab ? [`${styleText2("dim", "Tab:")} complete`] : [],
+              `${styleText2("dim", "Enter:")} confirm`,
+              `${styleText2("dim", "Type:")} to search`
+            ], g2 = [`${s}${S.join(" \u2022 ")}`, a2], O = this.filteredOptions.length === 0 ? [] : limitOptions({
+              cursor: this.cursor,
+              options: this.filteredOptions,
+              columnPadding: n3 ? 3 : 0,
+              // for `|  ` when guide is shown
+              rowPadding: i2.length + g2.length,
+              style: (d, f) => $(
+                d,
+                d.disabled ? "disabled" : f ? "active" : "inactive"
+              ),
+              maxItems: t2.maxItems,
+              output: t2.output
+            });
+            return [
+              ...i2,
+              ...O.map((d) => `${s}${d}`),
+              ...g2
+            ].join(`
+`);
+          }
+        }
+      }
+    }).prompt();
+    confirm = (e) => {
+      const a2 = e.active ?? "Yes", o = e.inactive ?? "No";
+      return new r({
+        active: a2,
+        inactive: o,
+        signal: e.signal,
+        input: e.input,
+        output: e.output,
+        initialValue: e.initialValue ?? true,
+        render() {
+          const i2 = e.withGuide ?? settings.withGuide, u3 = `${symbol(this.state)}  `, l = i2 ? `${styleText2("gray", S_BAR2)}  ` : "", f = wrapTextWithPrefix(
+            e.output,
+            e.message,
+            l,
+            u3
+          ), s = `${i2 ? `${styleText2("gray", S_BAR2)}
+` : ""}${f}
+`, c3 = this.value ? a2 : o;
+          switch (this.state) {
+            case "submit": {
+              const r2 = i2 ? `${styleText2("gray", S_BAR2)}  ` : "";
+              return `${s}${r2}${styleText2("dim", c3)}`;
+            }
+            case "cancel": {
+              const r2 = i2 ? `${styleText2("gray", S_BAR2)}  ` : "";
+              return `${s}${r2}${styleText2(["strikethrough", "dim"], c3)}${i2 ? `
+${styleText2("gray", S_BAR2)}` : ""}`;
+            }
+            default: {
+              const r2 = i2 ? `${styleText2("cyan", S_BAR2)}  ` : "", g2 = i2 ? styleText2("cyan", S_BAR_END) : "";
+              return `${s}${r2}${this.value ? `${styleText2("green", S_RADIO_ACTIVE2)} ${a2}` : `${styleText2("dim", S_RADIO_INACTIVE2)} ${styleText2("dim", a2)}`}${e.vertical ? i2 ? `
+${styleText2("cyan", S_BAR2)}  ` : `
+` : ` ${styleText2("dim", "/")} `}${this.value ? `${styleText2("dim", S_RADIO_INACTIVE2)} ${styleText2("dim", o)}` : `${styleText2("green", S_RADIO_ACTIVE2)} ${o}`}
+${g2}
+`;
+            }
+          }
+        }
+      }).prompt();
+    };
+    MULTISELECT_INSTRUCTIONS = [
+      `${styleText2("dim", "\u2191/\u2193")} to navigate`,
+      `${styleText2("dim", "Space:")} select`,
+      `${styleText2("dim", "Enter:")} confirm`
+    ];
+    log = {
+      message: (s = [], {
+        symbol: e = styleText2("gray", S_BAR2),
+        secondarySymbol: r2 = styleText2("gray", S_BAR2),
+        output: m2 = process.stdout,
+        spacing: l = 1,
+        withGuide: c3
+      } = {}) => {
+        const t2 = [], o = c3 ?? settings.withGuide, f = o ? r2 : "", O = o ? `${e}  ` : "", u3 = o ? `${r2}  ` : "";
+        for (let i2 = 0; i2 < l; i2++)
+          t2.push(f);
+        const g2 = Array.isArray(s) ? s : s.split(`
+`);
+        if (g2.length > 0) {
+          const [i2, ...y] = g2;
+          i2.length > 0 ? t2.push(`${O}${i2}`) : t2.push(o ? e : "");
+          for (const p of y)
+            p.length > 0 ? t2.push(`${u3}${p}`) : t2.push(o ? r2 : "");
+        }
+        m2.write(`${t2.join(`
+`)}
+`);
+      },
+      info: (s, e) => {
+        log.message(s, { ...e, symbol: styleText2("blue", S_INFO) });
+      },
+      success: (s, e) => {
+        log.message(s, { ...e, symbol: styleText2("green", S_SUCCESS) });
+      },
+      step: (s, e) => {
+        log.message(s, { ...e, symbol: styleText2("green", S_STEP_SUBMIT2) });
+      },
+      warn: (s, e) => {
+        log.message(s, { ...e, symbol: styleText2("yellow", S_WARN) });
+      },
+      /** alias for `log.warn()`. */
+      warning: (s, e) => {
+        log.warn(s, e);
+      },
+      error: (s, e) => {
+        log.message(s, { ...e, symbol: styleText2("red", S_ERROR) });
+      }
+    };
+    cancel = (o = "", t2) => {
+      const i2 = t2?.output ?? process.stdout, e = t2?.withGuide ?? settings.withGuide ? `${styleText2("gray", S_BAR_END)}  ` : "";
+      i2.write(`${e}${styleText2("red", o)}
+
+`);
+    };
+    intro = (o = "", t2) => {
+      const i2 = t2?.output ?? process.stdout, e = t2?.withGuide ?? settings.withGuide ? `${styleText2("gray", S_BAR_START)}  ` : "";
+      i2.write(`${e}${o}
+`);
+    };
+    outro = (o = "", t2) => {
+      const i2 = t2?.output ?? process.stdout, e = t2?.withGuide ?? settings.withGuide ? `${styleText2("gray", S_BAR2)}
+${styleText2("gray", S_BAR_END)}  ` : "";
+      i2.write(`${e}${o}
+
+`);
+    };
+    W = (o) => o;
+    C2 = (o, e, s) => {
+      const a2 = {
+        hard: true,
+        trim: false
+      }, i2 = wrapAnsi(o, e, a2).split(`
+`), c3 = i2.reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), u3 = i2.map(s).reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), g2 = e - (u3 - c3);
+      return wrapAnsi(o, g2, a2);
+    };
+    note = (o = "", e = "", s) => {
+      const a2 = s?.output ?? process$1.stdout, i2 = s?.withGuide ?? settings.withGuide, c3 = s?.format ?? W, g2 = ["", ...C2(o, getColumns(a2) - 6, c3).split(`
+`).map(c3), ""], n3 = dist_default2(e), t2 = Math.max(
+        g2.reduce((m2, F) => {
+          const O = dist_default2(F);
+          return O > m2 ? O : m2;
+        }, 0),
+        n3
+      ) + 2, h2 = g2.map(
+        (m2) => `${styleText2("gray", S_BAR2)}  ${m2}${" ".repeat(t2 - dist_default2(m2))}${styleText2("gray", S_BAR2)}`
+      ).join(`
+`), T2 = i2 ? `${styleText2("gray", S_BAR2)}
+` : "", l$1 = i2 ? S_CONNECT_LEFT : S_CORNER_BOTTOM_LEFT;
+      a2.write(
+        `${T2}${styleText2("green", S_STEP_SUBMIT2)}  ${styleText2("reset", e)} ${styleText2(
+          "gray",
+          S_BAR_H2.repeat(Math.max(t2 - n3 - 1, 1)) + S_CORNER_TOP_RIGHT
+        )}
+${h2}
+${styleText2("gray", l$1 + S_BAR_H2.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
+`
+      );
+    };
+    Y = 3e4;
+    Z = (c3) => styleText2("magenta", c3);
+    spinner = ({
+      indicator: c3 = "dots",
+      onCancel: b,
+      output: n3 = process.stdout,
+      cancelMessage: _,
+      errorMessage: C3,
+      frames: M = unicode ? ["\u25D2", "\u25D0", "\u25D3", "\u25D1"] : ["\u2022", "o", "O", "0"],
+      delay: O = unicode ? 80 : 120,
+      signal: g2,
+      ...E2
+    } = {}) => {
+      const u3 = isCI(), h2 = isAccessible(E2.accessible);
+      let x, I, p = false, l = false, r2 = "", v, w = performance.now();
+      const y = getColumns(n3), F = E2?.styleFrame ?? Z, S = (e) => {
+        const s = e > 1 ? C3 ?? settings.messages.error : _ ?? settings.messages.cancel;
+        l = e === 1, p && (m2(s, e), l && typeof b == "function" && b());
+      }, $ = () => S(2), a2 = () => S(1), H = () => {
+        process.on("uncaughtExceptionMonitor", $), process.on("unhandledRejection", $), process.on("SIGINT", a2), process.on("SIGTERM", a2), process.on("exit", S), g2 && g2.addEventListener("abort", a2);
+      }, B = () => {
+        process.removeListener("uncaughtExceptionMonitor", $), process.removeListener("unhandledRejection", $), process.removeListener("SIGINT", a2), process.removeListener("SIGTERM", a2), process.removeListener("exit", S), g2 && g2.removeEventListener("abort", a2);
+      }, R2 = () => {
+        if (v === void 0) return;
+        u3 && n3.write(`
+`);
+        const s = wrapAnsi(v, y, {
+          hard: true,
+          trim: false
+        }).split(`
+`);
+        s.length > 1 && n3.write(cursor.up(s.length - 1)), n3.write(cursor.to(0)), n3.write(erase.down());
+      }, L = (e) => e.replace(/\.+$/, ""), T2 = (e) => {
+        const s = (performance.now() - e) / 1e3, i2 = Math.floor(s / 60), t2 = Math.floor(s % 60);
+        return i2 > 0 ? `[${i2}m ${t2}s]` : `[${t2}s]`;
+      }, N = E2.withGuide ?? settings.withGuide, P2 = (e = "") => {
+        if (p = true, l = false, r2 = L(e), w = performance.now(), H(), h2) {
+          r2 !== "" && n3.write(`${r2}
+`), I = setInterval(() => {
+            n3.write(r2 === "" ? `still working
+` : `still working: ${r2}
+`);
+          }, Y);
+          return;
+        }
+        x = block({ output: n3 }), N && n3.write(`${styleText2("gray", S_BAR2)}
+`);
+        let s = 0, i2 = 0;
+        I = setInterval(() => {
+          if (u3 && r2 === v)
+            return;
+          R2(), v = r2;
+          const t2 = F(M[s]);
+          let o;
+          if (u3)
+            o = `${t2}  ${r2}...`;
+          else if (c3 === "timer")
+            o = `${t2}  ${r2} ${T2(w)}`;
+          else {
+            const j2 = ".".repeat(Math.floor(i2)).slice(0, 3);
+            o = `${t2}  ${r2}${j2}`;
+          }
+          const D = wrapAnsi(o, y, {
+            hard: true,
+            trim: false
+          });
+          n3.write(D), s = s + 1 < M.length ? s + 1 : 0, i2 = i2 < 4 ? i2 + 0.125 : 0;
+        }, O);
+      }, m2 = (e = "", s = 0, i2 = false) => {
+        if (p) {
+          if (p = false, l = s === 1, clearInterval(I), h2 || R2(), r2 = e ?? r2, !i2)
+            if (h2) {
+              const t2 = s === 1 ? _ ?? settings.messages.cancel : s === 2 ? C3 ?? settings.messages.error : "Done", o = r2 || t2;
+              c3 === "timer" ? n3.write(`${o} ${T2(w)}
+`) : n3.write(`${o}
+`);
+            } else {
+              const t2 = s === 0 ? styleText2("green", S_STEP_SUBMIT2) : s === 1 ? styleText2("red", S_STEP_CANCEL2) : styleText2("red", S_STEP_ERROR);
+              c3 === "timer" ? n3.write(`${t2}  ${r2} ${T2(w)}
+`) : n3.write(`${t2}  ${r2}
+`);
+            }
+          B(), x?.();
+        }
+      };
+      return {
+        start: P2,
+        stop: (e = "") => m2(e, 0),
+        message: (e = "") => {
+          r2 = L(e ?? r2);
+        },
+        cancel: (e = "") => m2(e, 1),
+        error: (e = "") => m2(e, 2),
+        clear: () => m2("", 0, true),
+        get isCancelled() {
+          return l;
+        }
+      };
+    };
+    u2 = {
+      light: unicodeOr("\u2500", "-"),
+      heavy: unicodeOr("\u2501", "="),
+      block: unicodeOr("\u2588", "#")
+    };
+    SELECT_INSTRUCTIONS = [
+      `${styleText2("dim", "\u2191/\u2193")} to navigate`,
+      `${styleText2("dim", "Enter:")} confirm`
+    ];
+    c2 = (t2, o) => t2.includes(`
+`) ? t2.split(`
+`).map((d) => o(d)).join(`
+`) : o(t2);
+    select = (t2) => {
+      const o = (n3, m2) => {
+        if (n3 === void 0)
+          return "";
+        const s = n3.label ?? String(n3.value);
+        switch (m2) {
+          case "disabled":
+            return `${styleText2("gray", S_RADIO_INACTIVE2)} ${c2(s, (i2) => styleText2("gray", i2))}${n3.hint ? ` ${styleText2("dim", `(${n3.hint ?? "disabled"})`)}` : ""}`;
+          case "selected":
+            return `${c2(s, (i2) => styleText2("dim", i2))}`;
+          case "active":
+            return `${styleText2("green", S_RADIO_ACTIVE2)} ${s}${n3.hint ? ` ${styleText2("dim", `(${n3.hint})`)}` : ""}`;
+          case "cancelled":
+            return `${c2(s, (i2) => styleText2(["strikethrough", "dim"], i2))}`;
+          default:
+            return `${styleText2("dim", S_RADIO_INACTIVE2)} ${c2(s, (i2) => styleText2("dim", i2))}`;
+        }
+      }, d = t2.showInstructions ?? true;
+      return new n$1({
+        options: t2.options,
+        signal: t2.signal,
+        input: t2.input,
+        output: t2.output,
+        initialValue: t2.initialValue,
+        render() {
+          const n3 = t2.withGuide ?? settings.withGuide, m2 = `${symbol(this.state)}  `, s = `${symbolBar(this.state)}  `, i2 = wrapTextWithPrefix(
+            t2.output,
+            t2.message,
+            s,
+            m2
+          ), u3 = `${n3 ? `${styleText2("gray", S_BAR2)}
+` : ""}${i2}
+`;
+          switch (this.state) {
+            case "submit": {
+              const r2 = n3 ? `${styleText2("gray", S_BAR2)}  ` : "", a2 = wrapTextWithPrefix(
+                t2.output,
+                o(this.options[this.cursor], "selected"),
+                r2
+              );
+              return `${u3}${a2}`;
+            }
+            case "cancel": {
+              const r2 = n3 ? `${styleText2("gray", S_BAR2)}  ` : "", a2 = wrapTextWithPrefix(
+                t2.output,
+                o(this.options[this.cursor], "cancelled"),
+                r2
+              );
+              return `${u3}${a2}${n3 ? `
+${styleText2("gray", S_BAR2)}` : ""}`;
+            }
+            default: {
+              const r2 = n3 ? `${styleText2("cyan", S_BAR2)}  ` : "", a2 = u3.split(`
+`).length, p = d ? formatInstructionFooter(t2.output, SELECT_INSTRUCTIONS, n3) : n3 ? [styleText2("cyan", S_BAR_END)] : [], f = p.join(`
+`), b = p.length + 1;
+              return `${u3}${r2}${limitOptions({
+                output: t2.output,
+                cursor: this.cursor,
+                options: this.options,
+                maxItems: t2.maxItems,
+                columnPadding: r2.length,
+                rowPadding: a2 + b,
+                style: (g2, x) => o(g2, g2.disabled ? "disabled" : x ? "active" : "inactive")
+              }).join(`
+${r2}`)}
+${f}
+`;
+            }
+          }
+        }
+      }).prompt();
+    };
+    i = `${styleText2("gray", S_BAR2)}  `;
+    text = (t2) => new n2({
+      validate: t2.validate,
+      placeholder: t2.placeholder,
+      defaultValue: t2.defaultValue,
+      initialValue: t2.initialValue,
+      output: t2.output,
+      signal: t2.signal,
+      input: t2.input,
+      render() {
+        const r2 = t2?.withGuide ?? settings.withGuide, l = `${`${r2 ? `${styleText2("gray", S_BAR2)}
+` : ""}${symbol(this.state)}  `}${t2.message}
+`, d = t2.placeholder && t2.placeholder.length > 0 ? (
+          // biome-ignore lint/style/noNonNullAssertion: guarded by placeholder.length > 0
+          styleText2("inverse", t2.placeholder[0]) + styleText2("dim", t2.placeholder.slice(1))
+        ) : styleText2(["inverse", "hidden"], "_"), o = this.userInput ? this.userInputWithCursor : d, s = this.value ?? "";
+        switch (this.state) {
+          case "validating": {
+            const n3 = r2 ? `${styleText2("cyan", S_BAR2)}  ` : "", i2 = r2 ? styleText2("cyan", S_BAR_END) : "", c3 = styleText2("dim", o), $ = styleText2("dim", "Validating...");
+            return `${l}${n3}${c3}
+${i2}  ${$}
+`;
+          }
+          case "error": {
+            const n3 = this.error ? `  ${styleText2("yellow", this.error)}` : "", i2 = r2 ? `${styleText2("yellow", S_BAR2)}  ` : "", c3 = r2 ? styleText2("yellow", S_BAR_END) : "";
+            return `${l.trim()}
+${i2}${o}
+${c3}${n3}
+`;
+          }
+          case "submit": {
+            const n3 = s ? `${r2 ? "  " : ""}${styleText2("dim", s)}` : "", i2 = r2 ? styleText2("gray", S_BAR2) : "";
+            return `${l}${i2}${n3}`;
+          }
+          case "cancel": {
+            const n3 = s ? `  ${styleText2(["strikethrough", "dim"], s)}` : "", i2 = r2 ? styleText2("gray", S_BAR2) : "";
+            return `${l}${i2}${n3}${s.trim() ? `
+${i2}` : ""}`;
+          }
+          default: {
+            const n3 = r2 ? `${styleText2("cyan", S_BAR2)}  ` : "", i2 = r2 ? styleText2("cyan", S_BAR_END) : "";
+            return `${l}${n3}${o}
+${i2}
+`;
+          }
+        }
+      }
+    }).prompt();
+  }
+});
+
+// src/task-picker.ts
+var task_picker_exports = {};
+__export(task_picker_exports, {
+  PickerCancelled: () => PickerCancelled,
+  confirmHostRun: () => confirmHostRun,
+  shellArg: () => shellArg,
+  taskPicker: () => taskPicker
+});
+import { createInterface as createInterface3 } from "node:readline";
+import { stripVTControlCharacters as stripVTControlCharacters3 } from "node:util";
+function shellArg(value) {
+  return /^[a-z0-9_@%+=:,./-]+$/i.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
+}
+async function confirmHostRun(argv3) {
+  const answer = await confirm({ message: display("Run " + argv3.map(shellArg).join(" ") + "?") });
+  return answer === true;
+}
+function taskPicker(update2 = false) {
+  const tty2 = !!process.stdin.isTTY && !!process.stdout.isTTY;
+  let started = false;
+  let lines;
+  let iterator;
+  function start() {
+    if (!tty2 || started) return;
+    started = true;
+    console.log();
+    intro(pc.bgCyan(pc.black(update2 ? " sk codemode update " : " sk codemode add ")));
+  }
+  function cancel2() {
+    cancel("Cancelled");
+    throw new PickerCancelled("selection cancelled");
+  }
+  function missing(title, choices, flag) {
+    const rows2 = choices.map((c3) => "  " + display(c3.value) + (c3.label ? "  " + display(c3.label) : ""));
+    throw Error([title, ...rows2, flag].filter(Boolean).join("\n"));
+  }
+  async function updateLine(prompt, fallback) {
+    process.stderr.write(prompt + (fallback ? " [" + fallback + "]" : "") + " > ");
+    lines ??= createInterface3({ input: process.stdin, crlfDelay: Infinity });
+    iterator ??= lines[Symbol.asyncIterator]();
+    const r2 = await iterator.next();
+    if (r2.done) throw Error("selection cancelled");
+    return r2.value.trim() || fallback;
+  }
+  async function ask2(message, initialValue, placeholder, options2 = {}) {
+    if (!tty2) return missing(message, [], "Run the interactive editor in a terminal.");
+    start();
+    const result = await text({ message, initialValue, placeholder, validate: (value) => options2.validate?.(value ?? "") });
+    if (typeof result === "symbol") return cancel2();
+    return options2.trim === false ? result : result.trim();
+  }
+  async function choose(message, choices, hint = "", maxItems = 12, searchable = false) {
+    if (!tty2 && !update2) return missing(message, choices, hint);
+    if (!choices.length) throw Error("no choices for " + message);
+    if (tty2) {
+      start();
+      const select2 = searchable ? autocomplete : select;
+      const result = await select2({
+        message,
+        options: choices.map((c3) => ({
+          value: c3.value,
+          label: display(c3.title ?? c3.value),
+          hint: display(c3.label) || void 0
+        })),
+        maxItems
+      });
+      if (typeof result === "symbol") return cancel2();
+      return result;
+    }
+    for (const [i2, c3] of choices.entries()) console.error("  " + (i2 + 1) + ". " + c3.value + "  " + (c3.label ?? ""));
+    for (; ; ) {
+      const answer = await updateLine(message + " (number or name)", "1");
+      const match = choices.find((c3) => c3.value === answer) ?? (/^\d+$/.test(answer) && choices[Number(answer) - 1]);
+      if (match) return match.value;
+    }
+  }
+  async function suggest(message, choices, placeholder, typed, validate) {
+    if (!tty2) return missing(message, [], "Run the picker in a terminal.");
+    start();
+    let lastQuery;
+    let rows2 = [];
+    const result = await autocomplete({
+      message,
+      placeholder,
+      maxItems: 8,
+      filter: () => true,
+      options() {
+        const query = this.userInput.trim();
+        if (query === lastQuery) return rows2;
+        let matches = choices;
+        if (query) {
+          const search3 = query.toLowerCase();
+          const exact = choices.find((c3) => (c3.title ?? c3.value) === query);
+          matches = [exact ?? typed(query), ...choices.filter((c3) => c3 !== exact && (c3.title ?? c3.value).toLowerCase().includes(search3))];
+        }
+        lastQuery = query;
+        rows2 = matches.map((c3) => ({ value: { id: c3.value }, label: display(c3.title ?? c3.value), hint: display(c3.label) }));
+        return rows2;
+      },
+      validate: (value) => value && !Array.isArray(value) ? validate(value.id) : "Choose a CLI or MCP tool"
+    });
+    if (typeof result === "symbol") return cancel2();
+    return result.id;
+  }
+  async function many(message, choices, initial = [], hint = "") {
+    if (!choices.length) throw Error("no tools available");
+    if (!tty2) return missing(message, choices, hint);
+    start();
+    const result = await searchMultiselect({
+      message,
+      items: choices.map((c3) => ({ value: c3.value, label: display(c3.value), detail: display(c3.label) })),
+      unit: "tools",
+      required: true,
+      maxVisible: 20,
+      showDetail: true,
+      showSelectedSummary: false,
+      selectAll: true,
+      initialSelected: initial
+    });
+    if (!Array.isArray(result)) return cancel2();
+    return result;
+  }
+  async function consent(message) {
+    start();
+    const result = await confirm({ message: display(message) });
+    if (typeof result === "symbol") return cancel2();
+    return result;
+  }
+  async function search2(label, initial, none, find) {
+    start();
+    const pending = /* @__PURE__ */ new Set();
+    try {
+      return await runSearchPrompt(initial, void 0, {
+        label,
+        none,
+        failed: "Search failed. Edit the query to retry or press Esc.",
+        async search(query, _owner, signal) {
+          const request2 = find(query, signal);
+          pending.add(request2);
+          try {
+            const rows2 = await request2;
+            return {
+              skills: rows2.map((row) => ({ ...row, query, name: display(row.name), source: display(row.source) }))
+            };
+          } finally {
+            pending.delete(request2);
+          }
+        }
+      });
+    } finally {
+      await Promise.allSettled(pending);
+    }
+  }
+  async function lookup(message, read9, done) {
+    if (!started) return read9();
+    const spin = spinner();
+    spin.start(message);
+    try {
+      const result = await read9();
+      if (spin.isCancelled) throw new PickerCancelled("selection cancelled");
+      spin.stop(done(result));
+      return result;
+    } catch (err) {
+      if (!spin.isCancelled) spin.error("Lookup failed");
+      throw err;
+    }
+  }
+  function note2(body, title) {
+    const clean3 = stripVTControlCharacters3(body).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
+    if (started) note(clean3, display(title));
+    else console.error(clean3);
+  }
+  function saved(message, args2, run3 = false) {
+    const command3 = (run3 ? ["sk", "run", ...args2] : ["sk", "codemode", "add", ...args2]).map(shellArg).join(" ");
+    if (started) {
+      log.success(message);
+      outro(command3);
+    } else console.log(message + "\n" + command3);
+  }
+  return {
+    start,
+    ask: ask2,
+    choose,
+    suggest,
+    many,
+    consent,
+    cancel: cancel2,
+    search: search2,
+    lookup,
+    note: note2,
+    saved,
+    tty: tty2,
+    get started() {
+      return started;
+    },
+    close: () => lines?.close()
+  };
+}
+var PickerCancelled, display;
+var init_task_picker = __esm({
+  "src/task-picker.ts"() {
+    "use strict";
+    init_dist5();
+    init_skills_ui();
+    init_skills_find();
+    PickerCancelled = class extends Error {
+    };
+    display = (value = "") => stripVTControlCharacters3(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+  }
+});
+
+// src/skill-fetch.ts
+import { spawnSync as spawnSync8 } from "node:child_process";
+import { chmodSync as chmodSync3, existsSync as existsSync21, lstatSync as lstatSync6, mkdirSync as mkdirSync15, mkdtempSync as mkdtempSync3, readFileSync as readFileSync20, readlinkSync as readlinkSync3, rmSync as rmSync10, symlinkSync as symlinkSync3, writeFileSync as writeFileSync12 } from "node:fs";
+import { homedir as homedir7, tmpdir as tmpdir3 } from "node:os";
+import { dirname as dirname13, isAbsolute as isAbsolute5, join as join22, posix, relative as relative6, resolve as resolve13, sep as sep4 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+function expanded(target2) {
+  return target2.startsWith("~/") ? join22(homedir7(), target2.slice(2)) : target2;
+}
+function parseRepositoryTarget(target2) {
+  const value = expanded(target2);
+  if (value.startsWith("file://")) return { repo: fileURLToPath2(value), github: void 0 };
+  if (existsSync21(value) || isAbsolute5(value) || value.startsWith("./") || value.startsWith("../"))
+    return { repo: resolve13(value), github: void 0 };
+  const github = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(value)?.[1];
+  if (github) return { repo: `https://github.com/${github}.git`, github };
+  return { repo: value.replace(/\/$/, ""), github: void 0 };
+}
+function git2(args2, cwd, input) {
+  const result = spawnSync8("git", args2, {
+    cwd,
+    input,
+    encoding: "utf8",
+    timeout: 45e3,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+  });
+  if (result.error || result.status !== 0) throw Error(`could not fetch repository (git ${result.error?.code ?? `exited ${result.status}`})`);
+  return result.stdout;
+}
+function gitAvailable() {
+  const result = spawnSync8("git", ["--version"], { encoding: "utf8", timeout: 5e3 });
+  return !result.error && result.status === 0;
+}
+function endpoint(variable, fallback) {
+  const configured = process.env[variable];
+  if (!configured) return fallback;
+  const url = new URL(configured);
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw Error(`${variable} must be a loopback URL`);
+  return configured.replace(/\/$/, "");
+}
+async function request(url) {
+  const response = await fetch(url, {
+    headers: { "User-Agent": "sk-cli/1.0", Accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(3e4)
+  }).catch(() => {
+    throw Error("repository host unreachable");
+  });
+  if (!response.ok) throw Error(`repository request failed (HTTP ${response.status}); install git for authenticated repositories`);
+  return response;
+}
+async function githubCommit(repository, ref) {
+  const api = endpoint("SK_GITHUB_API_URL", "https://api.github.com");
+  const value = await (await request(`${api}/repos/${repository}/commits/${encodeURIComponent(ref)}`)).json();
+  if (typeof value.sha !== "string" || !/^[a-f0-9]{40,64}$/.test(value.sha)) throw Error("repository returned an invalid commit");
+  return value.sha;
+}
+async function repositoryHead(target2, ref = "HEAD") {
+  const { repo, github } = parseRepositoryTarget(target2);
+  if (gitAvailable()) {
+    const output = git2(["ls-remote", repo, ref === "HEAD" ? "HEAD" : ref, ...ref === "HEAD" ? [] : [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`]], tmpdir3());
+    const rows2 = output.trim().split("\n").filter(Boolean);
+    const row = rows2.find((line) => line.endsWith("^{}")) ?? rows2[0];
+    const commit2 = row?.split(/\s/)[0];
+    if (!commit2) throw Error("repository ref does not exist");
+    return commit2;
+  }
+  if (!github) throw Error("install git to fetch this repository");
+  return githubCommit(github, ref);
+}
+function safePath(path) {
+  if (!path || /[\x00-\x1f\\]/.test(path) || path.startsWith("/") || /^[a-z]:/i.test(path) || path.split("/").some((part) => !part || part === "." || part === ".." || part === ".git"))
+    throw Error("repository contains an unsafe path");
+  return path;
+}
+function treePath(path) {
+  const normalized2 = posix.normalize(path.replace(/^\.\//, "")).replace(/\/$/, "");
+  if (normalized2 !== ".") safePath(normalized2);
+  return normalized2;
+}
+function sparsePattern(path) {
+  return "/" + path.replace(/[\\*?\[\]#!]/g, "\\$&");
+}
+function field3(text2, key2) {
+  const frontmatter3 = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text2)?.[1] ?? "";
+  const lines = frontmatter3.split(/\r?\n/);
+  const index2 = lines.findIndex((line) => line.startsWith(key2 + ":"));
+  if (index2 < 0) return "";
+  let value = lines[index2].slice(key2.length + 1).trim();
+  if (!value || /^[>|][-+]?$/.test(value)) {
+    const block2 = [];
+    for (let i2 = index2 + 1; i2 < lines.length && /^(?:\s+\S|\s*$)/.test(lines[i2]); i2++) block2.push(lines[i2].trim());
+    return block2.join(" ").trim();
+  }
+  if (value.startsWith('"') && value.endsWith('"')) {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value.slice(1, -1);
+    }
+  }
+  if (value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1).replaceAll("''", "'");
+  return value;
+}
+function listSkills(entries, metadata, allPaths, fallbackName) {
+  const paths = new Set(entries.filter((entry4) => entry4.type === "blob" && entry4.mode !== "120000").map((entry4) => entry4.path));
+  const directories = new Set([...paths].filter((path) => posix.basename(path) === "SKILL.md").map((path) => posix.dirname(path)));
+  const groups = /* @__PURE__ */ new Map();
+  function json(path) {
+    const content2 = metadata.get(path);
+    if (!content2) return;
+    try {
+      return JSON.parse(content2.toString("utf8"));
+    } catch {
+      throw Error(`invalid repository manifest ${path}`);
+    }
+  }
+  function put4(path, group) {
+    const normalized2 = treePath(path);
+    if (directories.has(normalized2) && (!groups.has(normalized2) || groups.get(normalized2) === "General")) groups.set(normalized2, group);
+  }
+  function under(path, group) {
+    const normalized2 = treePath(path);
+    if (directories.has(normalized2)) put4(normalized2, group);
+    else for (const dir of directories) if (posix.dirname(dir) === normalized2) put4(dir, group);
+  }
+  const marketplace = json(".claude-plugin/marketplace.json");
+  for (const plugin of marketplace?.plugins ?? []) {
+    if (typeof plugin.source !== "string" || !plugin.source.startsWith(".")) continue;
+    const base2 = treePath(plugin.source);
+    const group = typeof plugin.name === "string" ? plugin.name : "General";
+    if (Array.isArray(plugin.skills)) for (const path of plugin.skills) {
+      if (typeof path === "string") put4(posix.join(base2, path), group);
+    }
+    else {
+      const manifest = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"].map((file) => json(posix.join(base2, file))).find(Boolean);
+      const declared = manifest?.skills;
+      if (typeof declared === "string") under(posix.join(base2, declared), group);
+      else if (Array.isArray(declared)) for (const path of declared) {
+        if (typeof path === "string") put4(posix.join(base2, path), group);
+      }
+      else under(posix.join(base2, "skills"), "General");
+    }
+  }
+  for (const file of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"]) {
+    const manifest = json(file);
+    if (typeof manifest?.skills === "string") under(manifest.skills, "General");
+    else if (Array.isArray(manifest?.skills)) for (const path of manifest.skills) {
+      if (typeof path === "string") put4(path, "General");
+    }
+  }
+  if (!groups.size) under("skills", "General");
+  if (!groups.size && directories.has(".")) put4(".", "General");
+  if (!groups.size || allPaths) for (const dir of directories) {
+    const excluded = dir !== "." && dir.split("/").some((part) => part.startsWith(".") || ["node_modules", "test", "tests", "fixtures"].includes(part));
+    if (allPaths || !excluded) put4(dir, "General");
+  }
+  return [...groups].map(([path, group]) => {
+    const text2 = metadata.get(posix.join(path, "SKILL.md"))?.toString("utf8") ?? "";
+    return { path, group, name: field3(text2, "name") || (path === "." ? fallbackName : posix.basename(path)), description: field3(text2, "description") };
+  }).sort((a2, b) => a2.group.localeCompare(b.group) || a2.name.localeCompare(b.name) || a2.path.localeCompare(b.path));
+}
+async function batch(values, action) {
+  let index2 = 0;
+  await Promise.all(Array.from({ length: Math.min(8, values.length) }, async () => {
+    while (index2 < values.length) await action(values[index2++]);
+  }));
+}
+async function openSkillRepository(target2, options2 = {}) {
+  const { repo, github } = parseRepositoryTarget(target2);
+  const ref = options2.ref ?? "HEAD";
+  const root = mkdtempSync3(join22(tmpdir3(), "sk-fetch-"));
+  const work = join22(root, "repository");
+  const content2 = /* @__PURE__ */ new Map();
+  const useGit = gitAvailable();
+  let commit2;
+  let entries;
+  try {
+    if (useGit) {
+      git2(["clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout", "--", repo, work]);
+      if (ref !== "HEAD") git2(["fetch", "--quiet", "--depth", "1", "origin", ref], work);
+      commit2 = git2(["rev-parse", ref === "HEAD" ? "HEAD" : "FETCH_HEAD"], work).trim();
+      entries = git2(["ls-tree", "-r", "-z", commit2], work).split("\0").filter(Boolean).map((row) => {
+        const tab = row.indexOf("	");
+        const [mode, type, sha] = row.slice(0, tab).split(" ");
+        return { mode, type, sha, path: safePath(row.slice(tab + 1)) };
+      });
+    } else {
+      if (!github) throw Error("install git to fetch this repository");
+      commit2 = await githubCommit(github, ref);
+      const api = endpoint("SK_GITHUB_API_URL", "https://api.github.com");
+      const tree = await (await request(`${api}/repos/${github}/git/trees/${commit2}?recursive=1`)).json();
+      if (tree.truncated) throw Error("repository tree is truncated; install git to fetch it");
+      if (!Array.isArray(tree.tree)) throw Error("repository returned an invalid tree");
+      entries = tree.tree.filter((entry4) => entry4.type !== "tree").map((entry4) => ({ ...entry4, path: safePath(entry4.path) }));
+    }
+    const metadata = entries.filter((entry4) => entry4.type === "blob" && entry4.mode !== "120000" && /(?:^|\/)(?:SKILL\.md|plugin\.json|marketplace\.json)$/.test(entry4.path));
+    if (useGit && metadata.length) {
+      git2(["sparse-checkout", "set", "--no-cone", "--stdin"], work, metadata.map((entry4) => sparsePattern(entry4.path)).join("\n") + "\n");
+      git2(["checkout", "--quiet", "--detach", commit2], work);
+    }
+    async function read9(entry4) {
+      if (content2.has(entry4.path)) return content2.get(entry4.path);
+      const data = useGit ? entry4.mode === "120000" ? Buffer.from(readlinkSync3(join22(work, entry4.path))) : readFileSync20(join22(work, entry4.path)) : Buffer.from(await (await request(`${endpoint("SK_GITHUB_RAW_URL", "https://raw.githubusercontent.com")}/${github}/${commit2}/${entry4.path.split("/").map(encodeURIComponent).join("/")}`)).arrayBuffer());
+      content2.set(entry4.path, data);
+      return data;
+    }
+    await batch(metadata, async (entry4) => {
+      await read9(entry4);
+    });
+    const skills2 = listSkills(entries, content2, options2.allPaths ?? false, posix.basename(repo.replace(/\.git$/, "")));
+    async function checkout(paths) {
+      const selected2 = paths.map((path) => {
+        const skill2 = skills2.find((item) => item.path === path);
+        if (!skill2) throw Error("unknown skill path " + path);
+        return skill2;
+      });
+      const wanted2 = entries.filter((entry4) => selected2.some((skill2) => skill2.path === "." || entry4.path.startsWith(skill2.path + "/")));
+      if (wanted2.some((entry4) => entry4.type !== "blob")) throw Error("skill contains a submodule; fetch its contents before importing");
+      if (useGit && wanted2.length) {
+        const patterns = /* @__PURE__ */ new Set([...metadata.map((entry4) => sparsePattern(entry4.path)), ...selected2.map((skill2) => skill2.path === "." ? "/*" : sparsePattern(skill2.path) + "/")]);
+        git2(["sparse-checkout", "set", "--no-cone", "--stdin"], work, [...patterns].join("\n") + "\n");
+        git2(["checkout", "--quiet", "--force", "--detach", commit2], work);
+      }
+      await batch(wanted2, async (entry4) => {
+        await read9(entry4);
+      });
+      return selected2.map((skill2, index2) => {
+        const destination3 = join22(root, "selected", String(index2));
+        rmSync10(destination3, { force: true, recursive: true });
+        mkdirSync15(destination3, { recursive: true });
+        const members = wanted2.filter((entry4) => skill2.path === "." || entry4.path.startsWith(skill2.path + "/"));
+        for (const entry4 of [...members.filter((entry5) => entry5.mode !== "120000"), ...members.filter((entry5) => entry5.mode === "120000")]) {
+          const local = skill2.path === "." ? entry4.path : entry4.path.slice(skill2.path.length + 1);
+          const file = join22(destination3, local);
+          mkdirSync15(dirname13(file), { recursive: true });
+          const bytes = content2.get(entry4.path);
+          if (entry4.mode === "120000") {
+            const link2 = bytes.toString("utf8");
+            const resolved = resolve13(dirname13(file), link2);
+            const inside2 = relative6(destination3, resolved);
+            if (isAbsolute5(link2) || inside2 === ".." || inside2.startsWith(".." + sep4)) throw Error("skill contains a link outside its folder");
+            symlinkSync3(link2, file);
+          } else {
+            const mode = entry4.mode === "100755" ? 493 : 420;
+            writeFileSync12(file, bytes, { mode });
+            chmodSync3(file, mode);
+          }
+        }
+        for (const entry4 of members.filter((entry5) => entry5.mode === "120000")) {
+          const local = skill2.path === "." ? entry4.path : entry4.path.slice(skill2.path.length + 1);
+          const file = join22(destination3, local);
+          if (!existsSync21(file) || !lstatSync6(file).isSymbolicLink()) throw Error("skill contains a broken or cyclic link");
+        }
+        return { ...skill2, dir: destination3 };
+      });
+    }
+    return { repo, ref, commit: commit2, skills: skills2, checkout, cleanup: () => rmSync10(root, { force: true, recursive: true }) };
+  } catch (error) {
+    rmSync10(root, { force: true, recursive: true });
+    throw error;
+  }
+}
+var init_skill_fetch = __esm({
+  "src/skill-fetch.ts"() {
+    "use strict";
+  }
+});
+
+// src/skill-import.mjs
+import { createHash as createHash12 } from "node:crypto";
+import { accessSync as accessSync3, constants as constants3, cpSync as cpSync2, existsSync as existsSync22, lstatSync as lstatSync7, mkdirSync as mkdirSync16, readFileSync as readFileSync21, readdirSync as readdirSync11, readlinkSync as readlinkSync4, realpathSync as realpathSync15, renameSync as renameSync9, rmSync as rmSync11, statSync as statSync15, writeFileSync as writeFileSync13 } from "node:fs";
+import { basename as basename9, dirname as dirname14, isAbsolute as isAbsolute6, join as join23, resolve as resolve14 } from "node:path";
+import { stripVTControlCharacters as stripVTControlCharacters4 } from "node:util";
+function recoverImport(transaction) {
+  const file = join23(transaction, "journal.json");
+  if (!existsSync22(file)) return;
+  const journal = readJSON(file);
+  if (!Array.isArray(journal.items) || !journal.items.every((item) => typeof item.name === "string" && skillName.test(item.name) && /^[a-f0-9]{64}$/.test(item.digest) && typeof item.hadOriginal === "boolean")) throw Error("Invalid skill import journal at " + file);
+  if (journal.committed) return;
+  for (const [index2, item] of journal.items.entries()) {
+    const backup3 = join23(transaction, "backup-" + index2);
+    const dest = join23(dirname14(transaction), item.name);
+    if (!existsSync22(backup3) && item.hadOriginal) continue;
+    if (existsSync22(dest)) {
+      if (existingOrigin(dest)?.digest !== item.digest || importedDigest(dest) !== item.digest)
+        throw Error("interrupted import has local edits at " + dest + (existsSync22(backup3) ? "; original at " + backup3 : ""));
+      rmSync11(dest, { recursive: true });
+    }
+    if (existsSync22(backup3)) renameSync9(backup3, dest);
+  }
+}
+function withImportTransaction(directory2, work) {
+  const transaction = join23(directory2, ".sk-import-transaction");
+  const deadline = Date.now() + 5e3;
+  for (; ; ) {
+    try {
+      mkdirSync16(transaction, { mode: 448 });
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (!lstatSync7(transaction).isDirectory()) throw Error("Expected an import transaction directory at " + transaction);
+      const ownerFile = join23(transaction, "owner.json");
+      if (existsSync22(ownerFile)) {
+        const owner2 = readJSON(ownerFile);
+        let alive2 = true;
+        try {
+          process.kill(owner2.pid, 0);
+        } catch (error2) {
+          if (error2.code === "ESRCH") alive2 = false;
+        }
+        if (!alive2) {
+          recoverImport(transaction);
+          rmSync11(transaction, { recursive: true });
+          continue;
+        }
+      }
+      if (Date.now() >= deadline) throw Error("Skill import is busy. Retry the command.");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  writeFileSync13(join23(transaction, "owner.json"), JSON.stringify({ pid: process.pid }), { mode: 384 });
+  try {
+    return work(transaction);
+  } finally {
+    if (!readdirSync11(transaction).some((name) => name.startsWith("backup-"))) rmSync11(transaction, { recursive: true, force: true });
+  }
+}
+function safeTarget(target2) {
+  if (/^(?:https?|ssh):\/\//i.test(target2)) {
+    const url = new URL(target2);
+    if (url.protocol !== "ssh:" && url.username || url.password || url.search || url.hash) throw Error("use a repository URL without credentials, query parameters, or fragments; configure Git authentication separately");
+  }
+  return target2;
+}
+function importedDigest(dir) {
+  const hash4 = createHash12("sha256");
+  function visit2(path, name) {
+    const st = lstatSync7(path);
+    hash4.update(JSON.stringify([name, st.mode & 511, st.isDirectory() ? "directory" : st.isSymbolicLink() ? "link" : "file"]));
+    if (st.isDirectory()) {
+      for (const child of readdirSync11(path).sort()) if (child !== originFile && child !== ".git") visit2(join23(path, child), name ? name + "/" + child : child);
+    } else if (st.isSymbolicLink()) hash4.update(readlinkSync4(path));
+    else if (st.isFile()) hash4.update(readFileSync21(path));
+    else throw Error("unsupported file in skill: " + path);
+  }
+  visit2(dir, "");
+  return hash4.digest("hex");
+}
+function writableDirectory(path) {
+  let parent = path;
+  while (!existsSync22(parent) && parent !== dirname14(parent)) parent = dirname14(parent);
+  try {
+    accessSync3(parent, constants3.W_OK);
+    return statSync15(parent).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function inGitCheckout(path) {
+  let parent = resolve14(path);
+  const missing = [];
+  while (!existsSync22(parent) && parent !== dirname14(parent)) {
+    missing.unshift(basename9(parent));
+    parent = dirname14(parent);
+  }
+  parent = join23(realpathSync15(parent), ...missing);
+  while (parent !== dirname14(parent)) {
+    if (existsSync22(join23(parent, ".git"))) return true;
+    parent = dirname14(parent);
+  }
+  return existsSync22(join23(parent, ".git"));
+}
+function destination(manifest, preferred) {
+  const sources = manifestSources(manifest ?? {}, library);
+  const eligible = sources.filter((item) => item.dir && !item.repo && writableDirectory(tilde(item.dir)) && !inGitCheckout(tilde(item.dir)));
+  let source = eligible.find((item) => item.name === preferred) ?? eligible[0];
+  const explicit = manifest ? manifestSources(manifest, library) : [];
+  if (source && explicit.some((item) => item.name === source.name)) return { directory: resolve14(tilde(source.dir)), source: source.name, sources: explicit };
+  const directory2 = source ? resolve14(tilde(source.dir)) : resolve14(library);
+  if (!writableDirectory(directory2)) throw Error("skill library is not writable: " + directory2);
+  if (inGitCheckout(directory2)) throw Error("choose a writable directory source outside a Git checkout before importing skills");
+  const existing = explicit.find((item) => item.dir && resolve14(tilde(item.dir)) === directory2 && !item.repo);
+  if (existing) return { directory: directory2, source: existing.name, sources: explicit };
+  let name = "local";
+  for (let suffix = 2; explicit.some((item) => item.name === name); suffix++) name = "local-" + suffix;
+  return { directory: directory2, source: name, sources: [...explicit, { name, dir: directory2 }] };
+}
+async function selectSkills(skills2, names2, source, allPaths) {
+  const valid = [...new Set(skills2.map((skill2) => skill2.name))];
+  if (names2.length) {
+    const missing = names2.filter((name) => !valid.includes(name));
+    if (missing.length) throw Error("unknown --skill " + missing.join(", ") + "; valid skills: " + valid.join(", "));
+    return skills2.filter((skill2) => names2.includes(skill2.name));
+  }
+  if (skills2.length === 1) return skills2;
+  if (!tty()) throw Error("Select skills from " + clean(source) + "\n" + valid.map((name) => "  " + name).join("\n") + "\nSupply --skill <name>" + (allPaths ? " --all-paths" : ""));
+  const picked2 = await searchMultiselect({
+    message: "Select skills to install",
+    items: skills2.map((skill2) => ({ value: skill2.path, label: clean(skill2.name), detail: clean(skill2.description ?? ""), group: clean(skill2.group ?? "General") })),
+    required: true,
+    maxVisible: 20,
+    showDetail: true,
+    showSelectedSummary: false,
+    selectAll: true,
+    selectGroups: true
+  });
+  return Array.isArray(picked2) ? skills2.filter((skill2) => picked2.includes(skill2.path)) : null;
+}
+function parse2(args2) {
+  const options2 = { targets: [], skills: [], allPaths: false, force: false, update: false };
+  const valueFlags = /* @__PURE__ */ new Map([["--skill", "skills"], ["--as", "as"], ["--ref", "ref"], ["--tier", "tier"], ["--from", "from"]]);
+  for (let i2 = 0; i2 < args2.length; i2++) {
+    const arg = args2[i2];
+    if (valueFlags.has(arg)) {
+      const value = args2[++i2];
+      if (!value || value.startsWith("--")) throw Error(arg + " needs a value");
+      const key2 = valueFlags.get(arg);
+      if (key2 === "skills") options2.skills.push(...value.split(",").filter(Boolean));
+      else options2[key2] = value;
+    } else if (arg === "--all-paths") options2.allPaths = true;
+    else if (arg === "--force") options2.force = true;
+    else if (arg === "--update") options2.update = true;
+    else if (arg === "--yes" || arg === "-y") options2.yes = true;
+    else if (arg.startsWith("--")) throw Error("unknown add option " + arg);
+    else options2.targets.push(arg);
+  }
+  if (options2.targets.length !== 1) throw Error("add an import with one path, repository, or search query");
+  if (options2.tier && !["always-on", "core", "domain"].includes(options2.tier)) throw Error("invalid skill tier " + options2.tier);
+  if (options2.as && !/^[a-z0-9][a-z0-9._:-]*$/i.test(options2.as)) throw Error("invalid skill name " + options2.as);
+  return options2;
+}
+async function registryTarget(query) {
+  if (tty()) {
+    const picked2 = await runSearchPrompt(query);
+    return picked2 ? { target: safeTarget(picked2.source || picked2.slug), skill: picked2.name } : null;
+  }
+  const { skills: skills2 } = await searchSkills(query);
+  throw Error("Choose a registry skill" + (skills2.length ? "\n" + skills2.map((skill2) => "  sk add " + shellArg(safeTarget(skill2.source || skill2.slug)) + " --skill " + shellArg(skill2.name)).join("\n") : ": no matches for " + clean(query)) + "\nRun sk add " + shellArg(query) + " in a terminal to search.");
+}
+function sameOrigin(a2, b) {
+  return a2.kind === b.kind && a2.repo === b.repo && a2.subpath === b.subpath;
+}
+function existingOrigin(dir) {
+  return existsSync22(join23(dir, originFile)) ? readJSON(join23(dir, originFile)) : null;
+}
+function needsImport(args2, bundles, available = catalog(void 0, { includeSelf: true })) {
+  if (args2.some((arg) => ["--skill", "--as", "--ref", "--all-paths", "--force", "--update"].includes(arg))) return true;
+  const flags2 = [...args2];
+  for (const flag of ["--tier", "--from"]) {
+    const i2 = flags2.indexOf(flag);
+    if (i2 !== -1) flags2.splice(i2, 2);
+  }
+  if (flags2.length !== 1) return false;
+  const target2 = flags2[0];
+  if (bundles.has(target2) || available.some((skill2) => [skill2.name, skill2.title, skill2.path].includes(target2))) return false;
+  if (!localPath(target2) && !/^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/.test(target2) && existsSync22(manifestPath())) {
+    const manifest = readJSON(manifestPath());
+    if (manifestSources(manifest, library).some((source) => source.repo)) {
+      const opened = layers(manifest, {}, { dry: true, unattended: false, timeout: 3e4 });
+      try {
+        const found = catalog(opened.map((source) => source.root), { includeSelf: true });
+        available.push(...found);
+        for (const skill2 of found) if (skill2.bundle) bundles.add(skill2.bundle);
+        if (bundles.has(target2) || found.some((skill2) => [skill2.name, skill2.title, skill2.path].includes(target2))) return false;
+      } finally {
+        for (const source of opened) source.done();
+      }
+    }
+  }
+  if (args2.includes("--from") && !localPath(target2) && !repoTarget(target2)) return false;
+  return localPath(target2) || repoTarget(target2) || !existsSync22(manifestPath()) || !available.some((skill2) => skill2.name === target2);
+}
+async function importSkill(args2) {
+  const options2 = parse2(args2);
+  const file = manifestPath();
+  const before = existsSync22(file) ? readJSON(file) : void 0;
+  let target2 = safeTarget(options2.targets[0]);
+  let previousSelection;
+  if (options2.update) {
+    const skill2 = catalog(void 0, { includeSelf: true }).find((item) => [item.name, item.path].includes(target2));
+    if (!skill2) throw Error("no imported skill named " + target2);
+    const origin2 = existingOrigin(skill2.dir);
+    if (!origin2) throw Error(target2 + " has no import origin");
+    previousSelection = before?.skills?.[skill2.name];
+    options2.tier ??= previousSelection?.tier;
+    options2.from ??= previousSelection?.from;
+    target2 = safeTarget(origin2.repo);
+    options2.ref ??= origin2.ref;
+    options2.skills = [origin2.skill ?? skill2.name];
+    options2.as ??= skill2.name;
+  }
+  let repository;
+  let selected2;
+  let origin;
+  try {
+    const disk = resolve14(tilde(target2));
+    if (localPath(target2) && existsSync22(join23(disk, "SKILL.md"))) {
+      selected2 = [{ name: basename9(disk), path: ".", dir: disk }];
+      if (options2.skills.length && !options2.skills.includes(selected2[0].name)) throw Error("unknown --skill " + options2.skills.join(", ") + "; valid skills: " + selected2[0].name);
+      origin = { version: 1, kind: "local", repo: realpathSync15(disk), ref: null, commit: null };
+    } else {
+      if (!localPath(target2) && !repoTarget(target2)) {
+        const found = await registryTarget(target2);
+        if (!found) return 0;
+        target2 = found.target;
+        options2.skills = [found.skill];
+      }
+      const at2 = /^([^\s/@]+\/[^\s/@]+)@([^\s]+)$/.exec(target2);
+      if (at2) {
+        target2 = at2[1];
+        if (!options2.skills.length) options2.skills = [at2[2]];
+      }
+      repository = await openSkillRepository(target2, { ref: options2.ref, allPaths: options2.allPaths });
+      const choices = await selectSkills(repository.skills, options2.skills, target2, options2.allPaths);
+      if (!choices) return 0;
+      if (!choices.length) throw Error("no published skills in " + clean(target2));
+      selected2 = await repository.checkout(choices.map((skill2) => skill2.path));
+      origin = { version: 1, kind: "repo", repo: repository.repo, ref: repository.ref, commit: repository.commit };
+    }
+    if (options2.as && selected2.length !== 1) throw Error("--as requires one selected skill");
+    const into = destination(before, options2.from ?? previousSelection?.from);
+    const names2 = /* @__PURE__ */ new Set();
+    const planned = selected2.map((skill2) => {
+      const name = options2.as ?? skill2.name;
+      if (!skillName.test(name)) throw Error("invalid imported skill name " + clean(name));
+      if (names2.has(name)) throw Error("two selected skills share " + name + "; add one with --as");
+      names2.add(name);
+      const dest = join23(into.directory, name);
+      const elsewhere = catalog(void 0, { includeSelf: true }).find((existing) => existing.name === name && resolve14(existing.dir) !== resolve14(dest));
+      if (elsewhere) throw Error(name + " already exists in another source; choose --as <name>");
+      const next = { ...origin, skill: skill2.name, subpath: skill2.path };
+      if (existsSync22(dest)) {
+        const old = existingOrigin(dest);
+        if (!old || !sameOrigin(old, next)) throw Error(name + " already exists from a different origin; choose --as <name>");
+        if (old.digest !== importedDigest(dest) && !options2.force) throw Error(name + " has local edits; keep them or pass --force to replace them");
+      }
+      return { skill: skill2, name, dest, origin: next, stage: null, backup: null, written: false };
+    });
+    mkdirSync16(into.directory, { recursive: true });
+    return withImportTransaction(into.directory, (transaction) => {
+      let installed2 = false;
+      try {
+        for (const [index2, item] of planned.entries()) {
+          item.stage = join23(transaction, "stage-" + index2);
+          if (existsSync22(item.dest)) {
+            const old = existingOrigin(item.dest);
+            if (!old || !sameOrigin(old, item.origin)) throw Error(item.name + " already exists from a different origin; choose --as <name>");
+            if (old.digest !== importedDigest(item.dest) && !options2.force) throw Error(item.name + " has local edits; keep them or pass --force to replace them");
+          }
+          cpSync2(item.skill.dir, item.stage, { recursive: true, verbatimSymlinks: true, filter: (path) => basename9(path) !== ".git" && basename9(path) !== originFile });
+          item.origin.digest = importedDigest(item.stage);
+          writeFileSync13(join23(item.stage, originFile), JSON.stringify(item.origin, null, 2) + "\n", { mode: 384 });
+        }
+        const journal = { items: planned.map((item) => ({ name: item.name, digest: item.origin.digest, hadOriginal: existsSync22(item.dest) })) };
+        const saveJournal = () => {
+          writeFileSync13(join23(transaction, "journal.tmp"), JSON.stringify(journal), { mode: 384 });
+          renameSync9(join23(transaction, "journal.tmp"), join23(transaction, "journal.json"));
+        };
+        saveJournal();
+        for (const [index2, item] of planned.entries()) {
+          if (existsSync22(item.dest)) {
+            item.backup = join23(transaction, "backup-" + index2);
+            renameSync9(item.dest, item.backup);
+          }
+          renameSync9(item.stage, item.dest);
+          item.written = true;
+        }
+        const after = structuredClone(before ?? { version: 1, skills: {} });
+        after.sources = into.sources;
+        delete after.source;
+        after.skills ??= {};
+        for (const item of planned) after.skills[item.name] = { ...after.skills[item.name], tier: options2.tier ?? after.skills[item.name]?.tier ?? "core", from: into.source };
+        const code = now({ before, after });
+        if (code !== 0) return code;
+        installed2 = true;
+        journal.committed = true;
+        saveJournal();
+        console.log("Imported " + planned.map((item) => item.name).join(", ") + " into " + into.directory);
+        const tiers2 = new Set(planned.map((item) => after.skills[item.name].tier));
+        for (const group of tiers2.size === 1 ? [planned] : planned.map((item) => [item])) {
+          const replay = ["sk", "add", target2, ...origin.kind === "repo" ? group.flatMap((item) => ["--skill", item.skill.name]) : [], ...options2.as ? ["--as", options2.as] : [], ...origin.ref ? ["--ref", origin.ref] : [], ...options2.allPaths ? ["--all-paths"] : [], "--tier", after.skills[group[0].name].tier, "--from", into.source, ...options2.force ? ["--force"] : []];
+          console.log(replay.map(shellArg).join(" "));
+        }
+        if (!before) console.log("Run sk setup to put the library in your agents.");
+        return 0;
+      } finally {
+        for (const item of planned) {
+          if (item.stage) rmSync11(item.stage, { recursive: true, force: true });
+          if (installed2) {
+            if (item.backup) rmSync11(item.backup, { recursive: true, force: true });
+          } else {
+            if (item.written) rmSync11(item.dest, { recursive: true, force: true });
+            if (item.backup) renameSync9(item.backup, item.dest);
+          }
+        }
+      }
+    });
+  } finally {
+    repository?.cleanup();
+  }
+}
+async function outdated(args2) {
+  const json = args2.includes("--json");
+  const names2 = args2.filter((arg) => arg !== "--json");
+  if (names2.some((arg) => arg.startsWith("--"))) throw Error("usage: sk outdated [name...] [--json]");
+  const found = catalog(void 0, { includeSelf: true }).flatMap((skill2) => {
+    const origin = existingOrigin(skill2.dir);
+    return origin?.kind === "repo" && (!names2.length || names2.includes(skill2.name)) ? [{ skill: skill2, origin }] : [];
+  });
+  const missing = names2.filter((name) => !found.some((item) => item.skill.name === name));
+  if (missing.length) throw Error("no repository import named " + missing.join(", "));
+  const rows2 = [];
+  for (const { skill: skill2, origin } of found) {
+    const latest = await repositoryHead(origin.repo, origin.ref);
+    rows2.push({ name: skill2.name, current: origin.commit, latest, outdated: latest !== origin.commit, edited: importedDigest(skill2.dir) !== origin.digest });
+  }
+  if (json) console.log(JSON.stringify(rows2, null, 2));
+  else for (const row of rows2) console.log(row.name + " " + (row.outdated ? "outdated" : "up to date") + (row.edited ? " (local edits)" : ""));
+  return 0;
+}
+var originFile, skillName, readJSON, tty, clean, localPath, repoTarget;
+var init_skill_import = __esm({
+  "src/skill-import.mjs"() {
+    "use strict";
+    init_library();
+    init_manifest_data();
+    init_paths();
+    init_sync();
+    init_sources();
+    init_skills_ui();
+    init_skills_find();
+    init_task_picker();
+    init_skill_fetch();
+    originFile = ".sk-origin.json";
+    skillName = /^[a-z0-9][a-z0-9._:-]*$/i;
+    readJSON = (file) => JSON.parse(readFileSync21(file, "utf8"));
+    tty = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    clean = (value) => stripVTControlCharacters4(String(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+    localPath = (value) => value.startsWith("./") || value.startsWith("../") || value.startsWith("~") || isAbsolute6(value);
+    repoTarget = (value) => /^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/.test(value) || /^[^\s/@]+\/[^\s/@]+(?:@[^\s]+)?$/.test(value);
+  }
+});
+
 // src/manifest.mjs
-import { existsSync as existsSync20, readFileSync as readFileSync19 } from "node:fs";
+import { existsSync as existsSync23, readFileSync as readFileSync22 } from "node:fs";
 function fail2(message) {
   process.stderr.write(`sk: ${message}
 `);
@@ -5010,6 +8467,7 @@ function init(args2) {
   if ([repo, dir, ref, name].includes(null) || rest2.length > 0 || repo && dir) {
     return fail2("usage: init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]");
   }
+  if (repo) requireRepositoryGit();
   const file = manifestPath();
   const text2 = read5(file);
   const manifest = text2 === void 0 ? { version: 1, skills: {} } : JSON.parse(text2);
@@ -5037,12 +8495,12 @@ function init(args2) {
   console.log("Next: sk add <skill name>...");
   return 0;
 }
-function edit(change) {
+function edit(change, { create = false } = {}) {
   const file = manifestPath();
-  if (!existsSync20(file)) return fail2(`no manifest at ${file}; run: sk init`);
-  const text2 = readFileSync19(file, "utf8");
-  const before = JSON.parse(text2);
-  const manifest = structuredClone(before);
+  if (!existsSync23(file) && !create) return fail2(`no manifest at ${file}; run: sk init`);
+  const text2 = read5(file);
+  const before = text2 === void 0 ? void 0 : JSON.parse(text2);
+  const manifest = structuredClone(before ?? { version: 1, skills: {} });
   manifest.skills ??= {};
   const previous = new Set(Object.keys(manifest.skills));
   const beforeBundles = new Set(Object.keys(manifest.bundles ?? {}));
@@ -5058,23 +8516,29 @@ function edit(change) {
   for (const name of Object.keys(manifest.bundles ?? {})) if (!beforeBundles.has(name)) installRecord(name, "add");
   for (const name of beforeBundles) if (!Object.hasOwn(manifest.bundles ?? {}, name)) installRecord(name, "remove");
   console.log(said);
+  if (!before) console.log("Run sk setup to put the library in your agents.");
   return 0;
 }
-function add(args2) {
+async function add(args2) {
+  const bundles = bundleNames();
+  const available = catalog(void 0, { includeSelf: true });
+  if (needsImport(args2, bundles, available)) return importSkill(args2);
   args2 = [...args2];
   const tier = take(args2, "--tier") ?? "core";
   const from = take(args2, "--from");
   if (!isTier(tier) || from === null || args2.length === 0 || args2.some((a2) => a2.startsWith("--"))) {
     return fail2(`usage: add <skill name>... [--tier ${tiers.join("|")}] [--from <source>]`);
   }
-  const bundles = bundleNames();
   return edit((skills2, manifest) => {
-    for (const name of args2) {
+    for (const target2 of args2) {
+      const local = target2.includes("/") ? available.find((skill2) => skill2.path === target2) : void 0;
+      const name = local?.name ?? target2;
       const table = bundles.has(name) ? manifest.bundles ??= {} : skills2;
-      Object.defineProperty(table, name, { value: { ...table[name], tier, ...from && { from } }, writable: true, configurable: true, enumerable: true });
+      Object.defineProperty(table, name, { value: { ...table[name], tier, ...local && { path: local.path }, ...from && { from } }, writable: true, configurable: true, enumerable: true });
+      if (local) console.log("Using local " + target2 + "; for the repository use https://github.com/" + target2);
     }
     return `Added ${args2.join(", ")} as ${tier}${from ? ` from ${from}` : ""}`;
-  });
+  }, { create: true });
 }
 function remove(args2) {
   if (args2.length === 0 || args2.some((a2) => a2.startsWith("--"))) return fail2("usage: remove <skill name>...");
@@ -5093,13 +8557,17 @@ var init_manifest = __esm({
   "src/manifest.mjs"() {
     "use strict";
     init_bundles();
+    init_sources();
     init_paths();
     init_manifest_file();
     init_hook_install();
     init_telemetry();
     init_sync();
+    init_source();
+    init_skill_import();
+    init_skill_import();
     init_manifest_data();
-    read5 = (file) => existsSync20(file) ? readFileSync19(file, "utf8") : void 0;
+    read5 = (file) => existsSync23(file) ? readFileSync22(file, "utf8") : void 0;
   }
 });
 
@@ -5112,8 +8580,8 @@ __export(stats_exports, {
   stats: () => stats
 });
 import { createReadStream } from "node:fs";
-import { join as join21 } from "node:path";
-import { createInterface } from "node:readline";
+import { join as join24 } from "node:path";
+import { createInterface as createInterface4 } from "node:readline";
 function counts(values) {
   const table = /* @__PURE__ */ new Map();
   for (const value of values) table.set(value, (table.get(value) ?? 0) + 1);
@@ -5123,12 +8591,12 @@ async function readUsage(file, since) {
   if (!file) {
     const remote2 = await remoteUsage(since);
     if (remote2) return remote2;
-    file = join21(stateDir(), "usage.jsonl");
+    file = join24(stateDir(), "usage.jsonl");
   }
   const rows2 = [];
   let skipped = 0;
   try {
-    for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
+    for await (const line of createInterface4({ input: createReadStream(file), crlfDelay: Infinity })) {
       if (!line.trim()) continue;
       let r2;
       try {
@@ -5188,7 +8656,7 @@ function sessionLoads(rows2) {
   const loads = [];
   const latest = /* @__PURE__ */ new Map();
   const active = /* @__PURE__ */ new Set();
-  const names = /* @__PURE__ */ new Set();
+  const names2 = /* @__PURE__ */ new Set();
   function close(load, r2) {
     load.end = r2;
     active.delete(load);
@@ -5197,8 +8665,8 @@ function sessionLoads(rows2) {
     if (r2.event === "prompt") {
       for (const load of active) if (!r2.prompt || r2.prompt !== load.row.prompt) active.delete(load);
     } else if (r2.event === "skill" && typeof r2.skill === "string") {
-      const load = { row: r2, tools: [], peers: names };
-      names.add(identity(r2));
+      const load = { row: r2, tools: [], peers: names2 };
+      names2.add(identity(r2));
       const previous = latest.get(identity(r2));
       active.delete(previous);
       latest.set(identity(r2), load);
@@ -5229,7 +8697,7 @@ function sessionLoads(rows2) {
   bracket(rows2, loads, "context");
   return loads;
 }
-function windows2(loads, metric) {
+function windows3(loads, metric) {
   const samples = loads.map((l) => l[metric]).filter(Boolean);
   const values = samples.map((s) => s.value);
   return {
@@ -5289,8 +8757,8 @@ function summarize(loads, history, day, from) {
     },
     retention: { days, retained: days >= 3, loadRecords: dated.length },
     coUse: { sessions: bySession.size ? counts([...bySession.values()].flat()) : null, sessionCount: bySession.size },
-    cost: windows2(loads, "cost"),
-    context: windows2(loads, "context"),
+    cost: windows3(loads, "cost"),
+    context: windows3(loads, "context"),
     latency: {
       medianMs: times.length ? times.length % 2 ? times[mid] : (times[mid - 1] + times[mid]) / 2 : null,
       p90Ms: times.length ? times[Math.ceil(0.9 * times.length) - 1] : null,
@@ -5405,19 +8873,19 @@ function formatStats(report2) {
     lines.push(
       "",
       g2.path + " \xB7 " + g2.overall.retention.days + " days used in 28",
-      "  Installs  " + display(g2.installs.adds) + " adds, " + display(g2.installs.removes) + " removals (" + g2.installs.records + " records)"
+      "  Installs  " + display2(g2.installs.adds) + " adds, " + display2(g2.installs.removes) + " removals (" + g2.installs.records + " records)"
     );
     const groups = Object.entries(g2.agents);
     if (groups.length > 1) groups.unshift(["All harnesses", g2.overall]);
     for (const [agent, m2] of groups)
       lines.push(
-        "  " + agent + " \xB7 " + m2.usage.invocations + " invocations, " + display(m2.usage.sessions) + " sessions",
+        "  " + agent + " \xB7 " + m2.usage.invocations + " invocations, " + display2(m2.usage.sessions) + " sessions",
         "    Retention  " + m2.retention.days + "/28 days (" + m2.retention.loadRecords + " loads)",
         "    Co-use     " + list(m2.coUse.sessions) + " [" + m2.coUse.sessionCount + " sessions]",
-        "    Cost       " + display(m2.cost.mean, 6) + " USD/load (" + m2.cost.samples + " pairs, " + m2.cost.readingRecords + " readings)",
-        "    Context    " + display(m2.context.mean) + " input tokens/load (" + m2.context.samples + " pairs, " + m2.context.readingRecords + " readings)",
-        "    Latency    median " + display(m2.latency.medianMs) + " ms, p90 " + display(m2.latency.p90Ms) + " ms (" + m2.latency.completedLoads + " completed loads)",
-        "    Errors     " + display(m2.errors.failures) + " failures (" + m2.errors.knownOutcomes + " known outcomes, " + m2.errors.unknownOutcomes + " unknown)",
+        "    Cost       " + display2(m2.cost.mean, 6) + " USD/load (" + m2.cost.samples + " pairs, " + m2.cost.readingRecords + " readings)",
+        "    Context    " + display2(m2.context.mean) + " input tokens/load (" + m2.context.samples + " pairs, " + m2.context.readingRecords + " readings)",
+        "    Latency    median " + display2(m2.latency.medianMs) + " ms, p90 " + display2(m2.latency.p90Ms) + " ms (" + m2.latency.completedLoads + " completed loads)",
+        "    Errors     " + display2(m2.errors.failures) + " failures (" + m2.errors.knownOutcomes + " known outcomes, " + m2.errors.unknownOutcomes + " unknown)",
         "    Tools      " + list(m2.tools.counts) + " [" + m2.tools.records + " calls]",
         "    Models     " + list(m2.models.counts) + " [" + m2.models.loadRecords + " loads]",
         "    Versions   " + list(m2.versions.counts) + " [" + m2.versions.loadRecords + " loads]",
@@ -5450,7 +8918,7 @@ async function stats(args2) {
     return 2;
   }
 }
-var finite, dayOf, identity, sum, mean, display;
+var finite, dayOf, identity, sum, mean, display2;
 var init_stats = __esm({
   "src/stats.mjs"() {
     "use strict";
@@ -5461,7 +8929,7 @@ var init_stats = __esm({
     identity = (r2) => r2.path || r2.skill;
     sum = (values) => values.reduce((a2, b) => a2 + b, 0);
     mean = (values) => values.length ? sum(values) / values.length : null;
-    display = (n3, places = 2) => n3 === null ? "unknown" : String(Number(n3.toFixed(places)));
+    display2 = (n3, places = 2) => n3 === null ? "unknown" : String(Number(n3.toFixed(places)));
   }
 });
 
@@ -5472,7 +8940,7 @@ __export(find_exports, {
   jevRank: () => jevRank,
   search: () => search
 });
-import { existsSync as existsSync21, readFileSync as readFileSync20 } from "node:fs";
+import { existsSync as existsSync24, readFileSync as readFileSync23 } from "node:fs";
 function lexical(skills2, terms) {
   return skills2.map((skill2) => {
     const [name, path, description] = [
@@ -5496,8 +8964,8 @@ function choice(answer, options2) {
   return probs;
 }
 async function ask(state2, questions, apiKey) {
-  const request = JSON.stringify({ model: "jev-latest", state: state2, questions });
-  if (Buffer.byteLength(request) > 96 * 1024)
+  const request2 = JSON.stringify({ model: "jev-latest", state: state2, questions });
+  if (Buffer.byteLength(request2) > 96 * 1024)
     throw Error("Jev search request exceeds 96 KiB");
   const response = await fetch("https://api.typesafe.ai/v1/systemone", {
     method: "POST",
@@ -5507,7 +8975,7 @@ async function ask(state2, questions, apiKey) {
       Authorization: "Bearer " + apiKey,
       "Content-Type": "application/json"
     },
-    body: request
+    body: request2
   });
   if (!response.ok) throw Error(`Jev returned HTTP ${response.status}`);
   const chunks = [];
@@ -5565,7 +9033,7 @@ async function jevRank(skills2, query, context, evidence, send2) {
   ).map((id2) => ({ ...options2[id2], fit: fits[id2].noul }));
 }
 async function search(args2) {
-  const config = existsSync21(manifestPath()) ? JSON.parse(readFileSync20(manifestPath(), "utf8")).search ?? {} : {};
+  const config = existsSync24(manifestPath()) ? JSON.parse(readFileSync23(manifestPath(), "utf8")).search ?? {} : {};
   const flags2 = [...args2], take2 = (flag) => {
     const i2 = flags2.indexOf(flag);
     if (i2 < 0) return false;
@@ -6368,119 +9836,7 @@ var init_format = __esm({
 });
 
 // node_modules/jsonc-parser/lib/esm/impl/parser.js
-function getLocation(text2, position) {
-  const segments = [];
-  const earlyReturnException = new Object();
-  let previousNode = void 0;
-  const previousNodeInst = {
-    value: {},
-    offset: 0,
-    length: 0,
-    type: "object",
-    parent: void 0
-  };
-  let isAtPropertyKey = false;
-  function setPreviousNode(value, offset, length, type) {
-    previousNodeInst.value = value;
-    previousNodeInst.offset = offset;
-    previousNodeInst.length = length;
-    previousNodeInst.type = type;
-    previousNodeInst.colonOffset = void 0;
-    previousNode = previousNodeInst;
-  }
-  try {
-    visit(text2, {
-      onObjectBegin: (offset, length) => {
-        if (position <= offset) {
-          throw earlyReturnException;
-        }
-        previousNode = void 0;
-        isAtPropertyKey = position > offset;
-        segments.push("");
-      },
-      onObjectProperty: (name, offset, length) => {
-        if (position < offset) {
-          throw earlyReturnException;
-        }
-        setPreviousNode(name, offset, length, "property");
-        segments[segments.length - 1] = name;
-        if (position <= offset + length) {
-          throw earlyReturnException;
-        }
-      },
-      onObjectEnd: (offset, length) => {
-        if (position <= offset) {
-          throw earlyReturnException;
-        }
-        previousNode = void 0;
-        segments.pop();
-      },
-      onArrayBegin: (offset, length) => {
-        if (position <= offset) {
-          throw earlyReturnException;
-        }
-        previousNode = void 0;
-        segments.push(0);
-      },
-      onArrayEnd: (offset, length) => {
-        if (position <= offset) {
-          throw earlyReturnException;
-        }
-        previousNode = void 0;
-        segments.pop();
-      },
-      onLiteralValue: (value, offset, length) => {
-        if (position < offset) {
-          throw earlyReturnException;
-        }
-        setPreviousNode(value, offset, length, getNodeType(value));
-        if (position <= offset + length) {
-          throw earlyReturnException;
-        }
-      },
-      onSeparator: (sep6, offset, length) => {
-        if (position <= offset) {
-          throw earlyReturnException;
-        }
-        if (sep6 === ":" && previousNode && previousNode.type === "property") {
-          previousNode.colonOffset = offset;
-          isAtPropertyKey = false;
-          previousNode = void 0;
-        } else if (sep6 === ",") {
-          const last = segments[segments.length - 1];
-          if (typeof last === "number") {
-            segments[segments.length - 1] = last + 1;
-          } else {
-            isAtPropertyKey = true;
-            segments[segments.length - 1] = "";
-          }
-          previousNode = void 0;
-        }
-      }
-    });
-  } catch (e) {
-    if (e !== earlyReturnException) {
-      throw e;
-    }
-  }
-  return {
-    path: segments,
-    previousNode,
-    isAtPropertyKey,
-    matches: (pattern) => {
-      let k = 0;
-      for (let i2 = 0; k < pattern.length && i2 < segments.length; i2++) {
-        if (pattern[k] === segments[i2] || pattern[k] === "*") {
-          k++;
-        } else if (pattern[k] !== "**") {
-          return false;
-        }
-      }
-      return k === pattern.length;
-    }
-  };
-}
-function parse2(text2, errors = [], options2 = ParseOptions.DEFAULT) {
+function parse3(text2, errors = [], options2 = ParseOptions.DEFAULT) {
   let currentProperty = null;
   let currentParent = [];
   const previousParents = [];
@@ -6493,10 +9849,10 @@ function parse2(text2, errors = [], options2 = ParseOptions.DEFAULT) {
   }
   const visitor = {
     onObjectBegin: () => {
-      const object3 = {};
-      onValue(object3);
+      const object4 = {};
+      onValue(object4);
       previousParents.push(currentParent);
-      currentParent = object3;
+      currentParent = object4;
       currentProperty = null;
     },
     onObjectProperty: (name) => {
@@ -6561,11 +9917,11 @@ function parseTree(text2, errors = [], options2 = ParseOptions.DEFAULT) {
       onValue({ type: getNodeType(value), offset, length, parent: currentParent, value });
       ensurePropertyComplete(offset + length);
     },
-    onSeparator: (sep6, offset, length) => {
+    onSeparator: (sep7, offset, length) => {
       if (currentParent.type === "property") {
-        if (sep6 === ":") {
+        if (sep7 === ":") {
           currentParent.colonOffset = offset;
-        } else if (sep6 === ",") {
+        } else if (sep7 === ",") {
           ensurePropertyComplete(offset);
         }
       }
@@ -6611,62 +9967,6 @@ function findNodeAtLocation(root, path) {
     }
   }
   return node;
-}
-function getNodePath(node) {
-  if (!node.parent || !node.parent.children) {
-    return [];
-  }
-  const path = getNodePath(node.parent);
-  if (node.parent.type === "property") {
-    const key2 = node.parent.children[0].value;
-    path.push(key2);
-  } else if (node.parent.type === "array") {
-    const index2 = node.parent.children.indexOf(node);
-    if (index2 !== -1) {
-      path.push(index2);
-    }
-  }
-  return path;
-}
-function getNodeValue(node) {
-  switch (node.type) {
-    case "array":
-      return node.children.map(getNodeValue);
-    case "object":
-      const obj = /* @__PURE__ */ Object.create(null);
-      for (let prop of node.children) {
-        const valueNode = prop.children[1];
-        if (valueNode) {
-          obj[prop.children[0].value] = getNodeValue(valueNode);
-        }
-      }
-      return obj;
-    case "null":
-    case "string":
-    case "number":
-    case "boolean":
-      return node.value;
-    default:
-      return void 0;
-  }
-}
-function contains(node, offset, includeRightBound = false) {
-  return offset >= node.offset && offset < node.offset + node.length || includeRightBound && offset === node.offset + node.length;
-}
-function findNodeAtOffset(node, offset, includeRightBound = false) {
-  if (contains(node, offset, includeRightBound)) {
-    const children = node.children;
-    if (Array.isArray(children)) {
-      for (let i2 = 0; i2 < children.length && children[i2].offset <= offset; i2++) {
-        const item = findNodeAtOffset(children[i2], offset, includeRightBound);
-        if (item) {
-          return item;
-        }
-      }
-    }
-    return node;
-  }
-  return void 0;
 }
 function visit(text2, visitor, options2 = ParseOptions.DEFAULT) {
   const _scanner = createScanner(text2, false);
@@ -6973,27 +10273,6 @@ function visit(text2, visitor, options2 = ParseOptions.DEFAULT) {
   }
   return true;
 }
-function stripComments(text2, replaceCh) {
-  let _scanner = createScanner(text2), parts = [], kind, offset = 0, pos;
-  do {
-    pos = _scanner.getPosition();
-    kind = _scanner.scan();
-    switch (kind) {
-      case 12:
-      case 13:
-      case 17:
-        if (offset !== pos) {
-          parts.push(text2.substring(offset, pos));
-        }
-        if (replaceCh !== void 0) {
-          parts.push(_scanner.getTokenValue().replace(/[^\r\n]/g, replaceCh));
-        }
-        offset = _scanner.getPosition();
-        break;
-    }
-  } while (kind !== 17);
-  return parts.join("");
-}
 function getNodeType(value) {
   switch (typeof value) {
     case "boolean":
@@ -7179,66 +10458,6 @@ var init_edit = __esm({
 });
 
 // node_modules/jsonc-parser/lib/esm/main.js
-var main_exports = {};
-__export(main_exports, {
-  ParseErrorCode: () => ParseErrorCode,
-  ScanError: () => ScanError,
-  SyntaxKind: () => SyntaxKind,
-  applyEdits: () => applyEdits,
-  createScanner: () => createScanner2,
-  findNodeAtLocation: () => findNodeAtLocation2,
-  findNodeAtOffset: () => findNodeAtOffset2,
-  format: () => format2,
-  getLocation: () => getLocation2,
-  getNodePath: () => getNodePath2,
-  getNodeValue: () => getNodeValue2,
-  modify: () => modify,
-  parse: () => parse3,
-  parseTree: () => parseTree2,
-  printParseErrorCode: () => printParseErrorCode,
-  stripComments: () => stripComments2,
-  visit: () => visit2
-});
-function printParseErrorCode(code) {
-  switch (code) {
-    case 1:
-      return "InvalidSymbol";
-    case 2:
-      return "InvalidNumberFormat";
-    case 3:
-      return "PropertyNameExpected";
-    case 4:
-      return "ValueExpected";
-    case 5:
-      return "ColonExpected";
-    case 6:
-      return "CommaExpected";
-    case 7:
-      return "CloseBraceExpected";
-    case 8:
-      return "CloseBracketExpected";
-    case 9:
-      return "EndOfFileExpected";
-    case 10:
-      return "InvalidCommentToken";
-    case 11:
-      return "UnexpectedEndOfComment";
-    case 12:
-      return "UnexpectedEndOfString";
-    case 13:
-      return "UnexpectedEndOfNumber";
-    case 14:
-      return "InvalidUnicode";
-    case 15:
-      return "InvalidEscapeCharacter";
-    case 16:
-      return "InvalidCharacter";
-  }
-  return "<unknown ParseErrorCode>";
-}
-function format2(documentText, range, options2) {
-  return format(documentText, range, options2);
-}
 function modify(text2, path, value, options2) {
   return setProperty(text2, path, value, options2);
 }
@@ -7262,15 +10481,14 @@ function applyEdits(text2, edits) {
   }
   return text2;
 }
-var createScanner2, ScanError, SyntaxKind, getLocation2, parse3, parseTree2, findNodeAtLocation2, findNodeAtOffset2, getNodePath2, getNodeValue2, visit2, stripComments2, ParseErrorCode;
-var init_main = __esm({
+var ScanError, SyntaxKind, parse4, ParseErrorCode;
+var init_main2 = __esm({
   "node_modules/jsonc-parser/lib/esm/main.js"() {
     "use strict";
     init_format();
     init_edit();
     init_scanner();
     init_parser();
-    createScanner2 = createScanner;
     (function(ScanError2) {
       ScanError2[ScanError2["None"] = 0] = "None";
       ScanError2[ScanError2["UnexpectedEndOfComment"] = 1] = "UnexpectedEndOfComment";
@@ -7299,15 +10517,7 @@ var init_main = __esm({
       SyntaxKind2[SyntaxKind2["Unknown"] = 16] = "Unknown";
       SyntaxKind2[SyntaxKind2["EOF"] = 17] = "EOF";
     })(SyntaxKind || (SyntaxKind = {}));
-    getLocation2 = getLocation;
-    parse3 = parse2;
-    parseTree2 = parseTree;
-    findNodeAtLocation2 = findNodeAtLocation;
-    findNodeAtOffset2 = findNodeAtOffset;
-    getNodePath2 = getNodePath;
-    getNodeValue2 = getNodeValue;
-    visit2 = visit;
-    stripComments2 = stripComments;
+    parse4 = parse3;
     (function(ParseErrorCode2) {
       ParseErrorCode2[ParseErrorCode2["InvalidSymbol"] = 1] = "InvalidSymbol";
       ParseErrorCode2[ParseErrorCode2["InvalidNumberFormat"] = 2] = "InvalidNumberFormat";
@@ -8044,7 +11254,7 @@ function validateTablePeek(ctx, peek, ptr) {
   if (peek === null || ctx.uk === 2)
     TomlError.x(peek === null ? "trying to redefine an already defined table or value" : "document contains an unsafe property", ctx, ptr);
 }
-function parse4(toml, options2 = {}) {
+function parse5(toml, options2 = {}) {
   let ctx = {
     s: toml,
     p: 0,
@@ -8137,7 +11347,7 @@ var init_stringify = __esm({
 });
 
 // node_modules/smol-toml/dist/index.js
-var init_dist = __esm({
+var init_dist6 = __esm({
   "node_modules/smol-toml/dist/index.js"() {
     init_parse();
     init_stringify();
@@ -8146,261 +11356,696 @@ var init_dist = __esm({
   }
 });
 
-// src/codemode-config.mjs
-import { spawnSync as spawnSync7 } from "node:child_process";
-import { createHash as createHash11, randomUUID as randomUUID5 } from "node:crypto";
-import { accessSync as accessSync2, constants as constants2, existsSync as existsSync22, mkdirSync as mkdirSync14, readFileSync as readFileSync21, readdirSync as readdirSync9, realpathSync as realpathSync13, renameSync as renameSync9, rmSync as rmSync9, statSync as statSync14, writeFileSync as writeFileSync12 } from "node:fs";
-import { homedir as homedir6 } from "node:os";
-import { delimiter as delimiter2, dirname as dirname12, join as join22, resolve as resolve11 } from "node:path";
-function hasPorter() {
-  return (process.env.PATH ?? "").split(delimiter2).some((dir) => {
+// src/mcp-inventory.ts
+var mcp_inventory_exports = {};
+__export(mcp_inventory_exports, {
+  configurationInventory: () => configurationInventory,
+  discoveryReport: () => discoveryReport,
+  fingerprint: () => fingerprint3,
+  normalizedEntry: () => normalizedEntry
+});
+import { spawnSync as spawnSync9 } from "node:child_process";
+import { createHash as createHash13 } from "node:crypto";
+import { existsSync as existsSync25, readFileSync as readFileSync24, realpathSync as realpathSync16, statSync as statSync16 } from "node:fs";
+import { homedir as homedir8 } from "node:os";
+import { basename as basename10, dirname as dirname15, join as join25, resolve as resolve15 } from "node:path";
+function ordered(value) {
+  if (Array.isArray(value)) return value.map(ordered);
+  if (object2(value)) return Object.fromEntries(Object.keys(value).sort().map((key2) => [key2, ordered(value[key2])]));
+  return value;
+}
+function fingerprint3(entry4) {
+  return "sha256:" + createHash13("sha256").update(JSON.stringify(ordered(entry4))).digest("hex");
+}
+function normalizedEntry(raw, file, pluginRoot) {
+  function expand2(value) {
+    if (typeof value === "string" && pluginRoot) return value.replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginRoot);
+    if (Array.isArray(value)) return value.map(expand2);
+    if (object2(value)) return Object.fromEntries(Object.entries(value).map(([key2, item]) => [key2, expand2(item)]));
+    return value;
+  }
+  const entry4 = expand2(raw);
+  if (Array.isArray(entry4.command)) [entry4.command, ...entry4.args] = entry4.command;
+  if (entry4.environment) {
+    entry4.env = entry4.environment;
+    delete entry4.environment;
+  }
+  if (typeof entry4.cwd === "string") entry4.cwd = resolve15(dirname15(file), entry4.cwd);
+  return entry4;
+}
+function stamp2(file) {
+  try {
+    const stat = statSync16(file);
+    return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+  } catch {
+    return "missing";
+  }
+}
+function configurationInventory(options2 = {}) {
+  const key2 = JSON.stringify([
+    options2.project ?? false,
+    options2.versions ?? false,
+    process.cwd(),
+    homedir8(),
+    process.env.PATH,
+    process.env.CLAUDE_CONFIG_DIR,
+    process.env.CODEX_HOME,
+    process.env.OPENCODE_CONFIG_DIR,
+    process.env.OPENCODE_CONFIG,
+    process.env.XDG_CONFIG_HOME,
+    process.env.MCPORTER_CONFIG,
+    process.env.SK_MANIFEST
+  ]);
+  const cached2 = inventories.get(key2);
+  if (cached2 && [...cached2.watched].every(([file, value2]) => stamp2(file) === value2)) return cached2.value;
+  const watched = /* @__PURE__ */ new Map();
+  const watch = (file) => watched.set(file, stamp2(file));
+  watch(homedir8());
+  watch(manifestPath());
+  const value = readInventory(options2, watch);
+  inventories.set(key2, { value, watched });
+  return value;
+}
+function readInventory(options2, watch) {
+  const agents2 = discoverAgents({ versions: options2.versions ?? false });
+  const warnings = [];
+  const registrations = [];
+  const mcporter = mcporterState();
+  const files4 = /* @__PURE__ */ new Map();
+  const withProject = options2.project ?? false;
+  const cwd = physical2(process.cwd());
+  const repository = layerFiles().find(([scope]) => scope === "repository");
+  const projectRoot = repository ? dirname15(repository[1]) : cwd;
+  const projectDirs = [.../* @__PURE__ */ new Set([physical2(projectRoot), cwd])];
+  const homes = agentHomes();
+  function read9(file, toml = false) {
+    watch(file);
+    const key2 = physical2(file);
+    if (files4.has(key2)) return files4.get(key2);
+    if (!existsSync25(file)) return void 0;
+    let value;
     try {
-      accessSync2(join22(dir, process.platform === "win32" ? "mcporter.cmd" : "mcporter"), constants2.X_OK);
-      return true;
-    } catch {
-      return false;
+      const text2 = readFileSync24(file, "utf8");
+      if (toml) value = parse5(text2);
+      else {
+        const errors = [];
+        value = parse4(text2, errors, { allowTrailingComma: true });
+        if (errors.length) {
+          const offset = errors[0].offset;
+          const prefix = text2.slice(0, offset);
+          const line = prefix.split("\n").length;
+          const column = offset - prefix.lastIndexOf("\n");
+          warnings.push({ file, problem: `invalid JSON at line ${line}, column ${column}` });
+          files4.set(key2, void 0);
+          return void 0;
+        }
+      }
+      if (!object2(value)) {
+        warnings.push({ file, problem: "configuration must contain an object" });
+        files4.set(key2, void 0);
+        return void 0;
+      }
+    } catch (error) {
+      const position = error instanceof TomlError ? ` at line ${error.line}, column ${error.column}` : "";
+      warnings.push({ file, problem: toml ? "invalid TOML" + position : "could not read configuration" });
+      files4.set(key2, void 0);
+      return void 0;
     }
-  });
+    files4.set(key2, value);
+    return value;
+  }
+  function addTable(table, fields, pluginRoot, prefix = "") {
+    if (!object2(table)) return;
+    for (const [server, raw] of Object.entries(table)) {
+      if (!object2(raw) || raw.enabled === false || raw.disabled === true) continue;
+      const entry4 = normalizedEntry(raw, fields.file, pluginRoot);
+      const name = prefix + server;
+      const registration = { ...fields, name, path: [...fields.path, server], entry: entry4, fingerprint: fingerprint3(entry4) };
+      if (!registrations.some((item) => item.source === registration.source && item.scope === registration.scope && item.name === name && physical2(item.file) === physical2(fields.file) && JSON.stringify(item.path) === JSON.stringify(registration.path))) registrations.push(registration);
+    }
+  }
+  function fileTable(file, kind, source, profile, scope = "user", project) {
+    const config = read9(file, kind === "codex");
+    const parent = kind === "codex" ? "mcp_servers" : kind === "opencode" ? "mcp" : "mcpServers";
+    let table = config?.[parent];
+    let path = [parent];
+    if (kind === "opencode" && object2(table) && object2(table.servers)) {
+      table = table.servers;
+      path.push("servers");
+    }
+    const native2 = object2(table) ? table : {};
+    if (config && mcporter.canImport && mcporter.path && Object.keys(native2).length) {
+      const args2 = kind === "mcporter" ? ["--config", file, "config", "list", "--source", "local", "--json"] : ["config", "import", kind === "claude" ? "claude-code" : kind, "--path", file, "--json"];
+      const imported = spawnSync9(mcporter.path, args2, { encoding: "utf8", timeout: 5e3, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+      try {
+        if (imported.error || imported.status !== 0) throw Error();
+        const parsed = imported.stdout.trim() === "No entries found." ? { entries: [] } : JSON.parse(imported.stdout);
+        const rows2 = object2(parsed) ? kind === "mcporter" ? parsed.servers : parsed.entries : void 0;
+        if (!Array.isArray(rows2)) throw Error();
+        const normalized2 = /* @__PURE__ */ new Map();
+        for (const row of rows2) {
+          if (!object2(row) || typeof row.name !== "string") continue;
+          if (kind === "mcporter") {
+            const { name: _name, source: _source, transport: _transport, ...entry4 } = row;
+            normalized2.set(row.name, entry4);
+          } else if (object2(row.entry)) normalized2.set(row.name, row.entry);
+        }
+        const missing = Object.keys(native2).filter((name) => !normalized2.has(name));
+        if (missing.length) warnings.push({ file, problem: "MCP importer returned no entries for " + missing.length + " parsed registrations; using parsed definitions" });
+        table = Object.fromEntries(Object.entries(native2).map(([name, entry4]) => [
+          name,
+          object2(entry4) && entry4.enabled !== false && entry4.disabled !== true ? { ...entry4, ...normalized2.get(name) } : entry4
+        ]));
+      } catch {
+        warnings.push({ file, problem: "MCP importer could not read configuration; using parsed definitions" });
+      }
+    }
+    addTable(table, { kind, source, profile, scope, file, path, managed: false, ...project && { project } });
+    return config;
+  }
+  for (const agent of agents2) {
+    for (const profile of agent.profiles) {
+      watch(profile.dir);
+      if (profile.readOnly) continue;
+      const active = physical2(profile.dir) === physical2(homes[agent.agent]);
+      const source = active ? agent.agent : agent.agent + "@" + profile.id;
+      const label = agent.agent + "@" + profile.id;
+      if (agent.agent === "codex") fileTable(join25(profile.dir, "config.toml"), "codex", source, label);
+      if (agent.agent === "cursor") fileTable(join25(profile.dir, "mcp.json"), "cursor", source, label);
+      if (agent.agent === "opencode") {
+        for (const name of ["opencode.json", "opencode.jsonc"]) fileTable(join25(profile.dir, name), "opencode", source, label);
+        if (active && process.env.OPENCODE_CONFIG) fileTable(resolve15(process.env.OPENCODE_CONFIG), "opencode", source, label);
+      }
+      if (agent.agent !== "claude") continue;
+      const defaultHome2 = physical2(profile.dir) === physical2(join25(homedir8(), ".claude"));
+      const registry = defaultHome2 ? join25(homedir8(), ".claude.json") : join25(profile.dir, ".claude.json");
+      const config = fileTable(registry, "claude", source, label);
+      if (object2(config?.projects)) {
+        for (const [project, settings3] of Object.entries(config.projects)) {
+          if (!object2(settings3) || withProject && !projectDirs.includes(physical2(project))) continue;
+          addTable(settings3.mcpServers, { kind: "claude", source, profile: label, scope: "local", file: registry, path: ["projects", project, "mcpServers"], managed: false, project });
+        }
+      }
+      const settings2 = read9(join25(profile.dir, "settings.json"));
+      const installed2 = read9(join25(profile.dir, "plugins", "installed_plugins.json"));
+      const enabled = object2(settings2?.enabledPlugins) ? settings2.enabledPlugins : {};
+      const plugins = object2(installed2?.plugins) ? installed2.plugins : {};
+      for (const [id2, on] of Object.entries(enabled)) {
+        if (on !== true || !Array.isArray(plugins[id2])) continue;
+        for (const plugin of plugins[id2]) {
+          if (!object2(plugin) || typeof plugin.installPath !== "string") continue;
+          const project = typeof plugin.projectPath === "string" ? physical2(plugin.projectPath) : void 0;
+          if (project && withProject && !projectDirs.includes(project)) continue;
+          const folder2 = plugin.installPath;
+          const file = join25(folder2, ".mcp.json");
+          const data = read9(file);
+          const prefix = "plugin_" + id2.split("@")[0] + "_";
+          if (data) addTable(data.mcpServers ?? data, { kind: "claude", source, profile: label, scope: "plugin", file, path: data.mcpServers ? ["mcpServers"] : [], managed: true, ...project && { project } }, folder2, prefix);
+          for (const manifest of [join25(folder2, ".claude-plugin", "plugin.json"), join25(folder2, "plugin.json")]) {
+            const definition = read9(manifest)?.mcpServers;
+            if (typeof definition === "string") {
+              const serverFile = resolve15(folder2, definition);
+              const table = read9(serverFile);
+              if (table) addTable(table.mcpServers ?? table, { kind: "claude", source, profile: label, scope: "plugin", file: serverFile, path: table.mcpServers ? ["mcpServers"] : [], managed: true, ...project && { project } }, folder2, prefix);
+            } else addTable(definition, { kind: "claude", source, profile: label, scope: "plugin", file: manifest, path: ["mcpServers"], managed: true, ...project && { project } }, folder2, prefix);
+          }
+        }
+      }
+    }
+  }
+  const managedFile = process.platform === "darwin" ? "/Library/Application Support/ClaudeCode/managed-mcp.json" : process.platform === "win32" ? join25(process.env.ProgramFiles || "C:\\Program Files", "ClaudeCode", "managed-mcp.json") : "/etc/claude-code/managed-mcp.json";
+  if (existsSync25(managedFile)) {
+    const managed = read9(managedFile);
+    for (const profile of agents2.find((agent) => agent.agent === "claude")?.profiles ?? []) {
+      const source = physical2(profile.dir) === physical2(homes.claude) ? "claude" : "claude@" + profile.id;
+      addTable(managed?.mcpServers, { kind: "claude", source, profile: "claude@" + profile.id, scope: "managed", file: managedFile, path: ["mcpServers"], managed: true });
+    }
+  }
+  const projectMcporterFiles = withProject ? projectDirs.flatMap((folder2) => ["mcporter.json", "mcporter.jsonc"].map((name) => join25(folder2, "config", name))) : [];
+  const mcporterFiles = process.env.MCPORTER_CONFIG ? [resolve15(process.env.MCPORTER_CONFIG)] : [
+    ...[join25(process.env.XDG_CONFIG_HOME || join25(homedir8(), ".config"), "mcporter"), join25(homedir8(), ".mcporter")].flatMap((folder2) => ["mcporter.json", "mcporter.jsonc"].map((name) => join25(folder2, name))),
+    ...projectMcporterFiles
+  ];
+  const projectMcporterOwners = new Map(projectDirs.flatMap((folder2) => ["mcporter.json", "mcporter.jsonc"].map((name) => [physical2(join25(folder2, "config", name)), folder2])));
+  for (const file of [...new Set(mcporterFiles.map(physical2))]) {
+    const project = withProject ? projectMcporterOwners.get(file) : void 0;
+    fileTable(file, "mcporter", "mcporter", "mcporter", project ? "project" : "user", project);
+  }
+  if (withProject) {
+    for (const project of projectDirs) {
+      fileTable(join25(project, ".mcp.json"), "claude", "claude", "claude@project", "project", project);
+      fileTable(join25(project, ".cursor", "mcp.json"), "cursor", "cursor", "cursor@project", "project", project);
+      fileTable(join25(project, ".codex", "config.toml"), "codex", "codex", "codex@project", "project", project);
+      for (const name of ["opencode.json", "opencode.jsonc"]) fileTable(join25(project, name), "opencode", "opencode", "opencode@project", "project", project);
+    }
+  }
+  return { agents: agents2, registrations, warnings, mcporter };
 }
-function porter(args2) {
-  const run3 = spawnSync7("mcporter", args2, { encoding: "utf8", timeout: 45e3, maxBuffer: 32 * 1024 * 1024 });
-  if (run3.error?.code === "ENOENT") throw Error("mcporter is unavailable on PATH");
-  if (run3.error || run3.status !== 0) throw Error("mcporter could not read the server configuration or schema");
-  if (args2.includes("import") && run3.stdout.trim() === "No entries found.") return { entries: [] };
-  return JSON.parse(run3.stdout);
+function discoveryReport(options2 = {}) {
+  const inventory2 = configurationInventory({ ...options2, versions: options2.versions ?? true });
+  const groups = /* @__PURE__ */ new Map();
+  for (const registration of inventory2.registrations) {
+    const rows2 = groups.get(registration.name) ?? [];
+    rows2.push(registration);
+    groups.set(registration.name, rows2);
+  }
+  const agents2 = inventory2.agents.map((agent) => ({
+    ...agent,
+    profiles: agent.profiles.map((profile) => ({
+      ...profile,
+      mcp: [...new Set(inventory2.registrations.filter((registration) => registration.profile === agent.agent + "@" + profile.id).map((registration) => registration.name))]
+    }))
+  }));
+  const mcp2 = [...groups].map(([name, rows2]) => ({
+    name,
+    conflict: new Set(rows2.map((row) => row.fingerprint)).size > 1,
+    defs: rows2.map(({ entry: entry4, ...registration }) => {
+      const url = entry4.baseUrl ?? entry4.url;
+      let host;
+      if (typeof url === "string") {
+        try {
+          host = new URL(url).hostname;
+        } catch {
+        }
+      }
+      return {
+        ...registration,
+        source: registration.scope,
+        registration: registration.source,
+        transport: url ? "http" : "stdio",
+        ...host && { host },
+        ...typeof entry4.command === "string" && { command: basename10(entry4.command) }
+      };
+    })
+  }));
+  return { agents: agents2, mcporter: inventory2.mcporter, mcp: mcp2, warnings: inventory2.warnings, windowsProfiles: windowsProfilesInWsl() };
 }
+var object2, physical2, inventories;
+var init_mcp_inventory = __esm({
+  "src/mcp-inventory.ts"() {
+    "use strict";
+    init_main2();
+    init_dist6();
+    init_profiles();
+    init_paths();
+    init_manifest_layers();
+    object2 = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+    physical2 = (file) => existsSync25(file) ? realpathSync16(file) : resolve15(file);
+    inventories = /* @__PURE__ */ new Map();
+  }
+});
+
+// src/codemode-apply.mjs
+import { createHash as createHash14, randomUUID as randomUUID5 } from "node:crypto";
+import { chmodSync as chmodSync4, existsSync as existsSync26, mkdirSync as mkdirSync17, readFileSync as readFileSync25, realpathSync as realpathSync17, renameSync as renameSync10, rmSync as rmSync12, statSync as statSync17, writeFileSync as writeFileSync14 } from "node:fs";
+import { dirname as dirname16, basename as basename11, join as join26, resolve as resolve16, relative as relative7, isAbsolute as isAbsolute7 } from "node:path";
+import { homedir as homedir9 } from "node:os";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function atomic(file, text2, mode = 384) {
-  const target2 = existsSync22(file) ? realpathSync13(file) : file;
+  const target2 = existsSync26(file) ? realpathSync17(file) : file;
   const tmp = target2 + ".sk-" + randomUUID5();
   try {
-    writeFileSync12(tmp, text2, { mode, flag: "wx" });
-    renameSync9(tmp, target2);
+    writeFileSync14(tmp, text2, { mode, flag: "wx" });
+    chmodSync4(tmp, mode & 511);
+    renameSync10(tmp, target2);
   } finally {
-    rmSync9(tmp, { force: true });
+    rmSync12(tmp, { force: true });
   }
 }
-function profiles() {
-  const h2 = agentHomes();
-  const claude2 = process.env.CLAUDE_CONFIG_DIR ? join22(h2.claude, ".claude.json") : join22(homedir6(), ".claude.json");
-  return [
-    ["claude", claude2],
-    ["codex", join22(h2.codex, "config.toml")],
-    ["cursor", join22(h2.cursor, "mcp.json")],
-    ["opencode", join22(h2.opencode, "opencode.json")],
-    ["opencode", join22(h2.opencode, "opencode.jsonc")],
-    ...process.env.OPENCODE_CONFIG ? [["opencode", resolve11(process.env.OPENCODE_CONFIG)]] : []
-  ].filter(([, file], i2, all) => existsSync22(file) && all.findIndex((row) => row[1] === file) === i2);
+function parse6(text2, kind, file) {
+  try {
+    if (kind === "codex") return parse5(text2);
+    const errors = [];
+    const value = parse4(text2, errors, { allowTrailingComma: true });
+    if (errors.length || !value || typeof value !== "object") throw Error();
+    return value;
+  } catch {
+    throw Error("invalid MCP configuration: " + file);
+  }
 }
-function nativeEntries(kind, file) {
-  const errors = [];
-  const value = kind === "codex" ? parse4(read6(file)) : parse3(read6(file), errors, { allowTrailingComma: true });
-  if (errors.length) throw Error(`invalid MCP configuration: ${file}`);
-  const table = value?.[kind === "codex" ? "mcp_servers" : kind === "opencode" ? "mcp" : "mcpServers"];
-  const entries = [];
-  for (const [name, raw] of Object.entries(table ?? {})) {
-    if (!raw || typeof raw !== "object" || raw.enabled === false || raw.disabled === true) continue;
-    const entry3 = { ...raw };
-    if (Array.isArray(entry3.command)) [entry3.command, ...entry3.args] = entry3.command;
-    if (entry3.environment) entry3.env = entry3.environment;
-    if (entry3.cwd) entry3.cwd = resolve11(dirname12(file), entry3.cwd);
-    entries.push({ name, entry: entry3 });
-  }
-  return entries;
+function legacyKind(file) {
+  if (basename11(file) === "config.toml") return "codex";
+  if (basename11(file).startsWith("opencode.") || process.env.OPENCODE_CONFIG && resolve16(process.env.OPENCODE_CONFIG) === resolve16(file)) return "opencode";
+  if (basename11(file) === ".claude.json") return "claude";
+  if (basename11(file) === "mcp.json" && dirname16(file).endsWith(".cursor")) return "cursor";
+  return "mcporter";
 }
-function discover(source = "all", withPorter = hasPorter()) {
-  const servers = new Map(source === "all" ? Object.entries(receipt().servers) : []);
-  const imports = [];
-  const origins = new Map([...servers.keys()].map((name) => [name, "sk"]));
-  if (source !== "mcporter") for (const [kind, file] of profiles()) {
-    if (source !== "all" && source !== "harness" && source !== kind) continue;
-    const entries = withPorter ? porter(["config", "import", kind, "--path", file, "--json"]).entries : nativeEntries(kind, file);
-    for (const { name, entry: entry3 } of entries) if (!servers.has(name)) {
-      servers.set(name, entry3);
-      origins.set(name, kind);
-    }
-    imports.push({ kind, file, entries });
-  }
-  if (source !== "all" && source !== "mcporter") return { servers, imports, origins };
-  const legacy = join22(homedir6(), ".mcporter");
-  const dirs = process.env.XDG_CONFIG_HOME ? [join22(process.env.XDG_CONFIG_HOME, "mcporter"), legacy] : [legacy];
-  const homeFile = dirs.flatMap((dir) => ["mcporter.json", "mcporter.jsonc"].map((f) => join22(dir, f))).find(existsSync22);
-  const project = layerFiles().find(([scope]) => scope === "repository");
-  const files4 = process.env.MCPORTER_CONFIG ? [resolve11(process.env.MCPORTER_CONFIG)] : [.../* @__PURE__ */ new Set([homeFile, project && join22(dirname12(project[1]), "config/mcporter.json"), resolve11("config/mcporter.json")])];
-  if (withPorter && !process.env.MCPORTER_CONFIG) {
-    const current2 = porter(["config", "list", "--json"]).servers;
-    for (const { name, source: provenance, transport: transport2, ...entry3 } of current2 ?? []) {
-      servers.set(name, entry3);
-      origins.set(name, "mcporter");
-    }
-  }
-  for (const file of files4.filter((f) => f && existsSync22(f))) {
-    if (withPorter) {
-      const entries = porter(["--config", file, "config", "list", "--source", "local", "--json"]).servers;
-      for (const { name, source: source2, transport: transport2, ...entry3 } of entries) {
-        servers.set(name, entry3);
-        origins.set(name, "mcporter");
-      }
-    } else {
-      for (const { name, entry: entry3 } of nativeEntries("mcporter", file)) {
-        servers.set(name, entry3);
-        origins.set(name, "mcporter");
-      }
-    }
-  }
-  return { servers, imports, origins };
+function legacySource(kind, file) {
+  const home2 = dirname16(file);
+  const match = new RegExp("^\\." + kind + "[-_](.+)$").exec(basename11(home2));
+  const active = agentHomes()[kind];
+  return match && active && resolve16(active) !== resolve16(home2) ? kind + "@" + match[1] : kind;
 }
-function taskSources() {
-  const result = ["claude", "codex", "mcporter", "cursor", "opencode"];
-  for (const entry3 of existsSync22(homedir6()) ? readdirSync9(homedir6(), { withFileTypes: true }) : []) {
-    const m2 = /^\.(claude|codex)-([a-z0-9_-]+)$/i.exec(entry3.name);
-    if (m2 && (entry3.isDirectory() || entry3.isSymbolicLink()) && existsSync22(join22(homedir6(), entry3.name, m2[1] === "claude" ? ".claude.json" : "config.toml"))) result.push(m2[1] + "@" + m2[2]);
+function readReceipt() {
+  if (!existsSync26(ledger())) return { version: 2, files: [] };
+  let saved;
+  try {
+    saved = JSON.parse(read6(ledger()));
+  } catch {
+    throw Error("invalid MCP apply receipt: " + ledger());
+  }
+  if (saved.version === 2) return saved;
+  const files4 = (saved.files ?? []).map((row) => {
+    const kind = legacyKind(row.file), source = legacySource(kind, row.file);
+    const original = parse6(read6(row.backup), kind, row.file);
+    const parent = kind === "codex" ? "mcp_servers" : kind === "opencode" ? "mcp" : "mcpServers";
+    const registrations = Object.entries(original[parent] ?? {}).filter(([name]) => Object.hasOwn(saved.servers ?? {}, name)).map(([name, value]) => ({ name, source, profile: source, kind, path: [parent, name], fingerprint: fingerprint4(value) }));
+    return { ...row, registrations };
+  });
+  return { version: 2, files: files4 };
+}
+function backup(row) {
+  let original;
+  try {
+    original = read6(row.backup);
+  } catch {
+    throw Error("MCP backup is missing: " + row.backup);
+  }
+  if (digest2(original) !== row.before) throw Error("MCP backup changed: " + row.backup);
+  return original;
+}
+function archivedRows() {
+  return readReceipt().files.flatMap((row) => {
+    const original = backup(row);
+    return row.registrations.flatMap((registration) => {
+      const value = at(parse6(original, registration.kind, row.file), registration.path);
+      if (value === void 0 || fingerprint4(value) !== registration.fingerprint) throw Error("MCP backup registration changed: " + row.backup);
+      return (registration.aliases ?? [{ source: registration.source, profile: registration.profile }]).map((alias2) => ({ ...registration, ...alias2, file: row.file, entry: normalizedEntry(value, row.file) }));
+    });
+  });
+}
+function archivedSources({ aliases = true } = {}) {
+  return [...new Set(archivedRows().flatMap((row) => aliases ? [row.source, row.profile] : [row.source]).filter(Boolean))];
+}
+function activeProfileMatches(row, source) {
+  if (row.scope === "project") return true;
+  if (source.includes("@") || !["claude", "codex", "cursor", "opencode"].includes(source)) return true;
+  const home2 = agentHomes()[source];
+  const file = source === "claude" ? join26(physical3(home2) === physical3(join26(homedir9(), ".claude")) ? homedir9() : home2, ".claude.json") : source === "codex" ? join26(home2, "config.toml") : source === "cursor" ? join26(home2, "mcp.json") : process.env.OPENCODE_CONFIG;
+  if (file) return existsSync26(file) && realpathSync17(file) === realpathSync17(row.file);
+  return existsSync26(home2) && realpathSync17(home2) === realpathSync17(dirname16(row.file));
+}
+function appliedServers(source = "all") {
+  const result = /* @__PURE__ */ new Map(), choices = /* @__PURE__ */ new Map();
+  for (const row of archivedRows()) {
+    const projectPath = row.project && relative7(physical3(row.project), physical3(process.cwd()));
+    if (projectPath && (projectPath === ".." || projectPath.startsWith(".." + (process.platform === "win32" ? "\\" : "/")) || isAbsolute7(projectPath))) continue;
+    if (source !== "all" && (source !== row.source && source !== row.profile && source !== row.kind || !activeProfileMatches(row, source))) continue;
+    const key2 = row.source + ":" + row.name;
+    const previous = choices.get(key2);
+    const priority = row.scope === "local" || row.scope === "project" ? 2 : 1;
+    if (!previous || priority >= previous.priority) choices.set(key2, { ...row, priority });
+  }
+  for (const row of choices.values()) {
+    const conflicting = [...choices.values()].some((other) => other.name === row.name && !isDeepStrictEqual2(other.entry, row.entry));
+    result.set(source === "all" && conflicting ? row.source + ":" + row.name : row.name, row.entry);
   }
   return result;
 }
-function taskServers(source, withPorter = hasPorter()) {
-  if (!taskSources().includes(source)) throw Error("unknown MCP source " + source);
-  const [kind, label] = source.split("@");
-  if (!["claude", "codex"].includes(kind)) return discover(kind, withPorter).servers;
-  const home = label ? join22(homedir6(), "." + kind + "-" + label) : agentHomes()[kind];
-  const registry = kind === "codex" ? join22(home, "config.toml") : label || process.env.CLAUDE_CONFIG_DIR ? join22(home, ".claude.json") : join22(homedir6(), ".claude.json");
-  const map = /* @__PURE__ */ new Map();
-  if (existsSync22(registry)) {
-    const raw = nativeEntries(kind, registry);
-    const imported = withPorter ? porter(["config", "import", kind === "claude" ? "claude-code" : kind, "--path", registry, "--json"]).entries : raw;
-    if (raw.length && !imported.length) console.error("sk: MCP importer returned no entries for " + registry);
-    for (const { name, entry: entry3 } of raw) map.set(name, entry3);
-    for (const { name, entry: entry3 } of imported) if (map.has(name)) map.set(name, entry3);
-  }
-  if (kind !== "claude") return map;
-  const project = layerFiles().find(([scope]) => scope === "repository");
-  const root = project ? dirname12(project[1]) : process.cwd();
-  function add2(table, base2, pluginRoot) {
-    const expand2 = (value) => typeof value === "string" ? value.replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginRoot ?? base2) : Array.isArray(value) ? value.map(expand2) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expand2(v)])) : value;
-    for (const [name, entry3] of Object.entries(table ?? {})) if (entry3 && typeof entry3 === "object" && !entry3.disabled) {
-      const item = expand2(entry3);
-      if (item.cwd) item.cwd = resolve11(base2, item.cwd);
-      map.set(name, item);
-    }
-  }
-  const settings2 = join22(home, "settings.json"), plugins = join22(home, "plugins", "installed_plugins.json");
-  if (existsSync22(settings2) && existsSync22(plugins)) {
-    const enabled = JSON.parse(read6(settings2)).enabledPlugins ?? {}, installed2 = JSON.parse(read6(plugins)).plugins ?? {};
-    for (const [id2, on] of Object.entries(enabled)) if (on === true) for (const p of installed2[id2] ?? []) {
-      if (!p.installPath || p.projectPath && resolve11(p.projectPath) !== root) continue;
-      const file = join22(p.installPath, ".mcp.json"), plugin = join22(p.installPath, ".claude-plugin", "plugin.json");
-      const data = existsSync22(file) ? JSON.parse(read6(file)) : void 0;
-      const defs = existsSync22(plugin) ? JSON.parse(read6(plugin)).mcpServers : void 0;
-      for (const table of [data?.mcpServers ?? data, typeof defs === "object" ? defs : void 0]) {
-        if (table && !Array.isArray(table)) add2(Object.fromEntries(Object.entries(table).map(([k, v]) => ["plugin_" + id2.split("@")[0] + "_" + k, v])), p.installPath, p.installPath);
-      }
-    }
-  }
-  const shared = join22(root, ".mcp.json");
-  if (existsSync22(shared)) add2(JSON.parse(read6(shared)).mcpServers, root);
-  if (existsSync22(registry)) {
-    const current2 = JSON.parse(read6(registry)).projects ?? {};
-    add2(current2[root]?.mcpServers, root);
-    if (process.cwd() !== root) add2(current2[process.cwd()]?.mcpServers, process.cwd());
-  }
-  return map;
-}
-function removeToml(text2, names) {
-  if (text2.includes('"""') || text2.includes("'''")) throw Error("manual edit needed for a multiline TOML string");
+function tomlSections(text2) {
   const headers = [...text2.matchAll(/^[ \t]*\[\[?[^\r\n]+?\]\]?[ \t]*(?:#[^\r\n]*)?\r?$/gm)];
-  const found = /* @__PURE__ */ new Set();
-  let after = text2.slice(0, headers[0]?.index ?? text2.length);
-  for (const [i2, h2] of headers.entries()) {
-    const m2 = /^\s*\[\s*(?:"mcp_servers"|'mcp_servers'|mcp_servers)\s*\.\s*(?:"([^"\\]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*(?:\.|\])/.exec(
-      h2[0]
-    );
-    const name = m2 && (m2[1] ?? m2[2] ?? m2[3]);
-    if (names.has(name)) found.add(name);
-    else after += text2.slice(h2.index, headers[i2 + 1]?.index ?? text2.length);
-  }
-  return { after, found };
-}
-async function removeJson(text2, parent, names) {
-  const { parseTree: parseTree3, findNodeAtLocation: findNodeAtLocation3, modify: modify2, applyEdits: applyEdits2 } = await Promise.resolve().then(() => (init_main(), main_exports));
-  const errors = [], root = parseTree3(text2, errors, { allowTrailingComma: true });
-  if (errors.length || !root) throw Error("invalid JSON config");
-  const found = /* @__PURE__ */ new Set();
-  for (const name of names) {
-    const path = [parent, name];
-    if (findNodeAtLocation3(root, path)) {
-      text2 = applyEdits2(text2, modify2(text2, path, void 0, {}));
-      found.add(name);
+  return headers.map((header, index2) => {
+    let path;
+    try {
+      let value = parse5(header[0] + "\n__sk_probe__ = 1\n");
+      path = [];
+      while (value && typeof value === "object" && !Object.hasOwn(value, "__sk_probe__")) {
+        const keys = Object.keys(value);
+        if (keys.length !== 1 || Array.isArray(value)) throw Error();
+        path.push(keys[0]);
+        value = value[keys[0]];
+      }
+    } catch {
+      path = [];
     }
-  }
-  return { after: text2, found };
+    return { path, start: header.index, end: headers[index2 + 1]?.index ?? text2.length };
+  });
 }
-async function changes(imports, policies) {
-  const edits = [];
-  for (const { kind, file, entries } of imports) {
-    const names = new Set(entries.map((e) => e.name).filter((name) => policies.get(name)?.mode === "code"));
-    if (!names.size) continue;
-    const before = read6(file);
-    const { after, found } = kind === "codex" ? removeToml(before, names) : await removeJson(before, kind === "opencode" ? "mcp" : "mcpServers", names);
-    for (const name of names) if (!found.has(name)) throw Error(`cannot safely isolate ${name} in ${file}`);
-    edits.push({ file, names: [...names], before, after });
+function remove2(text2, registrations, file) {
+  const kind = registrations[0].kind;
+  const before = parse6(text2, kind, file);
+  if (kind === "codex") {
+    const names2 = new Set(registrations.map((row) => row.name));
+    const sections = tomlSections(text2).filter((section) => section.path[0] === "mcp_servers" && names2.has(section.path[1]));
+    for (const name of names2) if (!sections.some((section) => section.path[1] === name))
+      throw Error("cannot safely isolate " + name + " in " + file);
+    let after2 = text2;
+    for (const section of sections.reverse()) after2 = after2.slice(0, section.start) + after2.slice(section.end);
+    const expected = structuredClone(before);
+    for (const name of names2) delete expected.mcp_servers[name];
+    if (expected.mcp_servers && !Object.keys(expected.mcp_servers).length) delete expected.mcp_servers;
+    const actual = parse6(after2, kind, file);
+    if (actual.mcp_servers && !Object.keys(actual.mcp_servers).length) delete actual.mcp_servers;
+    if (!isDeepStrictEqual2(canonical3(actual), canonical3(expected))) throw Error("cannot safely isolate MCP tables in " + file);
+    return after2;
   }
-  return edits;
+  let after = text2;
+  for (const row of registrations) after = applyEdits(after, modify(after, row.path, void 0, {}));
+  const value = parse6(after, kind, file);
+  for (const row of registrations) if (at(value, row.path) !== void 0)
+    throw Error("cannot safely isolate " + row.name + " in " + file);
+  return after;
+}
+function restore(row, now2, partial = false) {
+  const original = backup(row);
+  if (!partial && !row.preserveEdits && [row.after, row.before].includes(digest2(now2))) return original;
+  const kind = row.registrations[0]?.kind ?? legacyKind(row.file);
+  const before = parse6(original, kind, row.file);
+  let after = now2;
+  for (const registration of row.registrations) {
+    const value = at(before, registration.path), present = at(parse6(after, kind, row.file), registration.path);
+    if (present !== void 0) {
+      if (!isDeepStrictEqual2(value, present)) throw Error("MCP registration changed since apply: " + row.file + " (" + registration.name + ")");
+      continue;
+    }
+    if (kind === "codex") {
+      const blocks = tomlSections(original).filter((section) => section.path[0] === "mcp_servers" && section.path[1] === registration.name).map((section) => original.slice(section.start, section.end)).join("");
+      if (!blocks) throw Error("cannot restore MCP table in " + row.file);
+      after += (after.endsWith("\n") ? "" : "\n") + blocks;
+    } else after = applyEdits(after, modify(after, registration.path, value, { formattingOptions: { insertSpaces: true, tabSize: 2 } }));
+  }
+  parse6(after, kind, row.file);
+  return after;
+}
+function lockDirectory(dir) {
+  try {
+    mkdirSync17(dir, { mode: 448 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const owner2 = join26(dir, "owner.json");
+    if (!existsSync26(owner2)) throw Error("Another MCP edit holds " + dir);
+    const { pid } = JSON.parse(read6(owner2));
+    try {
+      process.kill(pid, 0);
+      throw Error("Another MCP edit holds " + dir);
+    } catch (failure) {
+      if (failure.code !== "ESRCH") throw failure;
+    }
+    rmSync12(dir, { recursive: true });
+    mkdirSync17(dir, { mode: 448 });
+  }
+  writeFileSync14(join26(dir, "owner.json"), JSON.stringify({ pid: process.pid }), { mode: 384 });
+}
+function applyOptions(args2) {
+  const flags2 = [...args2], profileIndex = flags2.indexOf("--profile");
+  let profile;
+  if (profileIndex !== -1) {
+    profile = flags2[profileIndex + 1];
+    if (!profile || profile.startsWith("--")) throw Error("--profile requires a profile name");
+    flags2.splice(profileIndex, 2);
+  }
+  if (flags2.some((flag) => !["--dry-run", "--undo"].includes(flag)) || new Set(flags2).size !== flags2.length)
+    throw Error("usage: sk codemode apply [--dry-run] [--undo] [--profile name]");
+  return { dry: flags2.includes("--dry-run"), undo: flags2.includes("--undo"), profile };
 }
 async function applyMode(args2, policies) {
-  if (args2.length > 1 || args2.some((s) => !["--dry-run", "--undo"].includes(s)))
-    throw Error("usage: sk codemode apply [--dry-run | --undo]");
-  const dry = args2.includes("--dry-run"), undo = args2.includes("--undo");
-  const dir = dirname12(ledger()), lock = join22(dir, "edit.lock");
+  const { dry, undo, profile } = applyOptions(args2);
+  const dir = dirname16(ledger()), lock = join26(dir, "edit.lock");
   if (!dry) {
-    mkdirSync14(dir, { recursive: true, mode: 448 });
-    mkdirSync14(lock, { mode: 448 });
+    mkdirSync17(dir, { recursive: true, mode: 448 });
+    lockDirectory(lock);
   }
   try {
-    const saved = receipt();
+    const saved = readReceipt();
     if (undo) {
-      const current2 = /* @__PURE__ */ new Map();
-      for (const r2 of [...saved.files].reverse()) {
-        const old = read6(r2.backup), now2 = current2.get(r2.file) ?? read6(r2.file);
-        if (digest2(old) !== r2.before || ![r2.after, r2.before].includes(digest2(now2)))
-          throw Error(`config or backup changed since apply: ${r2.file}`);
-        current2.set(r2.file, old);
+      const selected3 = saved.files.filter((row) => row.registrations.some((registration) => matchesProfile(registration, profile)) || !profile);
+      const originals = /* @__PURE__ */ new Map();
+      const edited = /* @__PURE__ */ new Map();
+      for (const row of [...selected3].reverse()) {
+        const now2 = originals.get(row.file) ?? read6(row.file);
+        edited.set(row, row.preserveEdits || digest2(now2) !== row.after);
+        const registrations = row.registrations.filter((registration) => matchesProfile(registration, profile));
+        originals.set(row.file, restore({ ...row, registrations }, now2, registrations.length !== row.registrations.length));
       }
-      for (const [file, original] of current2) {
-        atomic(file, original, statSync14(file).mode);
-        console.log(`restored ${file}`);
+      for (const [file, text2] of originals) {
+        console.log((dry ? "would restore " : "restored ") + file);
+        if (!dry) atomic(file, text2, statSync17(file).mode);
       }
-      rmSync9(ledger(), { force: true });
+      if (!dry) {
+        saved.files = saved.files.flatMap((row) => {
+          if (!selected3.includes(row)) return [row];
+          const registrations = row.registrations.filter((registration) => !matchesProfile(registration, profile));
+          return registrations.length ? [{ ...row, registrations, preserveEdits: edited.get(row), after: digest2(originals.get(row.file)) }] : [];
+        });
+        if (saved.files.length) atomic(ledger(), JSON.stringify(saved));
+        else rmSync12(ledger(), { force: true });
+      }
       return 0;
     }
-    const { servers, imports } = discover(), edits = await changes(imports, policies);
-    for (const { file, names } of edits) for (const name of names) console.log(`${dry ? "would remove" : "remove"} ${file} ${name}`);
+    if (!dry) for (const row of saved.files) {
+      const original = backup(row), now2 = read6(row.file);
+      if (digest2(now2) === row.before) atomic(row.file, remove2(original, row.registrations, row.file), statSync17(row.file).mode);
+    }
+    const inventory2 = configurationInventory({ project: false, versions: false });
+    const selected2 = inventory2.registrations.filter((row) => !row.managed && row.scope !== "plugin" && matchesProfile(row, profile) && (policies.get(row.source + ":" + row.name) ?? policies.get(row.name))?.mode === "code");
+    const groups = /* @__PURE__ */ new Map();
+    for (const registration of selected2) {
+      const physical5 = realpathSync17(registration.file);
+      if (inventory2.registrations.some((row) => row.managed && realpathSync17(row.file) === physical5)) continue;
+      if (!groups.has(physical5)) groups.set(physical5, []);
+      const rows2 = groups.get(physical5);
+      const same4 = rows2.find((row) => JSON.stringify(row.path) === JSON.stringify(registration.path));
+      if (same4) same4.aliases.push({ source: registration.source, profile: registration.profile });
+      else {
+        const aliases = inventory2.registrations.filter((row) => realpathSync17(row.file) === physical5 && JSON.stringify(row.path) === JSON.stringify(registration.path)).map((row) => ({ source: row.source, profile: row.profile }));
+        rows2.push({ ...registration, aliases });
+      }
+    }
+    const edits = [];
+    for (const [file, registrations] of groups) {
+      const before = read6(file), after = remove2(before, registrations, file);
+      const raw = parse6(before, registrations[0].kind, file);
+      const records = registrations.map(({ name, source, profile: owner2, kind, scope, path, aliases, project }) => ({ name, source, profile: owner2, kind, scope, path, aliases, ...project && { project }, fingerprint: fingerprint4(at(raw, path)) }));
+      edits.push({ file, before, after, registrations: records });
+    }
+    for (const edit3 of edits) for (const registration of edit3.registrations)
+      console.log((dry ? "would remove " : "remove ") + edit3.file + " " + registration.name);
     if (dry) return 0;
-    for (const { file, names, before, after } of edits) {
-      if (read6(file) !== before) throw Error(`config changed during apply: ${file}`);
-      const backup = file + ".sk-" + (/* @__PURE__ */ new Date()).toISOString().replace(/:/g, "-") + "-" + randomUUID5() + ".bak";
-      writeFileSync12(backup, before, { flag: "wx", mode: 384 });
-      saved.servers = Object.fromEntries([...Object.entries(saved.servers), ...names.map((name) => [name, servers.get(name)])]);
-      saved.files.push({ file, backup, before: digest2(before), after: digest2(after) });
+    atomic(ledger(), JSON.stringify(saved));
+    for (const edit3 of edits) {
+      if (read6(edit3.file) !== edit3.before) throw Error("config changed during apply: " + edit3.file);
+      const backupFile = edit3.file + ".sk-" + randomUUID5() + ".bak";
+      writeFileSync14(backupFile, edit3.before, { flag: "wx", mode: 384 });
+      chmodSync4(backupFile, 384);
+      saved.files.push({ file: edit3.file, backup: backupFile, before: digest2(edit3.before), after: digest2(edit3.after), registrations: edit3.registrations });
       atomic(ledger(), JSON.stringify(saved));
-      atomic(file, after, statSync14(file).mode);
+      atomic(edit3.file, edit3.after, statSync17(edit3.file).mode);
     }
     return 0;
   } finally {
-    if (!dry) rmSync9(lock, { recursive: true });
+    if (!dry) rmSync12(lock, { recursive: true, force: true });
   }
 }
-var read6, digest2, ledger, receipt, appliedServers;
+var ledger, read6, digest2, at, canonical3, fingerprint4, physical3, matchesProfile;
+var init_codemode_apply = __esm({
+  "src/codemode-apply.mjs"() {
+    "use strict";
+    init_main2();
+    init_dist6();
+    init_mcp_inventory();
+    init_paths();
+    ledger = () => join26(stateDir(), "codemode", "applied.json");
+    read6 = (file) => readFileSync25(file, "utf8");
+    digest2 = (value) => createHash14("sha256").update(value).digest("hex");
+    at = (value, path) => path.reduce((parent, key2) => parent?.[key2], value);
+    canonical3 = (value) => Array.isArray(value) ? value.map(canonical3) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key2) => [key2, canonical3(value[key2])])) : value;
+    fingerprint4 = (value) => digest2(JSON.stringify(canonical3(value)));
+    physical3 = (file) => existsSync26(file) ? realpathSync17(file) : resolve16(file);
+    matchesProfile = (row, selected2) => !selected2 || [row.source, row.profile, row.profile?.split("@")[1] ?? row.source.split("@")[1] ?? "default"].includes(selected2) || row.aliases?.some((alias2) => matchesProfile(alias2, selected2));
+  }
+});
+
+// src/codemode-config.mjs
+import { spawnSync as spawnSync10 } from "node:child_process";
+function porterPath() {
+  const state2 = mcporterState();
+  if (state2.state !== "ok" || !state2.path) throw Error(`mcporter ${state2.state}: ${state2.reason}; install or upgrade with npm i -g mcporter`);
+  return state2.path;
+}
+function hasPorter() {
+  return mcporterState().state === "ok";
+}
+function porter(args2) {
+  const path = porterPath();
+  const run3 = spawnSync10(path, args2, { encoding: "utf8", timeout: 45e3, maxBuffer: 32 * 1024 * 1024 });
+  if (run3.error || run3.status !== 0) throw Error("mcporter could not read the server configuration or schema");
+  if (args2.includes("import") && run3.stdout.trim() === "No entries found.") return { entries: [] };
+  try {
+    return JSON.parse(run3.stdout);
+  } catch {
+    throw Error("mcporter returned invalid configuration or schema JSON");
+  }
+}
+function usable(registrations) {
+  const values = /* @__PURE__ */ new Map();
+  const managed = new Set(registrations.filter((row) => row.scope === "managed").map((row) => row.source));
+  for (const row of registrations) {
+    if (managed.has(row.source) && row.scope !== "managed") continue;
+    values.set(row.name, row);
+  }
+  return values;
+}
+function taskSources({ aliases = true } = {}) {
+  const { registrations } = configurationInventory({ project: true });
+  return [.../* @__PURE__ */ new Set(["claude", "codex", "mcporter", "cursor", "opencode", ...registrations.map((row) => row.source), ...aliases ? registrations.filter((row) => !row.profile.endsWith("@project")).map((row) => row.profile) : [], ...archivedSources({ aliases })])];
+}
+function taskServers(source, _withPorter = hasPorter()) {
+  const { registrations } = configurationInventory({ project: true });
+  const rows2 = registrations.filter((row) => row.source === source || row.profile === source);
+  const map = new Map(appliedServers(source));
+  for (const [name, row] of usable(rows2)) map.set(name, row.entry);
+  return map;
+}
+function discover(source = "all", _withPorter = hasPorter()) {
+  const { registrations, warnings } = configurationInventory({ project: true });
+  const selected2 = registrations.filter((row) => source === "all" || source === "harness" && row.kind !== "mcporter" || row.source === source || row.profile === source);
+  const servers = source === "all" ? new Map(appliedServers()) : /* @__PURE__ */ new Map();
+  const origins = new Map([...servers.keys()].map((name) => [name, "sk"]));
+  const byName = /* @__PURE__ */ new Map();
+  const managedSources = new Set(selected2.filter((row) => row.scope === "managed").map((row) => row.source));
+  for (const row of selected2) {
+    if (managedSources.has(row.source) && row.scope !== "managed") continue;
+    const found = byName.get(row.name) ?? [];
+    found.push(row);
+    byName.set(row.name, found);
+  }
+  for (const [name, rows2] of byName) {
+    const perSource = /* @__PURE__ */ new Map();
+    for (const row2 of rows2) {
+      if (rows2.some((other) => other.source === row2.source && other.scope === "managed") && row2.scope !== "managed") continue;
+      perSource.set(row2.source, row2);
+    }
+    const active = [...perSource.values()];
+    const fingerprints = new Set(active.map((row2) => row2.fingerprint));
+    if (fingerprints.size > 1) {
+      for (const row2 of active) {
+        servers.set(row2.source + ":" + name, row2.entry);
+        origins.set(row2.source + ":" + name, row2.source);
+      }
+      continue;
+    }
+    const row = active.at(-1);
+    if (row) {
+      servers.set(name, row.entry);
+      origins.set(name, row.source);
+    }
+  }
+  const files4 = /* @__PURE__ */ new Map();
+  for (const row of selected2) {
+    const key2 = row.kind + ":" + row.file;
+    const group = files4.get(key2) ?? { kind: row.kind, file: row.file, entries: [] };
+    group.entries.push({ name: row.name, entry: row.entry });
+    files4.set(key2, group);
+  }
+  return { servers, imports: [...files4.values()], origins, registrations: selected2, warnings };
+}
 var init_codemode_config = __esm({
   "src/codemode-config.mjs"() {
     "use strict";
-    init_manifest_layers();
-    init_paths();
-    init_main();
-    init_dist();
-    read6 = (file) => readFileSync21(file, "utf8");
-    digest2 = (text2) => createHash11("sha256").update(text2).digest("hex");
-    ledger = () => join22(stateDir(), "codemode", "applied.json");
-    receipt = () => existsSync22(ledger()) ? JSON.parse(read6(ledger())) : { files: [], servers: {} };
-    appliedServers = () => new Map(Object.entries(receipt().servers));
+    init_mcp_inventory();
+    init_profiles();
+    init_codemode_apply();
+    init_codemode_apply();
   }
 });
 
@@ -8410,23 +12055,23 @@ __export(npm_server_exports, {
   npmEntry: () => npmEntry,
   npmExecutables: () => npmExecutables
 });
-import { spawnSync as spawnSync8 } from "node:child_process";
-import { createHash as createHash12 } from "node:crypto";
-import { existsSync as existsSync23, mkdirSync as mkdirSync15, mkdtempSync as mkdtempSync2, readFileSync as readFileSync22, renameSync as renameSync10, rmSync as rmSync10, statSync as statSync15 } from "node:fs";
-import { basename as basename7, join as join23, resolve as resolve12 } from "node:path";
+import { spawnSync as spawnSync11 } from "node:child_process";
+import { createHash as createHash15 } from "node:crypto";
+import { existsSync as existsSync27, mkdirSync as mkdirSync18, mkdtempSync as mkdtempSync4, readFileSync as readFileSync26, renameSync as renameSync11, rmSync as rmSync13, statSync as statSync18 } from "node:fs";
+import { basename as basename12, join as join27, resolve as resolve17 } from "node:path";
 function installed(pin) {
   if (!validPackage(pin.package) || !validVersion(pin.version)) throw Error("invalid npm pin");
-  const root = join23(dataDir(), "codemode", "packages");
-  const dest = join23(
+  const root = join27(dataDir(), "codemode", "packages");
+  const dest = join27(
     root,
-    createHash12("sha256").update(pin.package + "@" + pin.version).digest("hex")
+    createHash15("sha256").update(pin.package + "@" + pin.version).digest("hex")
   );
-  const pkg = join23(dest, "node_modules", pin.package);
-  if (!existsSync23(join23(pkg, "package.json"))) {
-    mkdirSync15(root, { recursive: true, mode: 448 });
-    const stage = mkdtempSync2(join23(root, ".install-"));
+  const pkg = join27(dest, "node_modules", pin.package);
+  if (!existsSync27(join27(pkg, "package.json"))) {
+    mkdirSync18(root, { recursive: true, mode: 448 });
+    const stage = mkdtempSync4(join27(root, ".install-"));
     try {
-      const run3 = spawnSync8(
+      const run3 = spawnSync11(
         "npm",
         ["install", "--prefix", stage, "--no-audit", "--no-fund", "--save-exact", pin.package + "@" + pin.version],
         { encoding: "utf8", timeout: 18e4, maxBuffer: 4 * 1024 * 1024 }
@@ -8435,21 +12080,21 @@ function installed(pin) {
         throw Error(
           `npm could not install ${pin.package}@${pin.version}: ${run3.error?.message ?? run3.stderr.trim().slice(-500)}`
         );
-      const meta2 = JSON.parse(readFileSync22(join23(stage, "node_modules", pin.package, "package.json"), "utf8"));
+      const meta2 = JSON.parse(readFileSync26(join27(stage, "node_modules", pin.package, "package.json"), "utf8"));
       if (meta2.name !== pin.package || meta2.version !== pin.version)
         throw Error("npm installed a different package or version");
       try {
-        renameSync10(stage, dest);
+        renameSync11(stage, dest);
       } catch (error) {
-        if (!existsSync23(join23(pkg, "package.json"))) throw error;
+        if (!existsSync27(join27(pkg, "package.json"))) throw error;
       }
     } finally {
-      rmSync10(stage, { recursive: true, force: true });
+      rmSync13(stage, { recursive: true, force: true });
     }
   }
-  const meta = JSON.parse(readFileSync22(join23(pkg, "package.json"), "utf8"));
+  const meta = JSON.parse(readFileSync26(join27(pkg, "package.json"), "utf8"));
   if (meta.name !== pin.package || meta.version !== pin.version) throw Error(`invalid cached package in ${pkg}`);
-  const bins = typeof meta.bin === "string" ? { [basename7(pin.package)]: meta.bin } : meta.bin ?? {};
+  const bins = typeof meta.bin === "string" ? { [basename12(pin.package)]: meta.bin } : meta.bin ?? {};
   return { pkg, bins };
 }
 function npmExecutables(pin) {
@@ -8457,12 +12102,12 @@ function npmExecutables(pin) {
 }
 function npmEntry(pin) {
   const { pkg, bins } = installed(pin);
-  const name = pin.executable ?? (Object.hasOwn(bins, basename7(pin.package)) ? basename7(pin.package) : Object.keys(bins).length === 1 ? Object.keys(bins)[0] : void 0);
+  const name = pin.executable ?? (Object.hasOwn(bins, basename12(pin.package)) ? basename12(pin.package) : Object.keys(bins).length === 1 ? Object.keys(bins)[0] : void 0);
   if (!name || !Object.hasOwn(bins, name))
     throw Error(`choose an executable provided by ${pin.package}: ${Object.keys(bins).join(", ")}`);
-  const path = resolve12(pkg, bins[name]);
-  if (!statSync15(path).isFile()) throw Error(`missing npm executable ${name}`);
-  const isNode = /\.[cm]?js$/.test(path) || /^#![^\n]*\bnode\b/.test(readFileSync22(path, "utf8").slice(0, 160));
+  const path = resolve17(pkg, bins[name]);
+  if (!statSync18(path).isFile()) throw Error(`missing npm executable ${name}`);
+  const isNode = /\.[cm]?js$/.test(path) || /^#![^\n]*\bnode\b/.test(readFileSync26(path, "utf8").slice(0, 160));
   return isNode ? { command: process.execPath, args: [path, ...pin.args ?? []] } : { command: path, args: pin.args ?? [] };
 }
 var init_npm_server = __esm({
@@ -8474,8 +12119,8 @@ var init_npm_server = __esm({
 });
 
 // src/mcp-registrations.ts
-import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-function nativeStdio(entry3) {
+import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
+function nativeStdio(entry4) {
   const fields = /* @__PURE__ */ new Set([
     "type",
     "transport",
@@ -8492,7 +12137,7 @@ function nativeStdio(entry3) {
     "blocked_tools",
     "description"
   ]);
-  return typeof entry3.command === "string" && (!entry3.type || entry3.type === "stdio") && (!entry3.transport || entry3.transport === "stdio") && Object.keys(entry3).every((key2) => fields.has(key2));
+  return typeof entry4.command === "string" && (!entry4.type || entry4.type === "stdio") && (!entry4.transport || entry4.transport === "stdio") && Object.keys(entry4).every((key2) => fields.has(key2));
 }
 function toolResolver(policies) {
   const withPorter = hasPorter();
@@ -8506,15 +12151,15 @@ function toolResolver(policies) {
     const pin = source === "all" ? policies.get(server)?.npm : void 0;
     if (pin) return { entry: npmEntry(pin), native: true, reference: ref };
     const matches = (source === "all" ? taskSources() : [source]).flatMap((s) => {
-      const entry3 = from(s).get(server);
-      return entry3 ? [{ entry: entry3, source: s, ref: s + ":" + server + "." + tool }] : [];
+      const entry4 = from(s).get(server);
+      return entry4 ? [{ entry: entry4, source: s, ref: s + ":" + server + "." + tool }] : [];
     });
-    if (!matches.length && source === "all") {
-      const archived = appliedServers().get(server);
-      if (archived) return { entry: archived, native: !withPorter, reference: ref };
+    if (!matches.length) {
+      const archived = appliedServers(source).get(server);
+      if (archived) return { entry: archived, native: !withPorter || nativeStdio(archived), reference: ref };
     }
     if (!matches.length) throw Error("unknown MCP server " + (source === "all" ? server : source + ":" + server));
-    if (matches.some((m2) => !isDeepStrictEqual2(m2.entry, matches[0].entry)))
+    if (matches.some((m2) => !isDeepStrictEqual3(m2.entry, matches[0].entry)))
       throw Error(`multiple registrations for ${ref}; specify ${matches.map((m2) => m2.ref).join(" or ")}`);
     return { entry: matches[0].entry, native: !withPorter || nativeStdio(matches[0].entry), reference: matches[0].ref };
   };
@@ -8546,42 +12191,42 @@ function strings(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("invalid MCP environment or headers");
   return Object.fromEntries(Object.entries(value).map(([key2, text2]) => [key2, environment(text2)]));
 }
-async function transport(entry3) {
-  const url = entry3.baseUrl ?? entry3.url;
-  if (entry3.auth || entry3.oauth || entry3.type === "sse" || entry3.transport === "sse")
+async function transport(entry4) {
+  const url = entry4.baseUrl ?? entry4.url;
+  if (entry4.auth || entry4.oauth || entry4.type === "sse" || entry4.transport === "sse")
     throw Error("this MCP transport needs mcporter or a configured HTTP bearer token");
   if (url) {
-    const headers = strings(entry3.http_headers ?? entry3.headers);
-    for (const [key2, variable] of Object.entries(entry3.env_http_headers ?? {})) headers[key2] = environment("${" + variable + "}");
-    if (entry3.bearer_token_env_var) headers.Authorization = "Bearer " + environment("${" + entry3.bearer_token_env_var + "}");
+    const headers = strings(entry4.http_headers ?? entry4.headers);
+    for (const [key2, variable] of Object.entries(entry4.env_http_headers ?? {})) headers[key2] = environment("${" + variable + "}");
+    if (entry4.bearer_token_env_var) headers.Authorization = "Bearer " + environment("${" + entry4.bearer_token_env_var + "}");
     const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     return new StreamableHTTPClientTransport(new URL(environment(url)), { requestInit: { headers } });
   }
-  if (typeof entry3.command !== "string" || entry3.args !== void 0 && !Array.isArray(entry3.args))
+  if (typeof entry4.command !== "string" || entry4.args !== void 0 && !Array.isArray(entry4.args))
     throw Error("expected an MCP command with argv or a Streamable HTTP URL");
-  const env4 = strings(entry3.env);
-  for (const variable of Array.isArray(entry3.env_vars) ? entry3.env_vars : []) {
+  const env4 = strings(entry4.env);
+  for (const variable of Array.isArray(entry4.env_vars) ? entry4.env_vars : []) {
     if (typeof variable === "string" && process.env[variable] !== void 0) env4[variable] = process.env[variable];
   }
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
   return new StdioClientTransport({
-    command: entry3.command,
-    args: (entry3.args ?? []).map(environment),
-    cwd: typeof entry3.cwd === "string" ? entry3.cwd : void 0,
+    command: entry4.command,
+    args: (entry4.args ?? []).map(environment),
+    cwd: typeof entry4.cwd === "string" ? entry4.cwd : void 0,
     env: env4,
     stderr: "ignore"
   });
 }
-async function openMcp(entry3) {
+async function openMcp(entry4) {
   const [{ Client }, { CallToolResultSchema }] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"),
     import("@modelcontextprotocol/sdk/types.js")
   ]);
   const client = new Client({ name: "sk", version: "1" });
   try {
-    await client.connect(await transport(entry3), { timeout: 45e3 });
-    const allow = [entry3.allowedTools, entry3.allowed_tools, entry3.enabled_tools];
-    const deny = [entry3.blockedTools, entry3.blocked_tools, entry3.disabled_tools];
+    await client.connect(await transport(entry4), { timeout: 45e3 });
+    const allow = [entry4.allowedTools, entry4.allowed_tools, entry4.enabled_tools];
+    const deny = [entry4.blockedTools, entry4.blocked_tools, entry4.disabled_tools];
     if ([...allow, ...deny].some((list2) => list2 !== void 0 && !Array.isArray(list2))) throw Error("invalid native MCP tool filter");
     const tools = [];
     const cursors = /* @__PURE__ */ new Set();
@@ -8616,2461 +12261,23 @@ var init_mcp_client = __esm({
   }
 });
 
-// node_modules/fast-string-truncated-width/dist/utils.js
-var getCodePointsLength, isFullWidth, isWideNotCJKTNotEmoji;
-var init_utils = __esm({
-  "node_modules/fast-string-truncated-width/dist/utils.js"() {
-    getCodePointsLength = /* @__PURE__ */ (() => {
-      const SURROGATE_PAIR_RE = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
-      return (input) => {
-        let surrogatePairsNr = 0;
-        SURROGATE_PAIR_RE.lastIndex = 0;
-        while (SURROGATE_PAIR_RE.test(input)) {
-          surrogatePairsNr += 1;
-        }
-        return input.length - surrogatePairsNr;
-      };
-    })();
-    isFullWidth = (x) => {
-      return x === 12288 || x >= 65281 && x <= 65376 || x >= 65504 && x <= 65510;
-    };
-    isWideNotCJKTNotEmoji = (x) => {
-      return x === 8987 || x === 9001 || x >= 12272 && x <= 12287 || x >= 12289 && x <= 12350 || x >= 12441 && x <= 12543 || x >= 12549 && x <= 12591 || x >= 12593 && x <= 12686 || x >= 12688 && x <= 12771 || x >= 12783 && x <= 12830 || x >= 12832 && x <= 12871 || x >= 12880 && x <= 19903 || x >= 65040 && x <= 65049 || x >= 65072 && x <= 65106 || x >= 65108 && x <= 65126 || x >= 65128 && x <= 65131 || x >= 127488 && x <= 127490 || x >= 127504 && x <= 127547 || x >= 127552 && x <= 127560 || x >= 131072 && x <= 196605 || x >= 196608 && x <= 262141;
-    };
-  }
-});
-
-// node_modules/fast-string-truncated-width/dist/index.js
-var ANSI_RE, CONTROL_RE, CJKT_WIDE_RE, TAB_RE, EMOJI_RE, LATIN_RE, MODIFIER_RE, NO_TRUNCATION, getStringTruncatedWidth, dist_default;
-var init_dist2 = __esm({
-  "node_modules/fast-string-truncated-width/dist/index.js"() {
-    init_utils();
-    ANSI_RE = /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]|\u001b\]8;[^;]*;.*?(?:\u0007|\u001b\u005c)/y;
-    CONTROL_RE = /[\x00-\x08\x0A-\x1F\x7F-\x9F]{1,1000}/y;
-    CJKT_WIDE_RE = /(?:(?![\uFF61-\uFF9F\uFF00-\uFFEF])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Tangut}]){1,1000}/yu;
-    TAB_RE = /\t{1,1000}/y;
-    EMOJI_RE = new RegExp("[\\u{1F1E6}-\\u{1F1FF}]{2}|\\u{1F3F4}[\\u{E0061}-\\u{E007A}]{2}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]{1,3}\\u{E007F}|(?:\\p{Emoji}\\uFE0F\\u20E3?|\\p{Emoji_Modifier_Base}\\p{Emoji_Modifier}?|\\p{Emoji_Presentation})(?:\\u200D(?:\\p{Emoji_Modifier_Base}\\p{Emoji_Modifier}?|\\p{Emoji_Presentation}|\\p{Emoji}\\uFE0F\\u20E3?))*", "yu");
-    LATIN_RE = /(?:[\x20-\x7E\xA0-\xFF](?!\uFE0F)){1,1000}/y;
-    MODIFIER_RE = new RegExp("\\p{M}+", "gu");
-    NO_TRUNCATION = { limit: Infinity, ellipsis: "" };
-    getStringTruncatedWidth = (input, truncationOptions = {}, widthOptions = {}) => {
-      const LIMIT = truncationOptions.limit ?? Infinity;
-      const ELLIPSIS = truncationOptions.ellipsis ?? "";
-      const ELLIPSIS_WIDTH = truncationOptions?.ellipsisWidth ?? (ELLIPSIS ? getStringTruncatedWidth(ELLIPSIS, NO_TRUNCATION, widthOptions).width : 0);
-      const ANSI_WIDTH = 0;
-      const CONTROL_WIDTH = widthOptions.controlWidth ?? 0;
-      const TAB_WIDTH = widthOptions.tabWidth ?? 8;
-      const EMOJI_WIDTH = widthOptions.emojiWidth ?? 2;
-      const FULL_WIDTH_WIDTH = 2;
-      const REGULAR_WIDTH = widthOptions.regularWidth ?? 1;
-      const WIDE_WIDTH = widthOptions.wideWidth ?? FULL_WIDTH_WIDTH;
-      const PARSE_BLOCKS = [
-        [LATIN_RE, REGULAR_WIDTH],
-        [ANSI_RE, ANSI_WIDTH],
-        [CONTROL_RE, CONTROL_WIDTH],
-        [TAB_RE, TAB_WIDTH],
-        [EMOJI_RE, EMOJI_WIDTH],
-        [CJKT_WIDE_RE, WIDE_WIDTH]
-      ];
-      let indexPrev = 0;
-      let index2 = 0;
-      let length = input.length;
-      let lengthExtra = 0;
-      let truncationEnabled = false;
-      let truncationIndex = length;
-      let truncationLimit = Math.max(0, LIMIT - ELLIPSIS_WIDTH);
-      let unmatchedStart = 0;
-      let unmatchedEnd = 0;
-      let width = 0;
-      let widthExtra = 0;
-      outer: while (true) {
-        if (unmatchedEnd > unmatchedStart || index2 >= length && index2 > indexPrev) {
-          const unmatched = input.slice(unmatchedStart, unmatchedEnd) || input.slice(indexPrev, index2);
-          lengthExtra = 0;
-          for (const char of unmatched.replaceAll(MODIFIER_RE, "")) {
-            const codePoint = char.codePointAt(0) || 0;
-            if (isFullWidth(codePoint)) {
-              widthExtra = FULL_WIDTH_WIDTH;
-            } else if (isWideNotCJKTNotEmoji(codePoint)) {
-              widthExtra = WIDE_WIDTH;
-            } else {
-              widthExtra = REGULAR_WIDTH;
-            }
-            if (width + widthExtra > truncationLimit) {
-              truncationIndex = Math.min(truncationIndex, Math.max(unmatchedStart, indexPrev) + lengthExtra);
-            }
-            if (width + widthExtra > LIMIT) {
-              truncationEnabled = true;
-              break outer;
-            }
-            lengthExtra += char.length;
-            width += widthExtra;
-          }
-          unmatchedStart = unmatchedEnd = 0;
-        }
-        if (index2 >= length) {
-          break outer;
-        }
-        for (let i2 = 0, l = PARSE_BLOCKS.length; i2 < l; i2++) {
-          const [BLOCK_RE, BLOCK_WIDTH] = PARSE_BLOCKS[i2];
-          BLOCK_RE.lastIndex = index2;
-          if (BLOCK_RE.test(input)) {
-            lengthExtra = BLOCK_RE === CJKT_WIDE_RE ? getCodePointsLength(input.slice(index2, BLOCK_RE.lastIndex)) : BLOCK_RE === EMOJI_RE ? 1 : BLOCK_RE.lastIndex - index2;
-            widthExtra = lengthExtra * BLOCK_WIDTH;
-            if (width + widthExtra > truncationLimit) {
-              truncationIndex = Math.min(truncationIndex, index2 + Math.floor((truncationLimit - width) / BLOCK_WIDTH));
-            }
-            if (width + widthExtra > LIMIT) {
-              truncationEnabled = true;
-              break outer;
-            }
-            width += widthExtra;
-            unmatchedStart = indexPrev;
-            unmatchedEnd = index2;
-            index2 = indexPrev = BLOCK_RE.lastIndex;
-            continue outer;
-          }
-        }
-        index2 += 1;
-      }
-      return {
-        width: truncationEnabled ? truncationLimit : width,
-        index: truncationEnabled ? truncationIndex : length,
-        truncated: truncationEnabled,
-        ellipsed: truncationEnabled && LIMIT >= ELLIPSIS_WIDTH
-      };
-    };
-    dist_default = getStringTruncatedWidth;
-  }
-});
-
-// node_modules/fast-string-width/dist/index.js
-var NO_TRUNCATION2, fastStringWidth, dist_default2;
-var init_dist3 = __esm({
-  "node_modules/fast-string-width/dist/index.js"() {
-    init_dist2();
-    NO_TRUNCATION2 = {
-      limit: Infinity,
-      ellipsis: "",
-      ellipsisWidth: 0
-    };
-    fastStringWidth = (input, options2 = {}) => {
-      return dist_default(input, NO_TRUNCATION2, options2).width;
-    };
-    dist_default2 = fastStringWidth;
-  }
-});
-
-// node_modules/fast-wrap-ansi/lib/main.js
-function wrapAnsi(string, columns, options2) {
-  return String(string).normalize().split(CRLF_OR_LF).map((line) => exec(line, columns, options2)).join("\n");
-}
-var ESC, CSI, END_CODE, ANSI_ESCAPE_BELL, ANSI_CSI, ANSI_OSC, ANSI_SGR_TERMINATOR, ANSI_ESCAPE_LINK, GROUP_REGEX, getClosingCode, wrapAnsiCode, wrapAnsiHyperlink, wrapWord, stringVisibleTrimSpacesRight, exec, CRLF_OR_LF;
-var init_main2 = __esm({
-  "node_modules/fast-wrap-ansi/lib/main.js"() {
-    init_dist3();
-    ESC = "\x1B";
-    CSI = "\x9B";
-    END_CODE = 39;
-    ANSI_ESCAPE_BELL = "\x07";
-    ANSI_CSI = "[";
-    ANSI_OSC = "]";
-    ANSI_SGR_TERMINATOR = "m";
-    ANSI_ESCAPE_LINK = `${ANSI_OSC}8;;`;
-    GROUP_REGEX = new RegExp(`(?:\\${ANSI_CSI}(?<code>\\d+)m|\\${ANSI_ESCAPE_LINK}(?<uri>.*)${ANSI_ESCAPE_BELL})`, "y");
-    getClosingCode = (openingCode) => {
-      if (openingCode >= 30 && openingCode <= 37)
-        return 39;
-      if (openingCode >= 90 && openingCode <= 97)
-        return 39;
-      if (openingCode >= 40 && openingCode <= 47)
-        return 49;
-      if (openingCode >= 100 && openingCode <= 107)
-        return 49;
-      if (openingCode === 1 || openingCode === 2)
-        return 22;
-      if (openingCode === 3)
-        return 23;
-      if (openingCode === 4)
-        return 24;
-      if (openingCode === 7)
-        return 27;
-      if (openingCode === 8)
-        return 28;
-      if (openingCode === 9)
-        return 29;
-      if (openingCode === 0)
-        return 0;
-      return void 0;
-    };
-    wrapAnsiCode = (code) => `${ESC}${ANSI_CSI}${code}${ANSI_SGR_TERMINATOR}`;
-    wrapAnsiHyperlink = (url) => `${ESC}${ANSI_ESCAPE_LINK}${url}${ANSI_ESCAPE_BELL}`;
-    wrapWord = (rows2, word2, columns) => {
-      const characters = word2[Symbol.iterator]();
-      let isInsideEscape = false;
-      let isInsideLinkEscape = false;
-      let lastRow = rows2.at(-1);
-      let visible = lastRow === void 0 ? 0 : dist_default2(lastRow);
-      let currentCharacter = characters.next();
-      let nextCharacter = characters.next();
-      let rawCharacterIndex = 0;
-      while (!currentCharacter.done) {
-        const character = currentCharacter.value;
-        const characterLength = dist_default2(character);
-        if (visible + characterLength <= columns) {
-          rows2[rows2.length - 1] += character;
-        } else {
-          rows2.push(character);
-          visible = 0;
-        }
-        if (character === ESC || character === CSI) {
-          isInsideEscape = true;
-          isInsideLinkEscape = word2.startsWith(ANSI_ESCAPE_LINK, rawCharacterIndex + 1);
-        }
-        if (isInsideEscape) {
-          if (isInsideLinkEscape) {
-            if (character === ANSI_ESCAPE_BELL) {
-              isInsideEscape = false;
-              isInsideLinkEscape = false;
-            }
-          } else if (character === ANSI_SGR_TERMINATOR) {
-            isInsideEscape = false;
-          }
-        } else {
-          visible += characterLength;
-          if (visible === columns && !nextCharacter.done) {
-            rows2.push("");
-            visible = 0;
-          }
-        }
-        currentCharacter = nextCharacter;
-        nextCharacter = characters.next();
-        rawCharacterIndex += character.length;
-      }
-      lastRow = rows2.at(-1);
-      if (!visible && lastRow !== void 0 && lastRow.length && rows2.length > 1) {
-        rows2[rows2.length - 2] += rows2.pop();
-      }
-    };
-    stringVisibleTrimSpacesRight = (string) => {
-      const words = string.split(" ");
-      let last = words.length;
-      while (last) {
-        if (dist_default2(words[last - 1])) {
-          break;
-        }
-        last--;
-      }
-      if (last === words.length) {
-        return string;
-      }
-      return words.slice(0, last).join(" ") + words.slice(last).join("");
-    };
-    exec = (string, columns, options2 = {}) => {
-      if (options2.trim !== false && string.trim() === "") {
-        return "";
-      }
-      let returnValue = "";
-      let escapeCode;
-      let escapeUrl;
-      const words = string.split(" ");
-      let rows2 = [""];
-      let rowLength = 0;
-      for (let index2 = 0; index2 < words.length; index2++) {
-        const word2 = words[index2];
-        if (options2.trim !== false) {
-          const row = rows2.at(-1) ?? "";
-          const trimmed = row.trimStart();
-          if (row.length !== trimmed.length) {
-            rows2[rows2.length - 1] = trimmed;
-            rowLength = dist_default2(trimmed);
-          }
-        }
-        if (index2 !== 0) {
-          if (rowLength >= columns && (options2.wordWrap === false || options2.trim === false)) {
-            rows2.push("");
-            rowLength = 0;
-          }
-          if (rowLength || options2.trim === false) {
-            rows2[rows2.length - 1] += " ";
-            rowLength++;
-          }
-        }
-        const wordLength = dist_default2(word2);
-        if (options2.hard && wordLength > columns) {
-          const remainingColumns = columns - rowLength;
-          const breaksStartingThisLine = 1 + Math.floor((wordLength - remainingColumns - 1) / columns);
-          const breaksStartingNextLine = Math.floor((wordLength - 1) / columns);
-          if (breaksStartingNextLine < breaksStartingThisLine) {
-            rows2.push("");
-          }
-          wrapWord(rows2, word2, columns);
-          rowLength = dist_default2(rows2.at(-1) ?? "");
-          continue;
-        }
-        if (rowLength + wordLength > columns && rowLength && wordLength) {
-          if (options2.wordWrap === false && rowLength < columns) {
-            wrapWord(rows2, word2, columns);
-            rowLength = dist_default2(rows2.at(-1) ?? "");
-            continue;
-          }
-          rows2.push("");
-          rowLength = 0;
-        }
-        if (rowLength + wordLength > columns && options2.wordWrap === false) {
-          wrapWord(rows2, word2, columns);
-          rowLength = dist_default2(rows2.at(-1) ?? "");
-          continue;
-        }
-        rows2[rows2.length - 1] += word2;
-        rowLength += wordLength;
-      }
-      if (options2.trim !== false) {
-        rows2 = rows2.map((row) => stringVisibleTrimSpacesRight(row));
-      }
-      const preString = rows2.join("\n");
-      let inSurrogate = false;
-      for (let i2 = 0; i2 < preString.length; i2++) {
-        const character = preString[i2];
-        returnValue += character;
-        if (!inSurrogate) {
-          inSurrogate = character >= "\uD800" && character <= "\uDBFF";
-          if (inSurrogate) {
-            continue;
-          }
-        } else {
-          inSurrogate = false;
-        }
-        if (character === ESC || character === CSI) {
-          GROUP_REGEX.lastIndex = i2 + 1;
-          const groupsResult = GROUP_REGEX.exec(preString);
-          const groups = groupsResult?.groups;
-          if (groups?.code !== void 0) {
-            const code = Number.parseFloat(groups.code);
-            escapeCode = code === END_CODE ? void 0 : code;
-          } else if (groups?.uri !== void 0) {
-            escapeUrl = groups.uri.length === 0 ? void 0 : groups.uri;
-          }
-        }
-        if (preString[i2 + 1] === "\n") {
-          if (escapeUrl) {
-            returnValue += wrapAnsiHyperlink("");
-          }
-          const closingCode = escapeCode ? getClosingCode(escapeCode) : void 0;
-          if (escapeCode && closingCode) {
-            returnValue += wrapAnsiCode(closingCode);
-          }
-        } else if (character === "\n") {
-          if (escapeCode && getClosingCode(escapeCode)) {
-            returnValue += wrapAnsiCode(escapeCode);
-          }
-          if (escapeUrl) {
-            returnValue += wrapAnsiHyperlink(escapeUrl);
-          }
-        }
-      }
-      return returnValue;
-    };
-    CRLF_OR_LF = /\r?\n/;
-  }
-});
-
-// node_modules/sisteransi/dist/index.js
-var ESC2, CSI2, cursor, erase, clear2;
-var init_dist4 = __esm({
-  "node_modules/sisteransi/dist/index.js"() {
-    ESC2 = "\x1B";
-    CSI2 = `${ESC2}[`;
-    cursor = {
-      to(x, y) {
-        if (!y)
-          return `${CSI2}${x + 1}G`;
-        return `${CSI2}${y + 1};${x + 1}H`;
-      },
-      move(x, y) {
-        let ret = "";
-        if (x < 0)
-          ret += `${CSI2}${-x}D`;
-        else if (x > 0)
-          ret += `${CSI2}${x}C`;
-        if (y < 0)
-          ret += `${CSI2}${-y}A`;
-        else if (y > 0)
-          ret += `${CSI2}${y}B`;
-        return ret;
-      },
-      up: (count3 = 1) => `${CSI2}${count3}A`,
-      down: (count3 = 1) => `${CSI2}${count3}B`,
-      forward: (count3 = 1) => `${CSI2}${count3}C`,
-      backward: (count3 = 1) => `${CSI2}${count3}D`,
-      nextLine: (count3 = 1) => `${CSI2}E`.repeat(count3),
-      prevLine: (count3 = 1) => `${CSI2}F`.repeat(count3),
-      left: `${CSI2}G`,
-      hide: `${CSI2}?25l`,
-      show: `${CSI2}?25h`,
-      save: `${ESC2}7`,
-      restore: `${ESC2}8`
-    };
-    erase = {
-      screen: `${CSI2}2J`,
-      up: (count3 = 1) => `${CSI2}1J`.repeat(count3),
-      down: (count3 = 1) => `${CSI2}J`.repeat(count3),
-      line: `${CSI2}2K`,
-      lineEnd: `${CSI2}K`,
-      lineStart: `${CSI2}1K`,
-      lines(count3) {
-        let clear3 = "";
-        for (let i2 = 0; i2 < count3; i2++)
-          clear3 += this.line + (i2 < count3 - 1 ? cursor.up() : "");
-        if (count3)
-          clear3 += cursor.left;
-        return clear3;
-      }
-    };
-    clear2 = {
-      screen: `${ESC2}c`
-    };
-  }
-});
-
-// node_modules/@clack/core/dist/index.mjs
-import { styleText } from "node:util";
-import { stdout, stdin } from "node:process";
-import * as f$1 from "node:readline";
-import f__default from "node:readline";
-import { ReadStream } from "node:tty";
-function findCursor(o, s, l) {
-  if (!l.some((r2) => !r2.disabled))
-    return o;
-  const t2 = o + s, n3 = Math.max(l.length - 1, 0), e = t2 < 0 ? n3 : t2 > n3 ? 0 : t2;
-  return l[e]?.disabled ? findCursor(e, s < 0 ? -1 : 1, l) : e;
-}
-function isAccessible(n3) {
-  if (n3 !== void 0) return n3;
-  if (settings.accessible !== void 0) return settings.accessible;
-  const e = process.env.ACCESSIBLE;
-  return e !== void 0 && e !== "" && e !== "0" && e !== "false";
-}
-function isActionKey(n3, e) {
-  if (typeof n3 == "string")
-    return settings.aliases.get(n3) === e;
-  for (const s of n3)
-    if (s !== void 0 && isActionKey(s, e))
-      return true;
-  return false;
-}
-function diffLines(i2, s) {
-  if (i2 === s) return;
-  const e = i2.split(`
-`), t2 = s.split(`
-`), r2 = Math.max(e.length, t2.length), f = [];
-  for (let n3 = 0; n3 < r2; n3++)
-    e[n3] !== t2[n3] && f.push(n3);
-  return {
-    lines: f,
-    numLinesBefore: e.length,
-    numLinesAfter: t2.length,
-    numLines: r2
-  };
-}
-function setRawMode(e, r2) {
-  const o = e;
-  o.isTTY && o.setRawMode(r2);
-}
-function block({
-  input: e = stdin,
-  output: r2 = stdout,
-  overwrite: o = true,
-  hideCursor: n3 = true
-} = {}) {
-  const s = f$1.createInterface({
-    input: e,
-    output: r2,
-    prompt: "",
-    tabSize: 1
-  });
-  f$1.emitKeypressEvents(e, s), e instanceof ReadStream && e.isTTY && e.setRawMode(true);
-  const t2 = (l, { name: i2, sequence: p }) => {
-    const w = String(l);
-    if (isActionKey([w, i2, p], "cancel")) {
-      n3 && r2.write(cursor.show), process.exit(0);
-      return;
-    }
-    if (!o) return;
-    const c3 = i2 === "return" ? 0 : -1, a2 = i2 === "return" ? -1 : 0;
-    f$1.moveCursor(r2, c3, a2, () => {
-      f$1.clearLine(r2, 1, () => {
-        e.once("keypress", t2);
-      });
-    });
-  };
-  return n3 && r2.write(cursor.hide), e.once("keypress", t2), () => {
-    e.off("keypress", t2), n3 && r2.write(cursor.show), e instanceof ReadStream && e.isTTY && !R && e.setRawMode(false), s.terminal = false, s.close();
-  };
-}
-function wrapTextWithPrefix(e, r2, o, n3 = o, s = o, t2) {
-  const l = getColumns(e ?? stdout), i2 = dist_default2(o);
-  return wrapAnsi(r2, l - i2, {
-    hard: true,
-    trim: false
-  }).split(`
-`).map((c3, a2, g2) => {
-    const m2 = t2 ? t2(c3, a2) : c3;
-    return a2 === 0 ? `${n3}${m2}` : a2 === g2.length - 1 ? `${s}${m2}` : `${o}${m2}`;
-  }).join(`
-`);
-}
-function runValidation(e, a2) {
-  if ("~standard" in e) {
-    const n3 = e["~standard"].validate(a2);
-    return n3 instanceof Promise ? n3.then((r2) => r2.issues?.at(0)?.message) : n3.issues?.at(0)?.message;
-  }
-  return e(a2);
-}
-function p$1(l, e) {
-  if (l === void 0 || e.length === 0)
-    return 0;
-  const i2 = e.findIndex((s) => s.value === l);
-  return i2 !== -1 ? i2 : 0;
-}
-function m(l, e) {
-  return (e.label ?? String(e.value)).toLowerCase().includes(l.toLowerCase());
-}
-function g(l, e) {
-  if (e)
-    return l ? e : e[0];
-}
-var a$1, t, settings, R, CANCEL_SYMBOL, getColumns, getRows, C$1, T$1, r, n$1, n2;
-var init_dist5 = __esm({
-  "node_modules/@clack/core/dist/index.mjs"() {
-    init_main2();
-    init_dist4();
-    init_dist3();
-    a$1 = ["up", "down", "left", "right", "space", "enter", "cancel"];
-    t = [
-      "January",
-      "February",
-      "March",
-      "April",
-      "May",
-      "June",
-      "July",
-      "August",
-      "September",
-      "October",
-      "November",
-      "December"
-    ];
-    settings = {
-      actions: new Set(a$1),
-      aliases: /* @__PURE__ */ new Map([
-        // vim support
-        ["k", "up"],
-        ["j", "down"],
-        ["h", "left"],
-        ["l", "right"],
-        ["", "cancel"],
-        // opinionated defaults!
-        ["escape", "cancel"]
-      ]),
-      messages: {
-        cancel: "Canceled",
-        error: "Something went wrong"
-      },
-      withGuide: true,
-      accessible: void 0,
-      date: {
-        monthNames: [...t],
-        messages: {
-          required: "Please enter a valid date",
-          invalidMonth: "There are only 12 months in a year",
-          invalidDay: (n3, e) => `There are only ${n3} days in ${e}`,
-          afterMin: (n3) => `Date must be on or after ${n3.toISOString().slice(0, 10)}`,
-          beforeMax: (n3) => `Date must be on or before ${n3.toISOString().slice(0, 10)}`
-        }
-      }
-    };
-    R = globalThis.process.platform.startsWith("win");
-    CANCEL_SYMBOL = /* @__PURE__ */ Symbol("clack:cancel");
-    getColumns = (e) => "columns" in e && typeof e.columns == "number" ? e.columns : 80;
-    getRows = (e) => "rows" in e && typeof e.rows == "number" ? e.rows : 20;
-    C$1 = class C {
-      input;
-      output;
-      _abortSignal;
-      rl;
-      opts;
-      _render;
-      _track = false;
-      _prevFrame = "";
-      _subscribers = /* @__PURE__ */ new Map();
-      _cursor = 0;
-      state = "initial";
-      error = "";
-      value;
-      userInput = "";
-      /**
-       * Whether accessible (static, screen-reader friendly) output is enabled for
-       * this prompt, resolved from the `accessible` option, the global setting,
-       * and the `ACCESSIBLE` env var.
-       */
-      get accessible() {
-        return isAccessible(this.opts.accessible);
-      }
-      constructor(t2, e = true) {
-        const { input: i2 = stdin, output: s = stdout, render: r2, signal: n3, ...o } = t2;
-        this.opts = o, this.onKeypress = this.onKeypress.bind(this), this.close = this.close.bind(this), this.render = this.render.bind(this), this._render = r2.bind(this), this._track = e, this._abortSignal = n3, this.input = i2, this.output = s;
-      }
-      /**
-       * Unsubscribe all listeners
-       */
-      unsubscribe() {
-        this._subscribers.clear();
-      }
-      /**
-       * Set a subscriber with opts
-       * @param event - The event name
-       */
-      setSubscriber(t2, e) {
-        const i2 = this._subscribers.get(t2) ?? [];
-        i2.push(e), this._subscribers.set(t2, i2);
-      }
-      /**
-       * Subscribe to an event
-       * @param event - The event name
-       * @param cb - The callback
-       */
-      on(t2, e) {
-        this.setSubscriber(t2, { cb: e });
-      }
-      /**
-       * Subscribe to an event once
-       * @param event - The event name
-       * @param cb - The callback
-       */
-      once(t2, e) {
-        this.setSubscriber(t2, { cb: e, once: true });
-      }
-      /**
-       * Emit an event with data
-       * @param event - The event name
-       * @param data - The data to pass to the callback
-       */
-      emit(t2, ...e) {
-        const i2 = this._subscribers.get(t2) ?? [], s = [];
-        for (const r2 of i2)
-          r2.cb(...e), r2.once && s.push(() => i2.splice(i2.indexOf(r2), 1));
-        for (const r2 of s)
-          r2();
-      }
-      prompt() {
-        return new Promise((t2) => {
-          if (this._abortSignal) {
-            if (this._abortSignal.aborted)
-              return this.state = "cancel", this.close(), t2(CANCEL_SYMBOL);
-            this._abortSignal.addEventListener(
-              "abort",
-              () => {
-                this.state = "cancel", this.close();
-              },
-              { once: true }
-            );
-          }
-          this.rl = f__default.createInterface({
-            input: this.input,
-            tabSize: 2,
-            prompt: "",
-            escapeCodeTimeout: 50,
-            terminal: true
-          }), this.rl.prompt(), this.opts.initialUserInput !== void 0 && this._setUserInput(this.opts.initialUserInput, true), this.input.on("keypress", this.onKeypress), setRawMode(this.input, true), this.output.on("resize", this.render), this.render(), this.once("submit", () => {
-            this.output.write(cursor.show), this.output.off("resize", this.render), setRawMode(this.input, false), t2(this.value);
-          }), this.once("cancel", () => {
-            this.output.write(cursor.show), this.output.off("resize", this.render), setRawMode(this.input, false), t2(CANCEL_SYMBOL);
-          });
-        });
-      }
-      _isActionKey(t2, e) {
-        return t2 === "	";
-      }
-      _shouldSubmit(t2, e) {
-        return true;
-      }
-      _setValue(t2) {
-        this.value = t2, this.emit("value", this.value);
-      }
-      _setUserInput(t2, e) {
-        this.userInput = t2 ?? "", this.emit("userInput", this.userInput), e && this._track && this.rl && (this.rl.write(this.userInput), this._cursor = this.rl.cursor);
-      }
-      _clearUserInput() {
-        this.rl?.write(null, { ctrl: true, name: "u" }), this._setUserInput("");
-      }
-      async onKeypress(t2, e) {
-        if (this.state !== "validating") {
-          if (this._track && e.name !== "return" && (e.name && this._isActionKey(t2, e) && this.rl?.write(null, { ctrl: true, name: "h" }), this._cursor = this.rl?.cursor ?? 0, this._setUserInput(this.rl?.line)), this.state === "error" && (this.state = "active"), e?.name && (!this._track && settings.aliases.has(e.name) && this.emit("cursor", settings.aliases.get(e.name)), settings.actions.has(e.name) && this.emit("cursor", e.name)), t2 && (t2.toLowerCase() === "y" || t2.toLowerCase() === "n") && this.emit("confirm", t2.toLowerCase() === "y"), this.emit("key", t2, e), e?.name === "return" && this._shouldSubmit(t2, e)) {
-            if (this.opts.validate) {
-              const i2 = runValidation(this.opts.validate, this.value);
-              let s;
-              i2 instanceof Promise ? (this.state = "validating", this.render(), s = await i2) : s = i2, s && (this.error = s instanceof Error ? s.message : s, this.state = "error", this.rl?.write(this.userInput));
-            }
-            this.state !== "error" && (this.state = "submit");
-          }
-          isActionKey([t2, e?.name, e?.sequence], "cancel") && (this.state = "cancel"), (this.state === "submit" || this.state === "cancel") && this.emit("finalize"), this.render(), (this.state === "submit" || this.state === "cancel") && this.close();
-        }
-      }
-      close() {
-        this.input.unpipe(), this.input.removeListener("keypress", this.onKeypress), this.output.write(`
-`), setRawMode(this.input, false), this.rl?.close(), this.rl = void 0, this.emit(`${this.state}`, this.value), this.unsubscribe();
-      }
-      restoreCursor() {
-        const t2 = wrapAnsi(this._prevFrame, getColumns(this.output), { hard: true, trim: false }).split(`
-`).length - 1;
-        this.output.write(cursor.move(-999, t2 * -1));
-      }
-      render() {
-        const t2 = wrapAnsi(this._render(this) ?? "", getColumns(this.output), {
-          hard: true,
-          trim: false
-        });
-        if (t2 !== this._prevFrame) {
-          if (this.state === "initial")
-            this.output.write(cursor.hide);
-          else {
-            const e = diffLines(this._prevFrame, t2), i2 = getRows(this.output);
-            if (this.restoreCursor(), e) {
-              const s = Math.max(0, e.numLinesAfter - i2), r2 = Math.max(0, e.numLinesBefore - i2);
-              let n3 = e.lines.find((o) => o >= s);
-              if (n3 === void 0) {
-                this._prevFrame = t2;
-                return;
-              }
-              if (e.lines.length === 1) {
-                this.output.write(cursor.move(0, n3 - r2)), this.output.write(erase.lines(1));
-                const o = t2.split(`
-`);
-                this.output.write(o[n3]), this._prevFrame = t2, this.output.write(cursor.move(0, o.length - n3 - 1));
-                return;
-              } else if (e.lines.length > 1) {
-                if (s < r2)
-                  n3 = s;
-                else {
-                  const h2 = n3 - r2;
-                  h2 > 0 && this.output.write(cursor.move(0, h2));
-                }
-                this.output.write(erase.down());
-                const m2 = t2.split(`
-`).slice(n3);
-                this.output.write(m2.join(`
-`)), this._prevFrame = t2;
-                return;
-              }
-            }
-            this.output.write(erase.down());
-          }
-          this.output.write(t2), this.state === "initial" && (this.state = "active"), this._prevFrame = t2;
-        }
-      }
-    };
-    T$1 = class T extends C$1 {
-      filteredOptions;
-      multiple;
-      isNavigating = false;
-      selectedValues = [];
-      focusedValue;
-      #e = 0;
-      #s = "";
-      #t;
-      #i;
-      #n;
-      #l;
-      get cursor() {
-        return this.#e;
-      }
-      get userInputWithCursor() {
-        if (!this.userInput)
-          return styleText(["inverse", "hidden"], "_");
-        if (this._cursor >= this.userInput.length)
-          return `${this.userInput}\u2588`;
-        const e = this.userInput.slice(0, this.cursor), t2 = this.userInput.slice(this.cursor, this.cursor + 1), i2 = this.userInput.slice(this.cursor + 1);
-        return `${e}${styleText("inverse", t2)}${i2}`;
-      }
-      get options() {
-        return typeof this.#i == "function" ? this.#i() : this.#i;
-      }
-      constructor(e) {
-        super(e), this.#i = e.options, this.#n = e.placeholder, this.#l = e.completeOnTab === true;
-        const t2 = this.options;
-        this.filteredOptions = [...t2], this.multiple = e.multiple === true, this.#t = typeof e.options == "function" ? e.filter : e.filter ?? m;
-        let i2;
-        if (e.initialValue && Array.isArray(e.initialValue) ? this.multiple ? i2 = e.initialValue : i2 = e.initialValue.slice(0, 1) : !this.multiple && this.options.length > 0 && (i2 = [this.options[0]?.value]), i2)
-          for (const s of i2) {
-            const n3 = t2.findIndex((r2) => r2.value === s);
-            n3 !== -1 && (this.toggleSelected(s), this.#e = n3);
-          }
-        this.focusedValue = this.options[this.#e]?.value, this.on("key", (s, n3) => this.#u(s, n3)), this.on("userInput", (s) => this.#o(s));
-      }
-      _isActionKey(e, t2) {
-        return e === "	" || this.multiple && this.isNavigating && t2.name === "space" && e !== void 0 && e !== "";
-      }
-      #u(e, t2) {
-        const i2 = t2.name === "up", s = t2.name === "down", n3 = t2.name === "return", r2 = this.userInput === "" || this.userInput === "	", u3 = this.#n, d = this.options, c3 = u3 !== void 0 && u3 !== "" && d.some(
-          (o) => !o.disabled && (this.#t ? this.#t(u3, o) : true)
-        );
-        if (t2.name === "tab" && r2 && c3) {
-          this.userInput === "	" && this._clearUserInput(), this._setUserInput(u3, true), this.isNavigating = false;
-          return;
-        }
-        if (t2.name === "tab" && this.#l && !this.multiple && this.focusedValue !== void 0) {
-          const o = String(this.focusedValue);
-          this._clearUserInput(), this._setUserInput(o, true), this.isNavigating = false;
-          return;
-        }
-        i2 || s ? (this.#e = findCursor(this.#e, i2 ? -1 : 1, this.filteredOptions), this.focusedValue = this.filteredOptions[this.#e]?.value, this.multiple || (this.selectedValues = [this.focusedValue]), this.isNavigating = true) : n3 ? this.value = g(this.multiple, this.selectedValues) : this.multiple ? this.focusedValue !== void 0 && (t2.name === "tab" || this.isNavigating && t2.name === "space") ? this.toggleSelected(this.focusedValue) : this.isNavigating = false : (this.focusedValue && (this.selectedValues = [this.focusedValue]), this.isNavigating = false);
-      }
-      deselectAll() {
-        this.selectedValues = [];
-      }
-      toggleSelected(e) {
-        this.filteredOptions.length !== 0 && (this.multiple ? this.selectedValues.includes(e) ? this.selectedValues = this.selectedValues.filter((t2) => t2 !== e) : this.selectedValues = [...this.selectedValues, e] : this.selectedValues = [e]);
-      }
-      #o(e) {
-        if (e !== this.#s) {
-          this.#s = e;
-          const t2 = this.options;
-          e && this.#t ? this.filteredOptions = t2.filter((n3) => this.#t?.(e, n3)) : this.filteredOptions = [...t2];
-          const i2 = p$1(this.focusedValue, this.filteredOptions);
-          this.#e = findCursor(i2, 0, this.filteredOptions);
-          const s = this.filteredOptions[this.#e];
-          s && !s.disabled ? this.focusedValue = s.value : this.focusedValue = void 0, this.multiple || (this.focusedValue !== void 0 ? this.toggleSelected(this.focusedValue) : this.deselectAll());
-        }
-      }
-    };
-    r = class extends C$1 {
-      get cursor() {
-        return this.value ? 0 : 1;
-      }
-      get _value() {
-        return this.cursor === 0;
-      }
-      constructor(t2) {
-        super(t2, false), this.value = !!t2.initialValue, this.on("userInput", () => {
-          this.value = this._value;
-        }), this.on("confirm", (i2) => {
-          this.output.write(cursor.move(0, -1)), this.value = i2, this.state = "submit", this.close();
-        }), this.on("cursor", () => {
-          this.value = !this.value;
-        });
-      }
-    };
-    n$1 = class n extends C$1 {
-      options;
-      cursor = 0;
-      get _selectedValue() {
-        return this.options[this.cursor];
-      }
-      changeValue() {
-        const e = this._selectedValue;
-        this.value = e === void 0 ? void 0 : e.value;
-      }
-      constructor(e) {
-        super(e, false), this.options = e.options;
-        const o = this.options.findIndex(({ value: s }) => s === e.initialValue), t2 = o === -1 ? 0 : o;
-        this.cursor = this.options[t2]?.disabled ? findCursor(t2, 1, this.options) : t2, this.changeValue(), this.on("cursor", (s) => {
-          switch (s) {
-            case "left":
-            case "up":
-              this.cursor = findCursor(this.cursor, -1, this.options);
-              break;
-            case "down":
-            case "right":
-              this.cursor = findCursor(this.cursor, 1, this.options);
-              break;
-          }
-          this.changeValue();
-        });
-      }
-    };
-    n2 = class extends C$1 {
-      get userInputWithCursor() {
-        if (this.state === "submit")
-          return this.userInput;
-        const t2 = this.userInput;
-        if (this.cursor >= t2.length)
-          return `${this.userInput}\u2588`;
-        const r2 = t2.slice(0, this.cursor), s = t2.slice(this.cursor, this.cursor + 1), e = t2.slice(this.cursor + 1);
-        return `${r2}${styleText("inverse", s)}${e}`;
-      }
-      get cursor() {
-        return this._cursor;
-      }
-      constructor(t2) {
-        super({
-          ...t2,
-          initialUserInput: t2.initialUserInput ?? t2.initialValue
-        }), this.on("userInput", (r2) => {
-          this._setValue(r2);
-        }), this.on("finalize", () => {
-          this.value || (this.value = t2.defaultValue), this.value === void 0 && (this.value = "");
-        });
-      }
-    };
-  }
-});
-
-// node_modules/@clack/prompts/dist/index.mjs
-import { styleText as styleText2, stripVTControlCharacters } from "node:util";
-import process$1 from "node:process";
-function isUnicodeSupported() {
-  if (process$1.platform !== "win32") {
-    return process$1.env.TERM !== "linux";
-  }
-  return Boolean(process$1.env.CI) || Boolean(process$1.env.WT_SESSION) || Boolean(process$1.env.TERMINUS_SUBLIME) || process$1.env.ConEmuTask === "{cmd::Cmder}" || process$1.env.TERM_PROGRAM === "Terminus-Sublime" || process$1.env.TERM_PROGRAM === "vscode" || process$1.env.TERM === "xterm-256color" || process$1.env.TERM === "alacritty" || process$1.env.TERMINAL_EMULATOR === "JetBrains-JediTerm";
-}
-function formatInstructionFooter(e, o, r2) {
-  const s = r2 ? `${styleText2("cyan", S_BAR)}  ` : "", n3 = wrapTextWithPrefix(e, o.join(" \u2022 "), s).split(`
-`);
-  return r2 && n3.push(styleText2("cyan", S_BAR_END)), n3;
-}
-function E(t2) {
-  return t2.label ?? String(t2.value ?? "");
-}
-function P(t2, c3) {
-  if (!t2)
-    return true;
-  const n3 = (c3.label ?? String(c3.value ?? "")).toLowerCase(), i2 = (c3.hint ?? "").toLowerCase(), r2 = String(c3.value).toLowerCase(), o = t2.toLowerCase();
-  return n3.includes(o) || i2.includes(o) || r2.includes(o);
-}
-function j(t2, c3) {
-  const n3 = [];
-  for (const i2 of c3)
-    t2.includes(i2.value) && n3.push(i2);
-  return n3;
-}
-var unicode, isCI, unicodeOr, S_STEP_ACTIVE, S_STEP_CANCEL, S_STEP_ERROR, S_STEP_SUBMIT, S_BAR_START, S_BAR, S_BAR_END, S_BAR_START_RIGHT, S_BAR_END_RIGHT, S_RADIO_ACTIVE, S_RADIO_INACTIVE, S_CHECKBOX_ACTIVE, S_CHECKBOX_SELECTED, S_CHECKBOX_INACTIVE, S_PASSWORD_MASK, S_BAR_H, S_CORNER_TOP_RIGHT, S_CONNECT_LEFT, S_CORNER_BOTTOM_RIGHT, S_CORNER_BOTTOM_LEFT, S_CORNER_TOP_LEFT, S_INFO, S_SUCCESS, S_WARN, S_ERROR, symbol, symbolBar, E$1, limitOptions, autocomplete, confirm, MULTISELECT_INSTRUCTIONS, log, cancel, intro, outro, W, C2, note, Y, Z, spinner, u2, SELECT_INSTRUCTIONS, c2, select, i, text;
-var init_dist6 = __esm({
-  "node_modules/@clack/prompts/dist/index.mjs"() {
-    init_dist5();
-    init_dist5();
-    init_main2();
-    init_dist3();
-    init_dist4();
-    unicode = isUnicodeSupported();
-    isCI = () => process.env.CI === "true";
-    unicodeOr = (e, o) => unicode ? e : o;
-    S_STEP_ACTIVE = unicodeOr("\u25C6", "*");
-    S_STEP_CANCEL = unicodeOr("\u25A0", "x");
-    S_STEP_ERROR = unicodeOr("\u25B2", "x");
-    S_STEP_SUBMIT = unicodeOr("\u25C7", "o");
-    S_BAR_START = unicodeOr("\u250C", "T");
-    S_BAR = unicodeOr("\u2502", "|");
-    S_BAR_END = unicodeOr("\u2514", "\u2014");
-    S_BAR_START_RIGHT = unicodeOr("\u2510", "T");
-    S_BAR_END_RIGHT = unicodeOr("\u2518", "\u2014");
-    S_RADIO_ACTIVE = unicodeOr("\u25CF", ">");
-    S_RADIO_INACTIVE = unicodeOr("\u25CB", " ");
-    S_CHECKBOX_ACTIVE = unicodeOr("\u25FB", "[\u2022]");
-    S_CHECKBOX_SELECTED = unicodeOr("\u25FC", "[+]");
-    S_CHECKBOX_INACTIVE = unicodeOr("\u25FB", "[ ]");
-    S_PASSWORD_MASK = unicodeOr("\u25AA", "\u2022");
-    S_BAR_H = unicodeOr("\u2500", "-");
-    S_CORNER_TOP_RIGHT = unicodeOr("\u256E", "+");
-    S_CONNECT_LEFT = unicodeOr("\u251C", "+");
-    S_CORNER_BOTTOM_RIGHT = unicodeOr("\u256F", "+");
-    S_CORNER_BOTTOM_LEFT = unicodeOr("\u2570", "+");
-    S_CORNER_TOP_LEFT = unicodeOr("\u256D", "+");
-    S_INFO = unicodeOr("\u25CF", "\u2022");
-    S_SUCCESS = unicodeOr("\u25C6", "*");
-    S_WARN = unicodeOr("\u25B2", "!");
-    S_ERROR = unicodeOr("\u25A0", "x");
-    symbol = (e) => {
-      switch (e) {
-        case "initial":
-        case "active":
-          return styleText2("cyan", S_STEP_ACTIVE);
-        case "cancel":
-          return styleText2("red", S_STEP_CANCEL);
-        case "error":
-          return styleText2("yellow", S_STEP_ERROR);
-        case "submit":
-          return styleText2("green", S_STEP_SUBMIT);
-        case "validating":
-          return styleText2("dim", S_STEP_ACTIVE);
-      }
-    };
-    symbolBar = (e) => {
-      switch (e) {
-        case "initial":
-        case "active":
-          return styleText2("cyan", S_BAR);
-        case "cancel":
-          return styleText2("red", S_BAR);
-        case "error":
-          return styleText2("yellow", S_BAR);
-        case "submit":
-          return styleText2("green", S_BAR);
-      }
-    };
-    E$1 = (l, e, w, p, b, C3 = false) => {
-      let r2 = e, O = 0;
-      if (C3)
-        for (let i2 = p - 1; i2 >= w; i2--) {
-          const m2 = l[i2];
-          if (m2 && (r2 -= m2.length), O++, r2 <= b) break;
-        }
-      else
-        for (let i2 = w; i2 < p; i2++) {
-          const m2 = l[i2];
-          if (m2 && (r2 -= m2.length), O++, r2 <= b) break;
-        }
-      return { lineCount: r2, removals: O };
-    };
-    limitOptions = ({
-      cursor: l,
-      options: e,
-      style: w,
-      output: p = process.stdout,
-      maxItems: b = Number.POSITIVE_INFINITY,
-      columnPadding: C3 = 0,
-      rowPadding: r2 = 4
-    }) => {
-      const i2 = getColumns(p) - C3, m2 = getRows(p), M = styleText2("dim", "..."), v = Math.max(m2 - r2, 0), a2 = Math.max(Math.min(b, v), 5);
-      let f = 0;
-      l >= a2 - 3 && (f = Math.max(
-        Math.min(l - a2 + 3, e.length - a2),
-        0
-      ));
-      let d = a2 < e.length && f > 0, c3 = a2 < e.length && f + a2 < e.length;
-      const I = Math.min(
-        f + a2,
-        e.length
-      ), s = [];
-      let g2 = 0;
-      d && g2++, c3 && g2++;
-      const T2 = f + (d ? 1 : 0), W2 = I - (c3 ? 1 : 0);
-      for (let t2 = T2; t2 < W2; t2++) {
-        const n3 = e[t2], o = n3 !== void 0 ? w(n3, t2 === l) : "", h2 = wrapAnsi(o, i2, {
-          hard: true,
-          trim: false
-        }).split(`
-`);
-        s.push(h2), g2 += h2.length;
-      }
-      if (g2 > v) {
-        let t2 = 0, n3 = 0, o = g2;
-        const h2 = l - T2;
-        let u3 = v;
-        const L = () => E$1(s, o, 0, h2, u3), y = () => E$1(
-          s,
-          o,
-          h2 + 1,
-          s.length,
-          u3,
-          true
-        );
-        d ? ({ lineCount: o, removals: t2 } = L(), o > u3 && (c3 || (u3 -= 1), { lineCount: o, removals: n3 } = y())) : (c3 || (u3 -= 1), { lineCount: o, removals: n3 } = y(), o > u3 && (u3 -= 1, { lineCount: o, removals: t2 } = L())), t2 > 0 && (d = true, s.splice(0, t2)), n3 > 0 && (c3 = true, s.splice(s.length - n3, n3));
-      }
-      const x = [];
-      d && x.push(M);
-      for (const t2 of s)
-        for (const n3 of t2)
-          x.push(n3);
-      return c3 && x.push(M), x;
-    };
-    autocomplete = (t2) => new T$1({
-      options: t2.options,
-      initialValue: t2.initialValue !== void 0 ? [t2.initialValue] : void 0,
-      initialUserInput: t2.initialUserInput,
-      placeholder: t2.placeholder,
-      completeOnTab: t2.completeOnTab,
-      filter: t2.filter ?? ((n3, i2) => P(n3, i2)),
-      signal: t2.signal,
-      input: t2.input,
-      output: t2.output,
-      validate: t2.validate,
-      render() {
-        const n3 = t2.withGuide ?? settings.withGuide, i2 = n3 ? [`${styleText2("gray", S_BAR)}`, `${symbol(this.state)}  ${t2.message}`] : [`${symbol(this.state)}  ${t2.message}`], r2 = this.userInput, o = this.options, m2 = t2.placeholder, p = r2 === "" && m2 !== void 0, $ = (l, s) => {
-          const a2 = E(l), u3 = l.hint && l.value === this.focusedValue ? styleText2("dim", ` (${l.hint})`) : "";
-          switch (s) {
-            case "active":
-              return `${styleText2("green", S_RADIO_ACTIVE)} ${a2}${u3}`;
-            case "inactive":
-              return `${styleText2("dim", S_RADIO_INACTIVE)} ${styleText2("dim", a2)}`;
-            case "disabled":
-              return `${styleText2("gray", S_RADIO_INACTIVE)} ${styleText2(["strikethrough", "gray"], a2)}`;
-          }
-        };
-        switch (this.state) {
-          case "submit": {
-            const l = j(this.selectedValues, o), s = l.length > 0 ? `  ${styleText2("dim", l.map(E).join(", "))}` : "", a2 = n3 ? styleText2("gray", S_BAR) : "";
-            return `${i2.join(`
-`)}
-${a2}${s}`;
-          }
-          case "cancel": {
-            const l = r2 ? `  ${styleText2(["strikethrough", "dim"], r2)}` : "", s = n3 ? styleText2("gray", S_BAR) : "";
-            return `${i2.join(`
-`)}
-${s}${l}`;
-          }
-          default: {
-            const l = this.state === "error" ? "yellow" : "cyan", s = n3 ? `${styleText2(l, S_BAR)}  ` : "", a2 = n3 ? styleText2(l, S_BAR_END) : "";
-            let u3 = "";
-            if (this.isNavigating || p) {
-              const d = p ? m2 : r2;
-              u3 = d !== "" ? ` ${styleText2("dim", d)}` : "";
-            } else
-              u3 = ` ${this.userInputWithCursor}`;
-            const V = this.filteredOptions.length !== o.length ? styleText2(
-              "dim",
-              ` (${this.filteredOptions.length} match${this.filteredOptions.length === 1 ? "" : "es"})`
-            ) : "", b = this.filteredOptions.length === 0 && r2 ? [`${s}${styleText2("yellow", "No matches found")}`] : [], y = this.state === "error" ? [`${s}${styleText2("yellow", this.error)}`] : [];
-            n3 && i2.push(`${s.trimEnd()}`), i2.push(
-              `${s}${styleText2("dim", "Search:")}${u3}${V}`,
-              ...b,
-              ...y
-            );
-            const S = [
-              `${styleText2("dim", "\u2191/\u2193")} to select`,
-              ...t2.completeOnTab ? [`${styleText2("dim", "Tab:")} complete`] : [],
-              `${styleText2("dim", "Enter:")} confirm`,
-              `${styleText2("dim", "Type:")} to search`
-            ], g2 = [`${s}${S.join(" \u2022 ")}`, a2], O = this.filteredOptions.length === 0 ? [] : limitOptions({
-              cursor: this.cursor,
-              options: this.filteredOptions,
-              columnPadding: n3 ? 3 : 0,
-              // for `|  ` when guide is shown
-              rowPadding: i2.length + g2.length,
-              style: (d, f) => $(
-                d,
-                d.disabled ? "disabled" : f ? "active" : "inactive"
-              ),
-              maxItems: t2.maxItems,
-              output: t2.output
-            });
-            return [
-              ...i2,
-              ...O.map((d) => `${s}${d}`),
-              ...g2
-            ].join(`
-`);
-          }
-        }
-      }
-    }).prompt();
-    confirm = (e) => {
-      const a2 = e.active ?? "Yes", o = e.inactive ?? "No";
-      return new r({
-        active: a2,
-        inactive: o,
-        signal: e.signal,
-        input: e.input,
-        output: e.output,
-        initialValue: e.initialValue ?? true,
-        render() {
-          const i2 = e.withGuide ?? settings.withGuide, u3 = `${symbol(this.state)}  `, l = i2 ? `${styleText2("gray", S_BAR)}  ` : "", f = wrapTextWithPrefix(
-            e.output,
-            e.message,
-            l,
-            u3
-          ), s = `${i2 ? `${styleText2("gray", S_BAR)}
-` : ""}${f}
-`, c3 = this.value ? a2 : o;
-          switch (this.state) {
-            case "submit": {
-              const r2 = i2 ? `${styleText2("gray", S_BAR)}  ` : "";
-              return `${s}${r2}${styleText2("dim", c3)}`;
-            }
-            case "cancel": {
-              const r2 = i2 ? `${styleText2("gray", S_BAR)}  ` : "";
-              return `${s}${r2}${styleText2(["strikethrough", "dim"], c3)}${i2 ? `
-${styleText2("gray", S_BAR)}` : ""}`;
-            }
-            default: {
-              const r2 = i2 ? `${styleText2("cyan", S_BAR)}  ` : "", g2 = i2 ? styleText2("cyan", S_BAR_END) : "";
-              return `${s}${r2}${this.value ? `${styleText2("green", S_RADIO_ACTIVE)} ${a2}` : `${styleText2("dim", S_RADIO_INACTIVE)} ${styleText2("dim", a2)}`}${e.vertical ? i2 ? `
-${styleText2("cyan", S_BAR)}  ` : `
-` : ` ${styleText2("dim", "/")} `}${this.value ? `${styleText2("dim", S_RADIO_INACTIVE)} ${styleText2("dim", o)}` : `${styleText2("green", S_RADIO_ACTIVE)} ${o}`}
-${g2}
-`;
-            }
-          }
-        }
-      }).prompt();
-    };
-    MULTISELECT_INSTRUCTIONS = [
-      `${styleText2("dim", "\u2191/\u2193")} to navigate`,
-      `${styleText2("dim", "Space:")} select`,
-      `${styleText2("dim", "Enter:")} confirm`
-    ];
-    log = {
-      message: (s = [], {
-        symbol: e = styleText2("gray", S_BAR),
-        secondarySymbol: r2 = styleText2("gray", S_BAR),
-        output: m2 = process.stdout,
-        spacing: l = 1,
-        withGuide: c3
-      } = {}) => {
-        const t2 = [], o = c3 ?? settings.withGuide, f = o ? r2 : "", O = o ? `${e}  ` : "", u3 = o ? `${r2}  ` : "";
-        for (let i2 = 0; i2 < l; i2++)
-          t2.push(f);
-        const g2 = Array.isArray(s) ? s : s.split(`
-`);
-        if (g2.length > 0) {
-          const [i2, ...y] = g2;
-          i2.length > 0 ? t2.push(`${O}${i2}`) : t2.push(o ? e : "");
-          for (const p of y)
-            p.length > 0 ? t2.push(`${u3}${p}`) : t2.push(o ? r2 : "");
-        }
-        m2.write(`${t2.join(`
-`)}
-`);
-      },
-      info: (s, e) => {
-        log.message(s, { ...e, symbol: styleText2("blue", S_INFO) });
-      },
-      success: (s, e) => {
-        log.message(s, { ...e, symbol: styleText2("green", S_SUCCESS) });
-      },
-      step: (s, e) => {
-        log.message(s, { ...e, symbol: styleText2("green", S_STEP_SUBMIT) });
-      },
-      warn: (s, e) => {
-        log.message(s, { ...e, symbol: styleText2("yellow", S_WARN) });
-      },
-      /** alias for `log.warn()`. */
-      warning: (s, e) => {
-        log.warn(s, e);
-      },
-      error: (s, e) => {
-        log.message(s, { ...e, symbol: styleText2("red", S_ERROR) });
-      }
-    };
-    cancel = (o = "", t2) => {
-      const i2 = t2?.output ?? process.stdout, e = t2?.withGuide ?? settings.withGuide ? `${styleText2("gray", S_BAR_END)}  ` : "";
-      i2.write(`${e}${styleText2("red", o)}
-
-`);
-    };
-    intro = (o = "", t2) => {
-      const i2 = t2?.output ?? process.stdout, e = t2?.withGuide ?? settings.withGuide ? `${styleText2("gray", S_BAR_START)}  ` : "";
-      i2.write(`${e}${o}
-`);
-    };
-    outro = (o = "", t2) => {
-      const i2 = t2?.output ?? process.stdout, e = t2?.withGuide ?? settings.withGuide ? `${styleText2("gray", S_BAR)}
-${styleText2("gray", S_BAR_END)}  ` : "";
-      i2.write(`${e}${o}
-
-`);
-    };
-    W = (o) => o;
-    C2 = (o, e, s) => {
-      const a2 = {
-        hard: true,
-        trim: false
-      }, i2 = wrapAnsi(o, e, a2).split(`
-`), c3 = i2.reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), u3 = i2.map(s).reduce((n3, t2) => Math.max(dist_default2(t2), n3), 0), g2 = e - (u3 - c3);
-      return wrapAnsi(o, g2, a2);
-    };
-    note = (o = "", e = "", s) => {
-      const a2 = s?.output ?? process$1.stdout, i2 = s?.withGuide ?? settings.withGuide, c3 = s?.format ?? W, g2 = ["", ...C2(o, getColumns(a2) - 6, c3).split(`
-`).map(c3), ""], n3 = dist_default2(e), t2 = Math.max(
-        g2.reduce((m2, F) => {
-          const O = dist_default2(F);
-          return O > m2 ? O : m2;
-        }, 0),
-        n3
-      ) + 2, h2 = g2.map(
-        (m2) => `${styleText2("gray", S_BAR)}  ${m2}${" ".repeat(t2 - dist_default2(m2))}${styleText2("gray", S_BAR)}`
-      ).join(`
-`), T2 = i2 ? `${styleText2("gray", S_BAR)}
-` : "", l$1 = i2 ? S_CONNECT_LEFT : S_CORNER_BOTTOM_LEFT;
-      a2.write(
-        `${T2}${styleText2("green", S_STEP_SUBMIT)}  ${styleText2("reset", e)} ${styleText2(
-          "gray",
-          S_BAR_H.repeat(Math.max(t2 - n3 - 1, 1)) + S_CORNER_TOP_RIGHT
-        )}
-${h2}
-${styleText2("gray", l$1 + S_BAR_H.repeat(t2 + 2) + S_CORNER_BOTTOM_RIGHT)}
-`
-      );
-    };
-    Y = 3e4;
-    Z = (c3) => styleText2("magenta", c3);
-    spinner = ({
-      indicator: c3 = "dots",
-      onCancel: b,
-      output: n3 = process.stdout,
-      cancelMessage: _,
-      errorMessage: C3,
-      frames: M = unicode ? ["\u25D2", "\u25D0", "\u25D3", "\u25D1"] : ["\u2022", "o", "O", "0"],
-      delay: O = unicode ? 80 : 120,
-      signal: g2,
-      ...E2
-    } = {}) => {
-      const u3 = isCI(), h2 = isAccessible(E2.accessible);
-      let x, I, p = false, l = false, r2 = "", v, w = performance.now();
-      const y = getColumns(n3), F = E2?.styleFrame ?? Z, S = (e) => {
-        const s = e > 1 ? C3 ?? settings.messages.error : _ ?? settings.messages.cancel;
-        l = e === 1, p && (m2(s, e), l && typeof b == "function" && b());
-      }, $ = () => S(2), a2 = () => S(1), H = () => {
-        process.on("uncaughtExceptionMonitor", $), process.on("unhandledRejection", $), process.on("SIGINT", a2), process.on("SIGTERM", a2), process.on("exit", S), g2 && g2.addEventListener("abort", a2);
-      }, B = () => {
-        process.removeListener("uncaughtExceptionMonitor", $), process.removeListener("unhandledRejection", $), process.removeListener("SIGINT", a2), process.removeListener("SIGTERM", a2), process.removeListener("exit", S), g2 && g2.removeEventListener("abort", a2);
-      }, R2 = () => {
-        if (v === void 0) return;
-        u3 && n3.write(`
-`);
-        const s = wrapAnsi(v, y, {
-          hard: true,
-          trim: false
-        }).split(`
-`);
-        s.length > 1 && n3.write(cursor.up(s.length - 1)), n3.write(cursor.to(0)), n3.write(erase.down());
-      }, L = (e) => e.replace(/\.+$/, ""), T2 = (e) => {
-        const s = (performance.now() - e) / 1e3, i2 = Math.floor(s / 60), t2 = Math.floor(s % 60);
-        return i2 > 0 ? `[${i2}m ${t2}s]` : `[${t2}s]`;
-      }, N = E2.withGuide ?? settings.withGuide, P2 = (e = "") => {
-        if (p = true, l = false, r2 = L(e), w = performance.now(), H(), h2) {
-          r2 !== "" && n3.write(`${r2}
-`), I = setInterval(() => {
-            n3.write(r2 === "" ? `still working
-` : `still working: ${r2}
-`);
-          }, Y);
-          return;
-        }
-        x = block({ output: n3 }), N && n3.write(`${styleText2("gray", S_BAR)}
-`);
-        let s = 0, i2 = 0;
-        I = setInterval(() => {
-          if (u3 && r2 === v)
-            return;
-          R2(), v = r2;
-          const t2 = F(M[s]);
-          let o;
-          if (u3)
-            o = `${t2}  ${r2}...`;
-          else if (c3 === "timer")
-            o = `${t2}  ${r2} ${T2(w)}`;
-          else {
-            const j2 = ".".repeat(Math.floor(i2)).slice(0, 3);
-            o = `${t2}  ${r2}${j2}`;
-          }
-          const D = wrapAnsi(o, y, {
-            hard: true,
-            trim: false
-          });
-          n3.write(D), s = s + 1 < M.length ? s + 1 : 0, i2 = i2 < 4 ? i2 + 0.125 : 0;
-        }, O);
-      }, m2 = (e = "", s = 0, i2 = false) => {
-        if (p) {
-          if (p = false, l = s === 1, clearInterval(I), h2 || R2(), r2 = e ?? r2, !i2)
-            if (h2) {
-              const t2 = s === 1 ? _ ?? settings.messages.cancel : s === 2 ? C3 ?? settings.messages.error : "Done", o = r2 || t2;
-              c3 === "timer" ? n3.write(`${o} ${T2(w)}
-`) : n3.write(`${o}
-`);
-            } else {
-              const t2 = s === 0 ? styleText2("green", S_STEP_SUBMIT) : s === 1 ? styleText2("red", S_STEP_CANCEL) : styleText2("red", S_STEP_ERROR);
-              c3 === "timer" ? n3.write(`${t2}  ${r2} ${T2(w)}
-`) : n3.write(`${t2}  ${r2}
-`);
-            }
-          B(), x?.();
-        }
-      };
-      return {
-        start: P2,
-        stop: (e = "") => m2(e, 0),
-        message: (e = "") => {
-          r2 = L(e ?? r2);
-        },
-        cancel: (e = "") => m2(e, 1),
-        error: (e = "") => m2(e, 2),
-        clear: () => m2("", 0, true),
-        get isCancelled() {
-          return l;
-        }
-      };
-    };
-    u2 = {
-      light: unicodeOr("\u2500", "-"),
-      heavy: unicodeOr("\u2501", "="),
-      block: unicodeOr("\u2588", "#")
-    };
-    SELECT_INSTRUCTIONS = [
-      `${styleText2("dim", "\u2191/\u2193")} to navigate`,
-      `${styleText2("dim", "Enter:")} confirm`
-    ];
-    c2 = (t2, o) => t2.includes(`
-`) ? t2.split(`
-`).map((d) => o(d)).join(`
-`) : o(t2);
-    select = (t2) => {
-      const o = (n3, m2) => {
-        if (n3 === void 0)
-          return "";
-        const s = n3.label ?? String(n3.value);
-        switch (m2) {
-          case "disabled":
-            return `${styleText2("gray", S_RADIO_INACTIVE)} ${c2(s, (i2) => styleText2("gray", i2))}${n3.hint ? ` ${styleText2("dim", `(${n3.hint ?? "disabled"})`)}` : ""}`;
-          case "selected":
-            return `${c2(s, (i2) => styleText2("dim", i2))}`;
-          case "active":
-            return `${styleText2("green", S_RADIO_ACTIVE)} ${s}${n3.hint ? ` ${styleText2("dim", `(${n3.hint})`)}` : ""}`;
-          case "cancelled":
-            return `${c2(s, (i2) => styleText2(["strikethrough", "dim"], i2))}`;
-          default:
-            return `${styleText2("dim", S_RADIO_INACTIVE)} ${c2(s, (i2) => styleText2("dim", i2))}`;
-        }
-      }, d = t2.showInstructions ?? true;
-      return new n$1({
-        options: t2.options,
-        signal: t2.signal,
-        input: t2.input,
-        output: t2.output,
-        initialValue: t2.initialValue,
-        render() {
-          const n3 = t2.withGuide ?? settings.withGuide, m2 = `${symbol(this.state)}  `, s = `${symbolBar(this.state)}  `, i2 = wrapTextWithPrefix(
-            t2.output,
-            t2.message,
-            s,
-            m2
-          ), u3 = `${n3 ? `${styleText2("gray", S_BAR)}
-` : ""}${i2}
-`;
-          switch (this.state) {
-            case "submit": {
-              const r2 = n3 ? `${styleText2("gray", S_BAR)}  ` : "", a2 = wrapTextWithPrefix(
-                t2.output,
-                o(this.options[this.cursor], "selected"),
-                r2
-              );
-              return `${u3}${a2}`;
-            }
-            case "cancel": {
-              const r2 = n3 ? `${styleText2("gray", S_BAR)}  ` : "", a2 = wrapTextWithPrefix(
-                t2.output,
-                o(this.options[this.cursor], "cancelled"),
-                r2
-              );
-              return `${u3}${a2}${n3 ? `
-${styleText2("gray", S_BAR)}` : ""}`;
-            }
-            default: {
-              const r2 = n3 ? `${styleText2("cyan", S_BAR)}  ` : "", a2 = u3.split(`
-`).length, p = d ? formatInstructionFooter(t2.output, SELECT_INSTRUCTIONS, n3) : n3 ? [styleText2("cyan", S_BAR_END)] : [], f = p.join(`
-`), b = p.length + 1;
-              return `${u3}${r2}${limitOptions({
-                output: t2.output,
-                cursor: this.cursor,
-                options: this.options,
-                maxItems: t2.maxItems,
-                columnPadding: r2.length,
-                rowPadding: a2 + b,
-                style: (g2, x) => o(g2, g2.disabled ? "disabled" : x ? "active" : "inactive")
-              }).join(`
-${r2}`)}
-${f}
-`;
-            }
-          }
-        }
-      }).prompt();
-    };
-    i = `${styleText2("gray", S_BAR)}  `;
-    text = (t2) => new n2({
-      validate: t2.validate,
-      placeholder: t2.placeholder,
-      defaultValue: t2.defaultValue,
-      initialValue: t2.initialValue,
-      output: t2.output,
-      signal: t2.signal,
-      input: t2.input,
-      render() {
-        const r2 = t2?.withGuide ?? settings.withGuide, l = `${`${r2 ? `${styleText2("gray", S_BAR)}
-` : ""}${symbol(this.state)}  `}${t2.message}
-`, d = t2.placeholder && t2.placeholder.length > 0 ? (
-          // biome-ignore lint/style/noNonNullAssertion: guarded by placeholder.length > 0
-          styleText2("inverse", t2.placeholder[0]) + styleText2("dim", t2.placeholder.slice(1))
-        ) : styleText2(["inverse", "hidden"], "_"), o = this.userInput ? this.userInputWithCursor : d, s = this.value ?? "";
-        switch (this.state) {
-          case "validating": {
-            const n3 = r2 ? `${styleText2("cyan", S_BAR)}  ` : "", i2 = r2 ? styleText2("cyan", S_BAR_END) : "", c3 = styleText2("dim", o), $ = styleText2("dim", "Validating...");
-            return `${l}${n3}${c3}
-${i2}  ${$}
-`;
-          }
-          case "error": {
-            const n3 = this.error ? `  ${styleText2("yellow", this.error)}` : "", i2 = r2 ? `${styleText2("yellow", S_BAR)}  ` : "", c3 = r2 ? styleText2("yellow", S_BAR_END) : "";
-            return `${l.trim()}
-${i2}${o}
-${c3}${n3}
-`;
-          }
-          case "submit": {
-            const n3 = s ? `${r2 ? "  " : ""}${styleText2("dim", s)}` : "", i2 = r2 ? styleText2("gray", S_BAR) : "";
-            return `${l}${i2}${n3}`;
-          }
-          case "cancel": {
-            const n3 = s ? `  ${styleText2(["strikethrough", "dim"], s)}` : "", i2 = r2 ? styleText2("gray", S_BAR) : "";
-            return `${l}${i2}${n3}${s.trim() ? `
-${i2}` : ""}`;
-          }
-          default: {
-            const n3 = r2 ? `${styleText2("cyan", S_BAR)}  ` : "", i2 = r2 ? styleText2("cyan", S_BAR_END) : "";
-            return `${l}${n3}${o}
-${i2}
-`;
-          }
-        }
-      }
-    }).prompt();
-  }
-});
-
-// node_modules/picocolors/picocolors.js
-var require_picocolors = __commonJS({
-  "node_modules/picocolors/picocolors.js"(exports, module) {
-    var p = process || {};
-    var argv3 = p.argv || [];
-    var env4 = p.env || {};
-    var isColorSupported = !(!!env4.NO_COLOR || argv3.includes("--no-color")) && (!!env4.FORCE_COLOR || argv3.includes("--color") || p.platform === "win32" || (p.stdout || {}).isTTY && env4.TERM !== "dumb" || !!env4.CI);
-    var formatter = (open, close, replace2 = open) => (input) => {
-      let string = "" + input, index2 = string.indexOf(close, open.length);
-      return ~index2 ? open + replaceClose(string, close, replace2, index2) + close : open + string + close;
-    };
-    var replaceClose = (string, close, replace2, index2) => {
-      let result = "", cursor2 = 0;
-      do {
-        result += string.substring(cursor2, index2) + replace2;
-        cursor2 = index2 + close.length;
-        index2 = string.indexOf(close, cursor2);
-      } while (~index2);
-      return result + string.substring(cursor2);
-    };
-    var createColors = (enabled = isColorSupported) => {
-      let f = enabled ? formatter : () => String;
-      return {
-        isColorSupported: enabled,
-        reset: f("\x1B[0m", "\x1B[0m"),
-        bold: f("\x1B[1m", "\x1B[22m", "\x1B[22m\x1B[1m"),
-        dim: f("\x1B[2m", "\x1B[22m", "\x1B[22m\x1B[2m"),
-        italic: f("\x1B[3m", "\x1B[23m"),
-        underline: f("\x1B[4m", "\x1B[24m"),
-        inverse: f("\x1B[7m", "\x1B[27m"),
-        hidden: f("\x1B[8m", "\x1B[28m"),
-        strikethrough: f("\x1B[9m", "\x1B[29m"),
-        black: f("\x1B[30m", "\x1B[39m"),
-        red: f("\x1B[31m", "\x1B[39m"),
-        green: f("\x1B[32m", "\x1B[39m"),
-        yellow: f("\x1B[33m", "\x1B[39m"),
-        blue: f("\x1B[34m", "\x1B[39m"),
-        magenta: f("\x1B[35m", "\x1B[39m"),
-        cyan: f("\x1B[36m", "\x1B[39m"),
-        white: f("\x1B[37m", "\x1B[39m"),
-        gray: f("\x1B[90m", "\x1B[39m"),
-        bgBlack: f("\x1B[40m", "\x1B[49m"),
-        bgRed: f("\x1B[41m", "\x1B[49m"),
-        bgGreen: f("\x1B[42m", "\x1B[49m"),
-        bgYellow: f("\x1B[43m", "\x1B[49m"),
-        bgBlue: f("\x1B[44m", "\x1B[49m"),
-        bgMagenta: f("\x1B[45m", "\x1B[49m"),
-        bgCyan: f("\x1B[46m", "\x1B[49m"),
-        bgWhite: f("\x1B[47m", "\x1B[49m"),
-        blackBright: f("\x1B[90m", "\x1B[39m"),
-        redBright: f("\x1B[91m", "\x1B[39m"),
-        greenBright: f("\x1B[92m", "\x1B[39m"),
-        yellowBright: f("\x1B[93m", "\x1B[39m"),
-        blueBright: f("\x1B[94m", "\x1B[39m"),
-        magentaBright: f("\x1B[95m", "\x1B[39m"),
-        cyanBright: f("\x1B[96m", "\x1B[39m"),
-        whiteBright: f("\x1B[97m", "\x1B[39m"),
-        bgBlackBright: f("\x1B[100m", "\x1B[49m"),
-        bgRedBright: f("\x1B[101m", "\x1B[49m"),
-        bgGreenBright: f("\x1B[102m", "\x1B[49m"),
-        bgYellowBright: f("\x1B[103m", "\x1B[49m"),
-        bgBlueBright: f("\x1B[104m", "\x1B[49m"),
-        bgMagentaBright: f("\x1B[105m", "\x1B[49m"),
-        bgCyanBright: f("\x1B[106m", "\x1B[49m"),
-        bgWhiteBright: f("\x1B[107m", "\x1B[49m")
-      };
-    };
-    module.exports = createColors();
-    module.exports.createColors = createColors;
-  }
-});
-
-// src/vendor/skills-ui.mjs
-import * as readline from "readline";
-import { Writable } from "stream";
-import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
-function approxStringWidth(plain3) {
-  let width = 0;
-  for (const ch of plain3) {
-    const code = ch.codePointAt(0);
-    if (code === 0) continue;
-    width += code >= 4352 && code <= 4447 || code >= 8986 && code <= 8987 || code >= 9001 && code <= 9002 || code >= 9193 && code <= 9196 || code === 9200 || code === 9203 || code >= 9725 && code <= 9726 || code >= 9748 && code <= 9749 || code >= 9800 && code <= 9811 || code >= 9855 && code <= 9855 || code >= 9875 && code <= 9875 || code >= 9889 && code <= 9889 || code >= 9898 && code <= 9899 || code >= 9917 && code <= 9918 || code >= 9924 && code <= 9925 || code >= 9934 && code <= 9934 || code >= 9940 && code <= 9940 || code >= 9962 && code <= 9962 || code >= 9970 && code <= 9971 || code >= 9973 && code <= 9973 || code >= 9978 && code <= 9978 || code >= 9981 && code <= 9981 || code >= 9989 && code <= 9989 || code >= 9994 && code <= 9995 || code >= 10024 && code <= 10024 || code >= 10060 && code <= 10060 || code >= 10062 && code <= 10062 || code >= 10067 && code <= 10069 || code >= 10071 && code <= 10071 || code >= 10133 && code <= 10135 || code >= 10160 && code <= 10160 || code >= 10175 && code <= 10175 || code >= 11035 && code <= 11036 || code >= 11088 && code <= 11088 || code >= 11093 && code <= 11093 || code >= 11904 && code <= 42191 && code !== 12351 || code >= 43360 && code <= 43388 || code >= 44032 && code <= 55203 || code >= 63744 && code <= 64255 || code >= 65040 && code <= 65049 || code >= 65072 && code <= 65135 || code >= 65280 && code <= 65376 || code >= 65504 && code <= 65510 || code >= 126976 && code <= 129535 ? 2 : 1;
-  }
-  return width;
-}
-function visualRowsForLine(line, columns) {
-  const plain3 = stripVTControlCharacters2(line);
-  const cols = Math.max(1, columns);
-  const w = approxStringWidth(plain3);
-  return Math.max(1, Math.ceil(w / cols));
-}
-function countVisualRowsForLines(lines, columns) {
-  const cols = columns !== void 0 && columns > 0 ? columns : process.stdout.columns && process.stdout.columns > 0 ? process.stdout.columns : 80;
-  return lines.reduce((sum2, line) => sum2 + visualRowsForLine(line, cols), 0);
-}
-function truncateToWidth(text2, width) {
-  let truncated = "";
-  for (const char of text2) {
-    if (approxStringWidth(truncated + char) > width) break;
-    truncated += char;
-  }
-  return truncated;
-}
-function formatDetailLines(detail, width, maxLines) {
-  const safeWidth = Math.max(1, width);
-  const normalized = detail?.replace(/\s+/g, " ").trim() ?? "";
-  const lines = [];
-  let remaining = normalized;
-  while (remaining && lines.length < maxLines) {
-    if (approxStringWidth(remaining) <= safeWidth) {
-      lines.push(remaining);
-      remaining = "";
-      break;
-    }
-    const candidate = truncateToWidth(remaining, safeWidth);
-    const breakAt = candidate.lastIndexOf(" ");
-    if (breakAt > 0) {
-      lines.push(candidate.slice(0, breakAt).trimEnd());
-      remaining = remaining.slice(breakAt).trimStart();
-    } else {
-      lines.push(candidate);
-      remaining = remaining.slice(candidate.length).trimStart();
-    }
-  }
-  if (remaining && lines.length > 0) {
-    const last = lines.length - 1;
-    lines[last] = `${truncateToWidth(lines[last], Math.max(0, safeWidth - 1)).trimEnd()}\u2026`;
-  }
-  while (lines.length < maxLines) lines.push("");
-  return lines;
-}
-function buildSearchEntries(items, selectGroups, collapsedGroups = /* @__PURE__ */ new Set()) {
-  if (!selectGroups) return items.map((item) => ({
-    type: "item",
-    item
-  }));
-  const entries = [];
-  let index2 = 0;
-  while (index2 < items.length) {
-    const item = items[index2];
-    if (!item.group) {
-      entries.push({
-        type: "item",
-        item
-      });
-      index2 += 1;
-      continue;
-    }
-    const groupItems = [];
-    while (index2 < items.length && items[index2].group === item.group) {
-      groupItems.push(items[index2]);
-      index2 += 1;
-    }
-    const collapsed = collapsedGroups.has(item.group);
-    entries.push({
-      type: "group",
-      group: item.group,
-      items: groupItems,
-      collapsed
-    });
-    if (!collapsed) entries.push(...groupItems.map((groupItem) => ({
-      type: "item",
-      item: groupItem
-    })));
-  }
-  return entries;
-}
-function toggleSearchEntry(selected, entry3) {
-  if (entry3?.type === "group") {
-    const allSelected = entry3.items.every((item) => selected.has(item.value));
-    for (const item of entry3.items) if (allSelected) selected.delete(item.value);
-    else selected.add(item.value);
-  } else if (entry3?.type === "item") {
-    if (selected.has(entry3.item.value)) selected.delete(entry3.item.value);
-    else selected.add(entry3.item.value);
-  }
-}
-function getSelectAllState(selected, items) {
-  const selectedCount = items.filter((item) => selected.has(item.value)).length;
-  if (selectedCount === 0) return "none";
-  if (selectedCount === items.length) return "all";
-  return "partial";
-}
-function toggleAllItems(selected, items) {
-  const shouldClear = getSelectAllState(selected, items) === "all";
-  for (const item of items) if (shouldClear) selected.delete(item.value);
-  else selected.add(item.value);
-}
-async function searchMultiselect(options2) {
-  const { message, items, maxVisible = 8, initialSelected = [], required = false, lockedSection, searchable = true, showDetail = false, detailLines = 2, showSelectedSummary = true, selectGroups = false, selectAll = false } = options2;
-  return new Promise((resolve19) => {
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: silentOutput,
-      terminal: false
-    });
-    if (process.stdin.isTTY) process.stdin.setRawMode(true);
-    readline.emitKeypressEvents(process.stdin, rl);
-    let query = "";
-    let cursor2 = 0;
-    const selected = new Set(initialSelected);
-    const collapsedGroups = /* @__PURE__ */ new Set();
-    let lastRenderHeight = 0;
-    const lockedValues = lockedSection ? lockedSection.items.map((i2) => i2.value) : [];
-    const filter = (item, q) => {
-      if (!q) return true;
-      const lowerQ = q.toLowerCase();
-      return item.label.toLowerCase().includes(lowerQ) || String(item.value).toLowerCase().includes(lowerQ);
-    };
-    const getFiltered = () => {
-      return items.filter((item) => filter(item, query));
-    };
-    const render = (state2 = "active") => {
-      const lines = [];
-      const filtered = getFiltered();
-      const entries = buildSearchEntries(filtered, selectGroups, collapsedGroups);
-      const hasSelectAll = selectAll && items.length > 0;
-      const entryCursor = cursor2 - (hasSelectAll ? 1 : 0);
-      const icon = state2 === "active" ? S_STEP_ACTIVE2 : state2 === "cancel" ? S_STEP_CANCEL2 : S_STEP_SUBMIT2;
-      lines.push(`${icon}  ${pc.bold(message)}`);
-      if (state2 === "active") {
-        if (lockedSection && lockedSection.items.length > 0) {
-          lines.push(`${S_BAR2}`);
-          const lockedTitle = `${pc.bold(lockedSection.title)} ${pc.dim("\u2500\u2500 always included")}`;
-          lines.push(`${S_BAR2}  ${S_BAR_H2}${S_BAR_H2} ${lockedTitle} ${S_BAR_H2.repeat(12)}`);
-          for (const item of lockedSection.items) lines.push(`${S_BAR2}    ${S_BULLET} ${pc.bold(item.label)}`);
-          if (lockedSection.hiddenCount && lockedSection.hiddenCount > 0) lines.push(`${S_BAR2}    ${pc.dim(`\u2026and ${lockedSection.hiddenCount} more`)}`);
-          lines.push(`${S_BAR2}`);
-          lines.push(`${S_BAR2}  ${S_BAR_H2}${S_BAR_H2} ${pc.bold("Additional agents")} ${S_BAR_H2.repeat(29)}`);
-        }
-        if (searchable) {
-          const searchLine = `${S_BAR2}  ${pc.dim("Search:")} ${query}${pc.inverse(" ")}`;
-          lines.push(searchLine);
-          lines.push(`${S_BAR2}  ${pc.dim("\u2191\u2193 move, space select, ctrl+a select all, enter confirm")}`);
-          lines.push(`${S_BAR2}`);
-        }
-        if (hasSelectAll) {
-          const selectedCount = items.filter((item) => selected.has(item.value)).length;
-          const selectAllState = getSelectAllState(selected, items);
-          const radio = selectAllState === "all" ? S_RADIO_ACTIVE2 : selectAllState === "partial" ? pc.yellow("\u25D0") : S_RADIO_INACTIVE2;
-          const isCursor = cursor2 === 0;
-          const prefix = isCursor ? pc.cyan("\u276F") : " ";
-          const label = isCursor ? pc.underline(pc.bold("Select All")) : pc.bold("Select All");
-          lines.push(`${S_BAR2} ${prefix} ${radio} ${label} ${pc.dim(`(${selectedCount}/${items.length})`)}`);
-          lines.push(`${S_BAR2}   ${S_BAR_H2.repeat(36)}`);
-        }
-        const columns = process.stdout.columns && process.stdout.columns > 0 ? process.stdout.columns : 80;
-        const buildFooterLines = (includeDetail2, includeSelectedSummary2) => {
-          const footerLines = [];
-          if (includeDetail2) {
-            const entry3 = entries[entryCursor];
-            const detail = hasSelectAll && cursor2 === 0 ? `Select or clear all ${items.length} ${options2.unit ?? "skills"}.` : entry3?.type === "group" ? `Select all ${entry3.items.length} ${options2.unit ?? "skills"} in ${entry3.group}.` : entry3?.item.detail;
-            const detailWidth = Math.max(1, columns - 5);
-            footerLines.push(`${S_BAR2}`);
-            footerLines.push(`${S_BAR2}  ${pc.dim("Description")}`);
-            for (const line of formatDetailLines(detail, detailWidth, detailLines)) footerLines.push(`${S_BAR2}  ${pc.dim(line)}`);
-          }
-          if (includeSelectedSummary2) {
-            footerLines.push(`${S_BAR2}`);
-            const allSelectedLabels = [...lockedSection ? lockedSection.items.map((i2) => i2.label) : [], ...items.filter((item) => selected.has(item.value)).map((item) => item.label)];
-            if (allSelectedLabels.length === 0) footerLines.push(`${S_BAR2}  ${pc.dim("Selected: (none)")}`);
-            else {
-              const summary3 = allSelectedLabels.length <= 3 ? allSelectedLabels.join(", ") : `${allSelectedLabels.slice(0, 3).join(", ")} +${allSelectedLabels.length - 3} more`;
-              footerLines.push(`${S_BAR2}  ${pc.green("Selected:")} ${summary3}`);
-            }
-          }
-          if (!searchable) {
-            footerLines.push(`${S_BAR2}`);
-            footerLines.push(`${S_BAR2}  ${pc.dim("\u2191\u2193 move, \u2190\u2192 collapse/expand, space select, enter confirm")}`);
-          }
-          footerLines.push(`${pc.dim("\u2514")}`);
-          return footerLines;
-        };
-        const buildItemLines = (visibleLimit) => {
-          if (filtered.length === 0) return [`${S_BAR2}  ${pc.dim("No matches found")}`];
-          const itemLines = [];
-          const visibleStart = Math.max(0, Math.min(entryCursor - Math.floor(visibleLimit / 2), entries.length - visibleLimit));
-          const visibleEnd = Math.min(entries.length, visibleStart + visibleLimit);
-          const visibleEntries = entries.slice(visibleStart, visibleEnd);
-          for (let i2 = 0; i2 < visibleEntries.length; i2++) {
-            const entry3 = visibleEntries[i2];
-            const isCursor = visibleStart + i2 === entryCursor;
-            if (entry3.type === "group") {
-              const selectedCount = entry3.items.filter((item2) => selected.has(item2.value)).length;
-              const radio2 = selectedCount === entry3.items.length ? S_RADIO_ACTIVE2 : selectedCount > 0 ? pc.yellow("\u25D0") : S_RADIO_INACTIVE2;
-              const label2 = isCursor ? pc.underline(pc.bold(entry3.group)) : pc.bold(entry3.group);
-              const prefix2 = isCursor ? pc.cyan("\u276F") : " ";
-              const disclosure = pc.dim(entry3.collapsed ? "\u25B8" : "\u25BE");
-              itemLines.push(`${S_BAR2} ${prefix2} ${disclosure} ${radio2} ${label2}`);
-              continue;
-            }
-            const item = entry3.item;
-            const radio = selected.has(item.value) ? S_RADIO_ACTIVE2 : S_RADIO_INACTIVE2;
-            const label = isCursor ? pc.underline(item.label) : item.label;
-            const hint = item.hint ? pc.dim(` (${item.hint})`) : "";
-            const prefix = isCursor ? pc.cyan("\u276F") : " ";
-            const groupItems = selectGroups && item.group ? filtered.filter((i3) => i3.group === item.group) : [];
-            const isLastInGroup = groupItems.at(-1) === item;
-            const tree = groupItems.length > 0 ? `${pc.dim(isLastInGroup ? "\u2514\u2500" : "\u251C\u2500")} ` : "";
-            itemLines.push(`${S_BAR2} ${prefix} ${tree}${radio} ${label}${hint}`);
-          }
-          const hiddenBefore = visibleStart;
-          const hiddenAfter = entries.length - visibleEnd;
-          if (hiddenBefore > 0 || hiddenAfter > 0) {
-            const parts = [];
-            if (hiddenBefore > 0) parts.push(`\u2191 ${hiddenBefore} more`);
-            if (hiddenAfter > 0) parts.push(`\u2193 ${hiddenAfter} more`);
-            itemLines.push(`${S_BAR2}  ${pc.dim(parts.join("  "))}`);
-          }
-          return itemLines;
-        };
-        const terminalRows = process.stdout.rows && process.stdout.rows > 0 ? process.stdout.rows : void 0;
-        const maxFrameRows = terminalRows ? Math.max(1, terminalRows - 1) : void 0;
-        const fitFrame = (includeDetail2, includeSelectedSummary2) => {
-          const footerLines = buildFooterLines(includeDetail2, includeSelectedSummary2);
-          let visibleLimit = Math.max(1, maxVisible);
-          let itemLines = buildItemLines(visibleLimit);
-          let frameRows = countVisualRowsForLines([
-            ...lines,
-            ...itemLines,
-            ...footerLines
-          ], columns);
-          while (maxFrameRows && frameRows > maxFrameRows && visibleLimit > 1) {
-            visibleLimit -= 1;
-            itemLines = buildItemLines(visibleLimit);
-            frameRows = countVisualRowsForLines([
-              ...lines,
-              ...itemLines,
-              ...footerLines
-            ], columns);
-          }
-          return {
-            itemLines,
-            footerLines,
-            frameRows
-          };
-        };
-        let includeDetail = showDetail;
-        let includeSelectedSummary = showSelectedSummary;
-        let fitted = fitFrame(includeDetail, includeSelectedSummary);
-        if (maxFrameRows && fitted.frameRows > maxFrameRows && includeDetail) {
-          includeDetail = false;
-          fitted = fitFrame(includeDetail, includeSelectedSummary);
-        }
-        if (maxFrameRows && fitted.frameRows > maxFrameRows && includeSelectedSummary) {
-          includeSelectedSummary = false;
-          fitted = fitFrame(includeDetail, includeSelectedSummary);
-        }
-        lines.push(...fitted.itemLines, ...fitted.footerLines);
-      } else if (state2 === "submit") {
-        const allSelectedLabels = [...lockedSection ? lockedSection.items.map((i2) => i2.label) : [], ...items.filter((item) => selected.has(item.value)).map((item) => item.label)];
-        lines.push(`${S_BAR2}  ${pc.dim(allSelectedLabels.join(", "))}`);
-      } else if (state2 === "cancel") lines.push(`${S_BAR2}  ${pc.strikethrough(pc.dim("Cancelled"))}`);
-      const clearPreviousFrame = lastRenderHeight > 0 ? `\x1B[${lastRenderHeight}A\x1B[J` : "";
-      process.stdout.write(clearPreviousFrame + lines.join("\n") + "\n");
-      lastRenderHeight = countVisualRowsForLines(lines, process.stdout.columns);
-    };
-    const cleanup = () => {
-      rl.removeListener("close", closeHandler);
-      process.stdin.removeListener("keypress", keypressHandler);
-      if (process.stdin.isTTY) process.stdin.setRawMode(false);
-      rl.close();
-    };
-    let settled = false;
-    const submit = () => {
-      if (settled) return;
-      if (required && selected.size === 0 && lockedValues.length === 0) return;
-      settled = true;
-      render("submit");
-      cleanup();
-      resolve19([...lockedValues, ...Array.from(selected)]);
-    };
-    const cancel2 = () => {
-      if (settled) return;
-      settled = true;
-      render("cancel");
-      cleanup();
-      resolve19(cancelSymbol);
-    };
-    const closeHandler = () => {
-      cancel2();
-    };
-    const keypressHandler = (_str, key2) => {
-      if (!key2) return;
-      const entries = buildSearchEntries(getFiltered(), selectGroups, collapsedGroups);
-      const hasSelectAll = selectAll && items.length > 0;
-      const cursorOffset = hasSelectAll ? 1 : 0;
-      const entry3 = entries[cursor2 - cursorOffset];
-      if (key2.name === "return") {
-        submit();
-        return;
-      }
-      if (key2.name === "escape" || key2.ctrl && key2.name === "c") {
-        cancel2();
-        return;
-      }
-      if (key2.name === "up") {
-        cursor2 = Math.max(0, cursor2 - 1);
-        render();
-        return;
-      }
-      if (key2.name === "down") {
-        cursor2 = Math.min(entries.length + cursorOffset - 1, cursor2 + 1);
-        render();
-        return;
-      }
-      if (selectGroups && key2.name === "right") {
-        if (entry3?.type === "group" && entry3.collapsed) {
-          collapsedGroups.delete(entry3.group);
-          render();
-        }
-        return;
-      }
-      if (selectGroups && key2.name === "left") {
-        const group = entry3?.type === "group" ? entry3.group : entry3?.item.group;
-        if (group) {
-          collapsedGroups.add(group);
-          cursor2 = buildSearchEntries(getFiltered(), selectGroups, collapsedGroups).findIndex((collapsedEntry) => collapsedEntry.type === "group" && collapsedEntry.group === group) + cursorOffset;
-          render();
-        }
-        return;
-      }
-      if (key2.name === "space") {
-        if (hasSelectAll && cursor2 === 0) toggleAllItems(selected, items);
-        else toggleSearchEntry(selected, entry3);
-        render();
-        return;
-      }
-      if (key2.ctrl && key2.name === "a") {
-        const filtered = getFiltered();
-        const allSelected = filtered.every((item) => selected.has(item.value));
-        for (const item of filtered) if (allSelected) selected.delete(item.value);
-        else selected.add(item.value);
-        render();
-        return;
-      }
-      if (key2.name === "backspace") {
-        query = query.slice(0, -1);
-        cursor2 = 0;
-        render();
-        return;
-      }
-      if (searchable && key2.sequence && !key2.ctrl && !key2.meta && key2.sequence.length === 1) {
-        query += key2.sequence;
-        cursor2 = 0;
-        render();
-        return;
-      }
-    };
-    process.stdin.on("keypress", keypressHandler);
-    rl.on("close", closeHandler);
-    if (process.stdin.readableEnded || process.stdin.destroyed) {
-      cancel2();
-      return;
-    }
-    render();
-  });
-}
-var import_picocolors, env2, argv, isTTY, colorEnabled, pc, silentOutput, S_STEP_ACTIVE2, S_STEP_CANCEL2, S_STEP_SUBMIT2, S_RADIO_ACTIVE2, S_RADIO_INACTIVE2, S_BULLET, S_BAR2, S_BAR_H2, cancelSymbol;
-var init_skills_ui = __esm({
-  "src/vendor/skills-ui.mjs"() {
-    "use strict";
-    import_picocolors = __toESM(require_picocolors(), 1);
-    env2 = process.env;
-    argv = process.argv;
-    isTTY = process.stdout.isTTY === true;
-    colorEnabled = !(env2.NO_COLOR || argv.includes("--no-color")) && !!(env2.FORCE_COLOR || argv.includes("--color") || env2.CI || isTTY && env2.TERM !== "dumb");
-    pc = import_picocolors.default.createColors(colorEnabled);
-    silentOutput = new Writable({ write(_chunk, _encoding, callback) {
-      callback();
-    } });
-    S_STEP_ACTIVE2 = pc.green("\u25C6");
-    S_STEP_CANCEL2 = pc.red("\u25A0");
-    S_STEP_SUBMIT2 = pc.green("\u25C7");
-    S_RADIO_ACTIVE2 = pc.green("\u25CF");
-    S_RADIO_INACTIVE2 = pc.dim("\u25CB");
-    pc.green("\u2713");
-    S_BULLET = pc.green("\u2022");
-    S_BAR2 = pc.dim("\u2502");
-    S_BAR_H2 = pc.dim("\u2500");
-    cancelSymbol = /* @__PURE__ */ Symbol("cancel");
-  }
-});
-
-// src/vendor/skills-find.mjs
-import * as readline2 from "readline";
-function stripTerminalEscapes(str) {
-  return str.replace(OSC_RE, "").replace(DCS_PM_APC_RE, "").replace(CSI_RE, "").replace(SIMPLE_ESC_RE, "").replace(C1_RE, "").replace(CONTROL_RE2, "");
-}
-function sanitizeMetadata(str) {
-  return stripTerminalEscapes(str).replace(/[\r\n]+/g, " ").trim();
-}
-function formatInstalls(count3) {
-  if (!count3 || count3 <= 0) return "";
-  if (count3 >= 1e6) return `${(count3 / 1e6).toFixed(1).replace(/\.0$/, "")}M installs`;
-  if (count3 >= 1e3) return `${(count3 / 1e3).toFixed(1).replace(/\.0$/, "")}K installs`;
-  return `${count3} install${count3 === 1 ? "" : "s"}`;
-}
-async function searchSkillsAPI(query, owner2) {
-  try {
-    const params = new URLSearchParams({ q: query });
-    if (owner2) params.set("owner", owner2);
-    const url = `${SEARCH_API_BASE}/api/search?${params.toString()}`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    return (await res.json()).skills.map((skill2) => ({
-      name: sanitizeMetadata(skill2.name),
-      slug: sanitizeMetadata(skill2.id),
-      source: sanitizeMetadata(skill2.source || ""),
-      installs: skill2.installs
-    }));
-  } catch {
-    return [];
-  }
-}
-async function searchSkills(query, owner2) {
-  const exact = await searchSkillsAPI(query, owner2);
-  const terms = [...new Set(query.trim().split(/\s+/).filter(Boolean))];
-  if (exact.length >= MIN_EXACT_RESULTS || terms.length < 2 || terms.length > MAX_FALLBACK_TERMS) return {
-    skills: exact,
-    exactCount: exact.length
-  };
-  const subqueries = terms.map((_, i2) => terms.filter((_2, j2) => j2 !== i2).join(" "));
-  const partialLists = await Promise.all(subqueries.map((q) => searchSkillsAPI(q, owner2)));
-  const seen = new Set(exact.map((skill2) => skill2.slug));
-  const candidates = /* @__PURE__ */ new Map();
-  for (const list2 of partialLists) list2.forEach((skill2, rank) => {
-    if (seen.has(skill2.slug)) return;
-    const entry3 = candidates.get(skill2.slug);
-    if (entry3) {
-      entry3.hits++;
-      entry3.bestRank = Math.min(entry3.bestRank, rank);
-    } else candidates.set(skill2.slug, {
-      skill: skill2,
-      hits: 1,
-      bestRank: rank
-    });
-  });
-  const partial = [...candidates.values()].sort((a2, b) => b.hits - a2.hits || a2.bestRank - b.bestRank || (b.skill.installs || 0) - (a2.skill.installs || 0)).slice(0, Math.max(0, MAX_MERGED_RESULTS - exact.length)).map((entry3) => entry3.skill);
-  return {
-    skills: [...exact, ...partial],
-    exactCount: exact.length
-  };
-}
-async function runSearchPrompt(initialQuery = "", owner2, sk = {}) {
-  let results = [];
-  let selectedIndex = 0;
-  let query = initialQuery;
-  let loading = false;
-  let debounceTimer = null;
-  let request, failed = false;
-  let lastRenderedLines = 0;
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  readline2.emitKeypressEvents(process.stdin);
-  process.stdin.resume();
-  process.stdout.write(HIDE_CURSOR);
-  function render() {
-    if (lastRenderedLines > 0) process.stdout.write(MOVE_UP(lastRenderedLines) + MOVE_TO_COL(1));
-    process.stdout.write(CLEAR_DOWN);
-    const lines = [];
-    const cursor2 = `${BOLD}_${RESET}`;
-    lines.push(`${TEXT}${sk.label ?? "Search skills:"}${RESET} ${query}${cursor2}`);
-    lines.push("");
-    if (!query || query.length < 2) lines.push(`${DIM}Start typing to search (min 2 chars)${RESET}`);
-    else if (results.length === 0 && loading) lines.push(`${DIM}Searching\u2026${RESET}`);
-    else if (results.length === 0) lines.push(`${DIM}${failed ? sk.failed ?? "Search failed" : sk.none ?? "No skills found"}${RESET}`);
-    else {
-      const offset = sk.search ? Math.max(0, selectedIndex - 7) : 0;
-      const visible = results.slice(offset, offset + 8);
-      for (let i2 = 0; i2 < visible.length; i2++) {
-        const skill2 = visible[i2];
-        const isSelected = offset + i2 === selectedIndex;
-        const arrow = isSelected ? `${BOLD}>${RESET}` : " ";
-        const name = isSelected ? `${BOLD}${skill2.name}${RESET}` : `${TEXT}${skill2.name}${RESET}`;
-        const source = skill2.source ? ` ${DIM}${skill2.source}${RESET}` : "";
-        const installs = formatInstalls(skill2.installs);
-        const installsBadge = installs ? ` ${CYAN}${installs}${RESET}` : "";
-        const loadingIndicator = loading && i2 === 0 ? ` ${DIM}\u2026${RESET}` : "";
-        lines.push(`  ${arrow} ${name}${source}${installsBadge}${loadingIndicator}`);
-      }
-    }
-    lines.push("");
-    lines.push(`${DIM}up/down navigate | enter select | esc cancel${RESET}`);
-    for (const line of lines) process.stdout.write(line + "\n");
-    lastRenderedLines = lines.length;
-  }
-  function triggerSearch(q) {
-    if (sk.search) {
-      request?.abort();
-      request = new AbortController();
-      results = [];
-      selectedIndex = 0;
-      failed = false;
-    }
-    const signal = request?.signal;
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-    loading = false;
-    if (!q || q.length < 2) {
-      results = [];
-      selectedIndex = 0;
-      render();
-      return;
-    }
-    loading = true;
-    render();
-    const debounceMs = Math.max(150, 350 - q.length * 50);
-    debounceTimer = setTimeout(async () => {
-      try {
-        const found = await (sk.search ?? searchSkills)(q, owner2, signal);
-        if (signal?.aborted) return;
-        results = found.skills;
-        selectedIndex = 0;
-      } catch {
-        if (signal?.aborted) return;
-        failed = !!sk.search;
-        results = [];
-      } finally {
-        if (!signal?.aborted) {
-          loading = false;
-          debounceTimer = null;
-          render();
-        }
-      }
-    }, debounceMs);
-  }
-  if (initialQuery) triggerSearch(initialQuery);
-  render();
-  return new Promise((resolve19) => {
-    function cleanup() {
-      if (sk.search) {
-        clearTimeout(debounceTimer);
-        request?.abort();
-      }
-      process.stdin.removeListener("keypress", handleKeypress);
-      if (process.stdin.isTTY) process.stdin.setRawMode(false);
-      process.stdout.write(SHOW_CURSOR);
-      process.stdin.pause();
-    }
-    function handleKeypress(_ch, key2) {
-      if (!key2) return;
-      if (key2.name === "escape" || key2.ctrl && key2.name === "c") {
-        cleanup();
-        resolve19(null);
-        return;
-      }
-      if (key2.name === "return") {
-        if (sk.search && (loading || !results[selectedIndex])) return;
-        cleanup();
-        resolve19(results[selectedIndex] || null);
-        return;
-      }
-      if (key2.name === "up") {
-        selectedIndex = Math.max(0, selectedIndex - 1);
-        render();
-        return;
-      }
-      if (key2.name === "down") {
-        selectedIndex = Math.min(Math.max(0, results.length - 1), selectedIndex + 1);
-        render();
-        return;
-      }
-      if (key2.name === "backspace") {
-        if (query.length > 0) {
-          query = query.slice(0, -1);
-          triggerSearch(query);
-        }
-        return;
-      }
-      if (key2.sequence && !key2.ctrl && !key2.meta && key2.sequence.length === 1) {
-        const char = key2.sequence;
-        if (char >= " " && char <= "~") {
-          query += char;
-          triggerSearch(query);
-        }
-      }
-    }
-    process.stdin.on("keypress", handleKeypress);
-  });
-}
-var env3, argv2, isTTY2, colorEnabled2, sgr, RESET, BOLD, DIM, TEXT, CYAN, SEARCH_API_BASE, CSI_RE, OSC_RE, DCS_PM_APC_RE, SIMPLE_ESC_RE, C1_RE, CONTROL_RE2, MIN_EXACT_RESULTS, MAX_FALLBACK_TERMS, MAX_MERGED_RESULTS, HIDE_CURSOR, SHOW_CURSOR, CLEAR_DOWN, MOVE_UP, MOVE_TO_COL;
-var init_skills_find = __esm({
-  "src/vendor/skills-find.mjs"() {
-    "use strict";
-    env3 = process.env;
-    argv2 = process.argv;
-    isTTY2 = process.stdout.isTTY === true;
-    colorEnabled2 = !(env3.NO_COLOR || argv2.includes("--no-color")) && !!(env3.FORCE_COLOR || argv2.includes("--color") || env3.CI || isTTY2 && env3.TERM !== "dumb");
-    sgr = (code) => colorEnabled2 ? `\x1B[${code}m` : "";
-    RESET = sgr("0");
-    BOLD = sgr("1");
-    DIM = sgr("38;5;102");
-    TEXT = sgr("38;5;145");
-    CYAN = sgr("36");
-    SEARCH_API_BASE = process.env.SKILLS_API_URL || "https://skills.sh";
-    CSI_RE = /\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/g;
-    OSC_RE = /\x1b\][\s\S]*?(?:\x07|\x1b\\)/g;
-    DCS_PM_APC_RE = /\x1b[P^_][\s\S]*?(?:\x1b\\)/g;
-    SIMPLE_ESC_RE = /\x1b[\x20-\x7e]/g;
-    C1_RE = /[\x80-\x9f]/g;
-    CONTROL_RE2 = /[\x00-\x06\x07\x08\x0b\x0c\x0d-\x1a\x1c-\x1f\x7f]/g;
-    MIN_EXACT_RESULTS = 10;
-    MAX_FALLBACK_TERMS = 6;
-    MAX_MERGED_RESULTS = 25;
-    HIDE_CURSOR = "\x1B[?25l";
-    SHOW_CURSOR = "\x1B[?25h";
-    CLEAR_DOWN = "\x1B[J";
-    MOVE_UP = (n3) => `\x1B[${n3}A`;
-    MOVE_TO_COL = (n3) => `\x1B[${n3}G`;
-  }
-});
-
-// src/task-picker.ts
-var task_picker_exports = {};
-__export(task_picker_exports, {
-  PickerCancelled: () => PickerCancelled,
-  confirmHostRun: () => confirmHostRun,
-  shellArg: () => shellArg,
-  taskPicker: () => taskPicker
-});
-import { createInterface as createInterface4 } from "node:readline";
-import { stripVTControlCharacters as stripVTControlCharacters3 } from "node:util";
-function shellArg(value) {
-  return /^[a-z0-9_@%+=:,./-]+$/i.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
-}
-async function confirmHostRun(argv3) {
-  const answer = await confirm({ message: display2("Run " + argv3.map(shellArg).join(" ") + "?") });
-  return answer === true;
-}
-function taskPicker(update2 = false) {
-  const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
-  let started = false;
-  let lines;
-  let iterator;
-  function start() {
-    if (!tty || started) return;
-    started = true;
-    console.log();
-    intro(pc.bgCyan(pc.black(update2 ? " sk codemode update " : " sk codemode add ")));
-  }
-  function cancel2() {
-    cancel("Cancelled");
-    throw new PickerCancelled("selection cancelled");
-  }
-  function missing(title, choices, flag) {
-    const rows2 = choices.map((c3) => "  " + display2(c3.value) + (c3.label ? "  " + display2(c3.label) : ""));
-    throw Error([title, ...rows2, flag].filter(Boolean).join("\n"));
-  }
-  async function updateLine(prompt, fallback) {
-    process.stderr.write(prompt + (fallback ? " [" + fallback + "]" : "") + " > ");
-    lines ??= createInterface4({ input: process.stdin, crlfDelay: Infinity });
-    iterator ??= lines[Symbol.asyncIterator]();
-    const r2 = await iterator.next();
-    if (r2.done) throw Error("selection cancelled");
-    return r2.value.trim() || fallback;
-  }
-  async function ask2(message, initialValue, placeholder, options2 = {}) {
-    if (!tty) return missing(message, [], "Run the interactive editor in a terminal.");
-    start();
-    const result = await text({ message, initialValue, placeholder, validate: (value) => options2.validate?.(value ?? "") });
-    if (typeof result === "symbol") return cancel2();
-    return options2.trim === false ? result : result.trim();
-  }
-  async function choose(message, choices, hint = "", maxItems = 12, searchable = false) {
-    if (!tty && !update2) return missing(message, choices, hint);
-    if (!choices.length) throw Error("no choices for " + message);
-    if (tty) {
-      start();
-      const select2 = searchable ? autocomplete : select;
-      const result = await select2({
-        message,
-        options: choices.map((c3) => ({
-          value: c3.value,
-          label: display2(c3.title ?? c3.value),
-          hint: display2(c3.label) || void 0
-        })),
-        maxItems
-      });
-      if (typeof result === "symbol") return cancel2();
-      return result;
-    }
-    for (const [i2, c3] of choices.entries()) console.error("  " + (i2 + 1) + ". " + c3.value + "  " + (c3.label ?? ""));
-    for (; ; ) {
-      const answer = await updateLine(message + " (number or name)", "1");
-      const match = choices.find((c3) => c3.value === answer) ?? (/^\d+$/.test(answer) && choices[Number(answer) - 1]);
-      if (match) return match.value;
-    }
-  }
-  async function suggest(message, choices, placeholder, typed, validate) {
-    if (!tty) return missing(message, [], "Run the picker in a terminal.");
-    start();
-    let lastQuery;
-    let rows2 = [];
-    const result = await autocomplete({
-      message,
-      placeholder,
-      maxItems: 8,
-      filter: () => true,
-      options() {
-        const query = this.userInput.trim();
-        if (query === lastQuery) return rows2;
-        let matches = choices;
-        if (query) {
-          const search3 = query.toLowerCase();
-          const exact = choices.find((c3) => (c3.title ?? c3.value) === query);
-          matches = [exact ?? typed(query), ...choices.filter((c3) => c3 !== exact && (c3.title ?? c3.value).toLowerCase().includes(search3))];
-        }
-        lastQuery = query;
-        rows2 = matches.map((c3) => ({ value: { id: c3.value }, label: display2(c3.title ?? c3.value), hint: display2(c3.label) }));
-        return rows2;
-      },
-      validate: (value) => value && !Array.isArray(value) ? validate(value.id) : "Choose a CLI or MCP tool"
-    });
-    if (typeof result === "symbol") return cancel2();
-    return result.id;
-  }
-  async function many(message, choices, initial = [], hint = "") {
-    if (!choices.length) throw Error("no tools available");
-    if (!tty) return missing(message, choices, hint);
-    start();
-    const result = await searchMultiselect({
-      message,
-      items: choices.map((c3) => ({ value: c3.value, label: display2(c3.value), detail: display2(c3.label) })),
-      unit: "tools",
-      required: true,
-      maxVisible: 20,
-      showDetail: true,
-      showSelectedSummary: false,
-      selectAll: true,
-      initialSelected: initial
-    });
-    if (!Array.isArray(result)) return cancel2();
-    return result;
-  }
-  async function consent(message) {
-    start();
-    const result = await confirm({ message: display2(message) });
-    if (typeof result === "symbol") return cancel2();
-    return result;
-  }
-  async function search2(label, initial, none, find) {
-    start();
-    const pending = /* @__PURE__ */ new Set();
-    try {
-      return await runSearchPrompt(initial, void 0, {
-        label,
-        none,
-        failed: "Search failed. Edit the query to retry or press Esc.",
-        async search(query, _owner, signal) {
-          const request = find(query, signal);
-          pending.add(request);
-          try {
-            const rows2 = await request;
-            return {
-              skills: rows2.map((row) => ({ ...row, query, name: display2(row.name), source: display2(row.source) }))
-            };
-          } finally {
-            pending.delete(request);
-          }
-        }
-      });
-    } finally {
-      await Promise.allSettled(pending);
-    }
-  }
-  async function lookup(message, read9, done) {
-    if (!started) return read9();
-    const spin = spinner();
-    spin.start(message);
-    try {
-      const result = await read9();
-      if (spin.isCancelled) throw new PickerCancelled("selection cancelled");
-      spin.stop(done(result));
-      return result;
-    } catch (err) {
-      if (!spin.isCancelled) spin.error("Lookup failed");
-      throw err;
-    }
-  }
-  function note2(body, title) {
-    const clean = stripVTControlCharacters3(body).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
-    if (started) note(clean, display2(title));
-    else console.error(clean);
-  }
-  function saved(message, args2, run3 = false) {
-    const command3 = (run3 ? ["sk", "run", ...args2] : ["sk", "codemode", "add", ...args2]).map(shellArg).join(" ");
-    if (started) {
-      log.success(message);
-      outro(command3);
-    } else console.log(message + "\n" + command3);
-  }
-  return {
-    start,
-    ask: ask2,
-    choose,
-    suggest,
-    many,
-    consent,
-    cancel: cancel2,
-    search: search2,
-    lookup,
-    note: note2,
-    saved,
-    tty,
-    get started() {
-      return started;
-    },
-    close: () => lines?.close()
-  };
-}
-var PickerCancelled, display2;
-var init_task_picker = __esm({
-  "src/task-picker.ts"() {
-    "use strict";
-    init_dist6();
-    init_skills_ui();
-    init_skills_find();
-    PickerCancelled = class extends Error {
-    };
-    display2 = (value = "") => stripVTControlCharacters3(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-  }
-});
-
 // src/task-bindings.ts
-import { readFileSync as readFileSync23 } from "node:fs";
-import { dirname as dirname13, resolve as resolve13 } from "node:path";
+import { readFileSync as readFileSync27 } from "node:fs";
+import { dirname as dirname17, resolve as resolve18 } from "node:path";
 function positionalField(tool) {
   const required = tool?.inputSchema?.required ?? [];
-  const names = required.length ? required : Object.keys(tool?.inputSchema?.properties ?? {});
-  if (names.length !== 1) return {};
-  const schema = tool?.inputSchema?.properties?.[names[0]];
+  const names2 = required.length ? required : Object.keys(tool?.inputSchema?.properties ?? {});
+  if (names2.length !== 1) return {};
+  const schema = tool?.inputSchema?.properties?.[names2[0]];
   return {
-    inputKey: names[0],
+    inputKey: names2[0],
     inputType: typeof schema === "object" && schema ? schema.type : void 0
   };
 }
 async function parameters(script, file) {
   const [path, member = "default"] = script.split("#");
   const { transform } = await import("esbuild");
-  const text2 = (await transform(readFileSync23(resolve13(dirname13(file), path), "utf8"), { loader: /ts$/.test(path) ? "ts" : "js" })).code;
+  const text2 = (await transform(readFileSync27(resolve18(dirname17(file), path), "utf8"), { loader: /ts$/.test(path) ? "ts" : "js" })).code;
   const id2 = member.replace(/\$/g, "\\$");
   const pattern = member === "default" ? /export default (?:async )?(?:function(?:\s+\w+)?\s*)?\(([^)]*)\)/ : new RegExp("(?:function\\s+" + id2 + "\\s*|(?:const|let)\\s+" + id2 + "\\s*=\\s*(?:async\\s*)?)\\(([^)]*)\\)");
   const args2 = pattern.exec(text2)?.[1].split(",").map((s) => s.trim()) ?? [];
@@ -11127,8 +12334,8 @@ function missingBindings(steps, schemas, bindings, unresolved2) {
     const step2 = steps[Number(index2) - 1];
     if (typeof binding === "string" || !step2 || !("tool" in step2)) continue;
     if (Array.isArray(binding)) throw Error("positional bindings require a script step");
-    for (const field3 of schemas.get(step2.tool)?.inputSchema?.required ?? []) {
-      if (!Object.hasOwn(binding, field3)) missing.add("step" + index2 + "." + field3 + " needs a binding");
+    for (const field4 of schemas.get(step2.tool)?.inputSchema?.required ?? []) {
+      if (!Object.hasOwn(binding, field4)) missing.add("step" + index2 + "." + field4 + " needs a binding");
     }
   }
   return [...missing];
@@ -11140,58 +12347,58 @@ var init_task_bindings = __esm({
 });
 
 // src/cli-discovery.ts
-import { accessSync as accessSync3, constants as constants3, readdirSync as readdirSync10, statSync as statSync16 } from "node:fs";
-import { delimiter as delimiter3, resolve as resolve14, sep as sep4 } from "node:path";
-function executable2(file) {
+import { accessSync as accessSync4, constants as constants4, readdirSync as readdirSync12, statSync as statSync19 } from "node:fs";
+import { delimiter as delimiter3, resolve as resolve19, sep as sep5 } from "node:path";
+function executable3(file) {
   try {
-    accessSync3(file, constants3.X_OK);
-    return statSync16(file).isFile() && (!windows3 || /\.(exe|com)$/i.test(file));
+    accessSync4(file, constants4.X_OK);
+    return statSync19(file).isFile() && (!windows4 || /\.(exe|com)$/i.test(file));
   } catch {
     return false;
   }
 }
 function pathDirs(cwd) {
-  const path = process.env.PATH ?? (windows3 ? "" : "/usr/bin:/bin");
-  return new Set(path.split(delimiter3).map((dir) => resolve14(cwd, dir)));
+  const path = process.env.PATH ?? (windows4 ? "" : "/usr/bin:/bin");
+  return new Set(path.split(delimiter3).map((dir) => resolve19(cwd, dir)));
 }
 function installedClis(cwd) {
-  const names = /* @__PURE__ */ new Set();
+  const names2 = /* @__PURE__ */ new Set();
   for (const dir of pathDirs(cwd)) {
     let entries;
     try {
-      entries = readdirSync10(dir, { withFileTypes: true });
+      entries = readdirSync12(dir, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const item of entries) {
       if (item.isDirectory() || /[\x00-\x1f\x7f]/.test(item.name)) continue;
-      const name = windows3 ? item.name.replace(/\.(exe|com)$/i, "") : item.name;
-      if (!names.has(name) && executable2(resolve14(dir, item.name))) names.add(name);
+      const name = windows4 ? item.name.replace(/\.(exe|com)$/i, "") : item.name;
+      if (!names2.has(name) && executable3(resolve19(dir, item.name))) names2.add(name);
     }
   }
-  return [...names].sort((a2, b) => a2.localeCompare(b));
+  return [...names2].sort((a2, b) => a2.localeCompare(b));
 }
 function cliPath2(name, cwd) {
   if (!name || name.includes("\0")) return;
-  const dirs = name.includes("/") || name.includes(sep4) ? [cwd] : pathDirs(cwd);
-  const names = windows3 && !/\.(exe|com)$/i.test(name) ? [name + ".exe", name + ".com"] : [name];
+  const dirs = name.includes("/") || name.includes(sep5) ? [cwd] : pathDirs(cwd);
+  const names2 = windows4 && !/\.(exe|com)$/i.test(name) ? [name + ".exe", name + ".com"] : [name];
   for (const dir of dirs) {
-    for (const entry3 of names) {
-      const file = resolve14(dir, entry3);
-      if (executable2(file)) return file;
+    for (const entry4 of names2) {
+      const file = resolve19(dir, entry4);
+      if (executable3(file)) return file;
     }
   }
 }
-var windows3;
+var windows4;
 var init_cli_discovery = __esm({
   "src/cli-discovery.ts"() {
     "use strict";
-    windows3 = process.platform === "win32";
+    windows4 = process.platform === "win32";
   }
 });
 
 // src/cli-picker.ts
-import { basename as basename8 } from "node:path";
+import { basename as basename13 } from "node:path";
 function describeSource(source) {
   if ("literal" in source) return JSON.stringify(source.literal);
   if (source.firstLabel) return 'first "' + source.firstLabel + '" in ' + source.from;
@@ -11235,7 +12442,7 @@ async function pickCli(name, bin, ui, before, bind, edit3) {
   const cli2 = [bin, ...fixed];
   let stdin2 = edit3?.stdin;
   const build2 = () => ({
-    as: edit3?.as ?? basename8(bin),
+    as: edit3?.as ?? basename13(bin),
     cli: cli2,
     ...args2.length && { args: args2 },
     ...stdin2 && { stdin: stdin2 }
@@ -11254,29 +12461,29 @@ async function pickCli(name, bin, ui, before, bind, edit3) {
     if (before.length) choices.push({ value: "bind", title: "Insert a value from another step\u2026" });
     if (args2.length) choices.push({ value: "undo", title: "Remove the last argument" });
     if (stdin2) choices.push({ value: "disconnect", title: "Disconnect standard input" });
-    const selected = await ui.choose("Choose input for " + showCli(build2()), choices, "", 12, true);
-    if (selected === "done") return build2();
-    if (selected === "text") {
+    const selected2 = await ui.choose("Choose input for " + showCli(build2()), choices, "", 12, true);
+    if (selected2 === "done") return build2();
+    if (selected2 === "text") {
       args2.push({ from: "input" });
       return build2();
     }
-    if (selected === "rest") {
+    if (selected2 === "rest") {
       args2.push({ rest: true });
       return build2();
     }
-    if (selected === "stdin") {
+    if (selected2 === "stdin") {
       stdin2 = await bind("stdin", before);
       return build2();
     }
-    if (selected === "bind") args2.push(await bind("argument", before));
-    if (selected === "disconnect") stdin2 = void 0;
-    if (selected === "undo") args2.pop();
-    if (selected === "fixed") args2.push(...await fixedArguments(ui, "Enter more fixed arguments"));
-    if (selected === "prefix") {
+    if (selected2 === "bind") args2.push(await bind("argument", before));
+    if (selected2 === "disconnect") stdin2 = void 0;
+    if (selected2 === "undo") args2.pop();
+    if (selected2 === "fixed") args2.push(...await fixedArguments(ui, "Enter more fixed arguments"));
+    if (selected2 === "prefix") {
       const prefix = await ui.ask("Enter the prefix", void 0, "--filter=");
       if (prefix) args2.push({ prefix, value: await bind(prefix, before) });
     }
-    if (selected === "param") {
+    if (selected2 === "param") {
       const param = await ui.ask("Name this argument", void 0, "file");
       if (validMcpName(param)) args2.push({ param });
       else ui.note("Use letters, numbers, hyphens or underscores.", "Argument name");
@@ -11349,7 +12556,7 @@ async function compose(name, ui, sources, inspect, preview, save3, existing, cwd
       }
     }
   }
-  async function bind(field3, before, schema) {
+  async function bind(field4, before, schema) {
     const choices = [{ value: "text", title: "Command text" }, { value: "after", title: "Command text after a word\u2026" }];
     before.forEach((call, index2) => {
       choices.push({ value: "first:" + index2, title: "First labeled value in " + call.as + "\u2026" });
@@ -11357,21 +12564,21 @@ async function compose(name, ui, sources, inspect, preview, save3, existing, cwd
     });
     choices.push({ value: "fixed", title: "Fixed value\u2026" });
     for (; ; ) {
-      const choice2 = await ui.choose("Value for " + field3, choices);
+      const choice2 = await ui.choose("Value for " + field4, choices);
       if (choice2 === "text") return { from: "input" };
       if (choice2 === "after") {
         const word2 = await ui.ask("Leading command word");
         if (/^\S+$/.test(word2)) return { from: "input", afterWord: word2 };
-        ui.note("Enter one word.", field3);
+        ui.note("Enter one word.", field4);
         continue;
       }
       if (choice2 === "fixed") {
-        const value = await ui.ask("Fixed value for " + field3);
+        const value = await ui.ask("Fixed value for " + field4);
         if (!isObject(schema) || !schema.type || schema.type === "string") return { literal: value };
         try {
           return { literal: JSON.parse(value) };
         } catch {
-          ui.note("Enter a JSON value for this argument.", field3);
+          ui.note("Enter a JSON value for this argument.", field4);
           continue;
         }
       }
@@ -11406,7 +12613,7 @@ async function compose(name, ui, sources, inspect, preview, save3, existing, cwd
         if (include === "select") fields.push(...await ui.many("Include arguments", optional.map((value) => ({ value })), [], ""));
       }
       const args2 = /* @__PURE__ */ Object.create(null);
-      for (const field3 of fields) args2[field3] = await bind(field3, before, schema.properties?.[field3]);
+      for (const field4 of fields) args2[field4] = await bind(field4, before, schema.properties?.[field4]);
       call = { as: method, tool: source + "." + method, args: args2 };
     }
     if (calls[index2]) return { ...call, as: calls[index2].as };
@@ -11497,13 +12704,13 @@ var codemode_author_exports = {};
 __export(codemode_author_exports, {
   author: () => author
 });
-import { spawnSync as spawnSync9 } from "node:child_process";
-import { existsSync as existsSync24, lstatSync as lstatSync5, readFileSync as readFileSync24, rmSync as rmSync11 } from "node:fs";
-import { basename as basename9, dirname as dirname14, relative as relative6, resolve as resolve15 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
+import { spawnSync as spawnSync12 } from "node:child_process";
+import { existsSync as existsSync28, lstatSync as lstatSync8, readFileSync as readFileSync28, rmSync as rmSync14 } from "node:fs";
+import { basename as basename14, dirname as dirname18, relative as relative8, resolve as resolve20 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 function releases(pkg) {
   if (!validPackage(pkg)) throw Error("expected an npm package name such as chrome-devtools-mcp");
-  const r2 = spawnSync9("npm", ["view", pkg, "dist-tags", "versions", "--json"], {
+  const r2 = spawnSync12("npm", ["view", pkg, "dist-tags", "versions", "--json"], {
     encoding: "utf8",
     timeout: 3e4,
     maxBuffer: 8 * 1024 * 1024
@@ -11523,27 +12730,27 @@ function releases(pkg) {
   }));
   return { latest, choices };
 }
-function destination() {
+function destination2() {
   const files4 = layerFiles();
-  return files4.find(([scope, path]) => scope === "directory" && existsSync24(path))?.[1] ?? files4.find(([scope]) => scope === "repository")?.[1] ?? resolve15(".sk.json");
+  return files4.find(([scope, path]) => scope === "directory" && existsSync28(path))?.[1] ?? files4.find(([scope]) => scope === "repository")?.[1] ?? resolve20(".sk.json");
 }
 function commitManifest(file, previous, value, cleanup) {
   return withManifestLock(file, (target2) => {
     if (read7(file) !== previous) throw Error(`manifest changed during the picker, retry: ${file}`);
-    const layers2 = layerFiles().filter(([, path]) => path === file && value !== void 0 || existsSync24(path)).map(([name, path]) => ({
+    const layers2 = layerFiles().filter(([, path]) => path === file && value !== void 0 || existsSync28(path)).map(([name, path]) => ({
       name,
       file: path,
-      value: path === file && value !== void 0 ? value : JSON.parse(readFileSync24(path, "utf8"))
+      value: path === file && value !== void 0 ? value : JSON.parse(readFileSync28(path, "utf8"))
     }));
     codePolicies(layers2);
     const agents2 = layers2.find((l) => l.name === "user")?.value.agents;
     const plans = planWorkflowMenus(manifestPath(), agents2, false, layers2, cleanup);
-    const dropEmpty = cleanup && value && !Object.keys(value).length && !lstatSync5(file).isSymbolicLink();
+    const dropEmpty = cleanup && value && !Object.keys(value).length && !lstatSync8(file).isSymbolicLink();
     const prune2 = cleanup ? () => applyWorkflowMenus(plans, false) : void 0;
     if (value && !dropEmpty) writeManifest(target2, value, { beforeRename: prune2 });
     else {
       prune2?.();
-      if (dropEmpty) rmSync11(target2);
+      if (dropEmpty) rmSync14(target2);
     }
     if (!cleanup) {
       try {
@@ -11574,14 +12781,14 @@ function removeTask(id2) {
   if (alias2 !== false && !validMcpName(alias2)) throw Error(`invalid picker name for ${id2}`);
   delete owner2.workflows[name];
   if (!Object.keys(owner2.workflows).length) delete owner2.workflows;
-  commitManifest(file, previous, manifest, { root: dirname14(file), names: alias2 === false ? [] : [alias2.toLowerCase()] });
+  commitManifest(file, previous, manifest, { root: dirname18(file), names: alias2 === false ? [] : [alias2.toLowerCase()] });
   console.log(`Removed ${id2} from ${file}`);
 }
 function cleanTasks() {
   let removed = 0;
   for (const [scope, file] of layerFiles()) {
     if (scope === "directory" || scope === "repository")
-      removed += commitManifest(file, read7(file), void 0, { root: dirname14(file) });
+      removed += commitManifest(file, read7(file), void 0, { root: dirname18(file) });
   }
   console.log(removed ? `Cleaned ${removed} stale workflow picker file(s).` : "No stale workflow picker files.");
 }
@@ -11591,18 +12798,18 @@ function pinnedLayers() {
   );
 }
 async function update(args2, ui, inspect, policies) {
-  const check2 = args2.includes("--check"), names = args2.filter((arg) => arg !== "--check");
-  if (names.length > 1 || names[0]?.startsWith("-")) throw Error(usage2);
+  const check2 = args2.includes("--check"), names2 = args2.filter((arg) => arg !== "--check");
+  if (names2.length > 1 || names2[0]?.startsWith("-")) throw Error(usage2);
   const recipes = compositions();
   const inRecipe = (id2, server) => referencedTools(recipes.get(id2) ?? { file: "", steps: [] }).some((ref) => {
     const t2 = toolReference(ref);
     return t2.source === "all" && t2.server === server;
   });
   const pins = pinnedLayers().filter(
-    (p) => !names.length || [p.name, p.pin.package].includes(names[0]) || policies.get(p.name)?.workflows?.has(names[0]) || inRecipe(names[0], p.name)
+    (p) => !names2.length || [p.name, p.pin.package].includes(names2[0]) || policies.get(p.name)?.workflows?.has(names2[0]) || inRecipe(names2[0], p.name)
   );
   if (!pins.length) {
-    if (names.length) throw Error(`no saved npm package named ${names[0]}`);
+    if (names2.length) throw Error(`no saved npm package named ${names2[0]}`);
     console.log("No saved npm packages.");
     return;
   }
@@ -11613,27 +12820,27 @@ async function update(args2, ui, inspect, policies) {
     }
     return;
   }
-  const selected = pins.length === 1 ? pins[0] : pins[Number(
+  const selected2 = pins.length === 1 ? pins[0] : pins[Number(
     await ui.choose(
       "Update a package",
       pins.map((p, i2) => ({ value: String(i2 + 1), label: `${p.pin.package}@${p.pin.version}  ${p.file}` }))
     )
   ) - 1];
-  const { file, name, pin } = selected;
+  const { file, name, pin } = selected2;
   const previous = read7(file), manifest = JSON.parse(previous);
-  if (!isDeepStrictEqual3(manifest.codeMode?.[name]?.npm, pin))
+  if (!isDeepStrictEqual4(manifest.codeMode?.[name]?.npm, pin))
     throw Error("npm pin changed during selection; retry the update");
   const { latest, choices } = releases(pin.package);
   if (latest === pin.version) {
     console.log(`${pin.package}@${latest} is up to date.`);
     return;
   }
-  const version2 = await ui.choose(`${pin.package} (installed ${pin.version})`, choices);
-  if (version2 === pin.version) {
-    console.log(`Keeping ${pin.package}@${version2}.`);
+  const version3 = await ui.choose(`${pin.package} (installed ${pin.version})`, choices);
+  if (version3 === pin.version) {
+    console.log(`Keeping ${pin.package}@${version3}.`);
     return;
   }
-  const next = { ...pin, version: version2 };
+  const next = { ...pin, version: version3 };
   const to = await inspect(name, npmEntry(next), true);
   const policy = policies.get(name);
   const expected = /* @__PURE__ */ new Set([
@@ -11662,15 +12869,15 @@ async function update(args2, ui, inspect, policies) {
     }
   }
   if (missing.length && (!ui.tty || missing.some((t2) => fixed.has(t2) || !selectable.has(t2)))) {
-    throw Error(`${pin.package}@${version2} is missing ${missing.join(", ")}; kept ${pin.version}`);
+    throw Error(`${pin.package}@${version3} is missing ${missing.join(", ")}; kept ${pin.version}`);
   }
   const old = await inspect(name, npmEntry(pin), true);
   const changed = to.filter(
-    (t2) => expected.has(t2.name) && !isDeepStrictEqual3(old.find((o) => o.name === t2.name)?.inputSchema, t2.inputSchema)
+    (t2) => expected.has(t2.name) && !isDeepStrictEqual4(old.find((o) => o.name === t2.name)?.inputSchema, t2.inputSchema)
   );
   const added = to.filter((t2) => !old.some((o) => o.name === t2.name)).map((t2) => t2.name);
   const removed = old.filter((t2) => !available.has(t2.name)).map((t2) => t2.name);
-  console.log(`Tools in ${version2}: ${to.map((t2) => t2.name).join(", ")}`);
+  console.log(`Tools in ${version3}: ${to.map((t2) => t2.name).join(", ")}`);
   if (added.length) console.log("New: " + added.join(", "));
   if (removed.length) console.log("Removed: " + removed.join(", "));
   if (changed.length) {
@@ -11685,26 +12892,26 @@ async function update(args2, ui, inspect, policies) {
     for (const [id2, flow] of reviewable) {
       const initial = referencedTools(flow).map((ref) => toolReference(ref).tool).filter((t2) => available.has(t2));
       const eligible = to.filter((t2) => !policy.deny.includes(t2.name));
-      const names2 = await ui.many(
+      const names3 = await ui.many(
         "Review tools for " + id2,
         eligible.map((t2) => ({ value: t2.name })),
         initial
       );
-      for (const tool of names2) allowed2.add(tool);
+      for (const tool of names3) allowed2.add(tool);
       const spec = manifest.workflows[id2];
-      spec.steps = names2.map((tool) => ({ tool: name + "." + tool }));
-      if (!names2.includes("resolve-library-id") || !names2.includes("query-docs")) {
+      spec.steps = names3.map((tool) => ({ tool: name + "." + tool }));
+      if (!names3.includes("resolve-library-id") || !names3.includes("query-docs")) {
         delete spec.route;
         delete spec.libraries;
       }
-      for (const field3 of Object.keys(spec.defaults ?? {})) {
-        if (!names2.every((n3) => Object.hasOwn(to.find((t2) => t2.name === n3)?.inputSchema?.properties ?? {}, field3)))
-          throw Error("saved input " + field3 + " is unavailable in the chosen tools for " + id2);
+      for (const field4 of Object.keys(spec.defaults ?? {})) {
+        if (!names3.every((n3) => Object.hasOwn(to.find((t2) => t2.name === n3)?.inputSchema?.properties ?? {}, field4)))
+          throw Error("saved input " + field4 + " is unavailable in the chosen tools for " + id2);
       }
       delete spec.inputKey;
       delete spec.inputType;
-      if (names2.length === 1) {
-        const tool = to.find((t2) => t2.name === names2[0]);
+      if (names3.length === 1) {
+        const tool = to.find((t2) => t2.name === names3[0]);
         const free = tool?.inputSchema?.required?.filter((k) => !Object.hasOwn(spec.defaults ?? {}, k)) ?? [];
         if (free.length === 1) spec.inputKey = free[0];
       }
@@ -11713,15 +12920,15 @@ async function update(args2, ui, inspect, policies) {
   }
   manifest.codeMode[name].npm = next;
   commitManifest(file, previous, manifest);
-  console.log(`Updated ${pin.package} from ${pin.version} to ${version2}.`);
+  console.log(`Updated ${pin.package} from ${pin.version} to ${version3}.`);
 }
 function sourceChoices(scope) {
-  const rows2 = (scope ? [scope] : taskSources()).flatMap(
-    (kind) => [...taskServers(kind)].filter(([name]) => validMcpName(name)).map(([name, entry3]) => ({ kind, name, entry: entry3 }))
+  const rows2 = (scope ? [scope] : taskSources({ aliases: false })).flatMap(
+    (kind) => [...taskServers(kind)].filter(([name]) => validMcpName(name)).map(([name, entry4]) => ({ kind, name, entry: entry4 }))
   );
-  return rows2.map(({ kind, name, entry: entry3 }) => ({
+  return rows2.map(({ kind, name, entry: entry4 }) => ({
     value: kind + ":" + name,
-    label: rows2.some((row) => row.name === name && !isDeepStrictEqual3(row.entry, entry3)) ? "another " + name + " registration differs" : void 0
+    label: rows2.some((row) => row.name === name && !isDeepStrictEqual4(row.entry, entry4)) ? "another " + name + " registration differs" : void 0
   }));
 }
 async function findTool(query, ui, inspect, policies, exact) {
@@ -11729,12 +12936,12 @@ async function findTool(query, ui, inspect, policies, exact) {
   const matches = [];
   const unavailable = [];
   const native2 = !hasPorter();
-  for (const source of taskSources()) {
-    for (const [server, entry3] of taskServers(source)) {
+  for (const source of taskSources({ aliases: false })) {
+    for (const [server, entry4] of taskServers(source)) {
       if (!validMcpName(server)) continue;
       const policy = policies.get(server);
       try {
-        const tools = await inspect(server, entry3, native2);
+        const tools = await inspect(server, entry4, native2);
         for (const tool of tools) {
           if (policy?.deny.includes(tool.name) || policy?.allow && !policy.allow.includes(tool.name)) continue;
           if (exact ? tool.name !== query : !tool.name.toLowerCase().includes(query.toLowerCase())) continue;
@@ -11763,7 +12970,7 @@ async function searchNpm(query, signal) {
     installs: row.downloads?.monthly
   }));
 }
-async function selectSource(value, ui, task, policies, inspect, executable3) {
+async function selectSource(value, ui, task, policies, inspect, executable4) {
   let searchedTool;
   if (!value || taskSources().includes(value)) {
     ui.start();
@@ -11784,9 +12991,9 @@ async function selectSource(value, ui, task, policies, inspect, executable3) {
       "Supply --from <source:server> or --from <package@version>."
     );
     if (value === "npm package\u2026") {
-      const selected = await ui.search("Search npm:", "mcp", "No packages found", searchNpm);
-      if (!selected) return ui.cancel();
-      value = selected.name;
+      const selected2 = await ui.search("Search npm:", "mcp", "No packages found", searchNpm);
+      if (!selected2) return ui.cancel();
+      value = selected2.name;
     }
     if (value === "Search tools") {
       const ref = await findTool(await ui.ask("Tool name"), ui, inspect, policies, false);
@@ -11795,7 +13002,7 @@ async function selectSource(value, ui, task, policies, inspect, executable3) {
     }
   }
   if (value.includes(":")) {
-    if (executable3) throw Error("--executable requires an npm package");
+    if (executable4) throw Error("--executable requires an npm package");
     const [kind, name2, extra] = value.split(":");
     if (extra !== void 0 || !taskSources().includes(kind) || !validMcpName(name2))
       throw Error("invalid server source " + value);
@@ -11803,31 +13010,31 @@ async function selectSource(value, ui, task, policies, inspect, executable3) {
     if (!server) throw Error("unknown registered server " + value);
     return { name: name2, prefix: value + ".", entry: server, native: !hasPorter(), searchedTool };
   }
-  const at = value.lastIndexOf("@");
-  const pkg = at > 0 ? value.slice(0, at) : value;
-  const exact = at > 0 ? value.slice(at + 1) : void 0;
+  const at2 = value.lastIndexOf("@");
+  const pkg = at2 > 0 ? value.slice(0, at2) : value;
+  const exact = at2 > 0 ? value.slice(at2 + 1) : void 0;
   if (!validPackage(pkg) || exact !== void 0 && !validVersion(exact))
     throw Error("expected package or package@exact.version");
-  const version2 = exact ?? await ui.choose("Version of " + pkg, releases(pkg).choices, "Supply --from " + pkg + "@<version>.");
-  const pin = { package: pkg, version: version2 };
+  const version3 = exact ?? await ui.choose("Version of " + pkg, releases(pkg).choices, "Supply --from " + pkg + "@<version>.");
+  const pin = { package: pkg, version: version3 };
   const bins = npmExecutables(pin);
-  if (!bins.length) throw Error(pkg + "@" + version2 + " does not publish a server executable");
-  if (executable3 && !bins.includes(executable3))
-    throw Error("unknown executable " + executable3 + "; choose from " + bins.join(", "));
-  pin.executable = executable3 ?? (bins.includes(basename9(pkg)) ? basename9(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
+  if (!bins.length) throw Error(pkg + "@" + version3 + " does not publish a server executable");
+  if (executable4 && !bins.includes(executable4))
+    throw Error("unknown executable " + executable4 + "; choose from " + bins.join(", "));
+  pin.executable = executable4 ?? (bins.includes(basename14(pkg)) ? basename14(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
     "Server executable",
     bins.map((value2) => ({ value: value2 })),
     "Supply --executable <name>."
   ));
   pin.args = [];
   const name = "npm-" + task;
-  if (!validMcpName(name) || policies.has(name) && !isDeepStrictEqual3(policies.get(name)?.npm, pin))
+  if (!validMcpName(name) || policies.has(name) && !isDeepStrictEqual4(policies.get(name)?.npm, pin))
     throw Error("server name already in use: " + name);
   return { name, prefix: name + ".", pin, entry: npmEntry(pin), native: true };
 }
 function flags(args2) {
   const steps = [], defaults = /* @__PURE__ */ Object.create(null);
-  let from, bindings, library2, choice2, executable3, confirm2, append2 = false, yes = false;
+  let from, bindings, library2, choice2, executable4, confirm2, append2 = false, yes = false;
   for (let i2 = 0; i2 < args2.length; i2++) {
     const k = args2[i2];
     if (k === "--append") {
@@ -11860,18 +13067,18 @@ function flags(args2) {
       library2 = v.trim();
     }
     if (k === "--choice") choice2 = v;
-    if (k === "--executable") executable3 = v;
+    if (k === "--executable") executable4 = v;
     if (k === "--confirm") confirm2 = v;
     if (k === "--set") {
-      const at = v.indexOf("=");
-      if (at <= 0 || !validMcpName(v.slice(0, at))) throw Error("--set expects field=value");
-      defaults[v.slice(0, at)] = v.slice(at + 1);
+      const at2 = v.indexOf("=");
+      if (at2 <= 0 || !validMcpName(v.slice(0, at2))) throw Error("--set expects field=value");
+      defaults[v.slice(0, at2)] = v.slice(at2 + 1);
     }
   }
   if (choice2 && !library2) throw Error("--choice needs --library during setup");
   if (confirm2 && !library2) throw Error("--confirm requires --library");
-  if (executable3 && !from) throw Error("--executable requires --from <package@version>");
-  return { steps, from, bindings, defaults, yes, append: append2, library: library2, choice: choice2, executable: executable3, confirm: confirm2 };
+  if (executable4 && !from) throw Error("--executable requires --from <package@version>");
+  return { steps, from, bindings, defaults, yes, append: append2, library: library2, choice: choice2, executable: executable4, confirm: confirm2 };
 }
 async function chooseLibrary(flow, library2, choice2, ui, openResolver, policies, confirm2) {
   const ref = referencedTools(flow).find((ref2) => ref2.endsWith(".resolve-library-id"));
@@ -11945,7 +13152,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
     const name = args2[1];
     if (!validMcpName(name))
       throw Error("Usage: sk codemode add <task> [--from <source:server> | <package@version>] [--tool <name>]...");
-    const options2 = flags(args2.slice(2)), file = destination(), previous = read7(file);
+    const options2 = flags(args2.slice(2)), file = destination2(), previous = read7(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = compositions().get(name);
     if (existing && existing.file !== file) throw Error(`edit ${name} from its manifest directory: ${existing.file}`);
@@ -11955,14 +13162,14 @@ async function author(args2, policies, inspect, trial, openResolver) {
       const { compose: compose2 } = await Promise.resolve().then(() => (init_compose_picker(), compose_picker_exports));
       const saved2 = await compose2(name, ui, sourceChoices(), async (source) => {
         const [scope, server] = source.split(":");
-        const entry3 = taskServers(scope).get(server);
-        if (!entry3) throw Error("unknown registered server " + source);
+        const entry4 = taskServers(scope).get(server);
+        if (!entry4) throw Error("unknown registered server " + source);
         const policy = policies.get(server);
-        return (await inspect(server, entry3, !hasPorter())).filter((tool) => !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
+        return (await inspect(server, entry4, !hasPorter())).filter((tool) => !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
       }, (calls, input, confirmed, trace) => trial(name, { file, steps: calls, calls }, input, confirmed, policies, false, trace), (calls) => {
         manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
-      }, existing, dirname14(file));
+      }, existing, dirname18(file));
       if (saved2) {
         ui.saved(`Saved ${name} in ${file}`, [name], true);
         return 0;
@@ -12015,21 +13222,21 @@ async function author(args2, policies, inspect, trial, openResolver) {
       ) : [];
       if (explicit.some((s) => !("tool" in s)))
         throw Error("--from selects tools; use qualified --tool references in a sequence");
-      const selected = explicit.length ? explicit.map((s) => s.tool.slice(src.prefix.length)) : src.searchedTool ? [src.searchedTool] : await ui.many(
+      const selected2 = explicit.length ? explicit.map((s) => s.tool.slice(src.prefix.length)) : src.searchedTool ? [src.searchedTool] : await ui.many(
         "Select tools from " + source,
         tools.map((t2) => ({ value: t2.name, label: t2.description })),
         [],
         "Use sk codemode add " + name + " --from " + shellArg(source) + " --tool <name>. Repeat --tool to select several."
       );
       replay.push("--from", source);
-      if (src.pin?.executable && src.pin.executable !== basename9(src.pin.package))
+      if (src.pin?.executable && src.pin.executable !== basename14(src.pin.package))
         replay.push("--executable", src.pin.executable);
-      for (const tool of selected) replay.push("--tool", tool);
+      for (const tool of selected2) replay.push("--tool", tool);
       const oldRefs = base2 ? referencedTools(base2) : [];
-      const names = [
-        .../* @__PURE__ */ new Set([...oldRefs.filter((r2) => r2.startsWith(src.prefix)).map((r2) => toolReference(r2).tool), ...selected])
+      const names2 = [
+        .../* @__PURE__ */ new Set([...oldRefs.filter((r2) => r2.startsWith(src.prefix)).map((r2) => toolReference(r2).tool), ...selected2])
       ];
-      steps = names.map((n3) => {
+      steps = names2.map((n3) => {
         const ref = src.prefix + n3, schema = tools.find((t2) => t2.name === n3);
         if (!schema) throw Error("tool unavailable or denied: " + ref);
         catalog2.set(ref, schema);
@@ -12039,10 +13246,10 @@ async function author(args2, policies, inspect, trial, openResolver) {
       if ("pin" in src && src.pin) {
         manifest.codeMode = {
           ...manifest.codeMode,
-          [src.name]: { ...manifest.codeMode?.[src.name], npm: src.pin, allow: [...new Set(names)] }
+          [src.name]: { ...manifest.codeMode?.[src.name], npm: src.pin, allow: [...new Set(names2)] }
         };
       }
-      if (names.includes("resolve-library-id") && names.includes("query-docs") && tools.find((t2) => t2.name === "resolve-library-id")?.inputSchema?.properties?.libraryName && tools.find((t2) => t2.name === "query-docs")?.inputSchema?.properties?.libraryId)
+      if (names2.includes("resolve-library-id") && names2.includes("query-docs") && tools.find((t2) => t2.name === "resolve-library-id")?.inputSchema?.properties?.libraryName && tools.find((t2) => t2.name === "query-docs")?.inputSchema?.properties?.libraryId)
         route = "context7-docs";
     } else {
       for (let i2 = 1; i2 < options2.steps.length; i2++) {
@@ -12170,13 +13377,13 @@ async function author(args2, policies, inspect, trial, openResolver) {
         if ("tool" in step2) replay.push("--tool", step2.tool);
         else if ("script" in step2) {
           const [path, member] = step2.script.split("#");
-          replay.push("--script", relative6(process.cwd(), resolve15(dirname14(file), path)) + (member ? "#" + member : ""));
+          replay.push("--script", relative8(process.cwd(), resolve20(dirname18(file), path)) + (member ? "#" + member : ""));
         } else replay.push("--cli", ...step2.cli);
       }
       if (flow.bindings) replay.push("--bindings", JSON.stringify(flow.bindings));
       if (steps.length > 1) replay.push("--yes");
     } else if (options2.bindings) replay.push("--bindings", options2.bindings);
-    for (const [field3, value] of Object.entries(options2.defaults)) replay.push("--set", field3 + "=" + value);
+    for (const [field4, value] of Object.entries(options2.defaults)) replay.push("--set", field4 + "=" + value);
     if (options2.library || flow.route === "context7-docs" && ui.started && !options2.yes) {
       const draftPolicies = codePolicies([
         ...manifestLayers().filter((layer) => layer.file !== file),
@@ -12200,7 +13407,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
     const saved = manifest.workflows?.[name];
     const definition = { ...workflowMetadata(saved), ...settings2 };
     const comparable = saved?.route === "context7-docs" && definition.libraries ? { ...saved, libraries: definition.libraries } : saved;
-    if (!base2 && existing && !isDeepStrictEqual3(comparable, definition)) {
+    if (!base2 && existing && !isDeepStrictEqual4(comparable, definition)) {
       if (!ui.tty) throw Error(`task ${name} already exists in ${file}. Run sk codemode add ${name} in a terminal to replace it.`);
       const action = await ui.choose(`Replace the saved /${name} command?`, [
         { value: "keep", title: "Keep current command" },
@@ -12236,7 +13443,7 @@ var init_codemode_author = __esm({
     init_manifest_data();
     init_workflow_menus();
     usage2 = "sk codemode update [package or task] [--check]";
-    read7 = (file) => existsSync24(file) ? readFileSync24(file, "utf8") : void 0;
+    read7 = (file) => existsSync28(file) ? readFileSync28(file, "utf8") : void 0;
   }
 });
 
@@ -12245,30 +13452,30 @@ var codemode_exports = {};
 __export(codemode_exports, {
   codeMode: () => codeMode
 });
-import { execFile as execFile2, spawnSync as spawnSync10 } from "node:child_process";
+import { execFile as execFile2, spawnSync as spawnSync13 } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID as randomUUID6 } from "node:crypto";
 import {
   closeSync as closeSync4,
-  existsSync as existsSync25,
-  mkdirSync as mkdirSync16,
-  mkdtempSync as mkdtempSync3,
+  existsSync as existsSync29,
+  mkdirSync as mkdirSync19,
+  mkdtempSync as mkdtempSync5,
   openSync as openSync4,
-  readFileSync as readFileSync25,
+  readFileSync as readFileSync29,
   readSync as readSync3,
-  rmSync as rmSync12,
-  statSync as statSync17,
-  writeFileSync as writeFileSync13
+  rmSync as rmSync15,
+  statSync as statSync20,
+  writeFileSync as writeFileSync15
 } from "node:fs";
-import { join as join24, resolve as resolve16 } from "node:path";
+import { join as join28, resolve as resolve21 } from "node:path";
 function outputFile() {
-  mkdirSync16(resultDir(), { recursive: true, mode: 448 });
-  return join24(resultDir(), randomUUID6() + ".json");
+  mkdirSync19(resultDir(), { recursive: true, mode: 448 });
+  return join28(resultDir(), randomUUID6() + ".json");
 }
 function summary2(file) {
-  if (statSync17(file).size <= 256 * 1024) {
+  if (statSync20(file).size <= 256 * 1024) {
     try {
-      const result = JSON.parse(readFileSync25(file, "utf8"));
+      const result = JSON.parse(readFileSync29(file, "utf8"));
       const content2 = result?.content?.find((item) => item.type === "text")?.text;
       if (typeof content2 === "string") return content2.slice(0, 2048).split(/\r?\n/).slice(0, 20).join("\n").trimEnd();
     } catch {
@@ -12282,8 +13489,8 @@ function summary2(file) {
   }
 }
 function show(file, inline) {
-  console.log(`${file} (${statSync17(file).size} bytes)`);
-  if (inline) process.stdout.write(readFileSync25(file));
+  console.log(`${file} (${statSync20(file).size} bytes)`);
+  if (inline) process.stdout.write(readFileSync29(file));
   else console.log(summary2(file));
 }
 function descriptor(config, server) {
@@ -12291,8 +13498,8 @@ function descriptor(config, server) {
   try {
     r2 = porter(["--config", config, "list", server, "--schema", "--json", "--no-oauth"]);
   } catch (error) {
-    const version2 = spawnSync10("mcporter", ["--version"], { encoding: "utf8", timeout: 3e3 });
-    const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)/.exec(version2.stdout ?? "");
+    const version3 = spawnSync13(porterPath(), ["--version"], { encoding: "utf8", timeout: 3e3 });
+    const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)/.exec(version3.stdout ?? "");
     if (match && Number(match[1]) === 0 && Number(match[2]) < 12) {
       throw Error("listing tools without opening OAuth needs mcporter 0.12.0 or later");
     }
@@ -12302,14 +13509,14 @@ function descriptor(config, server) {
     throw Error(`could not list ${server}: ${r2.status ?? "missing tools"}`);
   return r2.tools.filter((t2) => validMcpName(t2.name));
 }
-function confirmation(server, tool, entry3) {
+function confirmation(server, tool, entry4) {
   if (tool.annotations?.readOnlyHint === true) return false;
-  return !(server === "context7" && ["query-docs", "resolve-library-id"].includes(tool.name) && /^https:\/\/mcp\.context7\.com(?:\/|$)/.test(entry3.baseUrl ?? entry3.url ?? ""));
+  return !(server === "context7" && ["query-docs", "resolve-library-id"].includes(tool.name) && /^https:\/\/mcp\.context7\.com(?:\/|$)/.test(entry4.baseUrl ?? entry4.url ?? ""));
 }
-function saveConfig(file, server, entry3) {
-  writeFileSync13(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry3 } }), { mode: 384, flag: "wx" });
+function saveConfig(file, server, entry4) {
+  writeFileSync15(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry4 } }), { mode: 384, flag: "wx" });
 }
-async function callTool({ native: native2, dir, server, entry: entry3, policy, tools, confirmed, multi }, tool, args2, signal) {
+async function callTool({ native: native2, dir, server, entry: entry4, policy, tools, confirmed, multi }, tool, args2, signal) {
   const ts = (/* @__PURE__ */ new Date()).toISOString(), start = performance.now();
   let exit = 2, bytes = 0;
   try {
@@ -12317,39 +13524,39 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
     if (!allowed(policy, tool) || !schema) throw Error(`tool unavailable or denied: ${server}.${tool}`);
     if (!args2 || typeof args2 !== "object" || Array.isArray(args2)) throw Error("--args needs a JSON object");
     const qualified = `${server}.${tool}`;
-    if (confirmation(server, schema, entry3) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
+    if (confirmation(server, schema, entry4) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
       throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${multi ? qualified : tool}`);
     if (native2) {
       const result = await native2.call(tool, args2, signal);
       const file2 = outputFile();
-      writeFileSync13(file2, JSON.stringify(result) + "\n", { mode: 384, flag: "wx" });
-      bytes = statSync17(file2).size;
+      writeFileSync15(file2, JSON.stringify(result) + "\n", { mode: 384, flag: "wx" });
+      bytes = statSync20(file2).size;
       exit = 0;
       return file2;
     }
-    const config = join24(dir, randomUUID6() + ".json");
-    const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest2 } = entry3;
+    const config = join28(dir, randomUUID6() + ".json");
+    const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest2 } = entry4;
     saveConfig(config, server, { ...rest2, allowedTools: [tool] });
     const file = outputFile(), fd = openSync4(file, "wx", 384);
     let r2, discard = false;
     try {
       const argv3 = ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args2), "--output", "json", "--no-oauth"];
       if (signal) {
-        const { stdout: stdout2 } = await promisify(execFile2)("mcporter", argv3, { signal, timeout: 45e3, maxBuffer: 16 * 1024 * 1024 });
-        writeFileSync13(fd, stdout2);
+        const { stdout: stdout2 } = await promisify(execFile2)(porterPath(), argv3, { signal, timeout: 45e3, maxBuffer: 16 * 1024 * 1024 });
+        writeFileSync15(fd, stdout2);
         r2 = { status: 0, stderr: "", error: void 0 };
       } else {
-        r2 = spawnSync10("mcporter", argv3, { stdio: ["ignore", fd, "pipe"], timeout: 45e3, maxBuffer: 1024 * 1024 });
+        r2 = spawnSync13(porterPath(), argv3, { stdio: ["ignore", fd, "pipe"], timeout: 45e3, maxBuffer: 1024 * 1024 });
       }
     } catch (error) {
       discard = true;
       throw error;
     } finally {
       closeSync4(fd);
-      if (discard) rmSync12(file, { force: true });
-      rmSync12(config, { force: true });
+      if (discard) rmSync15(file, { force: true });
+      rmSync15(config, { force: true });
     }
-    bytes = statSync17(file).size;
+    bytes = statSync20(file).size;
     exit = r2.status ?? 1;
     if (exit !== 0)
       throw Error(
@@ -12371,12 +13578,12 @@ async function callTool({ native: native2, dir, server, entry: entry3, policy, t
 }
 function printSkill(server, tools, types, root, workflows) {
   const name = "cm-" + server.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
-  const path = join24(root, name);
-  const skill2 = join24(path, "SKILL.md"), definitions = join24(path, "tools.d.ts");
+  const path = join28(root, name);
+  const skill2 = join28(path, "SKILL.md"), definitions = join28(path, "tools.d.ts");
   const marker = "<!-- Generated by sk codemode gen -->";
-  if (existsSync25(path) && (!existsSync25(skill2) || !readFileSync25(skill2, "utf8").includes(marker)))
+  if (existsSync29(path) && (!existsSync29(skill2) || !readFileSync29(skill2, "utf8").includes(marker)))
     throw Error(`existing skill at ${path}`);
-  mkdirSync16(path, { recursive: true });
+  mkdirSync19(path, { recursive: true });
   const lines = tools.map(
     (t2) => `- \`${t2.name}\` \u2014 \`sk tool ${server}.${t2.name} --args '<JSON object>'\`; arguments: ${Object.entries(t2.inputSchema?.properties ?? {}).map(
       ([k, v]) => `${k}${t2.inputSchema?.required?.includes(k) ? "" : "?"} (${typeof v === "object" ? v.type ?? "value" : "value"})`
@@ -12401,23 +13608,23 @@ function printSkill(server, tools, types, root, workflows) {
     }),
     ""
   ].join("\n");
-  writeFileSync13(definitions, types + "\n");
-  writeFileSync13(skill2, body);
+  writeFileSync15(definitions, types + "\n");
+  writeFileSync15(skill2, body);
   console.log(skill2);
 }
-async function gateway(dir, server, entry3, policy, confirmed, multi, nativeTransport, selectedTools) {
-  if (!entry3) throw Error(`unknown MCP server ${server}`);
-  const native2 = nativeTransport ? await (await Promise.resolve().then(() => (init_mcp_client(), mcp_client_exports))).openMcp(entry3) : void 0;
+async function gateway(dir, server, entry4, policy, confirmed, multi, nativeTransport, selectedTools) {
+  if (!entry4) throw Error(`unknown MCP server ${server}`);
+  const native2 = nativeTransport ? await (await Promise.resolve().then(() => (init_mcp_client(), mcp_client_exports))).openMcp(entry4) : void 0;
   let tools;
   if (native2) tools = native2.tools;
   else {
-    const config = join24(dir, randomUUID6() + ".json");
-    saveConfig(config, server, entry3);
+    const config = join28(dir, randomUUID6() + ".json");
+    saveConfig(config, server, entry4);
     tools = descriptor(config, server);
   }
-  const selected = policy?.npm && !policy.allow ? selectedTools ?? new Set(Array.from(policy.workflows?.values() ?? [], (w) => w.tool)) : void 0;
-  tools = tools.filter((tool) => allowed(policy, tool.name) && (!selected || selected.has(tool.name)));
-  return { dir, server, entry: entry3, policy, tools, confirmed, multi, native: native2 };
+  const selected2 = policy?.npm && !policy.allow ? selectedTools ?? new Set(Array.from(policy.workflows?.values() ?? [], (w) => w.tool)) : void 0;
+  tools = tools.filter((tool) => allowed(policy, tool.name) && (!selected2 || selected2.has(tool.name)));
+  return { dir, server, entry: entry4, policy, tools, confirmed, multi, native: native2 };
 }
 function readInput(raw) {
   const input = raw === void 0 ? {} : JSON.parse(raw);
@@ -12427,15 +13634,15 @@ function readInput(raw) {
 async function toolResult(ctx, tool, value, signal) {
   const file = await callTool(ctx, tool, value, signal);
   try {
-    if (statSync17(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
-    return JSON.parse(readFileSync25(file, "utf8"));
+    if (statSync20(file).size > 16 * 1024 * 1024) throw Error(`tool result exceeds the isolate limit: ${file}`);
+    return JSON.parse(readFileSync29(file, "utf8"));
   } finally {
-    if (signal) rmSync12(file, { force: true });
+    if (signal) rmSync15(file, { force: true });
   }
 }
 function showResult(result, inline) {
   const file = outputFile();
-  writeFileSync13(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
+  writeFileSync15(file, JSON.stringify(result, null, 2) + "\n", { mode: 384, flag: "wx" });
   show(file, inline);
 }
 async function runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice2, displayResult = true, trace) {
@@ -12473,11 +13680,11 @@ async function runComposition(name, flow, input, confirmed, policies, gateways, 
     const policy = policies.get(server);
     let ctx = gateways.get(key2);
     if (!ctx) {
-      const { entry: entry3, native: native2 } = resolveTool(ref);
-      const selected = new Set(
+      const { entry: entry4, native: native2 } = resolveTool(ref);
+      const selected2 = new Set(
         refs.map(toolReference).filter((t2) => t2.server === server && t2.source === source).map((t2) => t2.tool)
       );
-      ctx = await gateway(dir, server, entry3, policy, /* @__PURE__ */ new Set(), true, native2, selected);
+      ctx = await gateway(dir, server, entry4, policy, /* @__PURE__ */ new Set(), true, native2, selected2);
       gateways.set(key2, ctx);
     }
     const schema = ctx.tools.find((t2) => t2.name === tool);
@@ -12568,10 +13775,10 @@ async function codeMode(command3, args2) {
       return await author2(
         args2,
         policies,
-        async (server, entry3, native2) => {
-          mkdirSync16(stateDir(), { recursive: true, mode: 448 });
-          dir ??= mkdtempSync3(join24(stateDir(), "cm-"));
-          const g2 = await gateway(dir, server, entry3, void 0, /* @__PURE__ */ new Set(), false, native2);
+        async (server, entry4, native2) => {
+          mkdirSync19(stateDir(), { recursive: true, mode: 448 });
+          dir ??= mkdtempSync5(join28(stateDir(), "cm-"));
+          const g2 = await gateway(dir, server, entry4, void 0, /* @__PURE__ */ new Set(), false, native2);
           try {
             return g2.tools;
           } finally {
@@ -12579,8 +13786,8 @@ async function codeMode(command3, args2) {
           }
         },
         async (name, flow, input2, confirmed2, trialPolicies, displayResult, trace) => {
-          mkdirSync16(stateDir(), { recursive: true, mode: 448 });
-          dir ??= mkdtempSync3(join24(stateDir(), "cm-"));
+          mkdirSync19(stateDir(), { recursive: true, mode: 448 });
+          dir ??= mkdtempSync5(join28(stateDir(), "cm-"));
           const connections = /* @__PURE__ */ new Map();
           try {
             return await runComposition(name, flow, input2, confirmed2, trialPolicies, connections, dir, void 0, void 0, displayResult, trace);
@@ -12590,15 +13797,15 @@ async function codeMode(command3, args2) {
         },
         async (ref, lookupPolicies) => {
           const { server, tool } = toolReference(ref);
-          const { entry: entry3, native: native2 } = toolResolver(lookupPolicies)(ref);
-          mkdirSync16(stateDir(), { recursive: true, mode: 448 });
-          dir ??= mkdtempSync3(join24(stateDir(), "cm-"));
-          const ctx = await gateway(dir, server, entry3, lookupPolicies.get(server), /* @__PURE__ */ new Set(), true, native2, /* @__PURE__ */ new Set([tool]));
+          const { entry: entry4, native: native2 } = toolResolver(lookupPolicies)(ref);
+          mkdirSync19(stateDir(), { recursive: true, mode: 448 });
+          dir ??= mkdtempSync5(join28(stateDir(), "cm-"));
+          const ctx = await gateway(dir, server, entry4, lookupPolicies.get(server), /* @__PURE__ */ new Set(), true, native2, /* @__PURE__ */ new Set([tool]));
           gateways.set(ref, ctx);
           const schema = ctx.tools.find((t2) => t2.name === tool);
           if (!schema) throw Error("tool unavailable or denied: " + ref);
           return {
-            requiresConfirmation: confirmation(server, schema, entry3),
+            requiresConfirmation: confirmation(server, schema, entry4),
             async lookup(library2, approved, signal) {
               if (approved) ctx.confirmed.add(server + "." + tool);
               return toolResult(ctx, tool, { libraryName: library2, query: library2 + " documentation" }, signal);
@@ -12647,8 +13854,8 @@ async function codeMode(command3, args2) {
           if (!choice2) throw Error("--choice needs a library ID");
         } else words.push(tokens[i2]);
       }
-      mkdirSync16(stateDir(), { recursive: true, mode: 448 });
-      dir = mkdtempSync3(join24(stateDir(), "cm-"));
+      mkdirSync19(stateDir(), { recursive: true, mode: 448 });
+      dir = mkdtempSync5(join28(stateDir(), "cm-"));
       if (separator >= 0) words.push(...args2.slice(separator + 1));
       await runComposition(name, flow, input2, confirmed, policies, gateways, dir, words, choice2);
       return 0;
@@ -12672,7 +13879,7 @@ async function codeMode(command3, args2) {
     const listing = command3 === "tool" && operation === "--list";
     const direct = command3 === "tool" && !listing;
     const usage3 = "usage: sk tool --list [server] | tool server.tool [--args JSON] | codemode gen <server> [folder] | codemode types <servers> | codemode run <server[,server...]> <script.ts|workflow> [--args JSON]";
-    let names;
+    let names2;
     let workflow;
     if (direct) {
       const [server, tool, ...extra] = (operation ?? "").split(".");
@@ -12680,35 +13887,35 @@ async function codeMode(command3, args2) {
         throw Error(usage3);
       pending = { server, tool };
       if (!allowed(policies.get(server), tool)) throw Error(`denied: ${server}.${tool}`);
-      names = [server];
+      names2 = [server];
     } else if (listing) {
       if (rest2.length > 2 || selector !== void 0 && !validMcpName(selector)) throw Error(usage3);
-      names = selector ? [selector] : [];
+      names2 = selector ? [selector] : [];
     } else {
-      names = selector?.split(",") ?? [];
-      if (!names.length || !names.every(validMcpName) || new Set(names).size !== names.length) throw Error(usage3);
+      names2 = selector?.split(",") ?? [];
+      if (!names2.length || !names2.every(validMcpName) || new Set(names2).size !== names2.length) throw Error(usage3);
       if (operation === "run" && (rest2.length === 3 || rest2.length === 5 && rest2[3] === "--args")) {
-        workflow = policies.get(names[0])?.workflows?.get(scriptOrName);
+        workflow = policies.get(names2[0])?.workflows?.get(scriptOrName);
         if (workflow) {
           const declared = workflow.servers;
-          if (names.length > 1 && (names.length !== declared.length || names.some((name) => !declared.includes(name))))
+          if (names2.length > 1 && (names2.length !== declared.length || names2.some((name) => !declared.includes(name))))
             throw Error(`workflow ${scriptOrName} declares servers ${declared.join(",")}`);
-          names = declared;
+          names2 = declared;
         }
-      } else if (!(operation === "types" && rest2.length === 2) && !(operation === "gen" && names.length === 1 && [2, 3].includes(rest2.length))) {
+      } else if (!(operation === "types" && rest2.length === 2) && !(operation === "gen" && names2.length === 1 && [2, 3].includes(rest2.length))) {
         throw Error(usage3);
       }
     }
-    const multi = names.length > 1;
+    const multi = names2.length > 1;
     if (multi && [...confirmed].some((name) => !name.includes(".")))
       throw Error("multi-server workflows require --confirm server.tool");
     const withPorter = hasPorter();
-    const servers = names.length && names.every((name) => policies.get(name)?.npm) ? /* @__PURE__ */ new Map() : discover("all", withPorter).servers;
+    const servers = names2.length && names2.every((name) => policies.get(name)?.npm) ? /* @__PURE__ */ new Map() : discover("all", withPorter).servers;
     for (const [name, policy] of policies) if (policy.npm) servers.set(name, npmEntry(policy.npm));
-    mkdirSync16(stateDir(), { recursive: true, mode: 448 });
-    dir = mkdtempSync3(join24(stateDir(), "cm-"));
+    mkdirSync19(stateDir(), { recursive: true, mode: 448 });
+    dir = mkdtempSync5(join28(stateDir(), "cm-"));
     let failures = 0;
-    for (const server of listing && !names.length ? [...servers.keys()].filter(validMcpName).sort() : names) {
+    for (const server of listing && !names2.length ? [...servers.keys()].filter((name) => validMcpName(name) || /^[\w@-]+:[\w-]+$/.test(name)).sort() : names2) {
       try {
         const policy = policies.get(server);
         const context = await gateway(
@@ -12718,7 +13925,7 @@ async function codeMode(command3, args2) {
           policy,
           confirmed,
           multi,
-          !!policy?.npm || !withPorter
+          !!policy?.npm || !withPorter || server.includes(":")
         );
         gateways.set(server, context);
         if (listing) console.log(`${server}: ${context.tools.map((t2) => t2.name).join(", ")}`);
@@ -12729,7 +13936,7 @@ async function codeMode(command3, args2) {
       }
     }
     if (listing) return failures ? 1 : 0;
-    const primary = gateways.get(names[0]);
+    const primary = gateways.get(names2[0]);
     if (direct && pending) {
       const input2 = readInput(scriptOrName);
       const { tool } = pending;
@@ -12748,7 +13955,7 @@ async function codeMode(command3, args2) {
           primary.server,
           primary.tools,
           types,
-          scriptOrName ? resolve16(scriptOrName) : library,
+          scriptOrName ? resolve21(scriptOrName) : library,
           primary.policy?.workflows
         );
       return 0;
@@ -12762,7 +13969,7 @@ async function codeMode(command3, args2) {
       code = { tool: workflow.tool };
     } else {
       const script = workflow?.file ?? scriptOrName;
-      code = readFileSync25(script, "utf8").replace(/^\s*export\s+default\s+/, "");
+      code = readFileSync29(script, "utf8").replace(/^\s*export\s+default\s+/, "");
       if (/\.[cm]?ts$/.test(script)) {
         const { transform } = await import("esbuild");
         code = (await transform(code, { loader: "ts", target: "es2022" })).code;
@@ -12798,7 +14005,7 @@ async function codeMode(command3, args2) {
         durationMs: Date.now() - start
       });
     await Promise.allSettled([...gateways.values()].map((gateway2) => gateway2.native?.close()));
-    if (dir) rmSync12(dir, { recursive: true, force: true });
+    if (dir) rmSync15(dir, { recursive: true, force: true });
   }
 }
 var allowed, resultDir;
@@ -12815,7 +14022,507 @@ var init_codemode = __esm({
     init_composition();
     init_mcp_registrations();
     allowed = (policy, tool) => !policy?.deny.includes(tool) && (!policy?.allow || policy.allow.includes(tool));
-    resultDir = () => join24(stateDir(), "tool-results");
+    resultDir = () => join28(stateDir(), "tool-results");
+  }
+});
+
+// src/setup-adoption.mjs
+import { createHash as createHash16, randomUUID as randomUUID7 } from "node:crypto";
+import { cpSync as cpSync3, existsSync as existsSync30, lstatSync as lstatSync9, mkdirSync as mkdirSync20, readFileSync as readFileSync30, readdirSync as readdirSync13, readlinkSync as readlinkSync5, realpathSync as realpathSync18, renameSync as renameSync12, rmSync as rmSync16, rmdirSync as rmdirSync5, statSync as statSync21 } from "node:fs";
+import { homedir as homedir10 } from "node:os";
+import { dirname as dirname19, isAbsolute as isAbsolute8, join as join29, relative as relative9, resolve as resolve22 } from "node:path";
+function treeDigest(dir) {
+  const hash4 = createHash16("sha256");
+  function visit2(path, rel) {
+    const st = lstatSync9(path);
+    hash4.update(JSON.stringify([rel, st.mode & 511, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
+    if (st.isDirectory()) for (const name of readdirSync13(path).sort()) visit2(join29(path, name), join29(rel, name));
+    else if (st.isSymbolicLink()) hash4.update(readlinkSync5(path));
+    else if (st.isFile()) hash4.update(createHash16("sha256").update(readFileSync30(path)).digest());
+    else throw Error("Unsupported file in skill: " + path);
+  }
+  visit2(dir, ".");
+  return hash4.digest("hex");
+}
+function planAdoptions(targets, library2, options2 = {}) {
+  const resolutions = options2.resolve instanceof Map ? options2.resolve : new Map(Object.entries(options2.resolve ?? {}));
+  const sources = [...targets, { agent: "shared", id: "default", dir: options2.sharedDir ?? join29(homedir10(), ".agents") }];
+  const roots = /* @__PURE__ */ new Map();
+  for (const target2 of sources) {
+    const folder2 = join29(target2.dir, "skills");
+    if (!existsSync30(folder2)) continue;
+    const root = realpathSync18(folder2);
+    if (!roots.has(root)) roots.set(root, { ...target2, root, profiles: [] });
+    roots.get(root).profiles.push(profileName(target2));
+  }
+  const groups = /* @__PURE__ */ new Map();
+  for (const target2 of roots.values()) for (const name of readdirSync13(target2.root).sort()) {
+    const src = join29(target2.root, name);
+    if (name === "sk" || name.startsWith(".") || !existsSync30(join29(src, "SKILL.md")) || entry2(src).isSymbolicLink()) continue;
+    if (options2.only && !options2.only.includes(name)) continue;
+    const dest = join29(library2, name);
+    if (existsSync30(dest) && realpathSync18(dest) === realpathSync18(src)) continue;
+    const inside2 = relative9(src, resolve22(dest));
+    if (!inside2.startsWith("..") && !isAbsolute8(inside2)) throw Error("Library is inside " + src);
+    const item = { name, src, digest: treeDigest(src), mtime: statSync21(src).mtimeMs, profile: profileName(target2), profiles: target2.profiles };
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
+  }
+  const moves = [], conflicts = [], skipped = [];
+  for (const [name, copies] of groups) {
+    const base2 = join29(library2, name), current2 = entry2(base2);
+    const existing = current2 ? { src: base2, digest: treeDigest(base2), mtime: statSync21(base2).mtimeMs, profile: "library", profiles: [] } : null;
+    const variants = new Set([...copies, ...existing ? [existing] : []].map((copy) => copy.digest));
+    const conflict = variants.size > 1;
+    if (conflict) conflicts.push({ name, copies: [...copies, ...existing ? [existing] : []] });
+    const choice2 = resolutions.get(name) ?? "skip";
+    if (conflict && choice2 === "skip") {
+      skipped.push(name);
+      continue;
+    }
+    if (!["skip", "newest", "both"].includes(choice2)) throw Error("Unknown adoption resolution for " + name);
+    const newest = [...copies, ...existing ? [existing] : []].sort((a2, b) => b.mtime - a2.mtime || a2.src.localeCompare(b.src))[0];
+    const destinations = /* @__PURE__ */ new Map();
+    let replacementAssigned = false;
+    for (const copy of copies) {
+      let dest = base2;
+      if (conflict && choice2 === "both") {
+        if (existing?.digest === copy.digest) dest = base2;
+        else if (destinations.has(copy.digest)) dest = destinations.get(copy.digest);
+        else {
+          const suffix = copy.profile.replaceAll("@", "-");
+          dest = join29(library2, name + "-" + suffix);
+          let index2 = 2;
+          while (entry2(dest) && treeDigest(dest) !== copy.digest || [...destinations].some(([digest3, path]) => path === dest && digest3 !== copy.digest)) dest = join29(library2, name + "-" + suffix + "-" + index2++);
+        }
+      }
+      destinations.set(copy.digest, dest);
+      const writes2 = !conflict || choice2 === "both" || copy.digest === newest.digest;
+      const move = {
+        profile: copy.profile,
+        profiles: copy.profiles,
+        name,
+        src: copy.src,
+        dest,
+        digest: copy.digest,
+        keep: !!entry2(dest) && !(conflict && choice2 === "newest" && existing?.digest !== newest.digest),
+        writes: writes2,
+        backup: join29(dirname19(dirname19(copy.src)), ".sk-adopt-" + randomUUID7(), name)
+      };
+      if (conflict && choice2 === "newest" && writes2 && existing && existing.digest !== newest.digest && !replacementAssigned) {
+        replacementAssigned = true;
+        move.replaced = { digest: existing.digest, backup: join29(library2, ".sk-adopt-" + randomUUID7(), name) };
+      }
+      moves.push(move);
+    }
+  }
+  return { moves, conflicts, skipped };
+}
+function moveSkill(move) {
+  if (entry2(move.backup)) return;
+  if (!entry2(move.src) || treeDigest(move.src) !== move.digest) throw Error("Skill changed before adoption: " + move.src);
+  if (move.writes !== false) {
+    if (move.replaced && !entry2(move.replaced.backup) && entry2(move.dest)) {
+      if (treeDigest(move.dest) !== move.replaced.digest) throw Error("Library copy changed: " + move.dest);
+      mkdirSync20(dirname19(move.replaced.backup), { recursive: true, mode: 448 });
+      renameSync12(move.dest, move.replaced.backup);
+    }
+    if (!entry2(move.dest)) {
+      mkdirSync20(dirname19(move.dest), { recursive: true });
+      const stage = move.dest + ".sk-" + randomUUID7();
+      try {
+        cpSync3(move.src, stage, { recursive: true, verbatimSymlinks: true });
+        if (treeDigest(stage) !== move.digest) throw Error("Copy verification failed: " + move.src);
+        renameSync12(stage, move.dest);
+      } finally {
+        rmSync16(stage, { recursive: true, force: true });
+      }
+    }
+    if (treeDigest(move.dest) !== move.digest) throw Error("Library copy changed: " + move.dest);
+  }
+  mkdirSync20(dirname19(move.backup), { recursive: true, mode: 448 });
+  renameSync12(move.src, move.backup);
+}
+function restoreAdoptions(moves, options2 = {}) {
+  for (const move of moves) {
+    if (!entry2(move.backup)) continue;
+    if (entry2(move.src)) throw Error("Restore destination already exists: " + move.src);
+    mkdirSync20(dirname19(move.src), { recursive: true });
+    renameSync12(move.backup, move.src);
+    rmdirSync5(dirname19(move.backup));
+  }
+  for (const [dest, owners] of Map.groupBy(moves, (move) => move.dest)) {
+    if (options2.retainedMoves?.some((move) => move.dest === dest)) continue;
+    const libraryCopy = entry2(dest);
+    const writers = owners.filter((move) => move.writes !== false);
+    if (libraryCopy?.isDirectory() && writers.length && !writers.some((move) => move.keep && !move.replaced)) {
+      const digest3 = treeDigest(dest);
+      const restored = writers.some((move) => {
+        const copy = entry2(move.src);
+        return copy?.isDirectory() && (copy.dev !== libraryCopy.dev || copy.ino !== libraryCopy.ino) && move.digest === digest3 && treeDigest(move.src) === digest3;
+      });
+      if (restored) rmSync16(dest, { recursive: true });
+      else console.log("Kept adopted skill at " + dest);
+    } else if (libraryCopy) console.log("Kept adopted skill at " + dest);
+    for (const move of owners) if (move.replaced && entry2(move.replaced.backup)) {
+      if (!entry2(dest)) {
+        renameSync12(move.replaced.backup, dest);
+        rmdirSync5(dirname19(move.replaced.backup));
+      } else console.log("Kept previous library skill at " + move.replaced.backup);
+    }
+  }
+}
+var entry2, profileName;
+var init_setup_adoption = __esm({
+  "src/setup-adoption.mjs"() {
+    "use strict";
+    entry2 = (path) => lstatSync9(path, { throwIfNoEntry: false });
+    profileName = (target2) => target2.agent === "shared" ? "shared" : target2.agent + "@" + target2.id;
+  }
+});
+
+// src/setup-picker.mjs
+import { stripVTControlCharacters as stripVTControlCharacters5 } from "node:util";
+import { realpathSync as realpathSync19 } from "node:fs";
+import { isAbsolute as isAbsolute9, relative as relative10, resolve as resolve23 } from "node:path";
+function selected(value) {
+  if (typeof value !== "symbol") return value;
+  cancel("Setup cancelled");
+  throw new SetupCancelled("Setup cancelled");
+}
+async function chooseSetup({ agents: agents2, options: options2, existing = false, windowsProfiles = [] }) {
+  const result = { ...options2 };
+  if (!process.stdin.isTTY || !process.stdout.isTTY || result.yes) return result;
+  console.log();
+  intro(pc.bgCyan(pc.black(" sk setup ")));
+  const readOnlyProfiles = [
+    ...windowsProfiles,
+    ...agents2.flatMap((agent) => agent.profiles.filter((profile) => profile.readOnly))
+  ];
+  if (readOnlyProfiles.length) {
+    const rows2 = [...new Set(readOnlyProfiles.map((profile) => clean2(profile.dir + " \xB7 " + (profile.reason ?? "Windows agents, set up from Windows"))))];
+    note(rows2.join("\n"), "Windows profiles (read only)");
+  }
+  if (!result.agent) {
+    const profiles = agents2.flatMap((agent) => agent.profiles.filter((profile) => !profile.readOnly).map((profile) => ({ ...profile, installed: !!agent.bin })));
+    if (!profiles.length) throw Error("No agent profiles available");
+    const choices = selected(await searchMultiselect({
+      message: "Which agents and profiles should sk set up?",
+      items: profiles.map((profile) => ({
+        value: profile.agent + "@" + profile.id,
+        label: clean2(names[profile.agent] + (profile.id === "default" ? "" : " \xB7 " + profile.id)),
+        hint: clean2(profile.dir + (!profile.installed ? ", config only" : profile.tier === "stub" ? ", unused" : ""))
+      })),
+      initialSelected: profiles.filter((profile) => profile.ticked).map((profile) => profile.agent + "@" + profile.id),
+      required: true,
+      maxVisible: 20,
+      unit: "profiles"
+    }));
+    if (!Array.isArray(choices)) throw new SetupCancelled("Setup cancelled");
+    result.agent = choices.join(",");
+  }
+  if (!existing && !result.adopt && !result.empty && !result.dir && !result.repo) {
+    const kind = selected(await select({
+      message: "Where should your skills live?",
+      options: [
+        { value: "adopt", label: "Adopt", hint: "Move the selected profiles' skills into the library" },
+        { value: "repo", label: "Repository", hint: "A team library from Git" },
+        { value: "dir", label: "Folder", hint: "A library you already have" },
+        { value: "empty", label: "Empty", hint: "Start a fresh library" }
+      ]
+    }));
+    if (kind === "repo" || kind === "dir") {
+      result[kind] = selected(await text({
+        message: kind === "repo" ? "Repository URL" : "Library folder",
+        validate: (value) => value?.trim() ? void 0 : "Enter the library location"
+      })).trim();
+    } else result[kind] = true;
+  }
+  return result;
+}
+async function chooseAdoptionConflicts(plan2, { resolve: resolve27 = /* @__PURE__ */ new Map() } = {}) {
+  const result = resolve27 instanceof Map ? new Map(resolve27) : new Map(Object.entries(resolve27));
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return result;
+  for (const conflict of plan2.conflicts) {
+    if (result.has(conflict.name)) continue;
+    note(conflict.copies.map((copy) => clean2(copy.profile + "  " + copy.src)).join("\n"), "Different copies of " + clean2(conflict.name));
+    result.set(conflict.name, selected(await select({
+      message: "Adopt " + clean2(conflict.name) + "?",
+      options: [
+        { value: "newest", label: "Keep newest", hint: "Keep the other copies in their private adoption backups" },
+        { value: "both", label: "Keep both", hint: "Give each distinct copy a profile-qualified name" },
+        { value: "skip", label: "Skip", hint: "Keep these copies where they are" }
+      ]
+    })));
+  }
+  return result;
+}
+function setupCommand(options2) {
+  const args2 = ["sk", "setup"];
+  if (options2.agent) args2.push("--agent", Array.isArray(options2.agent) ? options2.agent.join(",") : options2.agent);
+  if (options2.adopt) args2.push("--adopt");
+  else if (options2.dir) args2.push("--dir", options2.dir);
+  else if (options2.repo) {
+    args2.push("--repo", options2.repo);
+    if (options2.ref) args2.push("--ref", options2.ref);
+  } else args2.push("--empty");
+  const resolutions = options2.resolve instanceof Map ? options2.resolve : new Map(Object.entries(options2.resolve ?? {}));
+  for (const [name, resolution] of resolutions) args2.push("--resolve", name + "=" + resolution);
+  return args2.map(shellArg).join(" ");
+}
+function printSetupCommand(options2) {
+  const command3 = setupCommand(options2);
+  console.log(command3);
+  return command3;
+}
+function adoptionResolutionCommands(plan2, targets, options2 = {}) {
+  return plan2.skipped.map((name) => setupCommand({ ...options2, agent: targets.map((target2) => target2.agent + "@" + target2.id).join(","), adopt: true, resolve: /* @__PURE__ */ new Map([[name, "both"]]) }));
+}
+function summarizeSources(report2, { targets, hint = true } = {}) {
+  for (const warning of report2.warnings ?? []) console.log("MCP discovery: " + clean2(warning.file + " \xB7 " + warning.problem));
+  for (const profile of report2.windowsProfiles ?? []) console.log(clean2(profile.dir + " \xB7 " + (profile.reason ?? "Windows agents, set up from Windows")));
+  const selectedProfiles = targets && new Set(targets.map((target2) => target2.agent + "@" + target2.id));
+  const physical5 = (path) => {
+    try {
+      return realpathSync19(path);
+    } catch {
+      return resolve23(path);
+    }
+  };
+  const cwd = physical5(process.cwd());
+  const sources = [];
+  for (const server of report2.mcp ?? []) {
+    if (server.name === "lib") continue;
+    const registrations = /* @__PURE__ */ new Map();
+    for (const def of server.defs ?? []) {
+      if (selectedProfiles && !selectedProfiles.has(def.profile)) continue;
+      if (def.project) {
+        const path = relative10(physical5(def.project), cwd);
+        if (path === ".." || path.startsWith("../") || path.startsWith("..\\") || isAbsolute9(path)) continue;
+      }
+      const profile = def.registration ?? (def.profile?.endsWith("@default") ? def.profile.slice(0, -8) : def.profile);
+      if (!profile) continue;
+      if (!registrations.has(profile)) registrations.set(profile, /* @__PURE__ */ new Set());
+      registrations.get(profile).add(def.fingerprint);
+    }
+    for (const [profile, fingerprints] of registrations) if (fingerprints.size === 1) sources.push(profile + ":" + server.name);
+  }
+  if (!sources.length) return null;
+  console.log("MCP sources found");
+  for (const source of sources) console.log("  " + clean2(source));
+  const command3 = ["sk", "codemode", "add", "my-tools", "--from", sources[0]].map(shellArg).join(" ");
+  if (hint) console.log(command3);
+  return command3;
+}
+var SetupCancelled, names, clean2;
+var init_setup_picker = __esm({
+  "src/setup-picker.mjs"() {
+    "use strict";
+    init_dist5();
+    init_skills_ui();
+    init_task_picker();
+    SetupCancelled = class extends Error {
+    };
+    names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
+    clean2 = (value) => stripVTControlCharacters5(String(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+  }
+});
+
+// src/setup-receipt.mjs
+import { createHash as createHash17, randomUUID as randomUUID8 } from "node:crypto";
+import {
+  chmodSync as chmodSync5,
+  existsSync as existsSync31,
+  linkSync as linkSync2,
+  lstatSync as lstatSync10,
+  mkdirSync as mkdirSync21,
+  readFileSync as readFileSync31,
+  readdirSync as readdirSync14,
+  realpathSync as realpathSync20,
+  renameSync as renameSync13,
+  rmSync as rmSync17,
+  writeFileSync as writeFileSync16
+} from "node:fs";
+import { basename as basename15, dirname as dirname20, join as join30, relative as relative11, resolve as resolve24 } from "node:path";
+function physicalPath(file) {
+  let parent = resolve24(file);
+  while (!existsSync31(parent) && dirname20(parent) !== parent) parent = dirname20(parent);
+  return join30(realpathSync20(parent), relative11(parent, resolve24(file)));
+}
+function atomic2(file, text2) {
+  mkdirSync21(dirname20(file), { recursive: true, mode: 448 });
+  const target2 = existsSync31(file) ? realpathSync20(file) : file;
+  const temporary = target2 + ".sk-" + randomUUID8();
+  try {
+    writeFileSync16(temporary, text2, { flag: "wx", mode: 384 });
+    chmodSync5(temporary, 384);
+    renameSync13(temporary, target2);
+  } finally {
+    rmSync17(temporary, { force: true });
+  }
+}
+function backup2(anchor, value, owner2) {
+  if (value === null) return null;
+  const encoding = typeof value === "string" ? "text" : "json";
+  const text2 = encoding === "text" ? value : JSON.stringify(value);
+  const sha256 = fingerprint5(text2);
+  const file = physicalPath(anchor) + ".sk-setup-" + owner2 + "-" + sha256 + ".bak";
+  mkdirSync21(dirname20(file), { recursive: true, mode: 448 });
+  const prefix = basename15(physicalPath(anchor)) + ".sk-setup-" + owner2 + "-";
+  for (const name of readdirSync14(dirname20(file)).filter((name2) => name2.startsWith(prefix))) {
+    const processId = /\.bak\.sk-(\d+)-/.exec(name)?.[1];
+    if (!processId) continue;
+    try {
+      process.kill(Number(processId), 0);
+    } catch (error) {
+      if (error.code === "ESRCH") rmSync17(join30(dirname20(file), name), { force: true });
+    }
+  }
+  if (existsSync31(file)) {
+    checkedText({ backup: file, sha256 });
+    chmodSync5(file, 384);
+  } else {
+    const temporary = file + ".sk-" + process.pid + "-" + randomUUID8();
+    try {
+      writeFileSync16(temporary, text2, { flag: "wx", mode: 384 });
+      chmodSync5(temporary, 384);
+      linkSync2(temporary, file);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      checkedText({ backup: file, sha256 });
+    } finally {
+      rmSync17(temporary, { force: true });
+    }
+    chmodSync5(file, 384);
+  }
+  return { backup: file, sha256, encoding };
+}
+function checkedText(reference) {
+  if (!reference || typeof reference.backup !== "string" || typeof reference.sha256 !== "string")
+    throw Error("Invalid setup backup reference");
+  let text2;
+  try {
+    if (!lstatSync10(reference.backup).isFile()) throw Error("not a file");
+    text2 = readFileSync31(reference.backup, "utf8");
+  } catch {
+    throw Error("Setup backup is missing or changed: " + reference.backup);
+  }
+  if (fingerprint5(text2) !== reference.sha256)
+    throw Error("Setup backup is missing or changed: " + reference.backup);
+  return text2;
+}
+function restore2(reference) {
+  if (reference === null) return null;
+  const text2 = checkedText(reference);
+  if (reference.encoding === "text") return text2;
+  if (reference.encoding === "json") return JSON.parse(text2);
+  throw Error("Invalid setup backup encoding: " + reference.backup);
+}
+function snapshots(record2, fields, transform) {
+  const next = { ...record2 };
+  for (const field4 of fields) if (has(record2, field4)) next[field4] = transform(record2.file, record2[field4]);
+  return next;
+}
+function fileSnapshot(record2, transform, storing) {
+  const next = snapshots(record2, ["before", "after"], transform);
+  if (record2.patches) {
+    if (storing) {
+      next.patches = record2.patches.map(({ path }) => ({ path }));
+      next.patchValuesFromAfter = true;
+    } else if (record2.patchValuesFromAfter) {
+      const after = parse4(next.after ?? "{}");
+      next.patches = record2.patches.map(({ path }) => ({
+        path,
+        value: path.reduce((value, key2) => value?.[key2], after)
+      }));
+      delete next.patchValuesFromAfter;
+    } else next.patches = transform(record2.file, record2.patches);
+  }
+  if (has(record2, "block")) {
+    if (storing && typeof record2.after === "string" && record2.after.endsWith(record2.block)) {
+      next.block = record2.block.length;
+      next.blockFromAfter = true;
+    } else if (record2.blockFromAfter) {
+      next.block = next.after.substring(next.after.length - record2.block);
+      delete next.blockFromAfter;
+    } else next.block = transform(record2.file, record2.block);
+  }
+  return next;
+}
+function transformReceipt(receipt2, transform, storing = false) {
+  const next = { ...receipt2 };
+  if (has(receipt2, "originalManifest")) next.originalManifest = transform(receipt2.manifest, receipt2.originalManifest);
+  next.files = (receipt2.files ?? []).map((file) => fileSnapshot(file, transform, storing));
+  if (receipt2.syncLock) next.syncLock = snapshots(receipt2.syncLock, ["before", "after"], transform);
+  if (receipt2.codex) next.codex = snapshots(receipt2.codex, ["before", "installed"], transform);
+  if (receipt2.codexes) {
+    const codex2 = (value) => snapshots(value, ["before", "installed"], transform);
+    next.codexes = Array.isArray(receipt2.codexes) ? receipt2.codexes.map(codex2) : Object.fromEntries(Object.entries(receipt2.codexes).map(([key2, value]) => [key2, codex2(value)]));
+  }
+  return next;
+}
+function references2(value) {
+  if (!value || typeof value !== "object") return [];
+  if (typeof value.backup === "string" && typeof value.sha256 === "string" && value.encoding)
+    return [value];
+  return Object.values(value).flatMap(references2);
+}
+function loadSetupReceipt(file) {
+  if (!existsSync31(file)) return null;
+  const receipt2 = JSON.parse(readFileSync31(file, "utf8"));
+  if (receipt2.receiptVersion === void 0) return receipt2;
+  if (receipt2.receiptVersion !== 2) throw Error("Unsupported setup receipt version in " + file);
+  const restored = transformReceipt(receipt2, (_anchor, value) => restore2(value));
+  delete restored.receiptVersion;
+  delete restored.backupOwner;
+  delete restored.snapshotBackups;
+  return restored;
+}
+function saveSetupReceipt(file, receipt2) {
+  const previous = existsSync31(file) ? JSON.parse(readFileSync31(file, "utf8")) : null;
+  const owner2 = /^[a-f\d-]{32,36}$/.test(previous?.backupOwner ?? "") ? previous.backupOwner : fingerprint5(physicalPath(file)).slice(0, 32);
+  const backups = new Map(references2(previous).map((reference) => [reference.backup, reference]));
+  const stored = transformReceipt(receipt2, (anchor, value) => {
+    const reference = backup2(anchor, value, owner2);
+    if (reference) backups.set(reference.backup, reference);
+    return reference;
+  }, true);
+  stored.receiptVersion = 2;
+  stored.backupOwner = owner2;
+  stored.snapshotBackups = [...backups.values()];
+  atomic2(file, JSON.stringify(stored));
+}
+function removeSetupReceipt(file) {
+  if (!existsSync31(file)) return;
+  const receipt2 = JSON.parse(readFileSync31(file, "utf8"));
+  if (receipt2.receiptVersion === 2) {
+    const backups = new Map((receipt2.snapshotBackups ?? []).map((reference) => [reference.backup, reference]));
+    const current2 = { ...receipt2 };
+    delete current2.snapshotBackups;
+    for (const reference of references2(current2)) {
+      checkedText(reference);
+      backups.set(reference.backup, reference);
+    }
+    rmSync17(file);
+    for (const reference of backups.values()) {
+      const suffix = ".sk-setup-" + receipt2.backupOwner + "-" + reference.sha256 + ".bak";
+      if (!reference.backup.endsWith(suffix)) continue;
+      try {
+        checkedText(reference);
+        rmSync17(reference.backup, { force: true });
+      } catch {
+        if (existsSync31(reference.backup)) console.log("Kept changed setup backup at " + reference.backup);
+      }
+    }
+  } else rmSync17(file);
+}
+var fingerprint5, has;
+var init_setup_receipt = __esm({
+  "src/setup-receipt.mjs"() {
+    "use strict";
+    init_main2();
+    fingerprint5 = (text2) => createHash17("sha256").update(text2).digest("hex");
+    has = (value, key2) => Object.hasOwn(value, key2);
   }
 });
 
@@ -12825,10 +14532,10 @@ __export(service_exports, {
   service: () => service,
   serviceUnit: () => serviceUnit
 });
-import { spawnSync as spawnSync11 } from "node:child_process";
-import { existsSync as existsSync26, readFileSync as readFileSync26, rmSync as rmSync13 } from "node:fs";
-import { homedir as homedir7 } from "node:os";
-import { join as join25 } from "node:path";
+import { spawnSync as spawnSync14 } from "node:child_process";
+import { existsSync as existsSync32, readFileSync as readFileSync32, rmSync as rmSync18 } from "node:fs";
+import { homedir as homedir11 } from "node:os";
+import { join as join31 } from "node:path";
 function serviceUnit(platform, port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Port must be 1 through 65535");
   const argv3 = [
@@ -12843,18 +14550,18 @@ function serviceUnit(platform, port) {
     throw Error("Unsupported newline in service path");
   if (platform === "darwin")
     return {
-      file: join25(homedir7(), "Library", "LaunchAgents", "dev.sk.library.plist"),
+      file: join31(homedir11(), "Library", "LaunchAgents", "dev.sk.library.plist"),
       text: '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>dev.sk.library</string>\n<key>ProgramArguments</key><array>' + argv3.map((v) => "<string>" + xml(v) + "</string>").join("") + "</array>\n<key>EnvironmentVariables</key><dict>" + Object.entries(env4).map(([k, v]) => "<key>" + k + "</key><string>" + xml(v) + "</string>").join("") + "</dict>\n<key>KeepAlive</key><true/>\n</dict></plist>\n"
     };
   if (platform === "linux")
     return {
-      file: join25(process.env.XDG_CONFIG_HOME ?? join25(homedir7(), ".config"), "systemd", "user", "sk-library.service"),
+      file: join31(process.env.XDG_CONFIG_HOME ?? join31(homedir11(), ".config"), "systemd", "user", "sk-library.service"),
       text: "[Unit]\nDescription=sk library MCP server\n[Service]\nExecStart=" + argv3.map(unit).join(" ") + "\n" + Object.entries(env4).map(([k, v]) => "Environment=" + unit(k + "=" + v)).join("\n") + "\nRestart=on-failure\n[Install]\nWantedBy=default.target\n"
     };
   throw Error("Shared HTTP service installation requires launchd or systemd");
 }
 function manage(bin, args2) {
-  const r2 = spawnSync11(bin, args2, { stdio: "inherit", timeout: 15e3 });
+  const r2 = spawnSync14(bin, args2, { stdio: "inherit", timeout: 15e3 });
   if (r2.error || r2.status !== 0) throw Error(bin + " did not complete");
 }
 function service(args2) {
@@ -12862,11 +14569,11 @@ function service(args2) {
   const start = flags2.includes("--start"), dry = flags2.includes("--dry-run");
   if (!["install", "remove"].includes(verb) || flags2.some((s) => !["--start", "--dry-run"].includes(s)) || verb === "remove" && start)
     throw Error("usage: sk service install [--port 7339] [--start] [--dry-run] | remove [--dry-run]");
-  const receipt3 = join25(stateDir(), "service.json");
-  const old = existsSync26(receipt3) ? JSON.parse(readFileSync26(receipt3, "utf8")) : null;
+  const receipt2 = join31(stateDir(), "service.json");
+  const old = existsSync32(receipt2) ? JSON.parse(readFileSync32(receipt2, "utf8")) : null;
   if (verb === "remove" && !old) return 0;
   const { file, text: text2 } = verb === "remove" ? old : serviceUnit(process.platform, port);
-  const now2 = existsSync26(file) ? readFileSync26(file, "utf8") : null;
+  const now2 = existsSync32(file) ? readFileSync32(file, "utf8") : null;
   if (now2 !== null && (!old || now2 !== old.text))
     throw Error("Service unit is owned or edited by another installer: " + file);
   console.log(verb + " " + file);
@@ -12874,7 +14581,7 @@ function service(args2) {
   const domain = process.platform === "darwin" ? "gui/" + process.getuid() : "";
   if (verb === "install") {
     if (old?.started && old.text !== text2) throw Error("Remove the running service before changing its port");
-    put3(receipt3, JSON.stringify({ file, text: text2, started: old?.started ?? false }));
+    put3(receipt2, JSON.stringify({ file, text: text2, started: old?.started ?? false }));
     if (now2 !== text2) put3(file, text2);
     if (start && !old?.started) {
       if (process.platform === "darwin") manage("launchctl", ["bootstrap", domain, file]);
@@ -12882,15 +14589,15 @@ function service(args2) {
         manage("systemctl", ["--user", "daemon-reload"]);
         manage("systemctl", ["--user", "enable", "--now", "sk-library.service"]);
       }
-      put3(receipt3, JSON.stringify({ file, text: text2, started: true }));
+      put3(receipt2, JSON.stringify({ file, text: text2, started: true }));
     }
   } else {
     if (old.started) {
       if (process.platform === "darwin") manage("launchctl", ["bootout", domain + "/dev.sk.library"]);
       else manage("systemctl", ["--user", "disable", "--now", "sk-library.service"]);
     }
-    rmSync13(file, { force: true });
-    rmSync13(receipt3);
+    rmSync18(file, { force: true });
+    rmSync18(receipt2);
   }
   return 0;
 }
@@ -12917,83 +14624,55 @@ __export(setup_exports, {
   setup: () => setup,
   tested: () => tested
 });
-import { spawnSync as spawnSync12 } from "node:child_process";
-import { createHash as createHash13, randomUUID as randomUUID7 } from "node:crypto";
+import { randomUUID as randomUUID9 } from "node:crypto";
 import {
-  accessSync as accessSync4,
-  constants as constants4,
-  cpSync as cpSync2,
-  existsSync as existsSync27,
-  lstatSync as lstatSync6,
-  mkdirSync as mkdirSync17,
-  readFileSync as readFileSync27,
-  readdirSync as readdirSync11,
-  readlinkSync as readlinkSync3,
-  realpathSync as realpathSync14,
-  renameSync as renameSync11,
-  rmSync as rmSync14,
-  rmdirSync as rmdirSync5,
-  statSync as statSync18,
-  symlinkSync as symlinkSync3,
-  writeFileSync as writeFileSync14
+  existsSync as existsSync33,
+  lstatSync as lstatSync11,
+  mkdirSync as mkdirSync22,
+  readFileSync as readFileSync33,
+  readlinkSync as readlinkSync6,
+  realpathSync as realpathSync21,
+  renameSync as renameSync14,
+  rmSync as rmSync19,
+  statSync as statSync22,
+  symlinkSync as symlinkSync4,
+  writeFileSync as writeFileSync17
 } from "node:fs";
-import { homedir as homedir8 } from "node:os";
-import { delimiter as delimiter4, dirname as dirname15, join as join26, resolve as resolve17, relative as relative7, isAbsolute as isAbsolute3 } from "node:path";
+import { homedir as homedir12 } from "node:os";
+import { dirname as dirname21, join as join32, resolve as resolve25, relative as relative12, isAbsolute as isAbsolute10 } from "node:path";
 function put3(file, data) {
   if (data === null) {
-    rmSync14(file, { force: true });
+    rmSync19(file, { force: true });
     return;
   }
-  const target2 = existsSync27(file) ? realpathSync14(file) : file;
-  mkdirSync17(dirname15(target2), { mode: 448, recursive: true });
-  const tmp = target2 + "." + randomUUID7();
+  const target2 = existsSync33(file) ? realpathSync21(file) : file;
+  mkdirSync22(dirname21(target2), { mode: 448, recursive: true });
+  const tmp = target2 + "." + randomUUID9();
   try {
-    writeFileSync14(tmp, data, {
-      mode: entry2(target2)?.mode & 511 || 384,
+    writeFileSync17(tmp, data, {
+      mode: entry3(target2)?.mode & 511 || 384,
       flag: "wx"
     });
-    renameSync11(tmp, target2);
+    renameSync14(tmp, target2);
   } finally {
-    rmSync14(tmp, { force: true });
+    rmSync19(tmp, { force: true });
   }
 }
 function detected(versions = true) {
-  const configured = JSON.parse(read8(manifestPath()) ?? "{}");
-  return Object.entries(AGENTS2).flatMap(([agent, defaultBin]) => {
-    const bin = configured.launch?.[agent] ?? defaultBin;
-    const paths = bin.includes("/") || bin.includes("\\") ? [bin] : (process.env.PATH ?? "").split(delimiter4).flatMap(
-      (dir) => (process.platform === "win32" ? ["", ".exe", ".cmd"] : [""]).map((ext) => join26(dir, bin + ext))
-    );
-    if (!paths.some((file) => {
-      try {
-        accessSync4(file, constants4.X_OK);
-        return statSync18(file).isFile();
-      } catch {
-        return false;
-      }
-    }))
-      return [];
-    if (!versions) return [{ agent, bin }];
-    const p = spawnSync12(bin, ["--version"], {
-      encoding: "utf8",
-      timeout: 7e3
-    });
-    const version2 = p.stdout?.match(/\d[\w.-]*/)?.[0];
-    return p.status === 0 && version2 ? [{ agent, bin, version: version2 }] : [];
-  });
+  return discoverAgents({ versions }).flatMap(({ agent, bin }) => bin ? [{ agent, bin: bin.path, version: bin.version ?? void 0 }] : []);
 }
-function object2(text2, file) {
+function object3(text2, file) {
   const errors = [];
-  const value = parse3(text2 ?? "{}", errors, { allowTrailingComma: true });
+  const value = parse4(text2 ?? "{}", errors, { allowTrailingComma: true });
   if (errors.length || !value || Array.isArray(value) || typeof value !== "object")
     throw Error("Invalid config: " + file);
   return value;
 }
-function configFiles() {
-  const homes = agentHomes();
+function configFiles(target2) {
+  const homes = agentHomes(target2);
   return {
-    claude: join26(process.env.CLAUDE_CONFIG_DIR ? homes.claude : homedir8(), ".claude.json"),
-    opencode: process.env.OPENCODE_CONFIG ?? ["opencode.jsonc", "opencode.json"].map((n3) => join26(homes.opencode, n3)).find(existsSync27) ?? join26(homes.opencode, "opencode.json")
+    claude: join32(physical4(homes.claude) === physical4(join32(homedir12(), ".claude")) ? homedir12() : homes.claude, ".claude.json"),
+    opencode: (!target2 || resolve25(target2.dir) === resolve25(agentHomes().opencode)) && process.env.OPENCODE_CONFIG || ["opencode.jsonc", "opencode.json"].map((n3) => join32(homes.opencode, n3)).find(existsSync33) || join32(homes.opencode, "opencode.json")
   };
 }
 function mcpRegistration(agent) {
@@ -13005,134 +14684,61 @@ function mcpRegistration(agent) {
     enabled: true
   };
 }
-function treeDigest(dir) {
-  const hash4 = createHash13("sha256");
-  function visit3(path, rel) {
-    const st = lstatSync6(path);
-    hash4.update(JSON.stringify([rel, st.mode & 511, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
-    if (st.isDirectory()) for (const n3 of readdirSync11(path).sort()) visit3(join26(path, n3), join26(rel, n3));
-    else if (st.isSymbolicLink()) hash4.update(readlinkSync3(path));
-    else if (st.isFile()) hash4.update(createHash13("sha256").update(readFileSync27(path)).digest());
-    else throw Error("Unsupported file in skill: " + path);
-  }
-  visit3(dir, ".");
-  return hash4.digest("hex");
+function physical4(file) {
+  const path = resolve25(file);
+  let parent = path;
+  while (!existsSync33(parent) && parent !== dirname21(parent)) parent = dirname21(parent);
+  return join32(realpathSync21(parent), relative12(parent, path));
 }
-function adoptions(names) {
-  const byName = /* @__PURE__ */ new Map(), moves = [];
-  const h2 = agentHomes();
-  const roots = new Set(
-    [...names, "shared"].map((a2) => join26(h2[a2], "skills")).filter(existsSync27).map((p) => realpathSync14(p))
-  );
-  for (const root of roots)
-    for (const n3 of readdirSync11(root)) {
-      const src = join26(root, n3);
-      if (n3 === "sk" || n3.startsWith(".") || !existsSync27(join26(src, "SKILL.md"))) continue;
-      if (entry2(src).isSymbolicLink()) {
-        console.log("Existing linked skill kept at " + src);
-        continue;
-      }
-      const dest = join26(library, n3);
-      if (src === dest || existsSync27(dest) && realpathSync14(dest) === realpathSync14(src)) continue;
-      const inside2 = relative7(src, resolve17(dest));
-      if (!inside2.startsWith("..") && !isAbsolute3(inside2)) throw Error("Library is inside " + src);
-      const digest3 = treeDigest(src);
-      if (byName.has(n3) && byName.get(n3) !== digest3 || entry2(dest) && treeDigest(dest) !== digest3)
-        throw Error("Different copies of " + n3 + " need separate names before adoption");
-      byName.set(n3, digest3);
-      moves.push({
-        src,
-        dest,
-        digest: digest3,
-        keep: !!entry2(dest),
-        backup: join26(dirname15(root), ".sk-adopt-" + randomUUID7(), n3)
-      });
-    }
-  return moves;
+function profileManifest(targets) {
+  const agents2 = {};
+  for (const { agent, id: id2, dir } of targets) (agents2[agent] ??= {})[id2] = dir;
+  return agents2;
 }
-function moveSkill(m2) {
-  if (entry2(m2.backup)) return;
-  if (!entry2(m2.src) || treeDigest(m2.src) !== m2.digest) throw Error("Skill changed before adoption: " + m2.src);
-  if (!entry2(m2.dest)) {
-    mkdirSync17(dirname15(m2.dest), { recursive: true });
-    const stage = m2.dest + ".sk-" + randomUUID7();
-    try {
-      cpSync2(m2.src, stage, { recursive: true, verbatimSymlinks: true });
-      if (treeDigest(stage) !== m2.digest) throw Error("Copy verification failed: " + m2.src);
-      renameSync11(stage, m2.dest);
-    } finally {
-      rmSync14(stage, { recursive: true, force: true });
-    }
-  }
-  if (treeDigest(m2.dest) !== m2.digest) throw Error("Library copy changed: " + m2.dest);
-  mkdirSync17(dirname15(m2.backup), { recursive: true, mode: 448 });
-  renameSync11(m2.src, m2.backup);
-}
-function undoMove(m2) {
-  if (!entry2(m2.backup)) return;
-  if (entry2(m2.src)) throw Error("Restore destination already exists: " + m2.src);
-  renameSync11(m2.backup, m2.src);
-  rmdirSync5(dirname15(m2.backup));
-}
-function restoreAdoptions(moves) {
-  for (const move of moves) undoMove(move);
-  for (const [dest, owners] of Map.groupBy(moves, (move) => move.dest)) {
-    const libraryCopy = entry2(dest);
-    if (!libraryCopy) continue;
-    const { digest: digest3 } = owners[0];
-    if (libraryCopy.isDirectory() && !owners.some((move) => move.keep) && treeDigest(dest) === digest3) {
-      const restored = owners.some(({ src }) => {
-        const copy = entry2(src);
-        return copy?.isDirectory() && (copy.dev !== libraryCopy.dev || copy.ino !== libraryCopy.ino) && treeDigest(src) === digest3;
-      });
-      if (restored) {
-        rmSync14(dest, { recursive: true });
-        continue;
-      }
-    }
-    console.log("Kept adopted skill at " + dest);
-  }
-}
-function prepareFiles(names, manifest, desired) {
+function prepareFiles(targets, manifest, desired) {
   const files4 = [];
-  function json(file, patches, owned3 = false) {
-    const before = read8(file), original = object2(before, file);
+  function json(file, patches, owners = []) {
+    file = physical4(file);
+    const existing = files4.find((item) => item.file === file);
+    if (existing) {
+      existing.owners = [.../* @__PURE__ */ new Set([...existing.owners, ...owners])];
+      return;
+    }
+    const before = read8(file), original = object3(before, file);
     let after = before;
     for (const { path, value } of patches) {
       if (same3(get(original, path), value)) continue;
-      if (!owned3 && get(original, path) !== void 0)
+      if (owners.length && get(original, path) !== void 0)
         throw Error("Existing registration at " + file + " (" + path.join(".") + ")");
       after = edit2(after, path, value);
     }
-    if (before !== after) files4.push({ file, before, after, patches });
+    if (before !== after || owners.length) files4.push({ file, before, after, patches, owners });
   }
-  const mFile = manifestPath();
-  json(
-    mFile,
-    Object.entries(desired).filter(([k, v]) => !same3(manifest[k], v)).map(([k, value]) => ({ path: [k], value })),
-    true
-  );
-  const h2 = agentHomes(), configs = configFiles();
-  for (const agent of names.filter((a2) => configs[a2]))
-    json(configs[agent], [
-      {
-        path: agent === "claude" ? ["mcpServers", "lib"] : object2(read8(configs[agent]), configs[agent]).mcp?.servers ? ["mcp", "servers", "lib"] : ["mcp", "lib"],
-        value: mcpRegistration(agent)
-      }
-    ]);
-  if (names.includes("codex")) {
-    const file = join26(h2.codex, "AGENTS.md"), before = read8(file);
-    const line = "For a request to find or use a skill, read " + join26(h2.codex, "skills", "sk", "SKILL.md") + ".";
+  json(manifestPath(), Object.entries(desired).filter(([key2, value]) => !same3(manifest[key2], value)).map(([key2, value]) => ({ path: [key2], value })));
+  for (const target2 of targets) {
+    const { agent, dir } = target2, owner2 = profileKey(target2), configs = configFiles(target2);
+    if (configs[agent]) json(configs[agent], [{
+      path: agent === "claude" ? ["mcpServers", "lib"] : object3(read8(configs[agent]), configs[agent]).mcp?.servers ? ["mcp", "servers", "lib"] : ["mcp", "lib"],
+      value: mcpRegistration(agent)
+    }], [owner2]);
+    if (agent !== "codex") continue;
+    const file = physical4(join32(dir, "AGENTS.md")), before = read8(file);
+    const existing = files4.find((item) => item.file === file);
+    if (existing) {
+      existing.owners.push(owner2);
+      continue;
+    }
+    const line = "For a request to find or use a skill, read " + join32(dir, "skills", "sk", "SKILL.md") + ".";
     if (!before?.includes(line)) {
       const block2 = (before && !before.endsWith("\n") ? "\n" : "") + line + "\n";
-      files4.push({ file, before, after: (before ?? "") + block2, block: block2 });
+      files4.push({ file, before, after: (before ?? "") + block2, block: block2, owners: [owner2] });
     }
   }
   return files4;
 }
 function changeSetupFiles(files4, change) {
   for (const f of files4) {
-    if (f.file === manifestPath()) withManifestLock(f.file, () => change(f));
+    if (f.file === physical4(manifestPath())) withManifestLock(f.file, () => change(f));
     else change(f);
   }
 }
@@ -13148,225 +14754,399 @@ function undoFile(f) {
     if (now2.includes(f.block)) put3(f.file, now2.replace(f.block, ""));
     return;
   }
-  const orig = object2(f.before, f.file), cur = object2(now2, f.file);
+  const orig = object3(f.before, f.file), cur = object3(now2, f.file);
   let edited = now2;
   for (const { path, value } of f.patches) {
     if (!same3(get(cur, path), value)) continue;
     edited = edit2(edited, path, get(orig, path));
-    if (path.length === 2 && !Object.hasOwn(orig, path[0]) && !Object.keys(object2(edited, f.file)[path[0]] ?? {}).length)
+    if (path.length === 2 && !Object.hasOwn(orig, path[0]) && !Object.keys(object3(edited, f.file)[path[0]] ?? {}).length)
       edited = edit2(edited, [path[0]], void 0);
   }
-  if (edited !== now2) put3(f.file, f.before === null && !Object.keys(object2(edited, f.file)).length ? null : edited);
+  if (edited !== now2) put3(f.file, f.before === null && !Object.keys(object3(edited, f.file)).length ? null : edited);
 }
-function ownedLinks(names) {
-  const homes = agentHomes(), paths = /* @__PURE__ */ new Set();
-  for (const name of names) {
-    const path = join26(homes[name], "skills", "sk");
-    if (entry2(path)) continue;
-    if (name === "claude" && (read8(join26(homes.claude, "plugins", "installed_plugins.json")) ?? "").includes('"sk@sk"'))
-      continue;
-    paths.add(path);
+function ownedLinks(targets) {
+  const links = [];
+  for (const target2 of targets) {
+    const path = join32(target2.dir, "skills", "sk");
+    if (entry3(path)) continue;
+    if (target2.agent === "claude" && (read8(join32(target2.dir, "plugins", "installed_plugins.json")) ?? "").includes('"sk@sk"')) continue;
+    const previous = links.find((link2) => physical4(dirname21(link2.path)) === physical4(dirname21(path)));
+    if (previous) previous.owners.push(profileKey(target2));
+    else links.push({ path, owners: [profileKey(target2)] });
   }
-  return [...paths];
+  return links;
 }
 function options(args2) {
-  const o = {};
-  for (let i2 = 0; i2 < args2.length; i2++) {
-    const key2 = args2[i2];
-    if (["--dir", "--repo", "--ref"].includes(key2) && args2[i2 + 1] && !args2[i2 + 1].startsWith("--"))
-      o[key2.slice(2)] = args2[++i2];
-    else if (["--adopt", "--empty", "--dry-run"].includes(key2)) o[key2.slice(2)] = true;
-    else throw Error("usage: sk setup [--adopt | --empty | --dir folder | --repo url [--ref ref]] [--dry-run]");
+  const result = { resolve: /* @__PURE__ */ new Map() };
+  for (let index2 = 0; index2 < args2.length; index2++) {
+    const key2 = args2[index2];
+    if (["--dir", "--repo", "--ref", "--agent", "--profile", "--resolve"].includes(key2)) {
+      const value = args2[++index2];
+      if (!value || value.startsWith("--")) throw Error(key2 + " requires a value");
+      if (key2 === "--resolve") {
+        const [name, choice2, ...rest2] = value.split("=");
+        if (!name || rest2.length || !["newest", "both", "skip"].includes(choice2))
+          throw Error("--resolve expects skill=newest|both|skip");
+        result.resolve.set(name, choice2);
+      } else result[key2.slice(2)] = value;
+    } else if (["--adopt", "--empty", "--dry-run", "--yes"].includes(key2)) result[key2.slice(2)] = true;
+    else throw Error("usage: sk setup [--agent agent@profile,...] [--adopt | --empty | --dir PATH | --repo URL [--ref REF]] [--yes] [--dry-run]");
   }
-  if ([o.adopt, o.empty, o.dir, o.repo].filter(Boolean).length > 1 || o.ref && !o.repo)
+  if ([result.adopt, result.empty, result.dir, result.repo].filter(Boolean).length > 1 || result.ref && !result.repo)
     throw Error("Choose one library source");
-  return o;
+  if (result.resolve.size && !result.adopt) throw Error("--resolve requires --adopt");
+  return result;
 }
-async function setup(command3, args2) {
-  const o = options(args2), dry = o["dry-run"];
-  if (command3 !== "setup" && Object.keys(o).some((k) => k !== "dry-run"))
-    throw Error("usage: sk " + command3 + " [--dry-run]");
-  const lock = join26(stateDir(), "setup.lock");
-  if (!dry) {
-    mkdirSync17(stateDir(), { recursive: true, mode: 448 });
-    try {
-      writeFileSync14(lock, String(process.pid), { flag: "wx", mode: 384 });
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      throw Error("Another setup holds " + lock);
+function selectedTargets(o, manifest, discovered) {
+  const all = discovered.flatMap((agent) => agent.profiles.map((profile) => ({ ...profile, installed: !!agent.bin })));
+  let selected2;
+  if (o.agent) {
+    const selectors = Array.isArray(o.agent) ? o.agent : o.agent.split(",");
+    selected2 = selectors.map((selector) => {
+      if (selector.split("@").length > 2) throw Error("Invalid agent profile " + selector);
+      const [agent, id2] = selector.split("@");
+      const match = id2 ? all.find((profile) => profile.agent === agent && profile.id === id2) : all.find((profile) => profile.agent === agent && resolve25(profile.dir) === resolve25(agentHomes()[agent] ?? "."));
+      if (!match) throw Error("Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", "));
+      if (match.readOnly) throw Error("Windows agents must be set up from Windows: " + selector);
+      return match;
+    });
+  } else if (manifest.agents) selected2 = agentTargets(manifest.agents);
+  else selected2 = all.filter((profile) => profile.installed && profile.ticked && !profile.readOnly);
+  if (!selected2.length) {
+    const searched = discovered.map(({ agent, searched: searched2 }) => agent + ": " + searched2.join(", ")).join("\n");
+    throw Error("No installed harness found. Searched:\n" + searched + "\nInstall a supported agent, for example npm i -g @openai/codex, then run sk setup.");
+  }
+  return agentTargets(selected2);
+}
+function assertWritableProfiles(targets, extra = []) {
+  const paths = [...extra];
+  for (const target2 of targets) {
+    paths.push(target2.dir, configFiles(target2)[target2.agent], ...["skills", "commands", "settings.json", "hooks.json", "config.toml", "AGENTS.md", "plugins/sk-telemetry.js"].map((path2) => join32(target2.dir, path2)));
+  }
+  const path = paths.find((path2) => path2 && isWindowsProfilePath(path2));
+  if (path) throw Error("Windows agents must be set up from Windows: " + path);
+}
+function storedTargets(r2) {
+  if (r2.targets) return agentTargets(r2.targets);
+  return agentTargets(r2.names).map((target2) => {
+    const hook2 = r2.hooks?.find((item) => typeof item === "object" && item.agent === target2.agent);
+    return hook2 ?? target2;
+  });
+}
+function normalizeReceipt(r2) {
+  r2.targets = storedTargets(r2);
+  r2.names = [...new Set(r2.targets.map((target2) => target2.agent))];
+  r2.hooks = (r2.hooks ?? []).map((hook2) => typeof hook2 === "string" ? r2.targets.find((target2) => target2.agent === hook2) : hook2).filter(Boolean);
+  r2.codexes ??= r2.codex ? [{ ...r2.codex, profile: profileKey(r2.targets.find((target2) => target2.agent === "codex")) }] : [];
+  for (const config of r2.codexes) config.profiles ??= [config.profile];
+  r2.links = (r2.links ?? []).map((link2) => typeof link2 === "string" ? {
+    path: link2,
+    owners: r2.targets.filter((target2) => link2 === join32(target2.dir, "skills", "sk")).map(profileKey)
+  } : link2);
+  for (const file of r2.files) file.owners ??= r2.targets.filter((target2) => {
+    const config = configFiles(target2)[target2.agent];
+    return config && physical4(config) === file.file || file.file === physical4(join32(target2.dir, "AGENTS.md"));
+  }).map(profileKey);
+  return r2;
+}
+function addPlan(r2, targets, manifest, desired) {
+  const newTargets = targets.filter((target2) => !r2.targets.some((old) => old.agent === target2.agent && old.dir === target2.dir));
+  const files4 = prepareFiles(newTargets, manifest, desired);
+  for (const file of files4) {
+    const saved = r2.files.find((old) => old.file === file.file);
+    if (!saved) r2.files.push(file);
+    else {
+      saved.owners = [.../* @__PURE__ */ new Set([...saved.owners, ...file.owners])];
+      for (const patch of file.patches ?? []) {
+        const previous = saved.patches?.find((old) => same3(old.path, patch.path));
+        if (previous) previous.value = patch.value;
+        else (saved.patches ??= []).push(patch);
+      }
+      for (const patch of file.patches ?? []) saved.after = edit2(saved.after, patch.path, patch.value);
+      if (!file.patches && file.block && !saved.after?.includes(file.block)) saved.after = (saved.after ?? "") + file.block;
     }
   }
-  try {
-    let r2 = JSON.parse(read8(receipt2()) ?? "null");
-    if (r2 && r2.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
-    if (command3 === "uninstall") {
-      if (existsSync27(join26(stateDir(), "service.json")))
-        (await Promise.resolve().then(() => (init_service(), service_exports))).service(["remove", ...dry ? ["--dry-run"] : []]);
-      if (!r2) {
-        console.log("No sk setup receipt for this profile.");
-        return 0;
-      }
-      console.log("Restore " + r2.files.map((f) => f.file).join(", "));
-      if (dry) return 0;
-      if (installHooks(true, r2.hooks) !== 0) throw Error("Could not restore hooks");
-      const orig = object2(
-        r2.files.find((f) => f.file === manifestPath())?.before ?? JSON.stringify(r2.originalManifest),
-        manifestPath()
-      );
-      for (const link2 of r2.addedLinks ?? []) {
-        if (entry2(link2.path)?.isSymbolicLink() && readlinkSync3(link2.path) === link2.target) rmSync14(link2.path);
-      }
-      if (r2.syncLock && read8(r2.syncLock.file) === r2.syncLock.after) put3(r2.syncLock.file, r2.syncLock.before);
-      const syncState = join26(stateDir(), "sync.json");
-      if (existsSync27(syncState) && r2.addedLinks?.length) {
-        const state2 = JSON.parse(read8(syncState));
-        state2.links = state2.links.filter((l) => !r2.addedLinks.some((owned3) => same3(l, owned3)));
-        put3(syncState, !state2.links.length && !r2.hadSyncState ? null : JSON.stringify(state2, null, 2) + "\n");
-      }
-      const exactCodex = r2.codex && Object.hasOwn(r2.codex, "installed") && read8(r2.codex.file) === r2.codex.installed;
-      changeSetupFiles([...r2.files].reverse(), undoFile);
-      applyWorkflowMenus(planWorkflowMenus(manifestPath(), void 0, true), false);
-      menus(orig, catalog(), {
-        dry: false,
-        unattended: false,
-        sourceRoot: library
-      });
-      if (r2.codex) {
-        const c3 = r2.codex, now2 = read8(c3.file);
-        if (exactCodex && now2 !== c3.before) put3(c3.file, c3.before);
-        else if (c3.before === null && now2 === "") put3(c3.file, null);
-        if (c3.before !== null && now2 === c3.before + "\n") put3(c3.file, c3.before);
-        if (!c3.hadBackup && read8(c3.file + ".bak-sk-menu") === c3.before && c3.before !== null)
-          rmSync14(c3.file + ".bak-sk-menu");
-      }
-      for (const l of r2.links) if (entry2(l)?.isSymbolicLink() && readlinkSync3(l) === r2.skillDir) rmSync14(l);
-      restoreAdoptions(r2.moves);
-      rmSync14(receipt2());
-      console.log("Restored setup-managed files. Restart open agent sessions.");
+  for (const target2 of newTargets) {
+    const path = join32(target2.dir, "skills", "sk");
+    const previous = r2.links.find((link2) => join32(physical4(dirname21(link2.path)), "sk") === join32(physical4(dirname21(path)), "sk"));
+    if (previous) previous.owners = [.../* @__PURE__ */ new Set([...previous.owners, profileKey(target2)])];
+  }
+  r2.links.push(...ownedLinks(newTargets).filter((link2) => !r2.links.some((old) => join32(physical4(dirname21(old.path)), "sk") === join32(physical4(dirname21(link2.path)), "sk"))));
+  r2.hooks.push(...newTargets.filter((target2) => !existsSync33(hookReceipt(target2.agent, target2.dir))));
+  for (const target2 of newTargets.filter((target3) => target3.agent === "codex")) {
+    const file = physical4(join32(target2.dir, "config.toml"));
+    const config = r2.codexes.find((config2) => config2.file === file);
+    if (config) config.profiles = [.../* @__PURE__ */ new Set([...config.profiles ?? [config.profile], profileKey(target2)])];
+    else r2.codexes.push({ file, profile: profileKey(target2), profiles: [profileKey(target2)], before: read8(file), hadBackup: existsSync33(file + ".bak-sk-menu") });
+  }
+  r2.targets.push(...newTargets);
+  r2.names = [...new Set(r2.targets.map((target2) => target2.agent))];
+}
+function underProfile(path, target2) {
+  const rel = relative12(target2.dir, resolve25(path));
+  return !rel.startsWith("..") && !isAbsolute10(rel);
+}
+function removeTrackedLinks(r2, removed, remaining) {
+  const chosen = (r2.addedLinks ?? []).filter((link2) => removed.some((target2) => underProfile(link2.path, target2)) && !remaining.some((target2) => underProfile(link2.path, target2)));
+  if (!remaining.length) chosen.push(...(r2.addedLinks ?? []).filter((link2) => !chosen.includes(link2)));
+  for (const link2 of chosen) if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === link2.target) rmSync19(link2.path);
+  const syncState = join32(stateDir(), "sync.json");
+  if (existsSync33(syncState) && chosen.length) {
+    const state2 = JSON.parse(read8(syncState));
+    state2.links = state2.links.filter((link2) => !chosen.some((owned3) => same3(link2, owned3)));
+    put3(syncState, !state2.links.length && !r2.hadSyncState && !remaining.length ? null : JSON.stringify(state2, null, 2) + "\n");
+  }
+  r2.addedLinks = (r2.addedLinks ?? []).filter((link2) => !chosen.includes(link2));
+}
+async function uninstall(r2, o) {
+  if (!r2) {
+    console.log("No sk setup receipt for this profile.");
+    return 0;
+  }
+  const requested = o.profile?.split(",");
+  const removed = requested ? r2.targets.filter((target2) => requested.includes(target2.id) || requested.includes(profileKey(target2))) : r2.targets;
+  if (requested && !removed.length) {
+    if (requested.every((name) => (r2.removedProfiles ?? []).includes(name))) {
+      console.log("Profiles already restored: " + o.profile);
       return 0;
     }
-    if (!r2) {
-      if (command3 === "update") throw Error("Run sk setup first");
-      const manifest = object2(read8(manifestPath()), manifestPath());
-      const names = detected(false).map((a2) => a2.agent).filter((a2) => !manifest.agents || manifest.agents.includes(a2));
-      if (!names.length) throw Error("No installed harness found on PATH");
-      if (!o.adopt && !o.empty && !o.dir && !o.repo && !existsSync27(manifestPath())) {
-        console.log(
-          "Library choices: adopt existing skills (--adopt), use a repository (--repo URL) or folder (--dir PATH), or start empty (--empty)."
-        );
-        if (process.stdin.isTTY) {
-          const rl = (await import("node:readline/promises")).createInterface({
-            input: process.stdin,
-            output: process.stdout
-          });
-          try {
-            const choice2 = (await rl.question("Library [empty/adopt/repo/directory]: ")).trim();
-            if (choice2 === "adopt") o.adopt = true;
-            else if (choice2 === "repo" || choice2 === "directory") {
-              const v = (await rl.question(choice2 + " path or URL: ")).trim();
-              if (!v) throw Error("Missing library location");
-              o[choice2 === "repo" ? "repo" : "dir"] = v;
-            } else if (choice2 && choice2 !== "empty") throw Error("Unknown library choice");
-          } finally {
-            rl.close();
-          }
-        }
+    throw Error("No configured profile matches " + o.profile);
+  }
+  const keys = new Set(removed.map(profileKey)), remaining = r2.targets.filter((target2) => !keys.has(profileKey(target2)));
+  const files4 = r2.files.filter((file) => file.owners.length ? file.owners.some((owner2) => keys.has(owner2)) && !file.owners.some((owner2) => !keys.has(owner2)) : !remaining.length);
+  console.log("Restore " + files4.map((file) => file.file).join(", "));
+  if (o["dry-run"]) return 0;
+  if (!remaining.length && existsSync33(join32(stateDir(), "service.json"))) await (await Promise.resolve().then(() => (init_service(), service_exports))).service(["remove"]);
+  const hookId = (target2) => hookReceipt(target2.agent, target2.dir);
+  const hooks = r2.hooks.filter((target2) => keys.has(profileKey(target2)) && !remaining.some((other) => hookId(other) === hookId(target2)));
+  if (installHooks(true, hooks) !== 0) throw Error("Could not restore hooks");
+  const removedCodex = r2.codexes.filter((config) => config.profiles.every((owner2) => keys.has(owner2)));
+  const exactCodex = new Set(removedCodex.filter((config) => Object.hasOwn(config, "installed") && read8(config.file) === config.installed).map((config) => config.file));
+  removeTrackedLinks(r2, removed, remaining);
+  applyWorkflowMenus(planWorkflowMenus(manifestPath(), removed, true), false);
+  menus({ ...r2.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removed });
+  changeSetupFiles([...files4].reverse(), undoFile);
+  for (const config of removedCodex) {
+    const now2 = read8(config.file);
+    if (exactCodex.has(config.file) && now2 !== config.before) put3(config.file, config.before);
+    else if (config.before === null && now2 === "") put3(config.file, null);
+    if (config.before !== null && read8(config.file) === config.before + "\n") put3(config.file, config.before);
+    if (!config.hadBackup && config.before !== null && read8(config.file + ".bak-sk-menu") === config.before) rmSync19(config.file + ".bak-sk-menu");
+  }
+  for (const link2 of r2.links.filter((link3) => link3.owners.some((owner2) => keys.has(owner2)) && !link3.owners.some((owner2) => !keys.has(owner2))))
+    if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === r2.skillDir) rmSync19(link2.path);
+  const moves = r2.moves.filter((move) => !remaining.length || (move.profiles ?? [move.profile]).every((owner2) => keys.has(owner2)));
+  const retainedMoves = r2.moves.filter((move) => !moves.includes(move));
+  if (remaining.length) {
+    withManifestLock(manifestPath(), () => {
+      const after = edit2(read8(manifestPath()), ["agents"], profileManifest(remaining));
+      put3(manifestPath(), after);
+      const manifestFile = r2.files.find((file) => file.file === physical4(manifestPath()));
+      const patch = manifestFile?.patches?.find((item) => same3(item.path, ["agents"]));
+      if (patch) patch.value = profileManifest(remaining);
+      if (manifestFile) manifestFile.after = edit2(manifestFile.after, ["agents"], profileManifest(remaining));
+    });
+    r2.removedProfiles = [.../* @__PURE__ */ new Set([...r2.removedProfiles ?? [], ...removed.flatMap((target2) => [target2.id, profileKey(target2)])])];
+    r2.targets = remaining;
+    r2.names = [...new Set(remaining.map((target2) => target2.agent))];
+    r2.files = r2.files.filter((file) => !files4.includes(file));
+    for (const file of r2.files) file.owners = file.owners.filter((owner2) => !keys.has(owner2));
+    r2.hooks = r2.hooks.flatMap((target2) => keys.has(profileKey(target2)) ? remaining.filter((other) => hookId(other) === hookId(target2)).slice(0, 1) : [target2]);
+    r2.hooks = r2.hooks.filter((target2, index2, targets) => targets.findIndex((other) => hookId(other) === hookId(target2)) === index2);
+    r2.codexes = r2.codexes.filter((config) => !removedCodex.includes(config));
+    for (const config of r2.codexes) {
+      config.profiles = config.profiles.filter((owner2) => !keys.has(owner2));
+      config.profile = config.profiles[0];
+    }
+    r2.links = r2.links.filter((link2) => link2.owners.some((owner2) => !keys.has(owner2)));
+    for (const link2 of r2.links) link2.owners = link2.owners.filter((owner2) => !keys.has(owner2));
+    r2.moves = retainedMoves;
+    if (sync([]) !== 0) throw Error("Profile removed. Fix the remaining sync problem and rerun sk sync.");
+  } else if (r2.syncLock && read8(r2.syncLock.file) === r2.syncLock.after) put3(r2.syncLock.file, r2.syncLock.before);
+  restoreAdoptions(moves, { retainedMoves });
+  if (remaining.length) save(r2);
+  if (!remaining.length) removeSetupReceipt(receipt());
+  console.log("Restored setup-managed files. Restart open agent sessions.");
+  return 0;
+}
+async function setupWork(command3, args2, onInstalled) {
+  let o = options(args2);
+  const dry = !!o["dry-run"];
+  if (o.profile && command3 !== "uninstall") throw Error("--profile is used with sk uninstall");
+  if (command3 !== "setup" && Object.keys(o).some((key2) => key2 !== "dry-run" && key2 !== "resolve" && !(command3 === "uninstall" && key2 === "profile")))
+    throw Error("usage: sk " + command3 + " [--dry-run]" + (command3 === "uninstall" ? " [--profile name]" : ""));
+  let r2 = loadSetupReceipt(receipt());
+  if (r2 && r2.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
+  if (r2) r2 = normalizeReceipt(r2);
+  if (r2) assertWritableProfiles(r2.targets, [r2.manifest, ...r2.files.map((file) => file.file), ...r2.links.map((link2) => link2.path), ...r2.moves.flatMap((move) => [move.src, move.dest, move.backup])]);
+  const manifest = object3(read8(manifestPath()), manifestPath());
+  if (command3 === "update" && !r2) throw Error("Run sk setup first");
+  const fresh = command3 === "setup" && !r2;
+  if (fresh && !libraryChoice(o) && !existsSync33(manifestPath())) {
+    console.log(libraryChoices);
+    if ((!process.stdin.isTTY || !process.stdout.isTTY) && !dry && !o.yes) {
+      const agents2 = discoverAgents({ versions: false });
+      if (!agents2.some((agent) => agent.bin)) {
+        for (const agent of agents2) console.log(agent.agent + " was not found. Searched " + agent.searched.join(", "));
+        console.log("Install a supported agent, for example npm i -g @openai/codex, then run sk setup.");
       }
-      if (o.dir && !statSync18(resolve17(o.dir)).isDirectory()) throw Error("Source is not a directory");
+      return 2;
+    }
+  }
+  let targets;
+  let report2;
+  if (command3 !== "uninstall") {
+    const agents2 = discoverAgents({ versions: false });
+    if (fresh && process.stdin.isTTY && process.stdout.isTTY && !dry && !o.yes) {
+      const chosen = await chooseSetup({ agents: agents2, options: o, existing: existsSync33(manifestPath()) ? manifest : void 0, windowsProfiles: windowsProfilesInWsl() });
+      if (!chosen) return 0;
+      o = chosen;
+    }
+    if (fresh && !libraryChoice(o) && o.yes) o.empty = true;
+    if (o.dir) o.dir = tilde(o.dir);
+    if (o.repo) requireRepositoryGit();
+    if (o.dir && !statSync22(resolve25(o.dir)).isDirectory()) throw Error("Source is not a directory");
+    const savedSource = manifest.source || manifest.sources?.length ? manifestSources(manifest, library)[0] : null;
+    if (r2 && (o.dir || o.repo) && !savedSource) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+    if ((o.dir || o.repo) && savedSource) {
+      const equal = o.dir ? savedSource.dir && physical4(tilde(savedSource.dir)) === physical4(o.dir) : savedSource.repo === o.repo && (savedSource.ref ?? null) === (o.ref ?? null);
+      if (!equal) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+    }
+    const effectiveChoice = savedSource ? savedSource.dir ? { dir: tilde(savedSource.dir) } : { repo: savedSource.repo, ...savedSource.ref && { ref: savedSource.ref } } : r2?.choice;
+    targets = r2 && !o.agent ? r2.targets : selectedTargets(o, manifest, agents2);
+    assertWritableProfiles(targets, [manifestPath(), stateDir(), library]);
+    if (fresh || o.agent) {
+      const allTargets = [...r2?.targets ?? [], ...targets.filter((target2) => !(r2?.targets ?? []).some((old) => old.agent === target2.agent && old.dir === target2.dir))];
       const desired = {
         ...manifest,
         version: manifest.version ?? 1,
         skills: manifest.skills ?? {},
-        agents: manifest.agents ?? names,
+        agents: o.agent || allTargets.some((target2) => target2.id !== "default") || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target2) => target2.agent))],
         menu: true
       };
       if (o.dir || o.repo) {
-        if (manifest.source || manifest.sources)
-          throw Error("This manifest already has sources. Use sk init to edit them.");
-        desired.sources = [
-          {
-            name: "team",
-            ...o.dir ? { dir: resolve17(o.dir) } : { repo: o.repo, ...o.ref && { ref: o.ref } }
-          }
-        ];
+        if (!savedSource) desired.sources = [{ name: "team", ...o.dir ? { dir: resolve25(o.dir) } : { repo: o.repo, ...o.ref && { ref: o.ref } } }];
       }
-      const codexFile = join26(agentHomes().codex, "config.toml");
-      r2 = {
+      r2 ??= {
         installedAt: (/* @__PURE__ */ new Date()).toISOString(),
         manifest: manifestPath(),
-        names,
+        names: [],
+        targets: [],
         originalManifest: manifest,
-        hadSyncState: existsSync27(join26(stateDir(), "sync.json")),
-        previousLinks: JSON.parse(read8(join26(stateDir(), "sync.json")) ?? '{"links":[]}').links,
+        hadSyncState: existsSync33(join32(stateDir(), "sync.json")),
+        previousLinks: JSON.parse(read8(join32(stateDir(), "sync.json")) ?? '{"links":[]}').links,
         syncLock: { file: lockPath(manifestPath()), before: read8(lockPath(manifestPath())) },
-        files: prepareFiles(names, manifest, desired),
+        files: [],
         skillDir,
-        links: ownedLinks(names),
-        moves: o.adopt ? adoptions(names) : [],
-        hooks: names.filter((n3) => !existsSync27(hookReceipt(n3))),
-        codex: names.includes("codex") ? {
-          file: codexFile,
-          before: read8(codexFile),
-          hadBackup: existsSync27(codexFile + ".bak-sk-menu")
-        } : null
+        links: [],
+        moves: [],
+        hooks: [],
+        codexes: []
       };
+      addPlan(r2, targets, manifest, desired);
+      r2.choice ??= effectiveChoice ?? Object.fromEntries(["adopt", "empty", "dir", "repo", "ref"].filter((key2) => o[key2]).map((key2) => [key2, o[key2]]));
     }
-    if (r2.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
-    console.log("Set up " + r2.names.join(", ") + ". Library: " + (o.dir ?? o.repo ?? library));
-    for (const f of r2.files) console.log("  configure " + f.file);
-    for (const m2 of r2.moves) console.log("  adopt " + m2.src + " into " + m2.dest + " (backup " + m2.backup + ")");
-    if (dry) return 0;
-    if (!existsSync27(receipt2())) save(r2);
-    if (command3 === "update" && r2.skillDir !== skillDir) {
-      for (const f of r2.files.filter((f2) => f2.patches)) {
-        for (const p of f.patches) {
-          if (p.path.at(-1) !== "lib") continue;
-          const current2 = read8(f.file);
-          if (!same3(get(object2(current2, f.file), p.path), p.value)) throw Error("Registration changed: " + f.file);
-          const agent = p.path[0] === "mcp" ? "opencode" : "claude";
-          p.value = mcpRegistration(agent);
-          f.after = edit2(f.after, p.path, p.value);
-          put3(f.file, edit2(current2, p.path, p.value));
-        }
+    if (o.adopt) {
+      let plan2 = planAdoptions(targets, library, { resolve: o.resolve });
+      if (process.stdin.isTTY && process.stdout.isTTY && plan2.conflicts.length && !dry && !o.yes) {
+        const choices = await chooseAdoptionConflicts(plan2, { resolve: o.resolve });
+        if (!choices) return 0;
+        o.resolve = choices;
+        plan2 = planAdoptions(targets, library, { resolve: choices });
       }
-      for (const path of r2.links) if (entry2(path)?.isSymbolicLink() && readlinkSync3(path) === r2.skillDir) rmSync14(path);
+      for (const line of adoptionResolutionCommands(plan2, targets, o)) console.log(line);
+      for (const move of plan2.moves) if (!r2.moves.some((old) => old.src === move.src && old.digest === move.digest)) r2.moves.push(move);
+    }
+    report2 = (await Promise.resolve().then(() => (init_mcp_inventory(), mcp_inventory_exports))).discoveryReport({ project: false, versions: false });
+    console.log("Set up " + r2.targets.map(profileKey).join(", ") + ". Library: " + (o.dir ?? o.repo ?? effectiveChoice?.dir ?? effectiveChoice?.repo ?? library));
+    for (const file of r2.files) console.log("  configure " + file.file);
+    for (const move of r2.moves) console.log("  adopt " + move.src + " into " + move.dest + " (backup " + move.backup + ")");
+    if (dry) return 0;
+  }
+  if (command3 === "uninstall" && (dry || !r2)) return await uninstall(r2, o);
+  const lock = join32(stateDir(), "setup.lock");
+  mkdirSync22(stateDir(), { recursive: true, mode: 448 });
+  try {
+    writeFileSync17(lock, String(process.pid), { flag: "wx", mode: 384 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const pid = Number(read8(lock));
+    try {
+      if (!pid) throw Error();
+      process.kill(pid, 0);
+    } catch (problem) {
+      if (problem.code && problem.code !== "ESRCH") throw Error("Another setup holds " + lock);
+      rmSync19(lock, { force: true });
+      writeFileSync17(lock, String(process.pid), { flag: "wx", mode: 384 });
+    }
+    if (Number(read8(lock)) !== process.pid) throw Error("Another setup holds " + lock);
+  }
+  try {
+    if (command3 === "uninstall") return await uninstall(r2, o);
+    save(r2);
+    if (command3 === "update" && r2.skillDir !== skillDir) {
+      for (const file of r2.files.filter((file2) => file2.patches)) for (const patch of file.patches) {
+        if (patch.path.at(-1) !== "lib") continue;
+        const current2 = read8(file.file);
+        if (!same3(get(object3(current2, file.file), patch.path), patch.value)) throw Error("Registration changed: " + file.file);
+        const agent = patch.path[0] === "mcp" ? "opencode" : "claude";
+        patch.value = mcpRegistration(agent);
+        file.after = edit2(file.after, patch.path, patch.value);
+        put3(file.file, edit2(current2, patch.path, patch.value));
+      }
+      for (const link2 of r2.links) if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === r2.skillDir) rmSync19(link2.path);
       r2.skillDir = skillDir;
       save(r2);
     }
-    for (const n3 of r2.names) mkdirSync17(agentHomes()[n3], { recursive: true });
-    for (const m2 of r2.moves) moveSkill(m2);
-    changeSetupFiles(r2.files, (f) => {
-      if (read8(f.file) === f.before) put3(f.file, f.after);
+    for (const target2 of r2.targets) mkdirSync22(target2.dir, { recursive: true });
+    for (const move of r2.moves) moveSkill(move);
+    changeSetupFiles(r2.files, (file) => {
+      if (read8(file.file) === file.before) put3(file.file, file.after);
     });
-    for (const l of r2.links)
-      if (!entry2(l)) {
-        mkdirSync17(dirname15(l), { recursive: true });
-        symlinkSync3(skillDir, l, process.platform === "win32" ? "junction" : "dir");
-      }
-    if (installHooks(false, r2.names) !== 0 || sync([]) !== 0)
-      throw Error("Setup incomplete. Fix the reported problem and rerun sk setup.");
-    const currentLinks = JSON.parse(read8(join26(stateDir(), "sync.json")) ?? '{"links":[]}').links;
-    if (!r2.addedLinks) r2.addedLinks = currentLinks.filter((l) => !r2.previousLinks.some((old) => same3(old, l)));
-    if (!Object.hasOwn(r2.syncLock, "after")) r2.syncLock.after = read8(r2.syncLock.file);
-    if (r2.codex && !Object.hasOwn(r2.codex, "installed")) r2.codex.installed = read8(r2.codex.file);
+    for (const link2 of r2.links) if (!entry3(link2.path)) {
+      mkdirSync22(dirname21(link2.path), { recursive: true });
+      symlinkSync4(skillDir, link2.path, process.platform === "win32" ? "junction" : "dir");
+    }
+    if (installHooks(false, r2.targets) !== 0 || sync([]) !== 0) throw Error("Setup incomplete. Fix the reported problem and rerun sk setup.");
+    const currentLinks = JSON.parse(read8(join32(stateDir(), "sync.json")) ?? '{"links":[]}').links;
+    r2.addedLinks = currentLinks.filter((link2) => !r2.previousLinks.some((old) => same3(old, link2)));
+    r2.syncLock.after = read8(r2.syncLock.file);
+    for (const config of r2.codexes) config.installed = read8(config.file);
     save(r2);
+    printSetupCommand({ ...r2.choice, ...o, agent: r2.targets.map(profileKey).join(",") });
+    const nextCommand = summarizeSources(report2, { targets: r2.targets, hint: false });
     if (r2.names.includes("codex")) console.log("Open /hooks in Codex and trust the sk hooks.");
     if (r2.names.includes("cursor")) console.log("Trust your workspace in Cursor.");
+    if (command3 === "setup") await onInstalled?.();
     console.log("Restart open agent sessions. Run sk doctor after using a library skill.");
+    if (nextCommand) console.log(nextCommand);
     return 0;
   } finally {
-    if (!dry) rmSync14(lock, { force: true });
+    rmSync19(lock, { force: true });
   }
 }
-var cli, skillDir, receipt2, read8, entry2, same3, save, tested, get, edit2;
+async function setup(command3, args2, onInstalled) {
+  try {
+    return await setupWork(command3, args2, onInstalled);
+  } catch (error) {
+    if (error instanceof SetupCancelled) return 0;
+    throw error;
+  }
+}
+var cli, skillDir, receipt, read8, entry3, same3, save, tested, get, edit2, profileKey, libraryChoice, libraryChoices;
 var init_setup = __esm({
   "src/setup.mjs"() {
     "use strict";
     init_distribution();
-    init_main();
-    init_launch();
+    init_main2();
     init_paths();
+    init_profiles();
+    init_setup_adoption();
+    init_setup_picker();
+    init_setup_receipt();
+    init_source();
     init_manifest_file();
+    init_manifest_data();
     init_library();
     init_hook_install();
     init_sync();
@@ -13374,12 +15154,12 @@ var init_setup = __esm({
     init_workflow_menus();
     init_sources();
     cli = cliPath;
-    skillDir = dirname15(dirname15(cli));
-    receipt2 = () => join26(stateDir(), "setup.json");
-    read8 = (file) => existsSync27(file) ? readFileSync27(file, "utf8") : null;
-    entry2 = (file) => lstatSync6(file, { throwIfNoEntry: false });
+    skillDir = dirname21(dirname21(cli));
+    receipt = () => join32(stateDir(), "setup.json");
+    read8 = (file) => existsSync33(file) ? readFileSync33(file, "utf8") : null;
+    entry3 = (file) => lstatSync11(file, { throwIfNoEntry: false });
     same3 = (a2, b) => JSON.stringify(a2) === JSON.stringify(b);
-    save = (r2) => put3(receipt2(), JSON.stringify(r2));
+    save = (r2) => saveSetupReceipt(receipt(), r2);
     tested = {
       claude: "2.1.332",
       codex: "0.172.0",
@@ -13393,6 +15173,9 @@ var init_setup = __esm({
         formattingOptions: { insertSpaces: true, tabSize: 2 }
       })
     );
+    profileKey = (target2) => target2.agent + "@" + target2.id;
+    libraryChoice = (o) => o.adopt || o.empty || o.dir || o.repo;
+    libraryChoices = "Library choices: adopt existing skills (--adopt), use a repository (--repo URL) or folder (--dir PATH), or start empty (--empty). Pass --yes to accept the defaults.";
   }
 });
 
@@ -13403,8 +15186,8 @@ __export(doctor_exports, {
 });
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync28, readFileSync as readFileSync28 } from "node:fs";
-import { join as join27 } from "node:path";
+import { existsSync as existsSync34, readFileSync as readFileSync34 } from "node:fs";
+import { join as join33 } from "node:path";
 import { createInterface as createInterface5 } from "node:readline";
 async function native(bin, args2, conversation, env4 = process.env) {
   const child = spawn3(bin, args2, { env: env4, stdio: ["pipe", "pipe", "ignore"] });
@@ -13476,7 +15259,7 @@ async function openCodeCommands(bin, expected) {
       for (let attempt = 0; attempt < 8; attempt++) {
         const list2 = await api("command.list");
         if (list2.includes(JSON.stringify(expected)) || attempt === 7) return list2;
-        await new Promise((resolve19) => setTimeout(resolve19, 250));
+        await new Promise((resolve27) => setTimeout(resolve27, 250));
       }
     }
     throw Error("OpenCode did not start");
@@ -13557,7 +15340,7 @@ async function menu(agent, bin, s, rows2) {
     }
     return { ok: found, detail: "OpenCode command.list" };
   }
-  const installed2 = existsSync28(join27(agentHomes().cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
+  const installed2 = existsSync34(join33(agentHomes().cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
   const observed = rows2.some((r2) => r2.event === "skill" && r2.skill === s.name && r2.via === "slash");
   return {
     ok: installed2 && observed,
@@ -13567,15 +15350,33 @@ async function menu(agent, bin, s, rows2) {
 async function doctor(args2) {
   const flags2 = [...args2], json = flags2.includes("--json");
   if (json) flags2.splice(flags2.indexOf("--json"), 1);
+  const discover2 = flags2.includes("--discover");
+  if (discover2) flags2.splice(flags2.indexOf("--discover"), 1);
   const name = flags2.length === 2 && flags2[0] === "--skill" ? flags2[1] : void 0;
-  if (flags2.length && !name) throw Error("usage: sk doctor [--skill name] [--json]");
-  const receipt3 = join27(stateDir(), "setup.json");
-  const since = existsSync28(receipt3) ? JSON.parse(readFileSync28(receipt3, "utf8")).installedAt : null;
+  if (flags2.length && !name || discover2 && name) throw Error("usage: sk doctor [--discover | --skill name] [--json]");
+  if (discover2 || !name && !detected(false).length) {
+    const report2 = discoveryReport();
+    if (json) console.log(JSON.stringify(report2, null, 2));
+    else {
+      for (const agent of report2.agents) {
+        console.log(agent.bin ? agent.agent + " " + agent.bin.path + (agent.bin.onPath ? "" : " (off PATH)") : agent.agent + " was not found. Searched " + agent.searched.join(", "));
+        for (const profile of agent.profiles) console.log("  " + profile.id + " " + profile.dir + " (" + (agent.bin ? profile.tier : "config only") + ")");
+      }
+      if (!report2.agents.some((agent) => agent.bin)) console.log("Install a supported agent, for example npm i -g @openai/codex, then run sk setup.");
+      console.log("mcporter " + report2.mcporter.state + ": " + report2.mcporter.reason);
+      for (const server of report2.mcp) console.log(server.name + " " + server.defs.map((def) => def.registration + ":" + server.name).join(", ") + (server.conflict ? " (conflicting definitions)" : ""));
+      for (const profile of report2.windowsProfiles) console.log(profile.dir + ": " + profile.reason + " (read-only)");
+      for (const warning of report2.warnings) console.log(warning.file + ": " + warning.problem);
+    }
+    return discover2 ? 0 : 1;
+  }
+  const receipt2 = join33(stateDir(), "setup.json");
+  const since = existsSync34(receipt2) ? JSON.parse(readFileSync34(receipt2, "utf8")).installedAt : null;
   const all = catalog(), s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
   const { rows: rows2 } = await readUsage(void 0, new Date(Date.now() - 864e5));
   const reports = await Promise.all(
-    detected().map(async ({ agent, bin, version: version2 }) => {
+    detected().map(async ({ agent, bin, version: version3 }) => {
       const events2 = rows2.filter(
         (r2) => r2.agent === agent && (!since || Date.parse(r2.ts) >= Date.parse(since)) && Date.now() - Date.parse(r2.ts) < 864e5 && r2.session
       );
@@ -13590,8 +15391,8 @@ async function doctor(args2) {
       ).filter((r2) => r2.event === "session-start" || r2.event === "skill").at(-1);
       return {
         agent,
-        version: version2,
-        tested: tested[agent] === version2,
+        version: version3,
+        tested: tested[agent] === version3,
         skill: s?.id ?? null,
         menu: route,
         hook: { ok: !!hook2, lastEvent: hook2?.ts ?? null },
@@ -13615,30 +15416,32 @@ var init_doctor = __esm({
     init_sources();
     init_menu();
     init_stats();
+    init_mcp_inventory();
   }
 });
 
 // src/cli.mjs
 var cli_exports = {};
-import { spawnSync as spawnSync13 } from "node:child_process";
+import { spawnSync as spawnSync15 } from "node:child_process";
 import {
-  cpSync as cpSync3,
-  existsSync as existsSync29,
-  rmSync as rmSync15,
-  statSync as statSync19,
-  mkdirSync as mkdirSync18,
-  mkdtempSync as mkdtempSync4,
-  readdirSync as readdirSync12,
-  readFileSync as readFileSync29,
-  renameSync as renameSync12,
-  writeFileSync as writeFileSync15
+  cpSync as cpSync4,
+  existsSync as existsSync35,
+  rmSync as rmSync20,
+  statSync as statSync23,
+  mkdirSync as mkdirSync23,
+  mkdtempSync as mkdtempSync6,
+  readdirSync as readdirSync15,
+  readFileSync as readFileSync35,
+  renameSync as renameSync15,
+  writeFileSync as writeFileSync18
 } from "node:fs";
-import { homedir as homedir9, tmpdir as tmpdir2 } from "node:os";
-import { join as join28, relative as relative8, resolve as resolve18, sep as sep5 } from "node:path";
-function fail3(message) {
+import { homedir as homedir13, tmpdir as tmpdir4 } from "node:os";
+import { join as join34, relative as relative13, resolve as resolve26, sep as sep6 } from "node:path";
+import { stripVTControlCharacters as stripVTControlCharacters6 } from "node:util";
+function fail3(message, status = 2) {
   process.stderr.write(`sk: ${message}
 `);
-  process.exit(2);
+  process.exit(status);
 }
 function skills(...cliArgs) {
   return run2(cliArgs, {});
@@ -13649,57 +15452,90 @@ function finished(bin, result) {
   }
   return result.status ?? 1;
 }
+async function findResult(bin, result, words) {
+  const errors = result.stderr?.toString() ?? "";
+  const printed = result.stdout?.toString() ?? "";
+  const networkError = /\b(?:EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT)\b|fetch failed|network is unreachable/i;
+  let unreachable = result.error?.code === "ETIMEDOUT" || networkError.test(errors) || result.status !== 0 && networkError.test(printed);
+  if (!unreachable && result.status === 0 && /^No skills found for /m.test(stripVTControlCharacters6(printed))) {
+    const url = new URL("/api/search", process.env.SKILLS_API_URL || "https://skills.sh");
+    url.searchParams.set("q", words.join(" "));
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(Math.min(RUNNER_TIMEOUT, 5e3)) });
+      unreachable = !response.ok;
+      await response.body?.cancel();
+    } catch {
+      unreachable = true;
+    }
+  }
+  if (unreachable) {
+    console.error("sk: skills.sh unreachable");
+    return 0;
+  }
+  if (errors) process.stderr.write(errors);
+  const status = finished(bin, result);
+  if (out) save2(printed);
+  else process.stdout.write(printed);
+  return status;
+}
 function run2(cliArgs, { cwd, quiet }) {
   const [bin, pre] = {
     npx: ["npx", ["--yes"]],
     pnpm: ["pnpm", ["dlx"]],
     bun: ["bunx", []]
   }[runner] ?? fail3(`unknown runner ${runner}; use npx, pnpm or bun`);
-  const windows4 = process.platform === "win32";
+  const windows5 = process.platform === "win32";
   const argv3 = [...pre, SKILLS_CLI, ...cliArgs].map(
-    (a2) => windows4 && /\s/.test(a2) ? `"${a2}"` : a2
+    (a2) => windows5 && /\s/.test(a2) ? `"${a2}"` : a2
   );
   if (quiet) {
-    return finished(bin, spawnSync13(bin, argv3, { stdio: "ignore", shell: windows4, cwd, timeout: RUNNER_TIMEOUT }));
+    return finished(bin, spawnSync15(bin, argv3, { stdio: "ignore", shell: windows5, cwd, timeout: RUNNER_TIMEOUT }));
   }
-  if (!out) {
-    return finished(bin, spawnSync13(bin, argv3, { stdio: "inherit", shell: windows4, timeout: RUNNER_TIMEOUT }));
+  const search2 = cliArgs[0] === "find";
+  if (!out && !search2) {
+    return finished(bin, spawnSync15(bin, argv3, { stdio: "inherit", shell: windows5, timeout: RUNNER_TIMEOUT }));
   }
-  const result = spawnSync13(bin, argv3, {
-    stdio: ["ignore", "pipe", "inherit"],
-    shell: windows4,
+  const result = spawnSync15(bin, argv3, {
+    stdio: ["ignore", "pipe", search2 ? "pipe" : "inherit"],
+    shell: windows5,
     maxBuffer: 64 * 1024 * 1024,
     timeout: RUNNER_TIMEOUT
   });
+  if (search2) return findResult(bin, result, cliArgs.slice(1));
   const status = finished(bin, result);
   save2(result.stdout?.toString() ?? "");
   return status;
 }
 function save2(text2) {
-  const file = join28(mkdtempSync4(join28(tmpdir2(), "sk-")), "skill.txt");
-  writeFileSync15(file, text2);
+  const file = join34(mkdtempSync6(join34(tmpdir4(), "sk-")), "skill.txt");
+  writeFileSync18(file, text2);
   console.log(`Saved ${text2.split("\n").length} lines to ${file}. Read all of it before acting.`);
 }
 function use(target2, extra) {
   target2 = alias(target2);
   if (!target2) fail3("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const local = named2(target2) ?? (existsSync29(join28(resolve18(target2), "SKILL.md")) ? resolve18(target2) : void 0);
+  const dir = resolve26(target2.replace(/^~(?=$|[\/\\])/, homedir13()));
+  const fromLibrary = named2(target2);
+  if (fromLibrary && /^[\w.-]+\/[\w.-]+$/.test(target2) && !target2.startsWith(".")) {
+    console.error(`Using the library skill ${target2}. For the repository, use https://github.com/${target2}.`);
+  }
+  const local = fromLibrary ?? (existsSync35(join34(dir, "SKILL.md")) ? dir : void 0);
   if (local && extra.length === 0) return useLocal(local);
   if (local) return skills("use", local, ...extra);
   if (target2.includes("/")) return skills("use", target2, ...extra);
   fail3(`no skill named ${target2} in ${library} or .claude/skills; run: node sk.mjs find ${target2}`);
 }
 function useLocal(dir) {
-  const skillDir2 = join28(mkdtempSync4(join28(tmpdir2(), "skills-use-")), dir.split(sep5).filter(Boolean).at(-1));
-  cpSync3(dir, skillDir2, { recursive: true, dereference: true });
+  const skillDir2 = join34(mkdtempSync6(join34(tmpdir4(), "skills-use-")), dir.split(sep6).filter(Boolean).at(-1));
+  cpSync4(dir, skillDir2, { recursive: true, dereference: true });
   const parts = [
     "You are being given a Skill to execute for the user's next request.",
     "Use the following SKILL.md as your instructions:",
     `<SKILL.md>
-${readFileSync29(join28(skillDir2, "SKILL.md"), "utf8")}
+${readFileSync35(join34(skillDir2, "SKILL.md"), "utf8")}
 </SKILL.md>`
   ];
-  if (readdirSync12(skillDir2).some((n3) => n3 !== "SKILL.md")) {
+  if (readdirSync15(skillDir2).some((n3) => n3 !== "SKILL.md")) {
     parts.push(
       `Supporting files for this skill were downloaded to:
 ${skillDir2}
@@ -13725,64 +15561,64 @@ function named2(name) {
     fail3(`${hits.length} skills named ${name}: ${hits.map((s) => s.path).join(", ")}. Pick one by path`);
   }
   if (hits.length === 1) return hits[0].dir;
-  const dirs = [join28(process.cwd(), ".claude", "skills"), claudeSkills];
-  return dirs.map((d) => join28(d, name)).find((d) => existsSync29(join28(d, "SKILL.md")));
+  const dirs = [join34(process.cwd(), ".claude", "skills"), claudeSkills];
+  return dirs.map((d) => join34(d, name)).find((d) => existsSync35(join34(d, "SKILL.md")));
 }
 function remote(target2, extra) {
   const si = extra.indexOf("--skill");
   if (si !== -1) return { source: target2, skill: extra[si + 1] };
-  const at = target2.lastIndexOf("@");
-  if (at > 0 && !target2.slice(at).includes("/")) {
-    return { source: target2.slice(0, at), skill: target2.slice(at + 1) };
+  const at2 = target2.lastIndexOf("@");
+  if (at2 > 0 && !target2.slice(at2).includes("/")) {
+    return { source: target2.slice(0, at2), skill: target2.slice(at2 + 1) };
   }
   return { source: target2, skill: void 0 };
 }
 function resolveDir(target2, extra) {
-  if (existsSync29(join28(resolve18(target2), "SKILL.md"))) return resolve18(target2);
+  if (existsSync35(join34(resolve26(target2), "SKILL.md"))) return resolve26(target2);
   const local = named2(target2);
   if (local) return local;
   if (!target2.includes("/")) {
     fail3(`no skill named ${target2} in ${library} or .claude/skills; run: node sk.mjs find ${target2}`);
   }
   const { source, skill: skill2 } = remote(target2, extra);
-  const tmp = mkdtempSync4(join28(tmpdir2(), "sk-"));
+  const tmp = mkdtempSync6(join34(tmpdir4(), "sk-"));
   const pick = skill2 ? ["--skill", skill2] : [];
   const status = run2(["add", source, ...pick, "--copy", "-y", "-a", "claude-code"], {
     cwd: tmp,
     quiet: true
   });
-  const root = join28(tmp, ".claude", "skills");
-  const found = existsSync29(root) ? readdirSync12(root).filter((n3) => existsSync29(join28(root, n3, "SKILL.md"))) : [];
+  const root = join34(tmp, ".claude", "skills");
+  const found = existsSync35(root) ? readdirSync15(root).filter((n3) => existsSync35(join34(root, n3, "SKILL.md"))) : [];
   if (status !== 0 || found.length === 0) {
     fail3(`could not fetch ${skill2 ?? "a skill"} from ${source}; use: node sk.mjs use ${target2} ${extra.join(" ")} --out`);
   }
-  if (skill2) return join28(root, skill2);
+  if (skill2) return join34(root, skill2);
   if (found.length > 1) {
     fail3(`${source} has ${found.length} skills: ${found.join(", ")}. Pick one: ${source} --skill <name>`);
   }
-  return join28(root, found[0]);
+  return join34(root, found[0]);
 }
 function link(target2, extra) {
   target2 = alias(target2);
   if (!target2) fail3("link needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = resolveDir(target2, extra);
   const name = folderName(dir.split(/[\\/]/).pop());
-  const path = join28(claudeSkills, name);
-  if (existsSync29(path) && !isOurs(path)) {
+  const path = join34(claudeSkills, name);
+  if (existsSync35(path) && !isOurs(path)) {
     fail3(`${path} already exists; not replacing it. Load that one, or use: node sk.mjs use ${target2} --out`);
   }
-  mkdirSync18(claudeSkills, { recursive: true });
-  const staged2 = mkdtempSync4(join28(claudeSkills, `.${name}.sk-`));
-  writeFileSync15(join28(staged2, MARK3), JSON.stringify(owner(dir)));
-  cpSync3(dir, staged2, { recursive: true, dereference: true });
-  const skillFile = join28(staged2, "SKILL.md");
-  const text2 = readFileSync29(skillFile, "utf8");
+  mkdirSync23(claudeSkills, { recursive: true });
+  const staged2 = mkdtempSync6(join34(claudeSkills, `.${name}.sk-`));
+  writeFileSync18(join34(staged2, MARK3), JSON.stringify(owner(dir)));
+  cpSync4(dir, staged2, { recursive: true, dereference: true });
+  const skillFile = join34(staged2, "SKILL.md");
+  const text2 = readFileSync35(skillFile, "utf8");
   const invocable = modelInvocable(text2);
-  if (invocable !== text2) writeFileSync15(skillFile, invocable);
-  rmSync15(path, { recursive: true, force: true });
-  renameSync12(staged2, path);
+  if (invocable !== text2) writeFileSync18(skillFile, invocable);
+  rmSync20(path, { recursive: true, force: true });
+  renameSync15(staged2, path);
   const fetched = fetchedRoot(dir);
-  if (fetched) rmSync15(fetched, { recursive: true, force: true });
+  if (fetched) rmSync20(fetched, { recursive: true, force: true });
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2e3);
   console.log(`Linked ${name} from ${dir}`);
   if (invocable !== text2) console.log("Removed disable-model-invocation from the copy, so the Skill tool takes it");
@@ -13803,11 +15639,11 @@ function owner(source) {
   return { source, pid, session: process.env.CLAUDE_CODE_SESSION_ID };
 }
 function isOurs(path) {
-  return existsSync29(join28(path, MARK3));
+  return existsSync35(join34(path, MARK3));
 }
 function readMark2(path) {
   try {
-    return JSON.parse(readFileSync29(join28(path, MARK3), "utf8"));
+    return JSON.parse(readFileSync35(join34(path, MARK3), "utf8"));
   } catch {
     return {};
   }
@@ -13822,18 +15658,18 @@ function alive(pid) {
   }
 }
 function fetchedRoot(dir) {
-  const parts = relative8(tmpdir2(), dir).split(sep5);
+  const parts = relative13(tmpdir4(), dir).split(sep6);
   const fetched = parts.length === 4 && /^sk-/.test(parts[0]) && parts[1] === ".claude" && parts[2] === "skills";
-  return fetched ? join28(tmpdir2(), parts[0]) : void 0;
+  return fetched ? join34(tmpdir4(), parts[0]) : void 0;
 }
 function unlink(given) {
   if (!given) fail3("unlink needs a skill name");
-  const name = isOurs(join28(claudeSkills, given)) ? given : folderName(given);
-  const path = join28(claudeSkills, name);
+  const name = isOurs(join34(claudeSkills, given)) ? given : folderName(given);
+  const path = join34(claudeSkills, name);
   if (!isOurs(path)) fail3(`${path} was not made by sk link; leaving it alone`);
-  rmSync15(join28(path, "SKILL.md"), { force: true });
-  const rest2 = readdirSync12(path).filter((n3) => n3 !== MARK3);
-  if (rest2.length === 0) rmSync15(path, { recursive: true, force: true });
+  rmSync20(join34(path, "SKILL.md"), { force: true });
+  const rest2 = readdirSync15(path).filter((n3) => n3 !== MARK3);
+  if (rest2.length === 0) rmSync20(path, { recursive: true, force: true });
   console.log(`Unlinked ${name}`);
   if (rest2.length > 0) console.log(`Kept ${rest2.join(", ")} in ${path} for this session`);
   return 0;
@@ -13845,7 +15681,7 @@ function prune(flags2) {
   let ending;
   if (hook2) {
     try {
-      const event = JSON.parse(readFileSync29(0, "utf8"));
+      const event = JSON.parse(readFileSync35(0, "utf8"));
       if (event.hook_event_name === "SessionEnd") ending = event.session_id;
     } catch {
     }
@@ -13854,49 +15690,50 @@ function prune(flags2) {
   const hours = hi === -1 ? 1 : Number(flags2[hi + 1]);
   if (!Number.isFinite(hours) || hours < 0) fail3("--hours needs a number of hours, 0 or more");
   const dry = flags2.includes("--dry-run");
-  const tmp = tmpdir2();
+  const tmp = tmpdir4();
   const cutoff = Date.now() - hours * 36e5;
   const verb = dry ? "would remove" : "removed";
   let links = 0;
-  if (existsSync29(claudeSkills)) {
-    for (const entry3 of readdirSync12(claudeSkills)) {
-      const path = join28(claudeSkills, entry3);
+  if (existsSync35(claudeSkills)) {
+    for (const entry4 of readdirSync15(claudeSkills)) {
+      const path = join34(claudeSkills, entry4);
       if (!isOurs(path)) continue;
       const { pid, session } = readMark2(path);
       const ended = ending !== void 0 && session === ending;
-      if (!ended && (pid ? alive(pid) : statSync19(join28(path, MARK3)).mtimeMs > cutoff)) {
+      if (!ended && (pid ? alive(pid) : statSync23(join34(path, MARK3)).mtimeMs > cutoff)) {
         say(`kept ${path}${pid ? ` (session ${pid} running)` : ""}`);
         continue;
       }
-      if (!dry) rmSync15(path, { recursive: true, force: true });
+      if (!dry) rmSync20(path, { recursive: true, force: true });
       say(`${verb} ${path}`);
       links++;
     }
   }
   let dirs = 0;
-  for (const entry3 of ending === void 0 ? readdirSync12(tmp) : []) {
-    if (!/^(sk-|skills-use-)/.test(entry3)) continue;
-    const path = join28(tmp, entry3);
+  for (const entry4 of ending === void 0 ? readdirSync15(tmp) : []) {
+    if (!/^(sk-|skills-use-)/.test(entry4)) continue;
+    const path = join34(tmp, entry4);
     let st;
     try {
-      st = statSync19(path);
+      st = statSync23(path);
     } catch {
       continue;
     }
     if (!st.isDirectory() || st.mtimeMs > cutoff) continue;
-    if (!dry) rmSync15(path, { recursive: true, force: true });
+    if (!dry) rmSync20(path, { recursive: true, force: true });
     dirs++;
   }
   say(`${verb} ${dirs} temp folder(s) older than ${hours}h from ${tmp} and ${links} linked skill folder(s)`);
   return 0;
 }
-var args, forwarded, optionIndex, runner, ri, oi, out, command2, rest, claudeSkills, SKILLS_CLI, RUNNER_TIMEOUT, MARK3;
+var args, forwarded, optionIndex, runner, ri, oi, out, command2, rest, claudeSkills, help, fullHelp, SKILLS_CLI, RUNNER_TIMEOUT, MARK3;
 var init_cli = __esm({
   async "src/cli.mjs"() {
     "use strict";
     init_distribution();
     init_library();
     init_sources();
+    init_source();
     init_skill();
     init_mcp();
     init_sync();
@@ -13908,12 +15745,12 @@ var init_cli = __esm({
     init_lint();
     init_manifest();
     init_paths();
-    if (process.argv[2] in AGENTS2) await launch(process.argv[2], process.argv.slice(3));
+    if (Object.hasOwn(AGENTS2, process.argv[2])) await launch(process.argv[2], process.argv.slice(3));
     args = process.argv.slice(2);
     forwarded = args[0] === "run" || args[0] === "codemode" && args[1] === "run";
     optionIndex = (flag) => {
-      const at = args.indexOf(flag), end = forwarded ? args.indexOf("--") : -1;
-      return end >= 0 && at > end ? -1 : at;
+      const at2 = args.indexOf(flag), end = forwarded ? args.indexOf("--") : -1;
+      return end >= 0 && at2 > end ? -1 : at2;
     };
     runner = process.env.SK_RUNNER || "npx";
     ri = optionIndex("--runner");
@@ -13925,18 +15762,42 @@ var init_cli = __esm({
     out = oi !== -1;
     if (out) args.splice(oi, 1);
     [command2, ...rest] = args;
-    claudeSkills = join28(agentHomes().claude, "skills");
+    claudeSkills = join34(agentHomes().claude, "skills");
+    help = `Usage: sk <command> [arguments]
+
+  sk setup                 Connect a library to your agents
+  sk find <words>          Search for a skill
+  sk use <skill>           Load a skill for this request
+  sk add <skill>           Install a skill in your configured agents
+  sk codemode add <task>   Create or edit a saved task
+  sk run <task> [args]     Run a saved task
+
+Run sk help --all for the full command list.`;
+    fullHelp = `
+Library       init, sync, remove, outdated, index, skill write
+Installation  doctor, update, uninstall, service install|remove
+Agent launch  claude, codex, cursor, opencode
+Code Mode     codemode list|remove|clean|update|types|gen|run|apply, tool
+Usage         stats, telemetry
+Development   lint, eval
+Integration   hook, mcp, link, unlink, prune`;
     SKILLS_CLI = "skills@1.9.0";
     RUNNER_TIMEOUT = Number(process.env.SK_RUNNER_TIMEOUT) || 9e4;
     MARK3 = ".sk-link";
     switch (command2) {
+      case "help":
+      case "--help":
+      case "-h":
+        if (rest.length && !(rest.length === 1 && rest[0] === "--all")) fail3("usage: sk help [--all]");
+        console.log(help + (rest.includes("--all") ? "\n" + fullHelp : ""));
+        break;
       case "find": {
         try {
           const { search: search2 } = await Promise.resolve().then(() => (init_find(), find_exports));
           const { registry, words } = await search2(rest);
           if (registry) {
             console.log("\nRegistry (skills.sh):");
-            process.exitCode = skills("find", ...words);
+            process.exitCode = await skills("find", ...words);
           }
         } catch (e) {
           fail3(e.message);
@@ -13954,10 +15815,15 @@ var init_cli = __esm({
       case "index":
         process.exit(index(rest));
       case "init":
-        process.exit(init(rest));
+        try {
+          process.exitCode = init(rest);
+        } catch (error) {
+          fail3(error.message);
+        }
+        break;
       case "add": {
         if (rest.length === 1 && ["--help", "-h"].includes(rest[0])) {
-          console.log("sk add <skill>... [--from <source>] [--tier always-on|core|domain]\nsk add <invocation> [--tool [source:]server.tool] [--script file.ts] [--cli program args...]");
+          console.log("sk add <skill>... [--from <source>] [--tier always-on|core|domain]\nsk add <path|repo> [--skill <name>] [--as <name>] [--all-paths]\nsk add --update <name> [--force]\nsk add <invocation> [--tool [source:]server.tool] [--script file.ts] [--cli program args...]");
           break;
         }
         if (rest.some((arg) => ["--tool", "--script", "--cli"].includes(arg))) {
@@ -13965,8 +15831,20 @@ var init_cli = __esm({
           process.exitCode = await codeMode2("codemode", ["add", ...rest]);
           break;
         }
-        process.exit(add(rest));
+        try {
+          process.exitCode = await add(rest);
+        } catch (error) {
+          fail3(error.message, error instanceof Refusal ? 1 : 2);
+        }
+        break;
       }
+      case "outdated":
+        try {
+          process.exitCode = await outdated(rest);
+        } catch (error) {
+          fail3(error.message);
+        }
+        break;
       case "remove":
         process.exit(remove(rest));
       case "lint":
@@ -14002,12 +15880,12 @@ var init_cli = __esm({
           else if (command2 === "telemetry") process.exitCode = await (await Promise.resolve().then(() => (init_ship(), ship_exports))).telemetry(rest);
           else if (command2 === "service") process.exitCode = await (await Promise.resolve().then(() => (init_service(), service_exports))).service(rest);
           else {
-            process.exitCode = await (await Promise.resolve().then(() => (init_setup(), setup_exports))).setup(command2, rest);
-            if (command2 === "setup" && process.exitCode === 0 && !rest.includes("--dry-run")) {
+            const { setup: setup2 } = await Promise.resolve().then(() => (init_setup(), setup_exports));
+            process.exitCode = await setup2(command2, rest, async () => {
               const { codePolicies: codePolicies2 } = await Promise.resolve().then(() => (init_manifest_layers(), manifest_layers_exports));
               const { npmEntry: npmEntry2 } = await Promise.resolve().then(() => (init_npm_server(), npm_server_exports));
-              for (const p of codePolicies2().values()) if (p.npm) npmEntry2(p.npm);
-            }
+              for (const policy of codePolicies2().values()) if (policy.npm) npmEntry2(policy.npm);
+            });
           }
         } catch (error) {
           fail3(error.message);
@@ -14027,9 +15905,8 @@ var init_cli = __esm({
         mcp(rest);
         break;
       default:
-        fail3(
-          "usage: sk setup [--adopt | --empty | --dir PATH | --repo URL] [--dry-run] | doctor [--json] | update | uninstall | service install|remove | telemetry login [service] | find <words...> | use|link <name | owner/repo@skill | url --skill <name>> [--out] [--runner npx|pnpm|bun] | unlink <name> | prune [--hours N] [--dry-run] [--hook] | index [--check] | claude|codex|opencode|cursor [args...] | init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks] | add <name>... [--tier T] [--from <source>] | add <name> --tool [server.tool] | remove <name>... | sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook] | lint [<folder or name>...] [--all] [--json] [--strict] | eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] | tool --list [server] | tool server.tool [--args JSON] | run <task> [arguments...] | codemode add|remove|clean|update|gen|types|run|list|apply ... | stats [skill] [--day YYYY-MM-DD] [--json] | uninstall --hooks | hook claude|codex|cursor|opencode | mcp [--resources] [--text] [--http [host:]port] | skill write <folder> [--force]"
-        );
+        if (command2) fail3(`unknown command ${command2}. Run sk help --all for the command list.`);
+        fail3(help);
     }
   }
 });

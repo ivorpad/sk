@@ -1,36 +1,35 @@
-import { spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
-  accessSync,
-  constants,
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
-  rmdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, resolve, relative, isAbsolute } from "node:path";
+import { dirname, join, resolve, relative, isAbsolute } from "node:path";
 import { cliPath } from "./distribution.ts";
 import { parse, modify, applyEdits } from "jsonc-parser";
-import { AGENTS } from "./launch.mjs";
-import { agentHomes, stateDir, manifestPath } from "./paths.ts";
+import { agentHomes, agentTargets, stateDir, manifestPath } from "./paths.ts";
+import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
+import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.mjs";
+import { SetupCancelled, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.mjs";
+import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt } from "./setup-receipt.mjs";
+import { requireRepositoryGit } from "./source.mjs";
 import { withManifestLock } from "./manifest-file.ts";
+import { manifestSources } from "./manifest-data.ts";
 import { library } from "./library.ts";
 import { installHooks, hookReceipt } from "./hook-install.mjs";
 import { sync, lockPath } from "./sync.mjs";
 import { menus } from "./menu.ts";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
-import { catalog } from "./sources.mjs";
+import { catalog, tilde } from "./sources.mjs";
 
 const cli = cliPath;
 const skillDir = dirname(dirname(cli));
@@ -56,7 +55,7 @@ export function put(file, data) {
     rmSync(tmp, { force: true });
   }
 }
-const save = (r) => put(receipt(), JSON.stringify(r));
+const save = (r) => saveSetupReceipt(receipt(), r);
 export const tested = {
   claude: "2.1.332",
   codex: "0.172.0",
@@ -64,37 +63,11 @@ export const tested = {
   opencode: "2.4.2",
 };
 export function detected(versions = true) {
-  const configured = JSON.parse(read(manifestPath()) ?? "{}");
-  return Object.entries(AGENTS).flatMap(([agent, defaultBin]) => {
-    const bin = configured.launch?.[agent] ?? defaultBin;
-    const paths =
-      bin.includes("/") || bin.includes("\\")
-        ? [bin]
-        : (process.env.PATH ?? "")
-            .split(delimiter)
-            .flatMap((dir) =>
-              (process.platform === "win32" ? ["", ".exe", ".cmd"] : [""]).map((ext) => join(dir, bin + ext)),
-            );
-    if (
-      !paths.some((file) => {
-        try {
-          accessSync(file, constants.X_OK);
-          return statSync(file).isFile();
-        } catch {
-          return false;
-        }
-      })
-    )
-      return [];
-    if (!versions) return [{ agent, bin }];
-    const p = spawnSync(bin, ["--version"], {
-      encoding: "utf8",
-      timeout: 7000,
-    });
-    const version = p.stdout?.match(/\d[\w.-]*/)?.[0];
-    return p.status === 0 && version ? [{ agent, bin, version }] : [];
-  });
+  return discoverAgents({ versions }).flatMap(({ agent, bin }) => bin
+    ? [{ agent, bin: bin.path, version: bin.version ?? undefined }]
+    : []);
 }
+
 function object(text, file) {
   const errors = [];
   const value = parse(text ?? "{}", errors, { allowTrailingComma: true });
@@ -110,16 +83,17 @@ const edit = (text, path, value) =>
       formattingOptions: { insertSpaces: true, tabSize: 2 },
     }),
   );
-export function configFiles() {
-  const homes = agentHomes();
+export function configFiles(target) {
+  const homes = agentHomes(target);
   return {
-    claude: join(process.env.CLAUDE_CONFIG_DIR ? homes.claude : homedir(), ".claude.json"),
+    claude: join(physical(homes.claude) === physical(join(homedir(), ".claude")) ? homedir() : homes.claude, ".claude.json"),
     opencode:
-      process.env.OPENCODE_CONFIG ??
-      ["opencode.jsonc", "opencode.json"].map((n) => join(homes.opencode, n)).find(existsSync) ??
+      ((!target || resolve(target.dir) === resolve(agentHomes().opencode)) && process.env.OPENCODE_CONFIG) ||
+      ["opencode.jsonc", "opencode.json"].map((n) => join(homes.opencode, n)).find(existsSync) ||
       join(homes.opencode, "opencode.json"),
   };
 }
+
 export function mcpRegistration(agent) {
   const env = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
   return agent === "claude"
@@ -131,150 +105,64 @@ export function mcpRegistration(agent) {
         enabled: true,
       };
 }
-function treeDigest(dir) {
-  const hash = createHash("sha256");
-  function visit(path, rel) {
-    const st = lstatSync(path);
-    hash.update(JSON.stringify([rel, st.mode & 0o777, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
-    if (st.isDirectory()) for (const n of readdirSync(path).sort()) visit(join(path, n), join(rel, n));
-    else if (st.isSymbolicLink()) hash.update(readlinkSync(path));
-    else if (st.isFile()) hash.update(createHash("sha256").update(readFileSync(path)).digest());
-    else throw Error("Unsupported file in skill: " + path);
-  }
-  visit(dir, ".");
-  return hash.digest("hex");
+
+const profileKey = (target) => target.agent + "@" + target.id;
+function physical(file) {
+  const path = resolve(file);
+  let parent = path;
+  while (!existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
+  return join(realpathSync(parent), relative(parent, path));
 }
-function adoptions(names) {
-  const byName = new Map(),
-    moves = [];
-  const h = agentHomes();
-  const roots = new Set(
-    [...names, "shared"]
-      .map((a) => join(h[a], "skills"))
-      .filter(existsSync)
-      .map((p) => realpathSync(p)),
-  );
-  for (const root of roots)
-    for (const n of readdirSync(root)) {
-      const src = join(root, n);
-      if (n === "sk" || n.startsWith(".") || !existsSync(join(src, "SKILL.md"))) continue;
-      if (entry(src).isSymbolicLink()) {
-        console.log("Existing linked skill kept at " + src);
-        continue;
-      }
-      const dest = join(library, n);
-      if (src === dest || (existsSync(dest) && realpathSync(dest) === realpathSync(src))) continue;
-      const inside = relative(src, resolve(dest));
-      if (!inside.startsWith("..") && !isAbsolute(inside)) throw Error("Library is inside " + src);
-      const digest = treeDigest(src);
-      if ((byName.has(n) && byName.get(n) !== digest) || (entry(dest) && treeDigest(dest) !== digest))
-        throw Error("Different copies of " + n + " need separate names before adoption");
-      byName.set(n, digest);
-      moves.push({
-        src,
-        dest,
-        digest,
-        keep: !!entry(dest),
-        backup: join(dirname(root), ".sk-adopt-" + randomUUID(), n),
-      });
-    }
-  return moves;
+function profileManifest(targets) {
+  const agents = {};
+  for (const { agent, id, dir } of targets) (agents[agent] ??= {})[id] = dir;
+  return agents;
 }
-function moveSkill(m) {
-  if (entry(m.backup)) return;
-  if (!entry(m.src) || treeDigest(m.src) !== m.digest) throw Error("Skill changed before adoption: " + m.src);
-  if (!entry(m.dest)) {
-    mkdirSync(dirname(m.dest), { recursive: true });
-    const stage = m.dest + ".sk-" + randomUUID();
-    try {
-      cpSync(m.src, stage, { recursive: true, verbatimSymlinks: true });
-      if (treeDigest(stage) !== m.digest) throw Error("Copy verification failed: " + m.src);
-      renameSync(stage, m.dest);
-    } finally {
-      rmSync(stage, { recursive: true, force: true });
-    }
-  }
-  if (treeDigest(m.dest) !== m.digest) throw Error("Library copy changed: " + m.dest);
-  mkdirSync(dirname(m.backup), { recursive: true, mode: 0o700 });
-  renameSync(m.src, m.backup);
-}
-function undoMove(m) {
-  if (!entry(m.backup)) return;
-  if (entry(m.src)) throw Error("Restore destination already exists: " + m.src);
-  renameSync(m.backup, m.src);
-  rmdirSync(dirname(m.backup));
-}
-function restoreAdoptions(moves) {
-  for (const move of moves) undoMove(move);
-  // Several harnesses can share one library copy. Finish every restore before cleaning it up.
-  for (const [dest, owners] of Map.groupBy(moves, (move) => move.dest)) {
-    const libraryCopy = entry(dest);
-    if (!libraryCopy) continue;
-    const { digest } = owners[0];
-    if (libraryCopy.isDirectory() && !owners.some((move) => move.keep) && treeDigest(dest) === digest) {
-      const restored = owners.some(({ src }) => {
-        const copy = entry(src);
-        return copy?.isDirectory() && (copy.dev !== libraryCopy.dev || copy.ino !== libraryCopy.ino)
-          && treeDigest(src) === digest;
-      });
-      if (restored) {
-        rmSync(dest, { recursive: true });
-        continue;
-      }
-    }
-    console.log("Kept adopted skill at " + dest);
-  }
-}
-function prepareFiles(names, manifest, desired) {
+function prepareFiles(targets, manifest, desired) {
   const files = [];
-  function json(file, patches, owned = false) {
-    const before = read(file),
-      original = object(before, file);
+  function json(file, patches, owners = []) {
+    file = physical(file);
+    const existing = files.find((item) => item.file === file);
+    if (existing) {
+      existing.owners = [...new Set([...existing.owners, ...owners])];
+      return;
+    }
+    const before = read(file), original = object(before, file);
     let after = before;
     for (const { path, value } of patches) {
       if (same(get(original, path), value)) continue;
-      if (!owned && get(original, path) !== undefined)
+      if (owners.length && get(original, path) !== undefined)
         throw Error("Existing registration at " + file + " (" + path.join(".") + ")");
       after = edit(after, path, value);
     }
-    if (before !== after) files.push({ file, before, after, patches });
+    if (before !== after || owners.length) files.push({ file, before, after, patches, owners });
   }
-  const mFile = manifestPath();
-  json(
-    mFile,
-    Object.entries(desired)
-      .filter(([k, v]) => !same(manifest[k], v))
-      .map(([k, value]) => ({ path: [k], value })),
-    true,
-  );
-  const h = agentHomes(),
-    configs = configFiles();
-  for (const agent of names.filter((a) => configs[a]))
-    json(configs[agent], [
-      {
-        path:
-          agent === "claude"
-            ? ["mcpServers", "lib"]
-            : object(read(configs[agent]), configs[agent]).mcp?.servers
-              ? ["mcp", "servers", "lib"]
-              : ["mcp", "lib"],
-        value: mcpRegistration(agent),
-      },
-    ]);
-  if (names.includes("codex")) {
-    const file = join(h.codex, "AGENTS.md"),
-      before = read(file);
-    const line = "For a request to find or use a skill, read " + join(h.codex, "skills", "sk", "SKILL.md") + ".";
+  json(manifestPath(), Object.entries(desired)
+    .filter(([key, value]) => !same(manifest[key], value))
+    .map(([key, value]) => ({ path: [key], value })));
+  for (const target of targets) {
+    const { agent, dir } = target, owner = profileKey(target), configs = configFiles(target);
+    if (configs[agent]) json(configs[agent], [{
+      path: agent === "claude" ? ["mcpServers", "lib"]
+        : object(read(configs[agent]), configs[agent]).mcp?.servers ? ["mcp", "servers", "lib"] : ["mcp", "lib"],
+      value: mcpRegistration(agent),
+    }], [owner]);
+    if (agent !== "codex") continue;
+    const file = physical(join(dir, "AGENTS.md")), before = read(file);
+    const existing = files.find((item) => item.file === file);
+    if (existing) { existing.owners.push(owner); continue; }
+    const line = "For a request to find or use a skill, read " + join(dir, "skills", "sk", "SKILL.md") + ".";
     if (!before?.includes(line)) {
       const block = (before && !before.endsWith("\n") ? "\n" : "") + line + "\n";
-      files.push({ file, before, after: (before ?? "") + block, block });
+      files.push({ file, before, after: (before ?? "") + block, block, owners: [owner] });
     }
   }
   return files;
 }
+
 function changeSetupFiles(files, change) {
   for (const f of files) {
-    if (f.file === manifestPath()) withManifestLock(f.file, () => change(f));
+    if (f.file === physical(manifestPath())) withManifestLock(f.file, () => change(f));
     else change(f);
   }
 }
@@ -305,210 +193,345 @@ function undoFile(f) {
   }
   if (edited !== now) put(f.file, f.before === null && !Object.keys(object(edited, f.file)).length ? null : edited);
 }
-function ownedLinks(names) {
-  const homes = agentHomes(),
-    paths = new Set();
-  for (const name of names) {
-    const path = join(homes[name], "skills", "sk");
+function ownedLinks(targets) {
+  const links = [];
+  for (const target of targets) {
+    const path = join(target.dir, "skills", "sk");
     if (entry(path)) continue;
-    if (name === "claude" && (read(join(homes.claude, "plugins", "installed_plugins.json")) ?? "").includes('"sk@sk"'))
-      continue;
-    paths.add(path);
+    if (target.agent === "claude" && (read(join(target.dir, "plugins", "installed_plugins.json")) ?? "").includes('"sk@sk"')) continue;
+    const previous = links.find((link) => physical(dirname(link.path)) === physical(dirname(path)));
+    if (previous) previous.owners.push(profileKey(target));
+    else links.push({ path, owners: [profileKey(target)] });
   }
-  return [...paths];
+  return links;
 }
 function options(args) {
-  const o = {};
-  for (let i = 0; i < args.length; i++) {
-    const key = args[i];
-    if (["--dir", "--repo", "--ref"].includes(key) && args[i + 1] && !args[i + 1].startsWith("--"))
-      o[key.slice(2)] = args[++i];
-    else if (["--adopt", "--empty", "--dry-run"].includes(key)) o[key.slice(2)] = true;
-    else throw Error("usage: sk setup [--adopt | --empty | --dir folder | --repo url [--ref ref]] [--dry-run]");
+  const result = { resolve: new Map() };
+  for (let index = 0; index < args.length; index++) {
+    const key = args[index];
+    if (["--dir", "--repo", "--ref", "--agent", "--profile", "--resolve"].includes(key)) {
+      const value = args[++index];
+      if (!value || value.startsWith("--")) throw Error(key + " requires a value");
+      if (key === "--resolve") {
+        const [name, choice, ...rest] = value.split("=");
+        if (!name || rest.length || !["newest", "both", "skip"].includes(choice))
+          throw Error("--resolve expects skill=newest|both|skip");
+        result.resolve.set(name, choice);
+      } else result[key.slice(2)] = value;
+    } else if (["--adopt", "--empty", "--dry-run", "--yes"].includes(key)) result[key.slice(2)] = true;
+    else throw Error("usage: sk setup [--agent agent@profile,...] [--adopt | --empty | --dir PATH | --repo URL [--ref REF]] [--yes] [--dry-run]");
   }
-  if ([o.adopt, o.empty, o.dir, o.repo].filter(Boolean).length > 1 || (o.ref && !o.repo))
+  if ([result.adopt, result.empty, result.dir, result.repo].filter(Boolean).length > 1 || result.ref && !result.repo)
     throw Error("Choose one library source");
-  return o;
+  if (result.resolve.size && !result.adopt) throw Error("--resolve requires --adopt");
+  return result;
 }
-export async function setup(command, args) {
-  const o = options(args),
-    dry = o["dry-run"];
-  if (command !== "setup" && Object.keys(o).some((k) => k !== "dry-run"))
-    throw Error("usage: sk " + command + " [--dry-run]");
-  const lock = join(stateDir(), "setup.lock");
-  if (!dry) {
-    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      throw Error("Another setup holds " + lock);
+const libraryChoice = (o) => o.adopt || o.empty || o.dir || o.repo;
+const libraryChoices = "Library choices: adopt existing skills (--adopt), use a repository (--repo URL) or folder (--dir PATH), or start empty (--empty). Pass --yes to accept the defaults.";
+function selectedTargets(o, manifest, discovered) {
+  const all = discovered.flatMap((agent) => agent.profiles.map((profile) => ({ ...profile, installed: !!agent.bin })));
+  let selected;
+  if (o.agent) {
+    const selectors = Array.isArray(o.agent) ? o.agent : o.agent.split(",");
+    selected = selectors.map((selector) => {
+      if (selector.split("@").length > 2) throw Error("Invalid agent profile " + selector);
+      const [agent, id] = selector.split("@");
+      const match = id ? all.find((profile) => profile.agent === agent && profile.id === id)
+        : all.find((profile) => profile.agent === agent && resolve(profile.dir) === resolve(agentHomes()[agent] ?? "."));
+      if (!match) throw Error("Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", "));
+      if (match.readOnly) throw Error("Windows agents must be set up from Windows: " + selector);
+      return match;
+    });
+  } else if (manifest.agents) selected = agentTargets(manifest.agents);
+  else selected = all.filter((profile) => profile.installed && profile.ticked && !profile.readOnly);
+  if (!selected.length) {
+    const searched = discovered.map(({ agent, searched }) => agent + ": " + searched.join(", ")).join("\n");
+    throw Error("No installed harness found. Searched:\n" + searched + "\nInstall a supported agent, for example npm i -g @openai/codex, then run sk setup.");
+  }
+  return agentTargets(selected);
+}
+function assertWritableProfiles(targets, extra = []) {
+  const paths = [...extra];
+  for (const target of targets) {
+    paths.push(target.dir, configFiles(target)[target.agent], ...["skills", "commands", "settings.json", "hooks.json", "config.toml", "AGENTS.md", "plugins/sk-telemetry.js"].map(path => join(target.dir, path)));
+  }
+  const path = paths.find(path => path && isWindowsProfilePath(path));
+  if (path) throw Error("Windows agents must be set up from Windows: " + path);
+}
+function storedTargets(r) {
+  if (r.targets) return agentTargets(r.targets);
+  return agentTargets(r.names).map((target) => {
+    const hook = r.hooks?.find((item) => typeof item === "object" && item.agent === target.agent);
+    return hook ?? target;
+  });
+}
+function normalizeReceipt(r) {
+  r.targets = storedTargets(r);
+  r.names = [...new Set(r.targets.map((target) => target.agent))];
+  r.hooks = (r.hooks ?? []).map((hook) => typeof hook === "string" ? r.targets.find((target) => target.agent === hook) : hook).filter(Boolean);
+  r.codexes ??= r.codex ? [{ ...r.codex, profile: profileKey(r.targets.find((target) => target.agent === "codex")) }] : [];
+  for (const config of r.codexes) config.profiles ??= [config.profile];
+  r.links = (r.links ?? []).map((link) => typeof link === "string" ? {
+    path: link,
+    owners: r.targets.filter((target) => link === join(target.dir, "skills", "sk")).map(profileKey),
+  } : link);
+  for (const file of r.files) file.owners ??= r.targets.filter((target) => {
+    const config = configFiles(target)[target.agent];
+    return (config && physical(config) === file.file) || file.file === physical(join(target.dir, "AGENTS.md"));
+  }).map(profileKey);
+  return r;
+}
+function addPlan(r, targets, manifest, desired) {
+  const newTargets = targets.filter((target) => !r.targets.some((old) => old.agent === target.agent && old.dir === target.dir));
+  const files = prepareFiles(newTargets, manifest, desired);
+  for (const file of files) {
+    const saved = r.files.find((old) => old.file === file.file);
+    if (!saved) r.files.push(file);
+    else {
+      saved.owners = [...new Set([...saved.owners, ...file.owners])];
+      for (const patch of file.patches ?? []) {
+        const previous = saved.patches?.find((old) => same(old.path, patch.path));
+        if (previous) previous.value = patch.value;
+        else (saved.patches ??= []).push(patch);
+      }
+      for (const patch of file.patches ?? []) saved.after = edit(saved.after, patch.path, patch.value);
+      if (!file.patches && file.block && !saved.after?.includes(file.block)) saved.after = (saved.after ?? "") + file.block;
     }
   }
-  try {
-    let r = JSON.parse(read(receipt()) ?? "null");
-    if (r && r.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
-    if (command === "uninstall") {
-      if (existsSync(join(stateDir(), "service.json")))
-        (await import("./service.mjs")).service(["remove", ...(dry ? ["--dry-run"] : [])]);
-      if (!r) {
-        console.log("No sk setup receipt for this profile.");
-        return 0;
-      }
-      console.log("Restore " + r.files.map((f) => f.file).join(", "));
-      if (dry) return 0;
-      if (installHooks(true, r.hooks) !== 0) throw Error("Could not restore hooks");
-      const orig = object(
-        r.files.find((f) => f.file === manifestPath())?.before ?? JSON.stringify(r.originalManifest),
-        manifestPath(),
-      );
-      for (const link of r.addedLinks ?? []) {
-        if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === link.target) rmSync(link.path);
-      }
-      if (r.syncLock && read(r.syncLock.file) === r.syncLock.after) put(r.syncLock.file, r.syncLock.before);
-      const syncState = join(stateDir(), "sync.json");
-      if (existsSync(syncState) && r.addedLinks?.length) {
-        const state = JSON.parse(read(syncState));
-        state.links = state.links.filter((l) => !r.addedLinks.some((owned) => same(l, owned)));
-        put(syncState, !state.links.length && !r.hadSyncState ? null : JSON.stringify(state, null, 2) + "\n");
-      }
-      const exactCodex = r.codex && Object.hasOwn(r.codex, "installed") && read(r.codex.file) === r.codex.installed;
-      changeSetupFiles([...r.files].reverse(), undoFile);
-      applyWorkflowMenus(planWorkflowMenus(manifestPath(), undefined, true), false);
-      menus(orig, catalog(), {
-        dry: false,
-        unattended: false,
-        sourceRoot: library,
-      });
-      if (r.codex) {
-        const c = r.codex,
-          now = read(c.file);
-        if (exactCodex && now !== c.before) put(c.file, c.before);
-        else if (c.before === null && now === "") put(c.file, null);
-        if (c.before !== null && now === c.before + "\n") put(c.file, c.before);
-        if (!c.hadBackup && read(c.file + ".bak-sk-menu") === c.before && c.before !== null)
-          rmSync(c.file + ".bak-sk-menu");
-      }
-      for (const l of r.links) if (entry(l)?.isSymbolicLink() && readlinkSync(l) === r.skillDir) rmSync(l);
-      restoreAdoptions(r.moves);
-      rmSync(receipt());
-      console.log("Restored setup-managed files. Restart open agent sessions.");
+  for (const target of newTargets) {
+    const path = join(target.dir, "skills", "sk");
+    const previous = r.links.find((link) => join(physical(dirname(link.path)), "sk") === join(physical(dirname(path)), "sk"));
+    if (previous) previous.owners = [...new Set([...previous.owners, profileKey(target)])];
+  }
+  r.links.push(...ownedLinks(newTargets).filter((link) => !r.links.some((old) => join(physical(dirname(old.path)), "sk") === join(physical(dirname(link.path)), "sk"))));
+  r.hooks.push(...newTargets.filter((target) => !existsSync(hookReceipt(target.agent, target.dir))));
+  for (const target of newTargets.filter((target) => target.agent === "codex")) {
+    const file = physical(join(target.dir, "config.toml"));
+    const config = r.codexes.find(config => config.file === file);
+    if (config) config.profiles = [...new Set([...(config.profiles ?? [config.profile]), profileKey(target)])];
+    else r.codexes.push({ file, profile: profileKey(target), profiles: [profileKey(target)], before: read(file), hadBackup: existsSync(file + ".bak-sk-menu") });
+  }
+  r.targets.push(...newTargets);
+  r.names = [...new Set(r.targets.map((target) => target.agent))];
+}
+function underProfile(path, target) {
+  const rel = relative(target.dir, resolve(path));
+  return !rel.startsWith("..") && !isAbsolute(rel);
+}
+function removeTrackedLinks(r, removed, remaining) {
+  const chosen = (r.addedLinks ?? []).filter((link) => removed.some((target) => underProfile(link.path, target)) && !remaining.some((target) => underProfile(link.path, target)));
+  if (!remaining.length) chosen.push(...(r.addedLinks ?? []).filter((link) => !chosen.includes(link)));
+  for (const link of chosen) if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === link.target) rmSync(link.path);
+  const syncState = join(stateDir(), "sync.json");
+  if (existsSync(syncState) && chosen.length) {
+    const state = JSON.parse(read(syncState));
+    state.links = state.links.filter((link) => !chosen.some((owned) => same(link, owned)));
+    put(syncState, !state.links.length && !r.hadSyncState && !remaining.length ? null : JSON.stringify(state, null, 2) + "\n");
+  }
+  r.addedLinks = (r.addedLinks ?? []).filter((link) => !chosen.includes(link));
+}
+async function uninstall(r, o) {
+  if (!r) { console.log("No sk setup receipt for this profile."); return 0; }
+  const requested = o.profile?.split(",");
+  const removed = requested ? r.targets.filter((target) => requested.includes(target.id) || requested.includes(profileKey(target))) : r.targets;
+  if (requested && !removed.length) {
+    if (requested.every((name) => (r.removedProfiles ?? []).includes(name))) {
+      console.log("Profiles already restored: " + o.profile);
       return 0;
     }
-    if (!r) {
-      if (command === "update") throw Error("Run sk setup first");
-      const manifest = object(read(manifestPath()), manifestPath());
-      const names = detected(false)
-        .map((a) => a.agent)
-        .filter((a) => !manifest.agents || manifest.agents.includes(a));
-      if (!names.length) throw Error("No installed harness found on PATH");
-      if (!o.adopt && !o.empty && !o.dir && !o.repo && !existsSync(manifestPath())) {
-        console.log(
-          "Library choices: adopt existing skills (--adopt), use a repository (--repo URL) or folder (--dir PATH), or start empty (--empty).",
-        );
-        if (process.stdin.isTTY) {
-          const rl = (await import("node:readline/promises")).createInterface({
-            input: process.stdin,
-            output: process.stdout,
-          });
-          try {
-            const choice = (await rl.question("Library [empty/adopt/repo/directory]: ")).trim();
-            if (choice === "adopt") o.adopt = true;
-            else if (choice === "repo" || choice === "directory") {
-              const v = (await rl.question(choice + " path or URL: ")).trim();
-              if (!v) throw Error("Missing library location");
-              o[choice === "repo" ? "repo" : "dir"] = v;
-            } else if (choice && choice !== "empty") throw Error("Unknown library choice");
-          } finally {
-            rl.close();
-          }
-        }
+    throw Error("No configured profile matches " + o.profile);
+  }
+  const keys = new Set(removed.map(profileKey)), remaining = r.targets.filter((target) => !keys.has(profileKey(target)));
+  const files = r.files.filter((file) => file.owners.length ? file.owners.some((owner) => keys.has(owner)) && !file.owners.some((owner) => !keys.has(owner)) : !remaining.length);
+  console.log("Restore " + files.map((file) => file.file).join(", "));
+  if (o["dry-run"]) return 0;
+  if (!remaining.length && existsSync(join(stateDir(), "service.json"))) await (await import("./service.mjs")).service(["remove"]);
+  const hookId = target => hookReceipt(target.agent, target.dir);
+  const hooks = r.hooks.filter((target) => keys.has(profileKey(target)) && !remaining.some(other => hookId(other) === hookId(target)));
+  if (installHooks(true, hooks) !== 0) throw Error("Could not restore hooks");
+  const removedCodex = r.codexes.filter(config => config.profiles.every(owner => keys.has(owner)));
+  const exactCodex = new Set(removedCodex.filter((config) => Object.hasOwn(config, "installed") && read(config.file) === config.installed).map((config) => config.file));
+  removeTrackedLinks(r, removed, remaining);
+  applyWorkflowMenus(planWorkflowMenus(manifestPath(), removed, true), false);
+  menus({ ...r.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removed });
+  changeSetupFiles([...files].reverse(), undoFile);
+  for (const config of removedCodex) {
+    const now = read(config.file);
+    if (exactCodex.has(config.file) && now !== config.before) put(config.file, config.before);
+    else if (config.before === null && now === "") put(config.file, null);
+    if (config.before !== null && read(config.file) === config.before + "\n") put(config.file, config.before);
+    if (!config.hadBackup && config.before !== null && read(config.file + ".bak-sk-menu") === config.before) rmSync(config.file + ".bak-sk-menu");
+  }
+  for (const link of r.links.filter((link) => link.owners.some((owner) => keys.has(owner)) && !link.owners.some((owner) => !keys.has(owner))))
+    if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === r.skillDir) rmSync(link.path);
+  const moves = r.moves.filter((move) => !remaining.length || (move.profiles ?? [move.profile]).every((owner) => keys.has(owner)));
+  const retainedMoves = r.moves.filter((move) => !moves.includes(move));
+  if (remaining.length) {
+    withManifestLock(manifestPath(), () => {
+      const after = edit(read(manifestPath()), ["agents"], profileManifest(remaining));
+      put(manifestPath(), after);
+      const manifestFile = r.files.find((file) => file.file === physical(manifestPath()));
+      const patch = manifestFile?.patches?.find((item) => same(item.path, ["agents"]));
+      if (patch) patch.value = profileManifest(remaining);
+      if (manifestFile) manifestFile.after = edit(manifestFile.after, ["agents"], profileManifest(remaining));
+    });
+    r.removedProfiles = [...new Set([...(r.removedProfiles ?? []), ...removed.flatMap((target) => [target.id, profileKey(target)])])];
+    r.targets = remaining;
+    r.names = [...new Set(remaining.map((target) => target.agent))];
+    r.files = r.files.filter((file) => !files.includes(file));
+    for (const file of r.files) file.owners = file.owners.filter((owner) => !keys.has(owner));
+    r.hooks = r.hooks.flatMap((target) => keys.has(profileKey(target)) ? remaining.filter(other => hookId(other) === hookId(target)).slice(0, 1) : [target]);
+    r.hooks = r.hooks.filter((target, index, targets) => targets.findIndex(other => hookId(other) === hookId(target)) === index);
+    r.codexes = r.codexes.filter((config) => !removedCodex.includes(config));
+    for (const config of r.codexes) { config.profiles = config.profiles.filter(owner => !keys.has(owner)); config.profile = config.profiles[0]; }
+    r.links = r.links.filter((link) => link.owners.some((owner) => !keys.has(owner)));
+    for (const link of r.links) link.owners = link.owners.filter((owner) => !keys.has(owner));
+    r.moves = retainedMoves;
+    if (sync([]) !== 0) throw Error("Profile removed. Fix the remaining sync problem and rerun sk sync.");
+  } else if (r.syncLock && read(r.syncLock.file) === r.syncLock.after) put(r.syncLock.file, r.syncLock.before);
+  restoreAdoptions(moves, { retainedMoves });
+  if (remaining.length) save(r);
+  if (!remaining.length) removeSetupReceipt(receipt());
+  console.log("Restored setup-managed files. Restart open agent sessions.");
+  return 0;
+}
+async function setupWork(command, args, onInstalled) {
+  let o = options(args);
+  const dry = !!o["dry-run"];
+  if (o.profile && command !== "uninstall") throw Error("--profile is used with sk uninstall");
+  if (command !== "setup" && Object.keys(o).some((key) => key !== "dry-run" && key !== "resolve" && !(command === "uninstall" && key === "profile")))
+    throw Error("usage: sk " + command + " [--dry-run]" + (command === "uninstall" ? " [--profile name]" : ""));
+  let r = loadSetupReceipt(receipt());
+  if (r && r.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
+  if (r) r = normalizeReceipt(r);
+  if (r) assertWritableProfiles(r.targets, [r.manifest, ...r.files.map(file => file.file), ...r.links.map(link => link.path), ...r.moves.flatMap(move => [move.src, move.dest, move.backup])]);
+  const manifest = object(read(manifestPath()), manifestPath());
+  if (command === "update" && !r) throw Error("Run sk setup first");
+  const fresh = command === "setup" && !r;
+  if (fresh && !libraryChoice(o) && !existsSync(manifestPath())) {
+    console.log(libraryChoices);
+    if ((!process.stdin.isTTY || !process.stdout.isTTY) && !dry && !o.yes) {
+      const agents = discoverAgents({ versions: false });
+      if (!agents.some(agent => agent.bin)) {
+        for (const agent of agents) console.log(agent.agent + " was not found. Searched " + agent.searched.join(", "));
+        console.log("Install a supported agent, for example npm i -g @openai/codex, then run sk setup.");
       }
-      if (o.dir && !statSync(resolve(o.dir)).isDirectory()) throw Error("Source is not a directory");
-      const desired = {
-        ...manifest,
-        version: manifest.version ?? 1,
-        skills: manifest.skills ?? {},
-        agents: manifest.agents ?? names,
-        menu: true,
-      };
-      if (o.dir || o.repo) {
-        if (manifest.source || manifest.sources)
-          throw Error("This manifest already has sources. Use sk init to edit them.");
-        desired.sources = [
-          {
-            name: "team",
-            ...(o.dir ? { dir: resolve(o.dir) } : { repo: o.repo, ...(o.ref && { ref: o.ref }) }),
-          },
-        ];
-      }
-      const codexFile = join(agentHomes().codex, "config.toml");
-      r = {
-        installedAt: new Date().toISOString(),
-        manifest: manifestPath(),
-        names,
-        originalManifest: manifest,
-        hadSyncState: existsSync(join(stateDir(), "sync.json")),
-        previousLinks: JSON.parse(read(join(stateDir(), "sync.json")) ?? '{"links":[]}').links,
-        syncLock: { file: lockPath(manifestPath()), before: read(lockPath(manifestPath())) },
-        files: prepareFiles(names, manifest, desired),
-        skillDir,
-        links: ownedLinks(names),
-        moves: o.adopt ? adoptions(names) : [],
-        hooks: names.filter((n) => !existsSync(hookReceipt(n))),
-        codex: names.includes("codex")
-          ? {
-              file: codexFile,
-              before: read(codexFile),
-              hadBackup: existsSync(codexFile + ".bak-sk-menu"),
-            }
-          : null,
-      };
+      return 2;
     }
-    if (r.manifest !== manifestPath()) throw Error("This state directory belongs to another manifest");
-    console.log("Set up " + r.names.join(", ") + ". Library: " + (o.dir ?? o.repo ?? library));
-    for (const f of r.files) console.log("  configure " + f.file);
-    for (const m of r.moves) console.log("  adopt " + m.src + " into " + m.dest + " (backup " + m.backup + ")");
-    if (dry) return 0;
-    if (!existsSync(receipt())) save(r);
-    if (command === "update" && r.skillDir !== skillDir) {
-      for (const f of r.files.filter((f) => f.patches)) {
-        for (const p of f.patches) {
-          if (p.path.at(-1) !== "lib") continue;
-          const current = read(f.file);
-          if (!same(get(object(current, f.file), p.path), p.value)) throw Error("Registration changed: " + f.file);
-          const agent = p.path[0] === "mcp" ? "opencode" : "claude";
-          p.value = mcpRegistration(agent);
-          f.after = edit(f.after, p.path, p.value);
-          put(f.file, edit(current, p.path, p.value));
-        }
+  }
+  let targets;
+  let report;
+  if (command !== "uninstall") {
+    const agents = discoverAgents({ versions: false });
+    if (fresh && process.stdin.isTTY && process.stdout.isTTY && !dry && !o.yes) {
+      const chosen = await chooseSetup({ agents, options: o, existing: existsSync(manifestPath()) ? manifest : undefined, windowsProfiles: windowsProfilesInWsl() });
+      if (!chosen) return 0;
+      o = chosen;
+    }
+    if (fresh && !libraryChoice(o) && o.yes) o.empty = true;
+    if (o.dir) o.dir = tilde(o.dir);
+    if (o.repo) requireRepositoryGit();
+    if (o.dir && !statSync(resolve(o.dir)).isDirectory()) throw Error("Source is not a directory");
+    const savedSource = manifest.source || manifest.sources?.length ? manifestSources(manifest, library)[0] : null;
+    if (r && (o.dir || o.repo) && !savedSource) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+    if ((o.dir || o.repo) && savedSource) {
+      const equal = o.dir ? savedSource.dir && physical(tilde(savedSource.dir)) === physical(o.dir)
+        : savedSource.repo === o.repo && (savedSource.ref ?? null) === (o.ref ?? null);
+      if (!equal) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+    }
+    const effectiveChoice = savedSource ? savedSource.dir ? { dir: tilde(savedSource.dir) } : { repo: savedSource.repo, ...(savedSource.ref && { ref: savedSource.ref }) } : r?.choice;
+    targets = r && !o.agent ? r.targets : selectedTargets(o, manifest, agents);
+    assertWritableProfiles(targets, [manifestPath(), stateDir(), library]);
+    if (fresh || o.agent) {
+      const allTargets = [...(r?.targets ?? []), ...targets.filter((target) => !(r?.targets ?? []).some((old) => old.agent === target.agent && old.dir === target.dir))];
+      const desired = { ...manifest, version: manifest.version ?? 1, skills: manifest.skills ?? {},
+        agents: o.agent || allTargets.some((target) => target.id !== "default") || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target) => target.agent))], menu: true };
+      if (o.dir || o.repo) {
+        if (!savedSource) desired.sources = [{ name: "team", ...(o.dir ? { dir: resolve(o.dir) } : { repo: o.repo, ...(o.ref && { ref: o.ref }) }) }];
       }
-      for (const path of r.links) if (entry(path)?.isSymbolicLink() && readlinkSync(path) === r.skillDir) rmSync(path);
+      r ??= { installedAt: new Date().toISOString(), manifest: manifestPath(), names: [], targets: [], originalManifest: manifest,
+        hadSyncState: existsSync(join(stateDir(), "sync.json")), previousLinks: JSON.parse(read(join(stateDir(), "sync.json")) ?? '{"links":[]}').links,
+        syncLock: { file: lockPath(manifestPath()), before: read(lockPath(manifestPath())) }, files: [], skillDir, links: [], moves: [], hooks: [], codexes: [] };
+      addPlan(r, targets, manifest, desired);
+      r.choice ??= effectiveChoice ?? Object.fromEntries(["adopt", "empty", "dir", "repo", "ref"].filter((key) => o[key]).map((key) => [key, o[key]]));
+    }
+    if (o.adopt) {
+      let plan = planAdoptions(targets, library, { resolve: o.resolve });
+      if (process.stdin.isTTY && process.stdout.isTTY && plan.conflicts.length && !dry && !o.yes) {
+        const choices = await chooseAdoptionConflicts(plan, { resolve: o.resolve });
+        if (!choices) return 0;
+        o.resolve = choices;
+        plan = planAdoptions(targets, library, { resolve: choices });
+      }
+      for (const line of adoptionResolutionCommands(plan, targets, o)) console.log(line);
+      for (const move of plan.moves) if (!r.moves.some((old) => old.src === move.src && old.digest === move.digest)) r.moves.push(move);
+    }
+    report = (await import("./mcp-inventory.ts")).discoveryReport({ project: false, versions: false });
+    console.log("Set up " + r.targets.map(profileKey).join(", ") + ". Library: " + (o.dir ?? o.repo ?? effectiveChoice?.dir ?? effectiveChoice?.repo ?? library));
+    for (const file of r.files) console.log("  configure " + file.file);
+    for (const move of r.moves) console.log("  adopt " + move.src + " into " + move.dest + " (backup " + move.backup + ")");
+    if (dry) return 0;
+  }
+  if (command === "uninstall" && (dry || !r)) return await uninstall(r, o);
+  const lock = join(stateDir(), "setup.lock");
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); }
+  catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const pid = Number(read(lock));
+    try { if (!pid) throw Error(); process.kill(pid, 0); }
+    catch (problem) {
+      if (problem.code && problem.code !== "ESRCH") throw Error("Another setup holds " + lock);
+      rmSync(lock, { force: true });
+      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+    }
+    if (Number(read(lock)) !== process.pid) throw Error("Another setup holds " + lock);
+  }
+  try {
+    if (command === "uninstall") return await uninstall(r, o);
+    save(r);
+    if (command === "update" && r.skillDir !== skillDir) {
+      for (const file of r.files.filter((file) => file.patches)) for (const patch of file.patches) {
+        if (patch.path.at(-1) !== "lib") continue;
+        const current = read(file.file);
+        if (!same(get(object(current, file.file), patch.path), patch.value)) throw Error("Registration changed: " + file.file);
+        const agent = patch.path[0] === "mcp" ? "opencode" : "claude";
+        patch.value = mcpRegistration(agent);
+        file.after = edit(file.after, patch.path, patch.value);
+        put(file.file, edit(current, patch.path, patch.value));
+      }
+      for (const link of r.links) if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === r.skillDir) rmSync(link.path);
       r.skillDir = skillDir;
       save(r);
     }
-    for (const n of r.names) mkdirSync(agentHomes()[n], { recursive: true });
-    for (const m of r.moves) moveSkill(m);
-    changeSetupFiles(r.files, (f) => {
-      if (read(f.file) === f.before) put(f.file, f.after);
-    });
-    for (const l of r.links)
-      if (!entry(l)) {
-        mkdirSync(dirname(l), { recursive: true });
-        symlinkSync(skillDir, l, process.platform === "win32" ? "junction" : "dir");
-      }
-    if (installHooks(false, r.names) !== 0 || sync([]) !== 0)
-      throw Error("Setup incomplete. Fix the reported problem and rerun sk setup.");
+    for (const target of r.targets) mkdirSync(target.dir, { recursive: true });
+    for (const move of r.moves) moveSkill(move);
+    changeSetupFiles(r.files, (file) => { if (read(file.file) === file.before) put(file.file, file.after); });
+    for (const link of r.links) if (!entry(link.path)) {
+      mkdirSync(dirname(link.path), { recursive: true });
+      symlinkSync(skillDir, link.path, process.platform === "win32" ? "junction" : "dir");
+    }
+    if (installHooks(false, r.targets) !== 0 || sync([]) !== 0) throw Error("Setup incomplete. Fix the reported problem and rerun sk setup.");
     const currentLinks = JSON.parse(read(join(stateDir(), "sync.json")) ?? '{"links":[]}').links;
-    if (!r.addedLinks) r.addedLinks = currentLinks.filter((l) => !r.previousLinks.some((old) => same(old, l)));
-    if (!Object.hasOwn(r.syncLock, "after")) r.syncLock.after = read(r.syncLock.file);
-    if (r.codex && !Object.hasOwn(r.codex, "installed")) r.codex.installed = read(r.codex.file);
+    r.addedLinks = currentLinks.filter((link) => !r.previousLinks.some((old) => same(old, link)));
+    r.syncLock.after = read(r.syncLock.file);
+    for (const config of r.codexes) config.installed = read(config.file);
     save(r);
+    printSetupCommand({ ...r.choice, ...o, agent: r.targets.map(profileKey).join(",") });
+    const nextCommand = summarizeSources(report, { targets: r.targets, hint: false });
     if (r.names.includes("codex")) console.log("Open /hooks in Codex and trust the sk hooks.");
     if (r.names.includes("cursor")) console.log("Trust your workspace in Cursor.");
+    if (command === "setup") await onInstalled?.();
     console.log("Restart open agent sessions. Run sk doctor after using a library skill.");
+    if (nextCommand) console.log(nextCommand);
     return 0;
-  } finally {
-    if (!dry) rmSync(lock, { force: true });
+  } finally { rmSync(lock, { force: true }); }
+}
+
+export async function setup(command, args, onInstalled) {
+  try { return await setupWork(command, args, onInstalled); }
+  catch (error) {
+    if (error instanceof SetupCancelled) return 0;
+    throw error;
   }
 }

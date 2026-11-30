@@ -1,12 +1,13 @@
 import { desiredHooks } from "./hook-events.ts";
 // Install hooks only in profiles that exist. Each receipt binds the backup
-// and installed bytes to one pathname so removal preserves later user edits.
+// and installed bytes to one physical file so removal preserves later user edits.
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -14,9 +15,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { cliPath, scriptAsset } from "./distribution.ts";
-import { agentHomes, stateDir } from "./paths.ts";
+import { agentHomes, agentTargets, manifestPath, stateDir } from "./paths.ts";
 
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 const read = (f) => (existsSync(f) ? readFileSync(f, "utf8") : null);
@@ -153,15 +154,20 @@ function rewrite(agent, before, argv, file, remove = false, original = null) {
   return same(was, config) ? before : JSON.stringify(config, null, 2) + "\n";
 }
 
-export function hookReceipt(agent) {
-  const file = join(agentHomes()[agent], {claude:"settings.json", codex:"hooks.json", cursor:"hooks.json", opencode:"plugins/sk-telemetry.js"}[agent]);
-  return join(stateDir(), "hook-installs", hash(file) + ".json");
+const hookFiles = {claude:"settings.json", codex:"hooks.json", cursor:"hooks.json", opencode:"plugins/sk-telemetry.js"};
+function physical(file) {
+  try { return realpathSync(file); } catch {
+    const parent = dirname(file);
+    return parent === file ? file : join(physical(parent), basename(file));
+  }
+}
+export function hookReceipt(agent, dir = agentHomes()[agent]) {
+  return join(stateDir(), "hook-installs", hash(physical(join(dir, hookFiles[agent]))) + ".json");
 }
 
 export function installHooks(remove = false, only) {
-  const homes = agentHomes();
+  const targets = agentTargets(only ?? JSON.parse(read(manifestPath()) ?? "{}").agents);
   const argv = executable();
-  const files = { claude: "settings.json", codex: "hooks.json", cursor: "hooks.json", opencode: "plugins/sk-telemetry.js" };
   const plans = [];
   const root = join(stateDir(), "hook-installs");
   const lock = join(root, "setup.lock");
@@ -186,16 +192,28 @@ export function installHooks(remove = false, only) {
       writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
     }
     acquired = true;
-    for (const [agent, name] of Object.entries(files)) {
-      if (only && !only.includes(agent)) continue;
-      const file = join(homes[agent], name);
-      const receipt = join(stateDir(), "hook-installs", hash(file) + ".json");
-      const saved = JSON.parse(read(receipt));
-      if (!existsSync(homes[agent]) && !saved) {
-        if (!remove) console.log("Skipped " + agent + " (no profile at " + homes[agent] + ")");
+    const seen = new Set();
+    for (const { agent, dir } of targets) {
+      const lexical = join(dir, hookFiles[agent]);
+      if (lstatSync(lexical, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(lexical)) throw Error(lexical + " is a broken symlink");
+      const file = physical(lexical);
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const receipt = hookReceipt(agent, dir);
+      const oldReceipts = [join(root, hash(lexical) + ".json"), ...readdirSync(root).filter(name => name.endsWith(".json")).map(name => join(root, name))]
+        .filter(path => path !== receipt && existsSync(path)).filter(path => {
+          if (path === join(root, hash(lexical) + ".json")) return true;
+          const value = JSON.parse(read(path));
+          const source = value.file ?? value.backup?.replace(/\.bak-sk(?:-[a-f0-9-]+)?$/, "");
+          return source && physical(source) === file;
+        });
+      const candidates = [receipt, ...oldReceipts].filter(path => existsSync(path)).map(path => JSON.parse(read(path)));
+      const installed = new Set(candidates.map(value => value.installed));
+      const saved = candidates.find(value => !installed.has(value.original)) ?? candidates[0] ?? null;
+      if (!existsSync(dir) && !saved) {
+        if (!remove) console.log("Skipped " + agent + " (no profile at " + dir + ")");
         continue;
       }
-      if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(file)) throw Error(file + " is a broken symlink");
       const before = read(file);
       if (remove && !saved) continue;
       const priorBackup = file + ".bak-sk";
@@ -235,10 +253,10 @@ export function installHooks(remove = false, only) {
         agent === "opencode" ||
         (fingerprint(before) === saved.installed && saved.exact !== false) ||
         rewrite(agent, before, argv, file, true, original) === original;
-      plans.push({ file, receipt, saved, before, after, original, exact });
+      plans.push({ file, receipt, oldReceipts, saved, before, after, original, exact });
     }
-    for (const { file, receipt, saved, before, after, original, exact } of plans) {
-      if (before !== after || (!remove && !saved)) {
+    for (const { file, receipt, oldReceipts, saved, before, after, original, exact } of plans) {
+      if (before !== after || (!remove && (!saved || oldReceipts.length))) {
         if (read(file) !== before) throw Error(file + " changed during hook setup");
         if (!remove) {
           let backup = saved?.backup ?? null;
@@ -250,9 +268,11 @@ export function installHooks(remove = false, only) {
               writeFileSync(backup, original, { mode: 0o600, flag: "wx" });
             }
           }
+          if (backup) chmodSync(backup, 0o600);
           put(
             receipt,
             JSON.stringify({
+              file,
               backup,
               exact,
               original: fingerprint(original),
@@ -260,6 +280,7 @@ export function installHooks(remove = false, only) {
               installed: fingerprint(after),
             }),
           );
+          for (const old of oldReceipts) rmSync(old, { force: true });
         }
         if (before === after) continue;
         if (after === null) rmSync(file);
@@ -268,10 +289,11 @@ export function installHooks(remove = false, only) {
       if (remove) {
         if (saved.backup) rmSync(saved.backup);
         rmSync(receipt);
+        for (const old of oldReceipts) rmSync(old, { force: true });
       }
       console.log((remove ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
     }
-    if (!remove && existsSync(homes.codex)) console.log("Open /hooks in Codex and trust the new entries.");
+    if (!remove && targets.some(t => t.agent === "codex" && existsSync(t.dir))) console.log("Open /hooks in Codex and trust the new entries.");
     return 0;
   } catch (error) {
     process.stderr.write("sk: " + error.message + "\n");

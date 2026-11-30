@@ -19,7 +19,7 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   writeFileSync(latest, "1.1.0");
   const program = (name: string, code: string) => writeFileSync(join(bin, name), "#!" + process.execPath + "\n" + code, { mode: 0o755 });
   program("npm", `const fs=require('node:fs'), path=require('node:path');
-    if (process.argv[2]==='view') {
+    if (process.argv[2]==='prefix') { console.log('/nonexistent-sk-fixture-prefix'); } else if (process.argv[2]==='view') {
       const latest=fs.readFileSync(${JSON.stringify(latest)},'utf8');
       console.log(JSON.stringify({"dist-tags": {latest},versions:["1.0.0","1.1.0","2.0.0","3.0.0"]}));
     } else {
@@ -41,7 +41,7 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
       if(method==='tools/call') result={content:[{type:'text',text:spec}],structuredContent:{spec}};
       console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
     });`);
-  const env = { PATH: bin, HOME: home, USERPROFILE: home, SK_MANIFEST: join(home, "manifest.json"), SK_STATE: join(root, "state") };
+  const env = { PATH: bin, SK_DISCOVERY_SYSTEM_PATHS: "0", HOME: home, USERPROFILE: home, SK_MANIFEST: join(home, "manifest.json"), SK_STATE: join(root, "state") };
   const cliRun = (args: string[], input = "", success = true, cwd = project) => {
     const r = spawnSync(process.execPath, [cli, ...args], { cwd, env, input, encoding: "utf8", timeout: 30_000 });
     assert.equal(r.status, success ? 0 : 2, String(r.error ?? "") + r.stdout + r.stderr);

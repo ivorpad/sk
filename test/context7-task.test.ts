@@ -73,7 +73,7 @@ test("add remembers a non-first choice in the project; run needs only the saved 
       env: {
         HOME: home,
         USERPROFILE: home,
-        PATH: bin,
+        PATH: bin, SK_DISCOVERY_SYSTEM_PATHS: "0",
         SK_STATE: join(root, "state"),
         SK_MANIFEST: join(home, "manifest.json"),
       },
