@@ -2,7 +2,9 @@
 
 Instructions for an agent. Set up [sk](https://github.com/ivorpad/sk) as the loader, with other skill bodies loaded on demand. Claude Code autocomplete uses MCP prompts. Codex autocomplete uses its native skill picker with the automatic model-visible catalog disabled.
 
-1. Check `node --version` is 18 or later. Stop and tell the user if not.
+For a private team repo, follow the CLI setup for shared and personal skills. The numbered steps below cover moving existing installations into a single local library. [Private team repo and personal skills](README.md#a-private-team-repo-and-personal-skills)
+
+1. Check `node --version` is 24 or later. Stop and tell the user if not.
 2. Install sk where it's missing. For Claude Code, skip this if `claude plugin list` shows `sk@sk`; otherwise install the plugin: `claude plugin marketplace add ivorpad/sk`, then `claude plugin install sk@sk`. With the plugin in place, a `~/.claude/skills/sk` from an earlier `npx skills add` loads a second copy: tell the user and remove it once they agree. For any other agent, skip this if its skills folder already has sk; otherwise `npx skills add ivorpad/sk -g -y`.
 3. Use `~/.skills` as the skill library, unless SKILLS_HOME is already set; then use that. Create the folder if it's missing.
 4. Find every skill installed outside the library: each folder holding a SKILL.md directly under ~/.claude/skills, ~/.agents/skills, ~/.codex/skills, ~/.cursor/skills and ~/.copilot/skills, following symlinks. Skip sk itself and any link resolving to the library root, such as Codex's autocomplete link. Skip anything managed elsewhere: plugin caches, ~/.codex/skills/.system, and ~/.claude/skills/synced (claude.ai sync). Skip skills committed inside project repositories.

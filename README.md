@@ -29,7 +29,7 @@ It installs `sk` only where it's missing, moves your other skills into one libra
 
 By hand: `npx skills add ivorpad/sk -g`, then move your skills into `~/.skills/<name>/SKILL.md`, or `~/.skills/<category>/<name>/SKILL.md` to group them (or the folder `SKILLS_HOME` points at). With no library at all, `sk` searches the [skills.sh](https://skills.sh) registry only.
 
-Needs Node 18 or later, which you already have if `npx` works. macOS, Linux and Windows.
+Requires Node.js 24 or later on macOS, Linux or Windows.
 
 ## Use
 
@@ -134,7 +134,7 @@ Measured on 27 Nov 2026 with 651 library skills, in fresh sessions from an empty
 
 Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk` put the same skills in every agent, on every machine.
 
-Install the CLI (Node 18 or later for the core CLI):
+Install the CLI with npm.
 
 ```
 npm install -g github:ivorpad/sk
@@ -151,6 +151,30 @@ sk claude                       # or: sk codex, sk opencode, sk cursor
 `sk claude [args]` brings the skills up to date and starts Claude Code with your arguments passed through, and likewise for the others. It never holds a start up: the network gets five seconds, a problem is one line on stderr and the agent starts anyway, and when the manifest and lock file haven't changed since a start in the last ten minutes it skips the check. `"launch": {"cursor": "cursor-agent"}` in the manifest names the program when it isn't the usual one. If you start an agent directly, the `SessionStart` hook that `init --hooks` adds does the same refresh.
 
 `sk sync` is the same install by hand, with `--dry-run` to see what would change.
+
+### A private team repo and personal skills
+
+Give each developer read access to the skills repo and the same `sk` CLI. A repo containing `code-review/SKILL.md` already gives everyone a `code-review` skill to load on demand. To require a skill such as `team-policy/SKILL.md` on every install, commit `{"skills":{"team-policy":{}}}` as `sk.json` at the root of the skills repo. Omit that file for a fully opt-in library.
+
+On a fresh profile with `sk` 0.4.0 installed, use the team's Git URL and branch. Git needs read access without prompting. An SSH key in the developer's agent or an HTTPS credential helper works.
+
+```sh
+sk setup --repo git@github.com:YOUR-ORG/skills.git --ref main
+sk use code-review
+```
+
+Each developer can add a folder of their own. Save a skill at `~/my-skills/debug-api/SKILL.md`, then register the folder and check that `sk` finds the skill.
+
+```sh
+sk init --name local --dir "$HOME/my-skills"
+sk sync
+sk find --local debug
+sk use debug-api
+```
+
+The library picker shows skills from both sources. To keep a skill installed in your configured agents, run `sk add debug-api --from local` or `sk add code-review --from team`. After `sk remove debug-api`, the local skill is still in the picker and `sk use debug-api` still works. For a selection that applies to just one project, put it in a gitignored `.sk.local.json` and run `sk sync` in that directory. [Project manifest example](#bundles-and-project-manifests)
+
+**If the existing `team` source points to a folder**, edit `sources` in your user manifest (normally `~/.config/sk/manifest.json`). In 0.4.0, running `sk init --name team --repo …` on that entry retains `dir`, and sync keeps using the folder. Replace the team's `dir` with `repo` and `ref`. To keep using the old folder too, give it a separate entry named `local`, update any `"from": "team"` selections that belong to that folder, then run `sk sync`. [Manifest example](#the-manifest)
 
 ### The manifest
 
@@ -343,7 +367,7 @@ MIT
 
 ### Code Mode
 
-Install mcporter on PATH. With Node 22.12 or later and the optional Code Mode packages installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
+Install mcporter on PATH. With the optional Code Mode packages installed, `sk tool --list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
 
 ```sh
 sk tool --list context7

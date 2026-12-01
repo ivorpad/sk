@@ -2,13 +2,31 @@
 
 Run the commands below from the repository root with Node 24 or later.
 
+## Add docs in a new project
+
+With a Context7 server registered in mcporter, run the following once and select the OpenSearch documentation source.
+
+```sh
+sk codemode add docs --from mcporter:context7 --tool resolve-library-id --tool query-docs --library OpenSearch
+```
+
+## Try the saved tasks
+
+```sh
+sk run ticket-report T-17
+sk run docs OpenSearch 'How do I create an index with an explicit field mapping?'
+sk run opensearch-docs 'How do I create an index with an explicit field mapping?'
+```
+
+The ticket task uses local fixtures and returns `Ada owns this ticket (owner-42).` The docs examples use your registered `mcporter:context7` server. The general task remembers the official OpenSearch documentation selected for this project. For another library, choose its source once with `sk codemode add docs --library React`. The OpenSearch task has the official documentation ID saved. In a fresh session, use the same task name and arguments with `/` in Claude Code, Cursor or OpenCode and `$` in Codex.
+
 ## Run the ticket workflow through sk
 
 Run `sk sync` at the repository root, then open a fresh session. Pick `/ticket-owner` in Claude Code, Cursor or OpenCode, or search the Codex `$` picker for `ticket-owner`. Supply `T-17` to look up Ada or `T-18` to look up Sam. If the gateway asks for confirmation, the two read-only fixture tools are `tickets.lookup` and `directory.lookup`.
 
 The [project manifest](../../.sk.json) declares the workflow and its picker name. The [MCP configuration](../../config/mcporter.json) registers the two local fixture processes. The workflow has no hand-written skill file.
 
-To check the same workflow directly, run this from the repository root with Node 24 or later, sk with Code Mode installed, and mcporter on PATH.
+To check the same workflow directly, run this from the repository root with Node 24 or later, and sk with Code Mode installed.
 
 ```sh
 node examples/codemode/run.ts
@@ -60,4 +78,22 @@ With sk on PATH, the same client can retrieve a prompt from your existing local 
 node examples/codemode/direct-mcp.ts prompt outline
 ```
 
-**Dependency check on macOS.** With mcporter 0.17.1 available, `sk codemode run tickets owner` called both servers. Hiding mcporter from PATH made the same invocation exit 2 with `Code Mode requires mcporter on PATH`. Restoring it returned Ada again. The direct SDK client ran the ticket lookup, searched OpenAI Docs and fetched the local outline prompt while mcporter was hidden. It calls the servers itself, outside the sk gateway and its confirmation policy.
+To register a fixture tool, run `sk codemode add ticket-lookup --from mcporter:tickets --tool lookup`, then `sk run ticket-lookup T-17`. The checkout also includes `sk run ticket-report T-17`, which calls both fixture servers and formats their results with a named TypeScript export. The SDK reads the project's mcporter registrations even when the mcporter executable is absent.
+
+## Chrome outside sk
+
+Version 1.14.0 ships a CLI and a separate MCP server. The following starts a temporary headless browser, lists its tabs and stops the CLI server.
+
+```sh
+npx --yes --package=chrome-devtools-mcp@1.14.0 chrome-devtools start --headless --isolated --no-usage-statistics --no-performance-crux
+npx --yes --package=chrome-devtools-mcp@1.14.0 chrome-devtools list_pages
+npx --yes --package=chrome-devtools-mcp@1.14.0 chrome-devtools stop
+```
+
+For one call over MCP, mcporter can launch the pinned package directly.
+
+```sh
+mcporter call --stdio 'npx --yes chrome-devtools-mcp@1.14.0 --headless --isolated --no-usage-statistics --no-performance-crux' list_pages
+```
+
+Both routes returned `about:blank [selected]` in a fresh profile on macOS.

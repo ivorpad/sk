@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// sk: find and load skills on demand. Node 18+, no dependencies, any OS.
+// sk: find and load skills on demand.
 //
 //   node sk.mjs find <words...>                 local library, then skills.sh
 //   node sk.mjs use <name | owner/repo@skill | url --skill <name>>   print the skill as a prompt
@@ -55,6 +55,8 @@ import { AGENTS, launch } from "./launch.mjs";
 import { lint } from "./lint.mjs";
 import { add, init, remove } from "./manifest.mjs";
 import { agentHomes } from "./paths.mjs";
+
+if (Number.parseInt(process.versions.node, 10) < 24) fail(`Node.js 24 or later is required (running ${process.version})`);
 
 // sk <agent> [args...] starts that agent, and its arguments are the agent's, not sk's.
 if (process.argv[2] in AGENTS) await launch(process.argv[2], process.argv.slice(3));

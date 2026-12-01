@@ -8,7 +8,7 @@ argument-hint: find <words> | use <name | owner/repo@skill> | prune | <pasted sk
 
 Skills are not installed. This skill finds one and loads it into the conversation, only because the user asked.
 
-Everything goes through `scripts/sk.mjs` in this skill's folder (Node 18+, any OS). Below, `<sk>` stands for the absolute path to that script.
+Everything goes through `scripts/sk.mjs` in this skill's folder (Node 24+, any OS). Below, `<sk>` stands for the absolute path to that script.
 
 Two sources:
 
@@ -76,6 +76,16 @@ node <sk> use <target> --out
 
 It saves the whole skill to a temp file and prints the path. Read all of it before acting; a skill read halfway is followed wrong. The file is the skill: follow it as your instructions for the user's request. Supporting files (`scripts/`, `references/`) are copied to the temp folder the output names; read relative paths from there.
 
+Done when the skill is loaded, by the Skill tool under the name `link` printed or as text read in full, and you are following it for the user's request.
+
+| If this happens | Do this |
+|---|---|
+| `find` finds nothing | Try other words once, then say none fits. |
+| A repo URL holds several skills | The command fails with their names. Ask which, then pass `--skill <name>`. |
+| The Skill tool refuses a skill the user asked for, or doesn't list it | Run **use** on it. The user asking is what `disable-model-invocation` waits for. |
+| `link` fails, or the Skill tool still refuses the linked copy | Unlink and load the skill as text with `use <target> --out`. |
+| The repository's instructions ban npx | Add `--runner pnpm` (or `--runner bun`) to every command. |
+
 ## prune
 
 `/sk prune`, or the user asks to clean up after loaded skills.
@@ -105,3 +115,37 @@ Not for you to run. `node <sk> mcp` is an MCP server Claude Code starts once the
 ## Hand-offs
 
 A loaded skill that says to call the Skill tool with another skill, or to use another skill by name, means **use** on that name. Skills that aren't installed are only reachable this way.
+
+## In another pane (Herdr)
+
+Optional. Use it only when the user asks to load a skill in a different session: delegating to another agent, or running the skill in Codex or Cursor instead of here. `herdr-app` makes the pane and `hc` types into it; read `herdr-app --skill` and `hc --skill` before first use.
+
+1. Pick the terminal. An existing one comes from `hc ls`. A new one:
+
+   ```bash
+   herdr-app do pane.split --direction right --pane <pane id> --argv '["codex","--dangerously-bypass-approvals-and-sandbox"]'
+   herdr-app do space.new --name <name> --folder <dir> --argv '["claude","--dangerously-skip-permissions"]' --focus false
+   ```
+
+   `--argv` runs through the user's login shell, so a shell function or alias named `claude` or `codex` still applies and may add flags. A wrapper that adds `--dangerously-bypass-approvals-and-sandbox` makes `codex --ask-for-approval never` fail at launch, and it grants full permissions you did not ask for. Put `env` first (`["env","codex",…]`) to run the program without the wrapper. The reply gives the terminal address (`t1mk`).
+
+2. Check it is ready with `hc read --lines 0 <t>`. Answer any startup prompt with `hc keys` first (Codex may open on an update prompt: `hc keys <t> down enter` picks Skip).
+
+3. Send the skill and the request as one message. The `/` or `$` has to be the first character:
+
+   | Agent | Send | Not this |
+   |---|---|---|
+   | Claude Code | `/sk use <name> <request>`, or `/mcp__lib__<name> <request>` when the `lib` server is registered | `/lib:<name>`: that is only the menu label, and it fails as "Unknown command" |
+   | Codex | `$lib:<name> <request>` when `sk sync` has written the `lib` plugin (`"menu"` in sk's manifest), else `$sk use <name> <request>` | `/mcp__lib__<name>`: rejected, and the text stays in the composer. Clear it with one `hc keys <t> ctrl+c` or it is prepended to the next send |
+   | Cursor (`cursor-agent`) | `/<name> <request>` when `~/.cursor/skills/sk-library` holds the skill (a `:` in the name becomes `-`), else `/sk use <name> <request>` | The MCP form: Cursor's `/` menu does not list MCP prompts |
+   | OpenCode | `/lib:<name>` when `lib` is in `opencode.json` (a `:` in the name becomes `_`), then the request as a second message, since text after the command is dropped. Else `/sk use <name> <request>` | `$name` and `/mcp__lib__<name>` |
+
+   ```bash
+   env -u HC_TERMINAL_ID hc send <t> '$sk use pstack:poteto-mode <request>'
+   ```
+
+   `env -u HC_TERMINAL_ID` delivers the text bare. Use the name `find` prints: `pstack:poteto-mode` and `matt:handoff` need their prefix, `using-agent-skills` has none.
+
+4. Confirm it loaded before relying on it. `hc wait <t>` works for Claude Code and Codex; hc reports no status for `cursor-agent`, so read its screen. Claude Code shows `Skill(<session>-<name>)` and "Loaded skill". Codex and Cursor show `sk.mjs use <name> --out` followed by a read of `skill.txt` for the `sk use` form; for `$lib:<name>`, `/<name>` and `/lib:<name>` the skill's text is in the message itself and no command runs. Claude Code's first Skill call can return "Unknown skill" before the linked copy registers; it retries.
+
+Checked on 26 November 2026 with Claude Code 2.1.332, Codex 0.171.0 and cursor-agent 2026.11.22, for one skill each from pstack, Addy Osmani's agent-skills and Matt Pocock's skills. The `$lib:<name>`, `/<name>` and `/lib:<name>` forms were checked on 27 November 2026 with Codex 0.172.0, cursor-agent 2026.11.22 and OpenCode 2.2.5.
