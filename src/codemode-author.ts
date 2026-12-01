@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import { draftBindings, missingBindings, positionalField } from "./task-bindings.ts";
+import { editArgument, splitCommand, taskView, trialInput, updatePositionalInput } from "./task-editor.ts";
 import { PickerCancelled, shellArg, taskPicker as picker, type Choice } from "./task-picker.ts";
 import { libraryKey, libraryMatches } from "./context7-task.ts";
 import { npmExecutables } from "./npm-server.ts";
@@ -19,7 +20,6 @@ import { isDeepStrictEqual } from "node:util";
 import { npmEntry, toolResolver } from "./mcp-registrations.ts";
 import {
   compositions,
-  positional,
   referencedTools,
   registrationSteps,
   toolReference,
@@ -289,6 +289,40 @@ function sourceChoices(scope?: string): Choice[] {
   }));
 }
 
+async function pickCall(
+  name: string, file: string, ui: Options, saved: Map<string, Composition>,
+  inspect: Inspect, policies: Map<string, CodePolicy>,
+): Promise<Step> {
+  const calls = new Map<string, Choice>();
+  for (const [task, flow] of saved) {
+    if (flow.mode !== "tools") continue;
+    for (const ref of referencedTools(flow)) {
+      if (!calls.has(ref)) calls.set(ref, { value: ref, title: ref.split(":").at(-1), label: task + " · " + ref });
+    }
+  }
+  const selected = await ui.choose("Add a call to " + name, [
+    ...calls.values(),
+    { value: "server", title: "Browse MCP servers…" },
+    { value: "script", title: "Script function…" },
+    { value: "cli", title: "CLI command…" },
+  ], "", 14, true);
+  if (selected === "script") {
+    const path = await ui.ask("Script path, optionally followed by #exportName");
+    return registrationSteps(["--script", path], file)[0];
+  }
+  if (selected === "cli") return { cli: splitCommand(await ui.ask("Command and arguments")) };
+  if (selected !== "server") return { tool: selected };
+  const server = await ui.choose("MCP server", sourceChoices(), "", 14, true);
+  const [scope, id] = server.split(":");
+  const policy = policies.get(id);
+  const tools = await ui.lookup("Reading tools from " + server + "…",
+    () => inspect(id, taskServers(scope).get(id), !hasPorter()), rows => rows.length + " tools");
+  const available = tools.filter(tool => !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
+  const tool = await ui.choose("Tool from " + server,
+    available.map(t => ({value: t.name, label: t.description?.split("\n")[0]})), "", 14, true);
+  return { tool: server + "." + tool };
+}
+
 // List schemas only when the user asks to search by tool. Opening the server
 // picker alone must not start every installed stdio server.
 async function findTool(
@@ -551,20 +585,26 @@ export async function author(
       await update(args.slice(1), ui, inspect, policies);
       return 0;
     }
-    const name = args[1];
+    const name = args[1] ?? (ui.tty ? await ui.ask("Name this command") : undefined);
     if (!validMcpName(name))
       throw Error("Usage: sk codemode add <task> [--from <source:server> | <package@version>] [--tool <name>]...");
     const options = flags(args.slice(2)),
       file = destination(),
       previous = read(file);
     const manifest = JSON.parse(previous ?? "{}");
-    const existing = compositions().get(name);
+    const savedTasks = compositions();
+    const existing = savedTasks.get(name);
+    const openEditor = ui.tty && !options.from && !options.steps.length && !options.library;
+    const reopen = openEditor && !options.append ? existing : undefined;
+    if (reopen && reopen.file !== file) throw Error("edit this task from its manifest directory: " + reopen.file);
     if (options.library && existing && !options.from && !options.steps.length) {
       if (existing.file !== file) throw Error("configure this task from its manifest directory: " + existing.file);
       if (options.bindings || Object.keys(options.defaults).length)
         throw Error("configure the library separately from step bindings or defaults");
+      const methods = referencedTools(existing).map(ref => toolReference(ref).tool);
+      const canChoose = existing.mode === "tools" && ["resolve-library-id", "query-docs"].every(tool => methods.includes(tool));
       const selection = await chooseLibrary(
-        existing,
+        canChoose ? { ...existing, route: "context7-docs" } : existing,
         options.library,
         options.choice,
         ui,
@@ -573,19 +613,24 @@ export async function author(
         options.confirm,
       );
       if (!selection) return 0;
-      manifest.workflows[name].libraries = selection.libraries;
+      Object.assign(manifest.workflows[name], { route: "context7-docs", libraries: selection.libraries });
       commitManifest(file, previous, manifest);
       ui.saved(`Saved ${selection.key} → ${selection.id} in ${file}`, [name, ...selection.flags]);
       return 0;
     }
-    const base = options.append ? existing : undefined;
+    const base = options.append ? existing : reopen;
     if (options.append && (!base || base.file !== file)) throw Error("append needs a task already saved in " + file);
     if (base?.defaults) options.defaults = { ...base.defaults, ...options.defaults };
     const catalog = new Map<string, McpTool>(),
       resolved = new Map<string, McpTool[]>();
     const replay = [name, ...(options.append ? ["--append"] : [])];
     let steps: Step[], mode: "tools" | undefined, route: "context7-docs" | undefined;
-    if (options.from || !options.steps.length || options.steps.join(" ") === "--tool") {
+    if (openEditor) {
+      steps = [...(base?.steps ?? [])];
+      mode = base?.mode;
+      route = base?.route;
+      if (!steps.length) steps.push(await pickCall(name, file, ui, savedTasks, inspect, policies));
+    } else if (options.from || !options.steps.length || options.steps.join(" ") === "--tool") {
       mode = "tools";
       const src = await selectSource(options.from, ui, name, policies, inspect, options.executable);
       const source = src.pin ? src.pin.package + "@" + src.pin.version : src.prefix.slice(0, -1);
@@ -648,6 +693,7 @@ export async function author(
         };
       }
       if (
+        (options.library || existing?.route === "context7-docs") &&
         names.includes("resolve-library-id") &&
         names.includes("query-docs") &&
         tools.find((t) => t.name === "resolve-library-id")?.inputSchema?.properties?.libraryName &&
@@ -665,7 +711,7 @@ export async function author(
       steps = [...(base?.steps ?? []), ...registrationSteps(options.steps, file)];
     }
     const resolveTool = toolResolver(policies);
-    for (const s of steps)
+    async function resolveStep(s: Step) {
       if ("tool" in s && !catalog.has(s.tool)) {
         let ref = s.tool,
           binding;
@@ -690,6 +736,8 @@ export async function author(
         s.tool = binding.reference;
         catalog.set(s.tool, schema);
       }
+    }
+    for (const s of steps) await resolveStep(s);
     const first = steps[0];
     const firstTool = "tool" in first ? catalog.get(first.tool) : undefined;
     const free = firstTool?.inputSchema?.required?.filter((k) => !Object.hasOwn(options.defaults, k)) ?? [];
@@ -699,7 +747,7 @@ export async function author(
         throw Error("unknown saved argument " + k);
     const draft =
       mode === "tools"
-        ? { ...positionalField(firstTool), bindings: {}, notes: [], unresolved: [] }
+        ? { ...positionalField(firstTool), bindings: {}, scriptParams: new Map<number, string[]>() }
         : await draftBindings(steps, catalog, file);
     const key = free.length === 1 ? free[0] : draft.inputKey;
     const flow: Composition = {
