@@ -158,6 +158,28 @@ sk claude                       # or: sk codex, sk opencode, sk cursor
 
 `sk add ./my-skill` imports a directory and `sk add owner/repo@pdf` imports a skill from a repository. Both work before setup and alongside a team library. `sk outdated` lists imported skills and their status. `sk update pdf` refreshes a clean copy. If you have edited it, sk asks for `--force` before replacing it.
 
+### A private team repo and personal skills
+
+Give each developer Git read access to the team repository through SSH or an HTTPS credential helper. A folder such as `code-review/SKILL.md` makes the skill available on demand. To install a required skill for everyone, commit `{"skills":{"team-policy":{}}}` as `sk.json` at the repository root.
+
+```sh
+sk setup repo git@github.com:YOUR-ORG/skills.git --ref main
+sk use code-review
+```
+
+Personal imports go into `~/.skills` by default. To use an existing personal folder alongside the team source, place a skill at `~/my-skills/debug-api/SKILL.md` and register the folder once.
+
+```sh
+sk init --name local --dir "$HOME/my-skills"
+sk sync
+sk find --local debug
+sk add debug-api --from local
+```
+
+`sk remove debug-api` removes the installation. The personal copy is still available through `sk use debug-api`. To select skills for one project, use its `.sk.local.json` and run `sk sync` there. [Project manifests](#bundles-and-project-manifests)
+
+If a source named `team` already points to a folder, change its `dir` to `repo` and `ref` in the user manifest before syncing. In 0.4.0, `sk init --name team --repo …` retains an existing `dir`. To keep the folder too, give it its own source name and point its personal selections at that name. [Manifest example](#the-manifest)
+
 ### The manifest
 
 ```json

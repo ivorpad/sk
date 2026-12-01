@@ -6,6 +6,8 @@ Instructions for an agent. Set up [sk](https://github.com/ivorpad/sk) as the loa
 
 Install the CLI from this checkout or its tarball if needed. [Install the CLI](README.md#install)
 
+For a private team repository, use the team's Git URL and register any existing personal folder as a second source. [Private team repo and personal skills](README.md#a-private-team-repo-and-personal-skills)
+
 In a terminal, run `sk setup`. From an agent shell, pass the user's library choice in the same call. Use `sk setup empty` for a new library, `sk setup dir PATH` for an existing folder, or `sk setup repo URL` for a team repository. Use `sk setup adopt` when the user wants to move existing skills into the library. On a fresh machine, a pipe without a choice exits 2 and prints the choices to relay to the user.
 
 If the user names a specific profile, `sk doctor discover --json` lists profile IDs. For example, `sk setup empty --agent codex@work` sets up only that profile. After setup, `sk find pdf` searches for a skill. Use `sk use <name>` for one request or `sk add <name>` when the user asks to install it.

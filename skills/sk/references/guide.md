@@ -138,3 +138,20 @@ Not for you to run. `node <sk> mcp` is an MCP server Claude Code starts once the
 ## Hand-offs
 
 A loaded skill that says to call the Skill tool with another skill, or to use another skill by name, means **use** on that name. Skills that aren't installed are only reachable this way.
+
+When the user asks to load a skill in another Herdr pane, read `herdr-app --skill` and `hc --skill`. Use `hc ls` to find an existing terminal. To open Codex beside the calling pane, run `herdr-app do pane.split --direction right --pane <pane-id> --argv '["env","codex"]'`. The `env` prefix launches the executable directly. Read the screen with `hc read --lines 0 <terminal>` and resolve any startup prompt before sending the request.
+
+Put the invocation at the start of the message. Use the exact name from `sk find`. In Codex, send the skill name and the request together.
+
+```sh
+env -u HC_TERMINAL_ID hc send <terminal> '$sk use pstack:poteto-mode <request>'
+```
+
+| Agent | Invocation in the destination pane |
+| --- | --- |
+| Claude Code | `/sk use <name> <request>`, or the registered MCP prompt `/mcp__lib__<name>` |
+| Codex | `$lib:<name>` from the native picker, or `$sk use <name> <request>` |
+| Cursor | The generated `/<name>` entry with colons converted to hyphens, or `/sk use <name> <request>` |
+| OpenCode | `/lib:<name>` with colons in the skill name converted to underscores. Send the request in the next message. |
+
+Use `hc wait <terminal>` for Claude or Codex, then read the result. For a terminal without agent status, read its screen. Confirm that the native skill was loaded or that the agent read the full text produced by `sk use`.
