@@ -228,7 +228,8 @@ var init_package = __esm({
         "#sk-cli": "./skills/sk/scripts/sk.js"
       },
       dependencies: {
-        "node-plop": "0.32.3"
+        "node-plop": "0.32.3",
+        yaml: "2.9.1"
       }
     };
   }
