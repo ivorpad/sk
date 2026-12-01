@@ -319,6 +319,9 @@ test("bare setup on an empty machine prints library choices, searched executable
   assert.match(output, /claude was not found\. Searched/);
   assert.match(output, /codex was not found\. Searched/);
   assert.match(output, /npm i -g @openai\/codex/);
+  const explicit = run(fixture, ["setup", "empty", "--agent", "codex@default"], 2);
+  assert.match(explicit, /codex was not found\. Searched/);
+  assert.match(explicit, /npm i -g @openai\/codex/);
   assert.deepEqual(snapshotTree(fixture.home), before);
 });
 

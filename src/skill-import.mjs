@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { library } from "./library.ts";
 import { manifestSources } from "./manifest-data.ts";
-import { manifestPath } from "./paths.ts";
+import { dataDir, manifestPath, physicalPath } from "./paths.ts";
+import { checkoutPath } from "./source.mjs";
 import { now } from "./sync.mjs";
 import { catalog, layers, tilde } from "./sources.mjs";
 import { searchMultiselect } from "./vendor/skills-ui.mjs";
@@ -97,30 +98,27 @@ function writableDirectory(path) {
   try { accessSync(parent, constants.W_OK); return statSync(parent).isDirectory(); } catch { return false; }
 }
 
-function inGitCheckout(path) {
-  let parent = resolve(path);
-  const missing = [];
-  while (!existsSync(parent) && parent !== dirname(parent)) { missing.unshift(basename(parent)); parent = dirname(parent); }
-  parent = join(realpathSync(parent), ...missing);
-  while (parent !== dirname(parent)) {
-    if (existsSync(join(parent, ".git"))) return true;
-    parent = dirname(parent);
-  }
-  return existsSync(join(parent, ".git"));
-}
-
 function destination(manifest, preferred) {
-  const sources = manifestSources(manifest ?? {}, library);
-  const eligible = sources.filter(item => item.dir && !item.repo && writableDirectory(tilde(item.dir)) && !inGitCheckout(tilde(item.dir)));
-  let source = eligible.find(item => item.name === preferred) ?? eligible[0];
   const explicit = manifest ? manifestSources(manifest, library) : [];
-  if (source && explicit.some(item => item.name === source.name)) return { directory: resolve(tilde(source.dir)), source: source.name, sources: explicit };
-  const directory = source ? resolve(tilde(source.dir)) : resolve(library);
+  const checkouts = [join(dataDir(), "sources"), join(dataDir(), "checkouts"),
+    ...explicit.filter(item => item.repo).map(checkoutPath)].map(physicalPath);
+  function managed(directory) {
+    const path = physicalPath(directory);
+    return checkouts.some(root => {
+      const suffix = relative(root, path);
+      return suffix !== ".." && !suffix.startsWith(".." + sep) && !isAbsolute(suffix);
+    });
+  }
+  const source = preferred ? explicit.find(item => item.name === preferred) :
+    explicit.find(item => item.dir && !item.repo && writableDirectory(tilde(item.dir)) && !managed(tilde(item.dir)));
+  if (source?.repo) throw Error(preferred + " is a repository source; choose a local library folder for imports");
+  if (preferred && !source && preferred !== "local" && (manifest || preferred !== "library"))
+    throw Error("unknown import destination: " + preferred);
+  const directory = resolve(source ? tilde(source.dir) : library);
   if (!writableDirectory(directory)) throw Error("skill library is not writable: " + directory);
-  if (inGitCheckout(directory)) throw Error("choose a writable directory source outside a Git checkout before importing skills");
-  const existing = explicit.find(item => item.dir && resolve(tilde(item.dir)) === directory && !item.repo);
-  if (existing) return { directory, source: existing.name, sources: explicit };
-  let name = "local";
+  if (managed(directory)) throw Error("sk manages this checkout; choose a local library folder for imports: " + directory);
+  if (source) return { directory, source: source.name, sources: explicit };
+  let name = preferred ?? "local";
   for (let suffix = 2; explicit.some(item => item.name === name); suffix++) name = "local-" + suffix;
   return { directory, source: name, sources: [...explicit, { name, dir: directory }] };
 }
@@ -281,7 +279,7 @@ export async function importSkill(args) {
       if (names.has(name)) throw Error("two selected skills share " + name + "; add one with --as");
       names.add(name);
       const dest = join(into.directory, name);
-      const elsewhere = catalog(undefined, { includeSelf: true }).find(existing => existing.name === name && resolve(existing.dir) !== resolve(dest));
+      const elsewhere = catalog(undefined, { includeSelf: true }).find(existing => existing.name === name && physicalPath(existing.dir) !== physicalPath(dest));
       if (elsewhere) throw Error(name + " already exists in another source; choose --as <name>");
       const next = { ...origin, skill: skill.name, subpath: skill.path };
       if (existsSync(dest)) {

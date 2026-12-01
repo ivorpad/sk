@@ -3,17 +3,12 @@ import {
   chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parse } from "jsonc-parser";
+import { physicalPath } from "./paths.ts";
 
 const fingerprint = (text) => createHash("sha256").update(text).digest("hex");
 const has = (value, key) => Object.hasOwn(value, key);
-
-function physicalPath(file) {
-  let parent = resolve(file);
-  while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent);
-  return join(realpathSync(parent), relative(parent, resolve(file)));
-}
 
 function atomic(file, text) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });

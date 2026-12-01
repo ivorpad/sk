@@ -16,7 +16,7 @@ npm install --global ./ivorpad-sk-0.4.0.tgz
 sk setup
 ```
 
-If you already have the tarball, start at `npm install`. Setup finds your agent profiles and asks which library to use. From an agent shell, run `sk setup empty` to start fresh. `sk help setup` lists the other library choices. Try `sk find pdf` to search, or `sk use <name>` to load a skill from your library. Run `sk skill show` for the agent guide shipped with the CLI. [Installation instructions for agents](INSTALL.md) · [Local installation and QA](docs/local-qa.md)
+If you already have the tarball, start at `npm install`. Setup finds your agent profiles and asks which library to use. Pick an existing skills folder, including one you keep in Git, or press Enter to start with `~/.skills`. To install a skill from GitHub, run `sk add owner/repo@skill`. [New machine walkthrough](docs/new-machine.md) · [Installation instructions for agents](INSTALL.md) · [Local installation and QA](docs/local-qa.md)
 
 ### Install the standalone loader
 

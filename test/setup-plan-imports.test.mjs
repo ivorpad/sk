@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -85,13 +85,57 @@ test("a local import replay retains its explicit destination and tier", t => {
   assert.equal(readFileSync(join(destination,"pdf/references/note.txt"),"utf8"),"first");
 });
 
+test("imports go into the selected local library even when it is versioned", t => {
+  const f = fixture(t), personal = f.repository("personal"), input = join(f.root, "notes");
+  const head = f.git(personal, "rev-parse", "HEAD");
+  f.skill(input, "versioned library");
+  f.run(["init", "--dir", personal, "--name", "personal"]);
+  f.run(["add", input]);
+  f.run(["sync"]);
+  assert.equal(JSON.parse(readFileSync(f.env.SK_MANIFEST)).skills.notes.from, "personal");
+  assert.match(f.run(["use", "notes"]), /versioned library/);
+  assert.ok(existsSync(join(personal, "notes/.sk-origin.json")));
+  assert.equal(existsSync(join(f.env.SKILLS_HOME, "notes")), false);
+  assert.equal(f.git(personal, "rev-parse", "HEAD"), head);
+  assert.equal(f.git(personal, "diff", "HEAD"), "");
+  assert.match(f.git(personal, "status", "--porcelain"), /\?\? notes\//);
+});
+
+test("a versioned SKILLS_HOME receives imports before setup through a symlink", t => {
+  const f = fixture(t), personal = f.repository("personal"), input = join(f.root, "notes");
+  symlinkSync(personal, f.env.SKILLS_HOME, "dir");
+  f.skill(input);
+  f.run(["add", input]);
+  f.run(["add", input]);
+  assert.equal(JSON.parse(readFileSync(f.env.SK_MANIFEST)).skills.notes.from, "local");
+  assert.ok(existsSync(join(personal, "notes/.sk-origin.json")));
+});
+
+test("an import cannot write to a repository source through another name", t => {
+  const f = fixture(t), team = f.repository("team"), input = join(f.root, "notes");
+  const alias = join(f.root, "alias");
+  symlinkSync(team, alias, "dir");
+  f.skill(input);
+  f.env.SKILLS_HOME = join(alias, "new");
+  writeFileSync(f.env.SK_MANIFEST, JSON.stringify({ sources: [
+    { name: "team", repo: team, path: team }, { name: "alias", dir: f.env.SKILLS_HOME },
+  ] }));
+  const manifest = readFileSync(f.env.SK_MANIFEST);
+  assert.match(f.run(["add", input], 2), /sk manages this checkout/);
+  assert.match(f.run(["add", input, "--from", "alias"], 2), /sk manages this checkout/);
+  assert.match(f.run(["add", input, "--from", "team"], 2), /repository source/);
+  assert.match(f.run(["add", input, "--from", "typo"], 2), /unknown import destination/);
+  assert.deepEqual(readFileSync(f.env.SK_MANIFEST), manifest);
+  assert.equal(f.git(team, "status", "--porcelain"), "");
+});
+
 test("repository import preserves a team source and checks outdated and local edits", t => {
   const f = fixture(t), team = f.repository("team"), personal = f.repository("personal");
   f.run(["init","--repo",team,"--ref","main"]);
   f.run(["add","pdf","--from","team"]);
   f.skill(join(personal,"skills/notes"),"personal");
   f.git(personal,"add","."); f.git(personal,"commit","-qm","add notes");
-  f.run(["add",personal,"--skill","notes","--ref","main"]);
+  f.run(["add",personal,"--skill","notes","--ref","main","--from","local"]);
   const first = JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8"));
   assert.equal(first.sources[0].repo,team);
   assert.equal(first.sources[1].name,"local");

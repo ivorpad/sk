@@ -2,8 +2,8 @@
 // path comes from an environment variable or the platform's convention:
 // XDG folders on Linux and macOS, %APPDATA% and %LOCALAPPDATA% on Windows.
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
-import { realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
 
 const env = process.env;
 const windows = process.platform === "win32";
@@ -22,6 +22,14 @@ export const manifestPath = () => env.SK_MANIFEST || join(base("XDG_CONFIG_HOME"
 export const stateDir = () => env.SK_STATE || base("XDG_STATE_HOME", [".local", "state"], [env.LOCALAPPDATA, "Local", "state"]);
 // Checkouts of git sources: $SK_DATA, else the data folder.
 export const dataDir = () => env.SK_DATA || base("XDG_DATA_HOME", [".local", "share"], [env.LOCALAPPDATA, "Local", "data"]);
+
+// Resolve symlinks even when the last part of a destination does not exist yet.
+export function physicalPath(file: string) {
+  const absolute = resolve(file);
+  let parent = absolute;
+  while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent);
+  return join(realpathSync(parent), relative(parent, absolute));
+}
 
 // Each agent's own config folder, as that agent resolves it.
 export const agentNames = ["claude", "codex", "opencode", "cursor"] as const;

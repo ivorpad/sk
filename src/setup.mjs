@@ -247,7 +247,9 @@ function selectedTargets(o, manifest, discovered) {
       const [agent, id] = selector.split("@");
       const match = id ? all.find((profile) => profile.agent === agent && profile.id === id)
         : all.find((profile) => profile.agent === agent && resolve(profile.dir) === resolve(agentHomes()[agent] ?? "."));
-      if (!match) throw Error("Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", "));
+      if (!match) throw Error(all.length
+        ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ")
+        : noAgentMessage(discovered));
       if (match.readOnly) throw Error("Windows agents must be set up from Windows: " + selector);
       return match;
     });
