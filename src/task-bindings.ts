@@ -37,6 +37,7 @@ export async function draftBindings(steps: Step[], schemas: Map<string, McpTool>
   const bindings: Record<string, Binding> = {},
     notes: string[] = [],
     unresolved: string[] = [];
+  const scriptParams = new Map<number, string[]>();
   const first = steps[0];
   const input = "tool" in first ? positionalField(schemas.get(first.tool)) : {};
   for (const [i, s] of steps.entries()) {
@@ -70,6 +71,7 @@ export async function draftBindings(steps: Step[], schemas: Map<string, McpTool>
     } else if ("script" in s) {
       label = s.script;
       const args = await parameters(s.script, file);
+      scriptParams.set(i, args);
       if (i >= 2 && args.length === i) {
         const paths = args.map((_, n) => "step" + (n + 1));
         bindings[String(i + 1)] = paths;
@@ -78,7 +80,7 @@ export async function draftBindings(steps: Step[], schemas: Map<string, McpTool>
     } else label = s.cli.join(" ");
     notes.push(`step${i + 1}  ${label}  ←  ${route}`);
   }
-  return { ...input, bindings, notes, unresolved };
+  return { ...input, bindings, notes, unresolved, scriptParams };
 }
 
 // A whole-object path supplies the MCP input. A field map must supply every
@@ -97,8 +99,13 @@ export function missingBindings(
   );
   for (const [index, binding] of Object.entries(bindings)) {
     const step = steps[Number(index) - 1];
-    if (typeof binding === "string" || !step || !("tool" in step)) continue;
-    if (Array.isArray(binding)) throw Error("positional bindings require a script step");
+    if (typeof binding === "string" || !step) continue;
+    if (Array.isArray(binding)) {
+      if ("cli" in step && binding.length !== 1) missing.add("step" + index + ": a CLI step takes one stdin value");
+      if ("tool" in step) missing.add("step" + index + ": an MCP tool takes named arguments");
+      continue;
+    }
+    if (!("tool" in step)) continue;
     for (const field of schemas.get(step.tool)?.inputSchema?.required ?? []) {
       if (!Object.hasOwn(binding, field)) missing.add("step" + index + "." + field + " needs a binding");
     }

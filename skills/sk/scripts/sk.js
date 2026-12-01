@@ -2313,6 +2313,7 @@ function validateBindings(value, count3) {
     if (!Number.isInteger(n3) || n3 < 1 || n3 > count3) throw Error(`unknown step ${index2}`);
     const refs = typeof binding === "string" ? [binding] : Array.isArray(binding) ? binding : isObject(binding) ? Object.values(binding) : [null];
     for (const path of refs) {
+      if (isObject(path) && Object.keys(path).length === 1 && Object.hasOwn(path, "literal")) continue;
       if (typeof path !== "string" || !/^(input|step[1-9]\d*)(?:\.[A-Za-z0-9_-]+)*$/.test(path))
         throw Error(`invalid binding ${path}`);
       const src = path.split(".")[0];
@@ -2322,6 +2323,7 @@ function validateBindings(value, count3) {
   return value;
 }
 function bindingCode(path) {
+  if (typeof path !== "string") return `JSON.parse(${JSON.stringify(JSON.stringify(path.literal))})`;
   const [root, ...keys] = path.split(".");
   return (root === "input" ? "input" : "results[" + (Number(root.slice(4)) - 1) + "]") + keys.map((k) => "[" + JSON.stringify(k) + "]").join("");
 }
@@ -2334,6 +2336,12 @@ function positional(value, key2, kind) {
   if (kind === "boolean") {
     if (!["true", "false"].includes(value)) throw Error("expected true or false");
     return key2 ? { [key2]: value === "true" } : value === "true";
+  }
+  if (kind === "array" || kind === "object" || kind === "null") {
+    const parsed = JSON.parse(value);
+    if (kind === "array" ? !Array.isArray(parsed) : kind === "object" ? !isObject(parsed) : parsed !== null)
+      throw Error("expected a JSON " + kind);
+    return key2 ? { [key2]: parsed } : parsed;
   }
   return key2 ? { [key2]: value } : value;
 }
@@ -2382,8 +2390,9 @@ async function executeComposition(name, flow, input, confirmed, call, words, tra
     const binding = flow.bindings?.[String(i2 + 1)];
     let values = "value, input, results";
     if (Array.isArray(binding)) {
-      if (!("script" in s)) throw Error("positional bindings require a script step");
-      values = binding.map(bindingCode).join(",");
+      if ("script" in s) values = binding.map(bindingCode).join(",");
+      else if ("cli" in s && binding.length === 1) lines.push("value = " + bindingCode(binding[0]) + ";");
+      else throw Error("use positional bindings for script arguments or a single CLI stdin value");
     } else if (typeof binding === "string") lines.push("value = " + bindingCode(binding) + ";");
     else if (binding)
       lines.push(
@@ -12448,6 +12457,7 @@ async function parameters(script, file) {
 }
 async function draftBindings(steps, schemas, file) {
   const bindings = {}, notes = [], unresolved2 = [];
+  const scriptParams = /* @__PURE__ */ new Map();
   const first = steps[0];
   const input = "tool" in first ? positionalField(schemas.get(first.tool)) : {};
   for (const [i2, s] of steps.entries()) {
@@ -12476,6 +12486,7 @@ async function draftBindings(steps, schemas, file) {
     } else if ("script" in s) {
       label = s.script;
       const args2 = await parameters(s.script, file);
+      scriptParams.set(i2, args2);
       if (i2 >= 2 && args2.length === i2) {
         const paths = args2.map((_, n3) => "step" + (n3 + 1));
         bindings[String(i2 + 1)] = paths;
@@ -12484,7 +12495,7 @@ async function draftBindings(steps, schemas, file) {
     } else label = s.cli.join(" ");
     notes.push(`step${i2 + 1}  ${label}  \u2190  ${route}`);
   }
-  return { ...input, bindings, notes, unresolved: unresolved2 };
+  return { ...input, bindings, notes, unresolved: unresolved2, scriptParams };
 }
 function missingBindings(steps, schemas, bindings, unresolved2) {
   const missing = new Set(
@@ -12495,8 +12506,13 @@ function missingBindings(steps, schemas, bindings, unresolved2) {
   );
   for (const [index2, binding] of Object.entries(bindings)) {
     const step2 = steps[Number(index2) - 1];
-    if (typeof binding === "string" || !step2 || !("tool" in step2)) continue;
-    if (Array.isArray(binding)) throw Error("positional bindings require a script step");
+    if (typeof binding === "string" || !step2) continue;
+    if (Array.isArray(binding)) {
+      if ("cli" in step2 && binding.length !== 1) missing.add("step" + index2 + ": a CLI step takes one stdin value");
+      if ("tool" in step2) missing.add("step" + index2 + ": an MCP tool takes named arguments");
+      continue;
+    }
+    if (!("tool" in step2)) continue;
     for (const field4 of schemas.get(step2.tool)?.inputSchema?.required ?? []) {
       if (!Object.hasOwn(binding, field4)) missing.add("step" + index2 + "." + field4 + " needs a binding");
     }
@@ -12686,11 +12702,16 @@ async function compose(name, ui, sources2, inspect, preview, save3, existing, cw
   if (replacing) {
     ui.start();
     const current2 = existing.steps.map((step2) => "tool" in step2 ? step2.tool : "script" in step2 ? step2.script : step2.cli.map(shellArg).join(" "));
-    ui.note([...current2, "", "Choose the new steps below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
+    ui.note([...current2, "", "Choose an action below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
   }
   const pick = (first) => ui.suggest(
     "Choose a CLI or MCP tool for /" + name,
-    first ? [...options2, { value: "collection", title: "Add an MCP tool collection\u2026" }] : options2,
+    first ? [
+      ...options2,
+      { value: "collection", title: "Add an MCP tool collection\u2026" },
+      { value: "script", title: "Script function\u2026" },
+      ...replacing && existing.mode !== "tools" ? [{ value: "edit-bindings", title: "Edit existing step bindings\u2026" }] : []
+    ] : options2,
     "Type a name, for example wc",
     cliChoice,
     (value) => {
@@ -12699,6 +12720,7 @@ async function compose(name, ui, sources2, inspect, preview, save3, existing, cw
   );
   const initial = calls.length ? void 0 : await pick(true);
   if (initial === "collection") return false;
+  if (initial === "edit-bindings" || initial === "script") return initial;
   const tools = /* @__PURE__ */ new Map();
   let sampleText = "";
   async function sample(prefix, trace) {
@@ -12862,6 +12884,280 @@ var init_compose_picker = __esm({
   }
 });
 
+// src/task-editor.ts
+var task_editor_exports = {};
+__export(task_editor_exports, {
+  reviewBindings: () => reviewBindings
+});
+import { basename as basename14, extname } from "node:path";
+function fieldType(tool, key2) {
+  const property = tool?.inputSchema?.properties?.[key2];
+  return isObject(property) && typeof property.type === "string" ? property.type : void 0;
+}
+function defaultName(step2) {
+  if ("tool" in step2) return toolReference(step2.tool).server;
+  if ("cli" in step2) return basename14(step2.cli[0]);
+  const path = step2.script.split("#")[0];
+  return basename14(path, extname(path));
+}
+function resultNames(flow, scriptParams, taken) {
+  const proposals = flow.steps.map(defaultName);
+  for (const [i2, params] of scriptParams) {
+    const args2 = flow.bindings?.[i2 + 1];
+    if (!Array.isArray(args2)) continue;
+    args2.forEach((arg, j2) => {
+      const match = typeof arg === "string" && /^step(\d+)$/.exec(arg);
+      if (match && params[j2]) proposals[Number(match[1]) - 1] = params[j2];
+    });
+  }
+  return proposals.map((proposal) => {
+    const base2 = ident(proposal);
+    let name = base2;
+    for (let n3 = 2; taken.has(name); n3++) name = base2 + n3;
+    taken.add(name);
+    return name;
+  });
+}
+function sourceLabel(source, names2, flow) {
+  if (source === void 0) return "\u2039choose value\u203A";
+  if (typeof source !== "string") return JSON.stringify(source.literal);
+  const [root, ...fields] = source.split(".");
+  if (root === "input") {
+    if (fields.length === 1 && Object.hasOwn(flow.defaults ?? {}, fields[0])) return JSON.stringify(flow.defaults[fields[0]]);
+    return fields.join(".") || "input";
+  }
+  return [names2[Number(root.slice(4)) - 1], ...fields].join(".");
+}
+function objectSlots(binding, tool) {
+  const required = tool?.inputSchema?.required ?? [];
+  return [.../* @__PURE__ */ new Set([...required, ...Object.keys(binding), ...Object.keys(tool?.inputSchema?.properties ?? {})])].map((name) => ({
+    name,
+    source: Object.hasOwn(binding, name) ? binding[name] : void 0,
+    type: fieldType(tool, name),
+    optional: !required.includes(name)
+  }));
+}
+function taskView(name, flow, schemas, scriptParams) {
+  const inputs2 = /* @__PURE__ */ new Map();
+  let wholeInput = false;
+  function noteInput(arg, type) {
+    if (typeof arg !== "string") return;
+    if (arg === "input") wholeInput = true;
+    if (!arg.startsWith("input.")) return;
+    const [, field4, next] = arg.split(".");
+    if (!Object.hasOwn(flow.defaults ?? {}, field4)) inputs2.set(field4, next ? "object" : type ?? inputs2.get(field4));
+  }
+  const methods = flow.steps.map((step2) => {
+    if ("tool" in step2) {
+      const { server, tool } = toolReference(step2.tool);
+      return server + "." + tool;
+    }
+    if ("cli" in step2) return "cli";
+    return step2.script.split("#")[1] ?? ident(defaultName(step2));
+  });
+  const rows3 = flow.steps.map((step2, i2) => {
+    const prev = i2 ? "step" + i2 : "input";
+    const binding = flow.bindings?.[i2 + 1];
+    const tool = "tool" in step2 ? schemas.get(step2.tool) : void 0;
+    let method = methods[i2];
+    if ("tool" in step2 && flow.steps.some((other, j2) => "tool" in other && other.tool !== step2.tool && methods[j2] === method))
+      method = step2.tool;
+    let style, slots;
+    if ("tool" in step2 && binding === void 0 && i2 === 0 && Object.keys(tool?.inputSchema?.properties ?? {}).length) {
+      const fields = [.../* @__PURE__ */ new Set([...tool?.inputSchema?.required ?? [], ...Object.keys(flow.defaults ?? {})])];
+      if (!fields.length && flow.inputKey) fields.push(flow.inputKey);
+      slots = objectSlots(Object.fromEntries(fields.map((key2) => [key2, "input." + key2])), tool);
+      style = "named";
+    } else if (isObject(binding)) {
+      slots = objectSlots(binding, tool);
+      style = "named";
+    } else if ("script" in step2) {
+      const params = scriptParams.get(i2) ?? [];
+      const args2 = Array.isArray(binding) ? binding : [binding ?? prev, ...["input", "results"].slice(0, Math.max(0, params.length - 1))];
+      slots = args2.map((source, j2) => ({ name: params[j2] ?? "arg" + (j2 + 1), source }));
+      style = "positional";
+    } else {
+      style = "cli" in step2 ? "stdin" : "whole";
+      slots = [{
+        name: style === "stdin" ? "stdin" : "arguments",
+        type: style === "whole" ? "object" : void 0,
+        source: Array.isArray(binding) ? binding[0] : binding ?? prev
+      }];
+    }
+    for (const slot of slots) noteInput(slot.source, slot.type);
+    return { method, result: "", slots, style, line: "" };
+  });
+  const names2 = resultNames(flow, scriptParams, /* @__PURE__ */ new Set(["input", "results", ...inputs2.keys()]));
+  for (const [i2, row] of rows3.entries()) {
+    row.result = names2[i2];
+    const step2 = flow.steps[i2];
+    const args2 = row.slots.filter((s) => s.source !== void 0 || !s.optional).map((slot) => {
+      const value = slot.source === "results" ? "[" + names2.slice(0, i2).join(", ") + "]" : sourceLabel(slot.source, names2, flow);
+      return row.style === "named" || row.style === "stdin" ? slot.name + "=" + value : value;
+    });
+    if ("cli" in step2) {
+      if (row.style === "named") args2.splice(0, args2.length, "stdin={" + args2.join(", ") + "}");
+      args2.unshift(...step2.cli.map((s) => JSON.stringify(s)));
+    } else if ("script" in step2 && row.style === "named") {
+      args2.splice(0, args2.length, "{" + args2.join(", ") + "}");
+    }
+    row.line = row.result + " = " + row.method + "(" + args2.join(", ") + ")";
+  }
+  const signature = [...inputs2.keys()];
+  if (!signature.length && wholeInput) signature.push("input");
+  const lines = [name + "(" + signature.join(", ") + ")", ...rows3.map((r2) => "  " + r2.line)];
+  if (rows3.length) lines.push("  return " + rows3.at(-1).result);
+  return { rows: rows3, inputs: inputs2, wholeInput, text: lines.join("\n") };
+}
+function updatePositionalInput(flow, view) {
+  delete flow.inputKey;
+  delete flow.inputType;
+  if (view.inputs.size === 1) {
+    const [key2, type] = [...view.inputs][0];
+    flow.inputKey = key2;
+    if (type) flow.inputType = type;
+  }
+}
+function fixedValue(text2, type) {
+  if (!type || type === "string") return text2;
+  const value = JSON.parse(text2);
+  if (type === "integer" ? !Number.isInteger(value) : type === "array" ? !Array.isArray(value) : type === "object" ? !isObject(value) : type === "null" ? value !== null : typeof value !== type)
+    throw Error("Expected a value of type " + type + ".");
+  return value;
+}
+async function trialInput(ui, view) {
+  if (!view.inputs.size) {
+    if (!view.wholeInput) return {};
+    const raw = await ui.ask("Input to try");
+    return raw.startsWith("{") || raw.startsWith("[") ? JSON.parse(raw) : raw;
+  }
+  const input = /* @__PURE__ */ Object.create(null);
+  for (const [key2, type] of view.inputs) input[key2] = fixedValue(await ui.ask(key2), type);
+  return input;
+}
+async function editArgument(ui, flow, schemas, view, index2, field4) {
+  const row = view.rows[index2];
+  const slot = row.slots[field4];
+  const choices = [
+    { value: "argument", title: "Command argument" },
+    { value: "literal", title: "Fixed value" }
+  ];
+  for (let i2 = 0; i2 < index2; i2++) {
+    const root = "step" + (i2 + 1), label = view.rows[i2].result;
+    choices.push({ value: root, title: label });
+    const step2 = flow.steps[i2];
+    if ("tool" in step2) for (const key2 of Object.keys(schemas.get(step2.tool)?.outputSchema?.properties ?? {})) {
+      if (/^[\w-]+$/.test(key2)) choices.push({ value: root + "." + key2, title: label + "." + key2 });
+    }
+    choices.push({ value: "field:" + root, title: "Another field of " + label + "\u2026" });
+  }
+  if (slot.optional && row.style === "named") choices.push({ value: "omit", title: "Omit this argument" });
+  const picked2 = await ui.choose(row.method + " \xB7 " + slot.name, choices);
+  let source = picked2;
+  if (picked2 === "argument") {
+    const key2 = await ui.ask("Command argument name", slot.name);
+    if (!/^[A-Za-z_][\w-]*$/.test(key2)) throw Error("Use a name such as id or question.");
+    source = "input." + key2;
+  } else if (picked2 === "literal") {
+    source = { literal: fixedValue(await ui.ask("Value for " + slot.name), slot.type) };
+  } else if (picked2.startsWith("field:")) {
+    const path = await ui.ask("Field path");
+    if (!/^[\w-]+(?:\.[\w-]+)*$/.test(path)) throw Error("Enter a field such as owner.id.");
+    source = picked2.slice(6) + "." + path;
+  } else if (picked2 === "omit") source = void 0;
+  let binding;
+  if (row.style === "named") {
+    const entries = row.slots.map((s, j2) => [s.name, j2 === field4 ? source : s.source]);
+    binding = Object.fromEntries(entries.filter((e) => e[1] !== void 0));
+  } else if (row.style === "positional") {
+    const args2 = row.slots.map((s, j2) => j2 === field4 ? source : s.source);
+    if (args2.includes("results")) {
+      if (field4 === 0 && typeof source === "string" && args2[1] === "input") binding = source;
+      else throw Error("This script uses the runner's implicit results argument. Bind it to a specific result first.");
+    } else binding = args2;
+  } else if (typeof source === "string") binding = source;
+  else if (row.style === "stdin") binding = [source];
+  else {
+    if (!isObject(source?.literal)) throw Error("A tool takes an object. Supply its named arguments.");
+    binding = Object.fromEntries(Object.entries(source.literal).map(([k, v]) => [k, { literal: v }]));
+  }
+  (flow.bindings ??= {})[index2 + 1] = binding;
+  if (picked2 === "argument" && typeof source === "string" && flow.defaults) {
+    delete flow.defaults[source.slice("input.".length)];
+    if (!Object.keys(flow.defaults).length) delete flow.defaults;
+  }
+}
+async function reviewBindings(name, ui, flow, schemas, scriptParams, problems, trial) {
+  for (; ; ) {
+    const view = taskView(name, flow, schemas, scriptParams);
+    ui.note(view.text, "Current /" + name);
+    const missing = problems();
+    if (missing.length) ui.note(missing.join("\n"), "Missing arguments");
+    const action = await ui.choose("Review task bindings", [
+      { value: "save", title: "Save" },
+      { value: "edit", title: "Edit an argument" },
+      { value: "try", title: "Try the task" }
+    ]);
+    if (action === "save") {
+      if (!missing.length) return;
+      continue;
+    }
+    try {
+      if (action === "try") {
+        const input = await trialInput(ui, view);
+        const approved = /* @__PURE__ */ new Set();
+        for (; ; ) {
+          try {
+            await trial(input, approved);
+            break;
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const token = /then pass --confirm (\S+)$/.exec(message)?.[1];
+            if (!token || approved.has(token)) throw error;
+            ui.note(message, "Trial");
+            if (!await ui.consent("Run this trial call?")) break;
+            approved.add(token);
+          }
+        }
+        continue;
+      }
+      const index2 = Number(await ui.choose("Choose a step to edit", view.rows.map((row, i2) => ({
+        value: String(i2),
+        title: row.line
+      }))));
+      const fields = view.rows[index2].slots.map((slot, i2) => ({ value: String(i2), title: slot.name }));
+      const field4 = await ui.choose("Choose an argument", [...fields, { value: "raw", title: "Enter a binding as JSON or a path" }]);
+      if (field4 === "raw") {
+        const fallback = index2 === 0 ? "input" : "step" + index2;
+        const text2 = await ui.ask("Input path, JSON field map, or JSON argument list", JSON.stringify(flow.bindings?.[index2 + 1] ?? fallback));
+        let value;
+        try {
+          value = JSON.parse(text2);
+        } catch {
+          value = text2;
+        }
+        flow.bindings = validateBindings({ ...flow.bindings, [index2 + 1]: value }, flow.steps.length);
+      } else {
+        await editArgument(ui, flow, schemas, view, index2, Number(field4));
+      }
+      updatePositionalInput(flow, taskView(name, flow, schemas, scriptParams));
+    } catch (error) {
+      if (error instanceof PickerCancelled) throw error;
+      ui.note(error instanceof Error ? error.message : String(error), name);
+    }
+  }
+}
+var ident;
+var init_task_editor = __esm({
+  "src/task-editor.ts"() {
+    "use strict";
+    init_manifest_data();
+    init_composition();
+    init_task_picker();
+    ident = (s) => s.replace(/[^a-zA-Z0-9_]/g, "_").replace(/^(\d)/, "_$1") || "result";
+  }
+});
+
 // src/codemode-author.ts
 var codemode_author_exports = {};
 __export(codemode_author_exports, {
@@ -12869,7 +13165,7 @@ __export(codemode_author_exports, {
 });
 import { spawnSync as spawnSync12 } from "node:child_process";
 import { existsSync as existsSync29, lstatSync as lstatSync8, readFileSync as readFileSync28, rmSync as rmSync14 } from "node:fs";
-import { basename as basename14, dirname as dirname19, relative as relative10, resolve as resolve20 } from "node:path";
+import { basename as basename15, dirname as dirname19, relative as relative10, resolve as resolve20 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 function releases(pkg) {
   if (!validPackage(pkg)) throw Error("expected an npm package name such as chrome-devtools-mcp");
@@ -13184,7 +13480,7 @@ async function selectSource(value, ui, task, policies, inspect, executable4) {
   if (!bins.length) throw Error(pkg + "@" + version3 + " does not publish a server executable");
   if (executable4 && !bins.includes(executable4))
     throw Error("unknown executable " + executable4 + "; choose from " + bins.join(", "));
-  pin.executable = executable4 ?? (bins.includes(basename14(pkg)) ? basename14(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
+  pin.executable = executable4 ?? (bins.includes(basename15(pkg)) ? basename15(pkg) : bins.length === 1 ? bins[0] : await ui.choose(
     "Server executable",
     bins.map((value2) => ({ value: value2 })),
     "Supply --executable <name>."
@@ -13312,7 +13608,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
       await update(args2.slice(1), ui, inspect, policies);
       return 0;
     }
-    const name = args2[1];
+    const name = args2[1] ?? (ui.tty ? await ui.ask("Name this command") : void 0);
     if (!validMcpName(name))
       throw Error("Usage: sk codemode add <task> [--from <source:server> | <package@version>] [--tool <name>]...");
     const options2 = flags(args2.slice(2)), file = destination2(), previous = read7(file);
@@ -13321,7 +13617,8 @@ async function author(args2, policies, inspect, trial, openResolver) {
     if (existing && existing.file !== file) throw Error(`edit ${name} from its manifest directory: ${existing.file}`);
     if (existing && !ui.tty && args2.length === 2)
       throw Error(`task ${name} is saved in ${file}. Run sk codemode add ${name} in a terminal to edit it.`);
-    if (ui.tty && args2.length === 2) {
+    let editExisting = false, pickedScript = false;
+    if (ui.tty && args2.length <= 2) {
       const { compose: compose2 } = await Promise.resolve().then(() => (init_compose_picker(), compose_picker_exports));
       const saved2 = await compose2(name, ui, sourceChoices(), async (source) => {
         const [scope, server] = source.split(":");
@@ -13333,17 +13630,24 @@ async function author(args2, policies, inspect, trial, openResolver) {
         manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
       }, existing, dirname19(file));
-      if (saved2) {
+      if (saved2 === true) {
         ui.saved(`Saved ${name} in ${file}`, [name], true);
         return 0;
       }
+      editExisting = saved2 === "edit-bindings";
+      pickedScript = saved2 === "script";
+      if (pickedScript) options2.steps.push("--script", await ui.ask("Script path, optionally followed by #exportName"));
     }
     if (existing?.calls && options2.append) throw Error("add a call in the picker with sk codemode add " + name);
     if (options2.library && existing && !options2.from && !options2.steps.length) {
       if (options2.bindings || Object.keys(options2.defaults).length)
         throw Error("configure the library separately from step bindings or defaults");
+      const methods = referencedTools(existing);
+      const resolver = methods.find((ref) => toolReference(ref).tool === "resolve-library-id");
+      const sameServer = resolver && methods.includes(resolver.replace(/\.resolve-library-id$/, ".query-docs"));
+      const docs = existing.mode === "tools" && sameServer ? { ...existing, route: "context7-docs" } : existing;
       const selection = await chooseLibrary(
-        existing,
+        docs,
         options2.library,
         options2.choice,
         ui,
@@ -13352,18 +13656,20 @@ async function author(args2, policies, inspect, trial, openResolver) {
         options2.confirm
       );
       if (!selection) return 0;
-      manifest.workflows[name].libraries = selection.libraries;
+      Object.assign(manifest.workflows[name], { route: docs.route, libraries: selection.libraries });
       commitManifest(file, previous, manifest);
       ui.saved(`Saved ${selection.key} \u2192 ${selection.id} in ${file}`, [name, ...selection.flags]);
       return 0;
     }
-    const base2 = options2.append ? existing : void 0;
+    const base2 = options2.append || editExisting ? existing : void 0;
     if (options2.append && (!base2 || base2.file !== file)) throw Error("append needs a task already saved in " + file);
     if (base2?.defaults) options2.defaults = { ...base2.defaults, ...options2.defaults };
     const catalog2 = /* @__PURE__ */ new Map(), resolved = /* @__PURE__ */ new Map();
     const replay = [name, ...options2.append ? ["--append"] : []];
     let steps, mode, route;
-    if (options2.from || !options2.steps.length || options2.steps.join(" ") === "--tool") {
+    if (editExisting && base2) {
+      steps = base2.steps;
+    } else if (options2.from || !options2.steps.length || options2.steps.join(" ") === "--tool") {
       mode = "tools";
       const src = await selectSource(options2.from, ui, name, policies, inspect, options2.executable);
       const source = src.pin ? src.pin.package + "@" + src.pin.version : src.prefix.slice(0, -1);
@@ -13392,7 +13698,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
         "Use sk codemode add " + name + " --from " + shellArg(source) + " --tool <name>. Repeat --tool to select several."
       );
       replay.push("--from", source);
-      if (src.pin?.executable && src.pin.executable !== basename14(src.pin.package))
+      if (src.pin?.executable && src.pin.executable !== basename15(src.pin.package))
         replay.push("--executable", src.pin.executable);
       for (const tool of selected2) replay.push("--tool", tool);
       const oldRefs = base2 ? referencedTools(base2) : [];
@@ -13454,8 +13760,9 @@ async function author(args2, policies, inspect, trial, openResolver) {
     for (const k of Object.keys(options2.defaults))
       if (![...catalog2.values()].some((t2) => Object.hasOwn(t2.inputSchema?.properties ?? {}, k)))
         throw Error("unknown saved argument " + k);
-    const draft = mode === "tools" ? { ...positionalField(firstTool), bindings: {}, notes: [], unresolved: [] } : await draftBindings(steps, catalog2, file);
-    const key2 = free.length === 1 ? free[0] : draft.inputKey;
+    const draft = mode === "tools" ? { ...positionalField(firstTool), bindings: {}, notes: [], unresolved: [], scriptParams: /* @__PURE__ */ new Map() } : await draftBindings(steps, catalog2, file);
+    const key2 = editExisting ? base2?.inputKey : free.length === 1 ? free[0] : draft.inputKey;
+    const inputType = editExisting ? base2?.inputType : draft.inputType;
     const flow = {
       file,
       steps,
@@ -13465,72 +13772,35 @@ async function author(args2, policies, inspect, trial, openResolver) {
       ...base2?.description && { description: base2.description },
       ...base2?.picker !== void 0 && { picker: base2.picker },
       ...key2 && { inputKey: key2 },
-      ...draft.inputType && { inputType: draft.inputType },
+      ...inputType && { inputType },
       ...Object.keys(options2.defaults).length && { defaults: options2.defaults }
     };
     const bindingOptions = {
-      ...draft.bindings,
+      ...!editExisting && draft.bindings,
       ...base2?.bindings,
       ...options2.bindings && validateBindings(JSON.parse(options2.bindings), steps.length)
     };
     if (Object.keys(bindingOptions).length) flow.bindings = bindingOptions;
-    let unresolved2 = missingBindings(steps, catalog2, bindingOptions, draft.unresolved);
-    if (mode !== "tools" && steps.length > 1) {
-      ui.note(draft.notes.join("\n"), "How " + name + " chains its steps");
-      if (unresolved2.length) console.error(unresolved2.join("\n"));
-      if (ui.tty && !options2.yes)
-        for (; ; ) {
-          const action = await ui.choose("Review task bindings", [
-            { value: "save" },
-            { value: "edit" },
-            { value: "try" }
-          ]);
-          if (action === "save") {
-            if (!unresolved2.length) break;
-            console.error("Edit the missing bindings first.");
-            continue;
-          }
-          if (action === "edit") {
-            const n3 = await ui.ask("Step number");
-            const b = await ui.ask(
-              "Input path, JSON field map, or JSON argument list",
-              JSON.stringify(flow.bindings?.[n3] ?? (Number(n3) === 1 ? "input" : "step" + (Number(n3) - 1)))
-            );
-            let value;
-            try {
-              value = JSON.parse(b);
-            } catch {
-              value = b;
-            }
-            flow.bindings = validateBindings({ ...flow.bindings, [n3]: value }, steps.length);
-            unresolved2 = missingBindings(steps, catalog2, flow.bindings, draft.unresolved);
-            console.error(JSON.stringify(flow.bindings));
-            continue;
-          }
-          const sample = await ui.ask("Trial input (value or JSON object)");
-          const approved = /* @__PURE__ */ new Set();
-          for (; ; ) {
-            try {
-              await trial(
-                name,
-                flow,
-                sample.startsWith("{") ? JSON.parse(sample) : positional(sample, flow.inputKey, flow.inputType),
-                approved,
-                policies
-              );
-              break;
-            } catch (e) {
-              const msg = e instanceof Error ? e.message : String(e);
-              console.error(msg);
-              const token = /then pass --confirm (\S+)$/.exec(msg)?.[1];
-              if (!token || await ui.choose("Run this trial call?", [{ value: "cancel" }, { value: "confirm" }]) !== "confirm")
-                break;
-              approved.add(token);
-            }
-          }
-        }
-      if (unresolved2.length) throw Error(unresolved2.join("\n") + "; supply --bindings");
+    const problems = () => missingBindings(steps, catalog2, flow.bindings ?? {}, editExisting ? [] : draft.unresolved);
+    let unresolved2 = problems();
+    if (mode !== "tools" && (steps.length > 1 || editExisting || pickedScript)) {
+      if (ui.tty && !options2.yes) {
+        const { reviewBindings: reviewBindings2 } = await Promise.resolve().then(() => (init_task_editor(), task_editor_exports));
+        await reviewBindings2(
+          name,
+          ui,
+          flow,
+          catalog2,
+          draft.scriptParams,
+          problems,
+          (sample, approved) => trial(name, flow, sample, approved, policies)
+        );
+        unresolved2 = problems();
+      } else {
+        ui.note(draft.notes.join("\n"), "How " + name + " chains its steps");
+      }
     }
+    if (unresolved2.length) throw Error(unresolved2.join("\n") + "; supply --bindings");
     if (mode === "tools" && steps.length > 1 && ui.started) {
       const summary3 = flow.route === "context7-docs" ? "At setup: resolve-library-id finds libraries to save.\nAt run: query-docs receives the saved library ID and the question." : referencedTools(flow).join("\n");
       ui.note(summary3, flow.route ? "How " + name + " looks up docs" : "Tools available to " + name);
@@ -13580,7 +13850,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
     }
     manifest.workflows = { ...manifest.workflows, [name]: definition };
     commitManifest(file, previous, manifest);
-    ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, replay);
+    ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, editExisting ? [name] : replay, editExisting);
     return 0;
   } catch (err) {
     if (err instanceof PickerCancelled) return 0;
@@ -14492,7 +14762,7 @@ import {
   rmSync as rmSync17,
   writeFileSync as writeFileSync16
 } from "node:fs";
-import { basename as basename15, dirname as dirname21, join as join30 } from "node:path";
+import { basename as basename16, dirname as dirname21, join as join30 } from "node:path";
 function atomic2(file, text2) {
   mkdirSync21(dirname21(file), { recursive: true, mode: 448 });
   const target2 = existsSync32(file) ? realpathSync20(file) : file;
@@ -14512,7 +14782,7 @@ function backup2(anchor, value, owner2) {
   const sha256 = fingerprint5(text2);
   const file = physicalPath(anchor) + ".sk-setup-" + owner2 + "-" + sha256 + ".bak";
   mkdirSync21(dirname21(file), { recursive: true, mode: 448 });
-  const prefix = basename15(physicalPath(anchor)) + ".sk-setup-" + owner2 + "-";
+  const prefix = basename16(physicalPath(anchor)) + ".sk-setup-" + owner2 + "-";
   for (const name of readdirSync14(dirname21(file)).filter((name2) => name2.startsWith(prefix))) {
     const processId = /\.bak\.sk-(\d+)-/.exec(name)?.[1];
     if (!processId) continue;

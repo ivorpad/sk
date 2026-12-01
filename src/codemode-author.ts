@@ -9,7 +9,6 @@ import { isDeepStrictEqual } from "node:util";
 import { npmEntry, toolResolver } from "./mcp-registrations.ts";
 import {
   compositions,
-  positional,
   referencedTools,
   registrationSteps,
   toolReference,
@@ -586,7 +585,7 @@ export async function author(
       await update(args.slice(1), ui, inspect, policies);
       return 0;
     }
-    const name = args[1];
+    const name = args[1] ?? (ui.tty ? await ui.ask("Name this command") : undefined);
     if (!validMcpName(name))
       throw Error("Usage: sk codemode add <task> [--from <source:server> | <package@version>] [--tool <name>]...");
     const options = flags(args.slice(2)),
@@ -597,7 +596,8 @@ export async function author(
     if (existing && existing.file !== file) throw Error(`edit ${name} from its manifest directory: ${existing.file}`);
     if (existing && !ui.tty && args.length === 2)
       throw Error(`task ${name} is saved in ${file}. Run sk codemode add ${name} in a terminal to edit it.`);
-    if (ui.tty && args.length === 2) {
+    let editExisting = false, pickedScript = false;
+    if (ui.tty && args.length <= 2) {
       const { compose } = await import("./compose-picker.ts");
       const saved = await compose(name, ui, sourceChoices(), async source => {
         const [scope, server] = source.split(":");
@@ -610,17 +610,24 @@ export async function author(
         manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
       }, existing, dirname(file));
-      if (saved) {
+      if (saved === true) {
         ui.saved(`Saved ${name} in ${file}`, [name], true);
         return 0;
       }
+      editExisting = saved === "edit-bindings";
+      pickedScript = saved === "script";
+      if (pickedScript) options.steps.push("--script", await ui.ask("Script path, optionally followed by #exportName"));
     }
     if (existing?.calls && options.append) throw Error("add a call in the picker with sk codemode add " + name);
     if (options.library && existing && !options.from && !options.steps.length) {
       if (options.bindings || Object.keys(options.defaults).length)
         throw Error("configure the library separately from step bindings or defaults");
+      const methods = referencedTools(existing);
+      const resolver = methods.find(ref => toolReference(ref).tool === "resolve-library-id");
+      const sameServer = resolver && methods.includes(resolver.replace(/\.resolve-library-id$/, ".query-docs"));
+      const docs = existing.mode === "tools" && sameServer ? { ...existing, route: "context7-docs" as const } : existing;
       const selection = await chooseLibrary(
-        existing,
+        docs,
         options.library,
         options.choice,
         ui,
@@ -629,19 +636,21 @@ export async function author(
         options.confirm,
       );
       if (!selection) return 0;
-      manifest.workflows[name].libraries = selection.libraries;
+      Object.assign(manifest.workflows[name], { route: docs.route, libraries: selection.libraries });
       commitManifest(file, previous, manifest);
       ui.saved(`Saved ${selection.key} → ${selection.id} in ${file}`, [name, ...selection.flags]);
       return 0;
     }
-    const base = options.append ? existing : undefined;
+    const base = options.append || editExisting ? existing : undefined;
     if (options.append && (!base || base.file !== file)) throw Error("append needs a task already saved in " + file);
     if (base?.defaults) options.defaults = { ...base.defaults, ...options.defaults };
     const catalog = new Map<string, McpTool>(),
       resolved = new Map<string, McpTool[]>();
     const replay = [name, ...(options.append ? ["--append"] : [])];
     let steps: Step[], mode: "tools" | undefined, route: "context7-docs" | undefined;
-    if (options.from || !options.steps.length || options.steps.join(" ") === "--tool") {
+    if (editExisting && base) {
+      steps = base.steps;
+    } else if (options.from || !options.steps.length || options.steps.join(" ") === "--tool") {
       mode = "tools";
       const src = await selectSource(options.from, ui, name, policies, inspect, options.executable);
       const source = src.pin ? src.pin.package + "@" + src.pin.version : src.prefix.slice(0, -1);
@@ -755,9 +764,10 @@ export async function author(
         throw Error("unknown saved argument " + k);
     const draft =
       mode === "tools"
-        ? { ...positionalField(firstTool), bindings: {}, notes: [], unresolved: [] }
+        ? { ...positionalField(firstTool), bindings: {}, notes: [], unresolved: [], scriptParams: new Map<number, string[]>() }
         : await draftBindings(steps, catalog, file);
-    const key = free.length === 1 ? free[0] : draft.inputKey;
+    const key = editExisting ? base?.inputKey : free.length === 1 ? free[0] : draft.inputKey;
+    const inputType = editExisting ? base?.inputType : draft.inputType;
     const flow: Composition = {
       file,
       steps,
@@ -767,75 +777,28 @@ export async function author(
       ...(base?.description && { description: base.description }),
       ...(base?.picker !== undefined && { picker: base.picker }),
       ...(key && { inputKey: key }),
-      ...(draft.inputType && { inputType: draft.inputType }),
+      ...(inputType && { inputType }),
       ...(Object.keys(options.defaults).length && { defaults: options.defaults }),
     };
     const bindingOptions = {
-      ...draft.bindings,
+      ...(!editExisting && draft.bindings),
       ...base?.bindings,
       ...(options.bindings && validateBindings(JSON.parse(options.bindings), steps.length)),
     };
     if (Object.keys(bindingOptions).length) flow.bindings = bindingOptions;
-    let unresolved = missingBindings(steps, catalog, bindingOptions, draft.unresolved);
-    if (mode !== "tools" && steps.length > 1) {
-      ui.note(draft.notes.join("\n"), "How " + name + " chains its steps");
-      if (unresolved.length) console.error(unresolved.join("\n"));
-      if (ui.tty && !options.yes)
-        for (;;) {
-          const action = await ui.choose("Review task bindings", [
-            { value: "save" },
-            { value: "edit" },
-            { value: "try" },
-          ]);
-          if (action === "save") {
-            if (!unresolved.length) break;
-            console.error("Edit the missing bindings first.");
-            continue;
-          }
-          if (action === "edit") {
-            const n = await ui.ask("Step number");
-            const b = await ui.ask(
-              "Input path, JSON field map, or JSON argument list",
-              JSON.stringify(flow.bindings?.[n] ?? (Number(n) === 1 ? "input" : "step" + (Number(n) - 1))),
-            );
-            let value: unknown;
-            try {
-              value = JSON.parse(b);
-            } catch {
-              value = b;
-            }
-            flow.bindings = validateBindings({ ...flow.bindings, [n]: value }, steps.length);
-            unresolved = missingBindings(steps, catalog, flow.bindings, draft.unresolved);
-            console.error(JSON.stringify(flow.bindings));
-            continue;
-          }
-          const sample = await ui.ask("Trial input (value or JSON object)");
-          const approved = new Set<string>();
-          for (;;) {
-            try {
-              await trial(
-                name,
-                flow,
-                sample.startsWith("{") ? JSON.parse(sample) : positional(sample, flow.inputKey, flow.inputType),
-                approved,
-                policies,
-              );
-              break;
-            } catch (e) {
-              const msg = e instanceof Error ? e.message : String(e);
-              console.error(msg);
-              const token = /then pass --confirm (\S+)$/.exec(msg)?.[1];
-              if (
-                !token ||
-                (await ui.choose("Run this trial call?", [{ value: "cancel" }, { value: "confirm" }])) !== "confirm"
-              )
-                break;
-              approved.add(token);
-            }
-          }
-        }
-      if (unresolved.length) throw Error(unresolved.join("\n") + "; supply --bindings");
+    const problems = () => missingBindings(steps, catalog, flow.bindings ?? {}, editExisting ? [] : draft.unresolved);
+    let unresolved = problems();
+    if (mode !== "tools" && (steps.length > 1 || editExisting || pickedScript)) {
+      if (ui.tty && !options.yes) {
+        const { reviewBindings } = await import("./task-editor.ts");
+        await reviewBindings(name, ui, flow, catalog, draft.scriptParams, problems,
+          (sample, approved) => trial(name, flow, sample, approved, policies));
+        unresolved = problems();
+      } else {
+        ui.note(draft.notes.join("\n"), "How " + name + " chains its steps");
+      }
     }
+    if (unresolved.length) throw Error(unresolved.join("\n") + "; supply --bindings");
     if (mode === "tools" && steps.length > 1 && ui.started) {
       const summary =
         flow.route === "context7-docs"
@@ -889,7 +852,7 @@ export async function author(
     }
     manifest.workflows = { ...manifest.workflows, [name]: definition };
     commitManifest(file, previous, manifest);
-    ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, replay);
+    ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, editExisting ? [name] : replay, editExisting);
     return 0;
   } catch (err) {
     if (err instanceof PickerCancelled) return 0;

@@ -38,15 +38,18 @@ export async function compose(
     ui.start();
     const current = existing.steps.map(step =>
       "tool" in step ? step.tool : "script" in step ? step.script : step.cli.map(shellArg).join(" "));
-    ui.note([...current, "", "Choose the new steps below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
+    ui.note([...current, "", "Choose an action below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
   }
   const pick = (first: boolean) => ui.suggest("Choose a CLI or MCP tool for /" + name, first
-    ? [...options, { value: "collection", title: "Add an MCP tool collection…" }] : options,
+    ? [...options, { value: "collection", title: "Add an MCP tool collection…" },
+        { value: "script", title: "Script function…" },
+        ...(replacing && existing.mode !== "tools" ? [{ value: "edit-bindings", title: "Edit existing step bindings…" }] : [])] : options,
     "Type a name, for example wc", cliChoice, value => {
       if (value.startsWith("cli:") && !cliPath(value.slice(4), cwd)) return "Command not found: " + value.slice(4);
     });
   const initial = calls.length ? undefined : await pick(true);
   if (initial === "collection") return false;
+  if (initial === "edit-bindings" || initial === "script") return initial;
 
   const tools = new Map<string, McpTool[]>();
   let sampleText = "";

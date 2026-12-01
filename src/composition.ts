@@ -8,7 +8,8 @@ import { manifestLayers, validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
 export type Step = { tool: string } | { script: string } | { cli: string[] };
-export type Binding = string | string[] | Record<string, string>;
+export type Argument = string | { literal: unknown };
+export type Binding = string | Argument[] | Record<string, Argument>;
 export type Composition = {
   calls?: Call[];
   mode?: "tools";
@@ -158,6 +159,7 @@ export function validateBindings(value: unknown, count: number): Record<string, 
             ? Object.values(binding)
             : [null];
     for (const path of refs) {
+      if (isObject(path) && Object.keys(path).length === 1 && Object.hasOwn(path, "literal")) continue;
       if (typeof path !== "string" || !/^(input|step[1-9]\d*)(?:\.[A-Za-z0-9_-]+)*$/.test(path))
         throw Error(`invalid binding ${path}`);
       const src = path.split(".")[0];
@@ -167,7 +169,8 @@ export function validateBindings(value: unknown, count: number): Record<string, 
   return value as Record<string, Binding>;
 }
 
-function bindingCode(path: string) {
+function bindingCode(path: Argument) {
+  if (typeof path !== "string") return `JSON.parse(${JSON.stringify(JSON.stringify(path.literal))})`;
   const [root, ...keys] = path.split(".");
   return (
     (root === "input" ? "input" : "results[" + (Number(root.slice(4)) - 1) + "]") +
@@ -184,6 +187,12 @@ export function positional(value: string, key?: string, kind?: string) {
   if (kind === "boolean") {
     if (!["true", "false"].includes(value)) throw Error("expected true or false");
     return key ? { [key]: value === "true" } : value === "true";
+  }
+  if (kind === "array" || kind === "object" || kind === "null") {
+    const parsed: unknown = JSON.parse(value);
+    if (kind === "array" ? !Array.isArray(parsed) : kind === "object" ? !isObject(parsed) : parsed !== null)
+      throw Error("expected a JSON " + kind);
+    return key ? { [key]: parsed } : parsed;
   }
   return key ? { [key]: value } : value;
 }
@@ -235,8 +244,9 @@ export async function executeComposition(
     const binding = flow.bindings?.[String(i + 1)];
     let values = "value, input, results";
     if (Array.isArray(binding)) {
-      if (!("script" in s)) throw Error("positional bindings require a script step");
-      values = binding.map(bindingCode).join(",");
+      if ("script" in s) values = binding.map(bindingCode).join(",");
+      else if ("cli" in s && binding.length === 1) lines.push("value = " + bindingCode(binding[0]) + ";");
+      else throw Error("use positional bindings for script arguments or a single CLI stdin value");
     } else if (typeof binding === "string") lines.push("value = " + bindingCode(binding) + ";");
     else if (binding)
       lines.push(

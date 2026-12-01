@@ -78,6 +78,6 @@ To use an orly answer as the docs query, run `sk codemode add check-answer`. Pic
 | Delete a project task and its agent commands | `sk codemode remove <name>` |
 | Clear stale agent commands after deleting a task from `.sk.json` by hand | `sk codemode clean` |
 
-If you reopen an older task and see **Current /docs**, the picker shows the saved steps. Choose your new steps and select **Replace /docs** to save them. You can press Esc to keep the existing task.
+If you reopen an older task and see **Current /docs**, the picker shows the saved steps. Choose your new steps and select **Replace /docs** to save them. For an ordered sequence, **Edit existing step bindings…** keeps the steps and lets you change where an argument comes from. Choose a command argument, a fixed value, or a previous result or field. Press Esc to discard the edit.
 
-For an npm MCP package, the picker lets you choose a version and tools. For a task that needs custom TypeScript, you can include an exported function as a step. [npm MCP packages](../README.md#install-an-npm-mcp-server) · [Script steps](../README.md#compose-an-ordered-task)
+For an npm MCP package, the picker lets you choose a version and tools. To start a task with a local function, select **Script function…** and enter its path, such as `format.ts#summary`. You can edit its arguments or try it before saving. [npm MCP packages](../README.md#install-an-npm-mcp-server) · [Script steps](../README.md#compose-an-ordered-task)

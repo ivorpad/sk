@@ -98,6 +98,55 @@ test("bare add can cancel or replace a legacy task without disturbing its metada
   } });
 });
 
+test("the picker edits a saved sequence in place and runs its literal bindings", async t => {
+  const root = mkdtempSync(join(tmpdir(), "sk-step-bindings-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const manifest = join(root, ".sk.json"), config = join(root, "mcporter.json");
+  writeFileSync(config, '{"mcpServers":{}}');
+  writeFileSync(join(root, "format.ts"), "export function format(value: string) { return 'Script: ' + value; }");
+  const steps = [{script: "format.ts#format"}, {cli: [process.execPath, "-e", "process.stdin.pipe(process.stdout)"]}];
+  const initial = {workflows: {format: {steps, description: "fixture", owner: "team", bindings: {"1": [{literal: "original"}]}}}};
+  const original = JSON.stringify(initial);
+  writeFileSync(manifest, original);
+  const env = {...process.env, HOME: root, PATH: root, MCPORTER_CONFIG: config, SK_DISCOVERY_SYSTEM_PATHS: "0",
+    SK_STATE: join(root, "state"), SK_MANIFEST: join(root, "user.json"), NO_COLOR: "1"};
+  const command = ["codemode", "add", "format"];
+  const down = "\x1b[B", enter = "\r";
+  const edit = (): [string, string[]][] => [
+    ["Choose a CLI or MCP tool", ["Edit existing step bindings…", enter]],
+    ["Review task bindings", [down, enter]],
+    ["Choose a step to edit", [down, enter]],
+    ["Choose an argument", [enter]],
+    ["cli · stdin", [down, enter]],
+    ["Value for stdin", ['a "quoted" value', enter]],
+  ];
+  await terminalRun(root, env, command, [...edit(), ["Review task bindings", ["\x1b"]]]);
+  assert.equal(readFileSync(manifest, "utf8"), original);
+  const run = () => spawnSync(process.execPath, [cli, "run", "format", "--confirm", "format.step2"], {cwd: root, env, encoding: "utf8"});
+  const before = run();
+  assert.equal(before.status, 0, before.stderr);
+  assert.match(before.stdout, /Script: original/);
+  await terminalRun(root, env, command, [...edit(), ["Review task bindings", [enter]]]);
+  const flow = JSON.parse(readFileSync(manifest, "utf8")).workflows.format;
+  assert.deepEqual(flow, {...initial.workflows.format, bindings: {"1": [{literal: "original"}], "2": [{literal: 'a "quoted" value'}]}});
+  const after = run();
+  assert.equal(after.status, 0, after.stderr);
+  assert.match(after.stdout.replaceAll('\\"', '"'), /a "quoted" value/);
+
+  const trial = await terminalRun(root, env, ["codemode", "add"], [
+    ["Name this command", ["fresh", enter]],
+    ["Choose a CLI or MCP tool", ["Script function…", enter]],
+    ["Script path, optionally followed by #exportName", ["format.ts#format", enter]],
+    ["Review task bindings", [down, down, enter]],
+    ["Input to try", ["trial-value", enter]],
+    ["Review task bindings", [enter]],
+  ]);
+  assert.match(trial, /Script: trial-value/);
+  const fresh = spawnSync(process.execPath, [cli, "run", "fresh", "saved-value"], {cwd: root, env, encoding: "utf8"});
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(fresh.stdout, /Script: saved-value/);
+});
+
 test("check the exact CLI name, enter fixed words, try the user's text and run the saved command", async t => {
   const root = mkdtempSync(join(tmpdir(), "sk-cli-picker-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
