@@ -146,7 +146,7 @@ test("check the exact CLI name, enter fixed words, try the user's text and run t
   assert.deepEqual(events(), [expected, expected]);
   await terminalRun(root, env, ["run", "lookup", question], [["Run quill seek", ["y"]]]);
   assert.deepEqual(events(), [expected, expected, expected]);
-  const rest = ["--out", "--runner", "--args", "two words", "", "--confirm", "literal"];
+  const rest = ["--out", "--runner", "--args", "two words", "", "--confirm", "literal", "--help"];
   writeFileSync(manifest, JSON.stringify({workflows:{lookup:{steps:[{as:"quill",cli:["quill"],args:[{rest:true}]}]}}}));
   assert.equal(run("--confirm", "lookup.step1", "--", ...rest).status, 0);
   assert.deepEqual(events().at(-1), {argv:rest, stdin:""});

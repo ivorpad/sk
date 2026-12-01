@@ -15,6 +15,12 @@ function selected(value) {
   throw new SetupCancelled("Setup cancelled");
 }
 
+export function noAgentMessage(agents) {
+  const paths = agents.filter(agent => !agent.bin && agent.searched?.length).map(agent =>
+    agent.agent + " was not found. Searched " + agent.searched.join(", "));
+  return [...paths, "Install a supported agent, for example npm i -g @openai/codex, then run sk setup."].join("\n");
+}
+
 export async function chooseSetup({ agents, options, existing = false, windowsProfiles = [] }) {
   const result = { ...options };
   if (!process.stdin.isTTY || !process.stdout.isTTY || result.yes) return result;
@@ -30,7 +36,7 @@ export async function chooseSetup({ agents, options, existing = false, windowsPr
   }
   if (!result.agent) {
     const profiles = agents.flatMap(agent => agent.profiles.filter(profile => !profile.readOnly).map(profile => ({ ...profile, installed: !!agent.bin })));
-    if (!profiles.length) throw Error("No agent profiles available");
+    if (!profiles.length) throw Error(noAgentMessage(agents));
     const choices = selected(await searchMultiselect({
       message: "Which agents and profiles should sk set up?",
       items: profiles.map(profile => ({
@@ -50,10 +56,10 @@ export async function chooseSetup({ agents, options, existing = false, windowsPr
     const kind = selected(await prompts.select({
       message: "Where should your skills live?",
       options: [
+        { value: "empty", label: "Empty", hint: "Start a fresh library" },
         { value: "adopt", label: "Adopt", hint: "Move the selected profiles' skills into the library" },
         { value: "repo", label: "Repository", hint: "A team library from Git" },
         { value: "dir", label: "Folder", hint: "A library you already have" },
-        { value: "empty", label: "Empty", hint: "Start a fresh library" },
       ],
     }));
     if (kind === "repo" || kind === "dir") {
@@ -86,13 +92,13 @@ export async function chooseAdoptionConflicts(plan, { resolve = new Map() } = {}
 
 export function setupCommand(options) {
   const args = ["sk", "setup"];
-  if (options.agent) args.push("--agent", Array.isArray(options.agent) ? options.agent.join(",") : options.agent);
-  if (options.adopt) args.push("--adopt");
-  else if (options.dir) args.push("--dir", options.dir);
+  if (options.adopt) args.push("adopt");
+  else if (options.dir) args.push("dir", options.dir);
   else if (options.repo) {
-    args.push("--repo", options.repo);
+    args.push("repo", options.repo);
     if (options.ref) args.push("--ref", options.ref);
-  } else args.push("--empty");
+  } else args.push("empty");
+  if (options.agent) args.push("--agent", Array.isArray(options.agent) ? options.agent.join(",") : options.agent);
   const resolutions = options.resolve instanceof Map ? options.resolve : new Map(Object.entries(options.resolve ?? {}));
   for (const [name, resolution] of resolutions) args.push("--resolve", name + "=" + resolution);
   return args.map(shellArg).join(" ");

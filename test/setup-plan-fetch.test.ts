@@ -187,7 +187,7 @@ test("built CLI installs identical Git and GitHub imports including origin, mode
   const server = createServer((req, res) => {
     const path = decodeURIComponent(req.url ?? "");
     requests.push(path);
-    if (path === `/repos/example/skills/commits/${commit}`) return res.end(JSON.stringify({ sha: commit }));
+    if (path === "/repos/example/skills/commits/HEAD" || path === `/repos/example/skills/commits/${commit}`) return res.end(JSON.stringify({ sha: commit }));
     if (path === `/repos/example/skills/git/trees/${commit}?recursive=1`) return res.end(JSON.stringify({ truncated: false, tree: entries }));
     const prefix = `/example/skills/${commit}/`;
     if (path.startsWith(prefix)) {
@@ -219,7 +219,7 @@ test("built CLI installs identical Git and GitHub imports including origin, mode
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
       GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "url." + pathToFileURL(source.root).href + ".insteadOf", GIT_CONFIG_VALUE_0: "https://github.com/example/skills.git",
       GIT_CONFIG_KEY_1: "protocol.file.allow", GIT_CONFIG_VALUE_1: "always",
-      SK_GITHUB_API_URL: githubURL, SK_GITHUB_RAW_URL: githubURL,
+      SK_GITHUB_API_URL: githubURL, SK_GITHUB_RAW_URL: githubURL, TMPDIR: root,
     };
     async function run(args: string[]) {
       const child = spawn(process.execPath, [cli, ...args], { cwd: work, env, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
@@ -236,6 +236,15 @@ test("built CLI installs identical Git and GitHub imports including origin, mode
   const args = ["add", "example/skills", "--skill", "pdf", "--ref", commit];
   assert.match(await git.run(args), /Imported pdf/);
   assert.equal(requests.length, 0, "Git route must use the Git repository");
+  const prompt = await fallback.run(["use", "example/skills@pdf", "--out"]);
+  const saved = / lines to (.+)\. Read all of it/.exec(prompt);
+  assert.ok(saved, prompt);
+  const body = readFileSync(saved[1], "utf8");
+  assert.match(body, /<SKILL.md>/);
+  const support = /Supporting files for this skill were downloaded to:\n([^\n]+)/.exec(body);
+  assert.ok(support, body);
+  assert.deepEqual(readFileSync(join(support[1], "scripts/run")), readFileSync(join(source.root, "skills/pdf/scripts/run")));
+  assert.deepEqual(readdirSync(fallback.home), [], "on-demand use changed the home");
   assert.match(await fallback.run(args), /Imported pdf/);
   const installed = snapshot(git.installed);
   assert.deepEqual(snapshot(fallback.installed), installed);

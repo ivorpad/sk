@@ -18,9 +18,9 @@ const terminal = "data:text/javascript," + encodeURIComponent(`
 const args = ["--import",terminal,"--input-type=module","-e"];
 
 test("setup replay spells the selected profiles, source and conflict choices",()=>{
-  const command = setupCommand({agent:"claude@work,codex@alt",dir:"./my skills",resolve:new Map([["pdf","both"]])});
-  assert.equal(command,"sk setup --agent claude@work,codex@alt --dir './my skills' --resolve pdf=both");
-  assert.deepEqual(adoptionResolutionCommands({skipped:["pdf"]},[{agent:"codex",id:"alt"}],{}),["sk setup --agent codex@alt --adopt --resolve pdf=both"]);
+  const command = setupCommand({agent:"claude@work,codex@alt",dir:"./my skills"});
+  assert.equal(command,"sk setup dir './my skills' --agent claude@work,codex@alt");
+  assert.deepEqual(adoptionResolutionCommands({skipped:["pdf"]},[{agent:"codex",id:"alt"}],{}),["sk setup adopt --agent codex@alt --resolve pdf=both"]);
 });
 
 test("setup picker cancels before any filesystem change",async t=>{
@@ -65,7 +65,7 @@ test("Windows profiles appear as diagnostics and cannot be selected", () => {
       });
       process.exitCode=1;
     } catch (error) {
-      if (error.message !== 'No agent profiles available') throw error;
+      if (!error.message.includes('npm i -g @openai/codex')) throw error;
     }
   `;
   const child = spawnSync(process.execPath, [...args, script], {

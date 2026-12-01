@@ -125,15 +125,24 @@ function destination(manifest, preferred) {
   return { directory, source: name, sources: [...explicit, { name, dir: directory }] };
 }
 
-async function selectSkills(skills, names, source, allPaths) {
+function selectionArgs(source, names) {
+  if (names.length === 1 && /^[a-z0-9][\w.-]*\/[a-z0-9][\w.-]*$/i.test(source) && skillName.test(names[0]))
+    return [source + "@" + names[0]];
+  return [source, ...names.flatMap(name => ["--skill", name])];
+}
+
+async function selectSkills(skills, names, source, options) {
   const valid = [...new Set(skills.map(skill => skill.name))];
   if (names.length) {
     const missing = names.filter(name => !valid.includes(name));
     if (missing.length) throw Error("unknown --skill " + missing.join(", ") + "; valid skills: " + valid.join(", "));
     return skills.filter(skill => names.includes(skill.name));
   }
-  if (skills.length === 1) return skills;
-  if (!tty()) throw Error("Select skills from " + clean(source) + "\n" + valid.map(name => "  " + name).join("\n") + "\nSupply --skill <name>" + (allPaths ? " --all-paths" : ""));
+  if (skills.length <= 1) return skills;
+  if (!tty()) {
+    const choices = valid.map(name => ["sk", "add", ...selectionArgs(source, [name]), ...importFlags(options)].map(shellArg).join(" "));
+    throw Error("Select a skill from " + clean(source) + "\n" + choices.join("\n"));
+  }
   const picked = await searchMultiselect({
     message: "Select skills to install", items: skills.map(skill => ({ value: skill.path, label: clean(skill.name), detail: clean(skill.description ?? ""), group: clean(skill.group ?? "General") })),
     required: true, maxVisible: 20, showDetail: true, showSelectedSummary: false, selectAll: true, selectGroups: true,
@@ -164,13 +173,25 @@ function parse(args) {
   return options;
 }
 
-async function registryTarget(query) {
+function importFlags({ as, ref, allPaths, tier, from, force }) {
+  const flags = [];
+  if (as) flags.push("--as", as);
+  if (ref) flags.push("--ref", ref);
+  if (allPaths) flags.push("--all-paths");
+  if (tier) flags.push("--tier", tier);
+  if (from) flags.push("--from", from);
+  if (force) flags.push("--force");
+  return flags;
+}
+
+async function registryTarget(query, options) {
   if (tty()) {
     const picked = await runSearchPrompt(query);
     return picked ? { target: safeTarget(picked.source || picked.slug), skill: picked.name } : null;
   }
   const { skills } = await searchSkills(query);
-  throw Error("Choose a registry skill" + (skills.length ? "\n" + skills.map(skill => "  sk add " + shellArg(safeTarget(skill.source || skill.slug)) + " --skill " + shellArg(skill.name)).join("\n") : ": no matches for " + clean(query)) + "\nRun sk add " + shellArg(query) + " in a terminal to search.");
+  const commands = skills.map(skill => ["sk", "add", ...selectionArgs(safeTarget(skill.source || skill.slug), [skill.name]), ...importFlags(options)].map(shellArg).join(" "));
+  throw Error("Choose a registry skill" + (commands.length ? "\n" + commands.join("\n") : ": no matches for " + clean(query)) + "\nRun sk add " + shellArg(query) + " in a terminal to search.");
 }
 
 function sameOrigin(a, b) {
@@ -237,7 +258,7 @@ export async function importSkill(args) {
       origin = { version: 1, kind: "local", repo: realpathSync(disk), ref: null, commit: null };
     } else {
       if (!localPath(target) && !repoTarget(target)) {
-        const found = await registryTarget(target);
+        const found = await registryTarget(target, options);
         if (!found) return 0;
         target = found.target;
         options.skills = [found.skill];
@@ -245,7 +266,7 @@ export async function importSkill(args) {
       const at = /^([^\s/@]+\/[^\s/@]+)@([^\s]+)$/.exec(target);
       if (at) { target = at[1]; if (!options.skills.length) options.skills = [at[2]]; }
       repository = await openSkillRepository(target, { ref: options.ref, allPaths: options.allPaths });
-      const choices = await selectSkills(repository.skills, options.skills, target, options.allPaths);
+      const choices = await selectSkills(repository.skills, options.skills, target, options);
       if (!choices) return 0;
       if (!choices.length) throw Error("no published skills in " + clean(target));
       selected = await repository.checkout(choices.map(skill => skill.path));
@@ -312,7 +333,11 @@ export async function importSkill(args) {
         console.log("Imported " + planned.map(item => item.name).join(", ") + " into " + into.directory);
         const tiers = new Set(planned.map(item => after.skills[item.name].tier));
         for (const group of tiers.size === 1 ? [planned] : planned.map(item => [item])) {
-          const replay = ["sk", "add", target, ...(origin.kind === "repo" ? group.flatMap(item => ["--skill", item.skill.name]) : []), ...(options.as ? ["--as", options.as] : []), ...(origin.ref ? ["--ref", origin.ref] : []), ...(options.allPaths ? ["--all-paths"] : []), "--tier", after.skills[group[0].name].tier, "--from", into.source, ...(options.force ? ["--force"] : [])];
+          const names = origin.kind === "repo" ? group.map(item => item.skill.name) : [];
+          const tier = after.skills[group[0].name].tier;
+          const replay = ["sk", "add", ...selectionArgs(target, names), ...importFlags({
+            ...options, tier: options.tier ?? (tier === "core" ? undefined : tier), from: options.from && into.source,
+          })];
           console.log(replay.map(shellArg).join(" "));
         }
         if (!before) console.log("Run sk setup to put the library in your agents.");

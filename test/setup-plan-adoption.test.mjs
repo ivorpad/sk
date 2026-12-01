@@ -31,7 +31,7 @@ test("built setup adopts unrelated skills, replays a skipped conflict and preser
   const pdfA=readFileSync(join(f.home,".claude/skills/pdf/SKILL.md"),"utf8");
   const pdfB=readFileSync(join(f.home,".codex/skills/pdf/SKILL.md"),"utf8");
   const output=run(f,["setup","--adopt","--agent","claude@default,codex@default"]);
-  assert.match(output,/sk setup .*--adopt --resolve pdf=both/);
+  assert.match(output,/sk setup adopt --agent claude@default,codex@default --resolve pdf=both/);
   assert.ok(existsSync(join(f.home,".skills/vault/SKILL.md")));
   assert.ok(existsSync(join(f.home,".skills/shared-one/SKILL.md")));
   assert.ok(existsSync(join(f.home,".claude/skills/pdf/SKILL.md")));
@@ -76,12 +76,12 @@ test("built setup cancellation leaves a fresh home byte-identical",async t=>{
   assert.deepEqual(snapshotTree(f.home),before);
 });
 
-test("built setup picker and its printed flags produce the same native configuration",async t=>{
+test("built setup picker and its printed command produce the same native configuration",async t=>{
   const first=createSetupHome(t), second=createSetupHome(t);
   for(const f of [first,second])writeSkill(f.home,".claude/skills/sample","sample","picker fixture");
   const output=await pick(first,["setup","--adopt"]);
-  const replay=output.split("\n").find(line=>line.startsWith("sk setup --agent"));
-  assert.equal(replay,"sk setup --agent claude@default --adopt");
+  const replay=output.split("\n").find(line=>line.startsWith("sk setup adopt --agent"));
+  assert.equal(replay,"sk setup adopt --agent claude@default");
   run(second,replay.split(" ").slice(1));
   for(const file of [".claude.json",".claude/settings.json",".config/sk/manifest.json"]) {
     const normalize=(text,f)=>text.replaceAll(f.home,"<home>").replaceAll(f.root,"<fixture>");

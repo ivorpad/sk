@@ -1,0 +1,129 @@
+type Page = [description: string, operands?: string, details?: string];
+
+const pages: Record<string, Page> = {
+  help: ["Show help for one command", "[command...]", "Use sk help all for the full command list."],
+  setup: ["Connect a library to your agents", "", "In a terminal, run sk setup and press Enter to use the detected profiles and an empty library. In a pipe, choose a library above. Use --agent PROFILE[,PROFILE] to select profiles."],
+  "setup empty": ["Start with an empty library", "", "Uses the default library location. Existing agent skills stay in place."],
+  "setup adopt": ["Move existing agent skills into the library", "", "Originals get private backups. For conflicting copies, choose in a terminal or pass --resolve NAME=both|newest|skip."],
+  "setup dir": ["Use a local skills folder", "<path>"],
+  "setup repo": ["Use a Git repository as the library", "<url>", "Git is required for a repository library. Use --ref REF to select a branch or tag."],
+  find: ["Search for a skill", "<words...>", "Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Ranking options are --keyword, --jev and --context TEXT."],
+  use: ["Load a skill for this request", "<skill>", "Pass a name, category/name, folder or owner/repo@skill. Use --out to save the complete prompt and get its path. Read supporting files from the directory in the prompt."],
+  add: ["Install a skill in your configured agents", "<skill>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nTo save a task, use sk add <task> --tool [source:]server.tool. See sk help codemode add for other step types."],
+  run: ["Run a saved task", "<task> [args...]", "Run in the project that owns the task. Use -- before literal arguments, --args JSON for structured input, and --confirm TOKEN when a task requests approval."],
+  doctor: ["Check agent integration", "[command]", "With no subcommand, check native picker and hook status. Add --json for machine-readable results."],
+  "doctor discover": ["List binaries, profiles and MCP registrations", "", "Use --json for the inventory. Discovery reads configurations without launching their MCP servers."],
+  "doctor skill": ["Check native picker and hook evidence for a skill", "<name>", "Use --json for machine-readable results."],
+  skill: ["Read or install the guide for coding agents", "[command]"],
+  "skill show": ["Print the agent guide from this installation"],
+  "skill write": ["Write the loader skill into a folder", "<folder>", "An edited or foreign entry requires --force to replace."],
+  codemode: ["Manage saved project tasks and MCP tools", "<command>"],
+  "codemode add": ["Create or edit a saved task", "<task>", `Open the task editor in a terminal. In a pipe, specify the steps.
+  sk codemode add person --tool codex:people.lookup
+  sk codemode add <task> --from <source> --tool <name>
+  sk codemode add <task> --from <package@version> --tool <name>
+Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for fixed input, or --append to extend a task. A docs task can use --library NAME and --choice /owner/library. The sk add <task> --tool shortcut also saves a task.`],
+  "codemode list": ["List project tasks and workflows", "[server]"],
+  "codemode remove": ["Remove a saved task and its native entries", "<task>"],
+  "codemode clean": ["Remove stale native task entries"],
+  "codemode update": ["Update a saved npm tool version", "[package|workflow]", "Use --check to compare saved versions with the registry."],
+  "codemode apply": ["Remove native registrations managed by Code Mode", "", "Use --profile NAME to select a profile or --dry-run to preview changes. Restore registrations with sk codemode undo."],
+  "codemode undo": ["Restore registrations removed by apply", "", "Use --profile NAME for a partial restore or --dry-run to preview."],
+  "codemode types": ["Print types for tools on the selected servers", "<server[,server...]>"],
+  "codemode gen": ["Generate tool bindings for a server", "<server> [folder]"],
+  "codemode run": ["Run a saved workflow or a script against selected servers", "<workflow> | <servers> <script|workflow>", "Use --args JSON for input and --confirm TOKEN for an approval requested by the workflow."],
+  tool: ["Inspect or invoke an MCP tool", "<server.tool> [--args JSON]"],
+  "tool list": ["List available MCP tools", "[server]"],
+  init: ["Configure a library source", "", "Use --dir PATH or --repo URL, with --name NAME for another source. sk setup connects a library to agents."],
+  sync: ["Install the skills selected in the manifest", "", "Use --dry-run for a preview, --json for a report or --frozen to require the locked revisions."],
+  remove: ["Remove skills or bundles from the selection", "<name>..."],
+  outdated: ["Check imported skills for newer revisions", "[name...]", "Use --json for machine-readable results."],
+  update: ["Refresh setup or an imported skill", "[skill]", "With no name, refresh setup. With a name, refresh that import. Use --force to replace local edits to the skill."],
+  uninstall: ["Restore files managed by setup", "", "Use --profile NAME to remove one profile or --dry-run for a preview."],
+  index: ["Write the library indexes", "", "Use --check to report whether the indexes are current."],
+  claude: ["Refresh skills and start Claude Code", "[agent arguments...]"],
+  codex: ["Refresh skills and start Codex", "[agent arguments...]"],
+  cursor: ["Refresh skills and start Cursor Agent", "[agent arguments...]"],
+  opencode: ["Refresh skills and start OpenCode", "[agent arguments...]"],
+  service: ["Manage the shared local MCP service", "<command>"],
+  "service install": ["Install the local MCP service", "", "Use --port PORT, --start to start it, or --dry-run for a preview."],
+  "service remove": ["Remove the local MCP service", "", "Use --dry-run for a preview."],
+  stats: ["Read skill usage", "[skill]", "Use --day YYYY-MM-DD or --json."],
+  telemetry: ["Manage usage export", "<command>"],
+  "telemetry login": ["Store the export credential", "[keychain service]"],
+  "telemetry send": ["Send usage spans supplied by the hook"],
+  lint: ["Check skills against the authoring rules", "[folder|name]...", "Use --all to check the library, --strict for stricter checks or --json for a report."],
+  eval: ["Run a skill's evaluation cases", "<skill>", "Choose an agent with --agent, a recording with --replay or an output folder with --record."],
+  mcp: ["Serve the library over stdio", "", "Use --resources to expose resources or --text for prompts with the full skill text."],
+  hook: ["Handle a native agent hook event on stdin", "<claude|codex|cursor|opencode>"],
+  link: ["Load a skill through Claude Code's native Skill tool", "<skill>"],
+  unlink: ["Remove a session skill from the picker", "<name>"],
+  prune: ["Clean expired session copies and temporary skill files", "", "Use --hours N to change their maximum age or --dry-run for a preview."],
+};
+
+const common = ["setup", "find", "use", "add", "codemode add", "run"];
+const groups: Record<string, string[]> = {
+  Library: ["find", "use", "add", "remove", "sync", "outdated", "index", "init"],
+  Installation: ["setup", "doctor", "update", "uninstall", "skill", "service"],
+  "Project tasks": ["codemode", "run", "tool"],
+  "Agent launch": ["claude", "codex", "opencode", "cursor"],
+  Usage: ["stats", "telemetry"],
+  Development: ["lint", "eval"],
+  Integration: ["hook", "mcp", "link", "unlink", "prune"],
+};
+
+function usage(command: string) {
+  return ["sk", command, pages[command][1]].filter(Boolean).join(" ");
+}
+
+function rows(commands: string[], withArguments: boolean) {
+  if (!commands.length) return "";
+  const labels = commands.map(key => withArguments ? usage(key) : "sk " + key);
+  const width = Math.max(...labels.map(label => label.length));
+  return commands.map((key, i) => "  " + labels[i].padEnd(width + 2) + pages[key][0]).join("\n");
+}
+
+function childrenOf(path: string) {
+  return Object.keys(pages).filter(key => key.startsWith(path + " "));
+}
+
+export function subcommandRows(path: string) {
+  return rows(childrenOf(path), true);
+}
+
+export function helpPage(path: string): string | undefined {
+  if (!path) {
+    return "Find and load skills in your coding agents.\n\n" + rows(common, true)
+      + "\n\nUse sk help <command> for usage, sk help all for the command list, or sk skill show for the agent guide.";
+  }
+  if (path === "all" || path === "--all") {
+    return Object.entries(groups).map(([name, commands]) =>
+      name + "\n" + rows(commands.flatMap(key => [key, ...childrenOf(key)]), false)).join("\n\n")
+      + "\n\nUse sk help <command> to see its subcommands and options.";
+  }
+  if (!Object.hasOwn(pages, path)) return undefined;
+  const [description, , details] = pages[path];
+  const children = subcommandRows(path);
+  return [description, "Usage: " + usage(path), children, details,
+    children && "Use sk help " + path + " <command> for details."].filter(Boolean).join("\n\n");
+}
+
+export function helpRequest(args: string[]): string | undefined {
+  const [first, ...rest] = args;
+  if (first === "help" || first === "--help" || first === "-h") {
+    if (rest.length === 1 && ["--help", "-h"].includes(rest[0])) return "help";
+    return rest.join(" ");
+  }
+  if (args.at(-1) === "--help" || args.at(-1) === "-h") {
+    const path = args.slice(0, -1).join(" ");
+    if (Object.hasOwn(pages, path)) return path;
+    if (args.includes("--") || first === "run" || (first === "codemode" && rest[0] === "run") || args.includes("--cli")) return;
+    if (!Object.hasOwn(pages, first)) return;
+    const subcommand = first + " " + rest[0];
+    if (Object.hasOwn(pages, subcommand)) return subcommand;
+    if (["setup", "doctor", "skill", "codemode", "service", "telemetry"].includes(first) && !rest[0].startsWith("-")) return subcommand;
+    return first;
+  }
+  if (args.length === 1 && ["skill", "codemode", "tool", "service", "telemetry"].includes(first)) return first;
+  return undefined;
+}

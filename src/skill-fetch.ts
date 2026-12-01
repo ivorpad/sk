@@ -39,7 +39,7 @@ function git(args: string[], cwd?: string, input?: string) {
   return result.stdout;
 }
 
-function gitAvailable() {
+export function gitAvailable() {
   const result = spawnSync("git", ["--version"], { encoding: "utf8", timeout: 5_000 });
   return !result.error && result.status === 0;
 }

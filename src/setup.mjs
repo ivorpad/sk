@@ -19,7 +19,8 @@ import { parse, modify, applyEdits } from "jsonc-parser";
 import { agentHomes, agentTargets, stateDir, manifestPath } from "./paths.ts";
 import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
 import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.mjs";
-import { SetupCancelled, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.mjs";
+import { subcommandRows } from "./cli-help.ts";
+import { SetupCancelled, noAgentMessage, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.mjs";
 import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt } from "./setup-receipt.mjs";
 import { requireRepositoryGit } from "./source.mjs";
 import { withManifestLock } from "./manifest-file.ts";
@@ -205,10 +206,20 @@ function ownedLinks(targets) {
   }
   return links;
 }
-function options(args) {
+const sources = ["empty", "adopt", "dir", "repo"];
+
+function options(command, args) {
+  if (command === "setup" && args[0] && !args[0].startsWith("-")) {
+    if (!sources.includes(args[0])) throw Error("Unknown setup command " + args[0] + ". Run sk help setup.");
+    if (["dir", "repo"].includes(args[0]) && (!args[1] || args[1].startsWith("--")))
+      throw Error("Usage: sk setup " + (args[0] === "dir" ? "dir <path>" : "repo <url>"));
+    args = ["--" + args[0], ...args.slice(1)];
+  }
   const result = { resolve: new Map() };
   for (let index = 0; index < args.length; index++) {
     const key = args[index];
+    if (key.startsWith("--") && sources.includes(key.slice(2)) && sources.some(source => result[source]))
+      throw Error("Choose one library source. Run sk help setup.");
     if (["--dir", "--repo", "--ref", "--agent", "--profile", "--resolve"].includes(key)) {
       const value = args[++index];
       if (!value || value.startsWith("--")) throw Error(key + " requires a value");
@@ -219,15 +230,13 @@ function options(args) {
         result.resolve.set(name, choice);
       } else result[key.slice(2)] = value;
     } else if (["--adopt", "--empty", "--dry-run", "--yes"].includes(key)) result[key.slice(2)] = true;
-    else throw Error("usage: sk setup [--agent agent@profile,...] [--adopt | --empty | --dir PATH | --repo URL [--ref REF]] [--yes] [--dry-run]");
+    else throw Error("Unknown argument " + key + ". Run sk help " + command + ".");
   }
-  if ([result.adopt, result.empty, result.dir, result.repo].filter(Boolean).length > 1 || result.ref && !result.repo)
-    throw Error("Choose one library source");
-  if (result.resolve.size && !result.adopt) throw Error("--resolve requires --adopt");
+  if (result.ref && !result.repo) throw Error("--ref requires a repository library");
+  if (result.resolve.size && !result.adopt) throw Error("--resolve requires sk setup adopt");
   return result;
 }
 const libraryChoice = (o) => o.adopt || o.empty || o.dir || o.repo;
-const libraryChoices = "Library choices: adopt existing skills (--adopt), use a repository (--repo URL) or folder (--dir PATH), or start empty (--empty). Pass --yes to accept the defaults.";
 function selectedTargets(o, manifest, discovered) {
   const all = discovered.flatMap((agent) => agent.profiles.map((profile) => ({ ...profile, installed: !!agent.bin })));
   let selected;
@@ -244,10 +253,7 @@ function selectedTargets(o, manifest, discovered) {
     });
   } else if (manifest.agents) selected = agentTargets(manifest.agents);
   else selected = all.filter((profile) => profile.installed && profile.ticked && !profile.readOnly);
-  if (!selected.length) {
-    const searched = discovered.map(({ agent, searched }) => agent + ": " + searched.join(", ")).join("\n");
-    throw Error("No installed harness found. Searched:\n" + searched + "\nInstall a supported agent, for example npm i -g @openai/codex, then run sk setup.");
-  }
+  if (!selected.length) throw Error(noAgentMessage(discovered));
   return agentTargets(selected);
 }
 function assertWritableProfiles(targets, extra = []) {
@@ -396,7 +402,7 @@ async function uninstall(r, o) {
   return 0;
 }
 async function setupWork(command, args, onInstalled) {
-  let o = options(args);
+  let o = options(command, args);
   const dry = !!o["dry-run"];
   if (o.profile && command !== "uninstall") throw Error("--profile is used with sk uninstall");
   if (command !== "setup" && Object.keys(o).some((key) => key !== "dry-run" && key !== "resolve" && !(command === "uninstall" && key === "profile")))
@@ -408,16 +414,12 @@ async function setupWork(command, args, onInstalled) {
   const manifest = object(read(manifestPath()), manifestPath());
   if (command === "update" && !r) throw Error("Run sk setup first");
   const fresh = command === "setup" && !r;
-  if (fresh && !libraryChoice(o) && !existsSync(manifestPath())) {
-    console.log(libraryChoices);
-    if ((!process.stdin.isTTY || !process.stdout.isTTY) && !dry && !o.yes) {
-      const agents = discoverAgents({ versions: false });
-      if (!agents.some(agent => agent.bin)) {
-        for (const agent of agents) console.log(agent.agent + " was not found. Searched " + agent.searched.join(", "));
-        console.log("Install a supported agent, for example npm i -g @openai/codex, then run sk setup.");
-      }
-      return 2;
-    }
+  if (fresh && !libraryChoice(o) && !existsSync(manifestPath()) && !dry && !o.yes &&
+      (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    console.log("Library choices\n" + subcommandRows("setup"));
+    const agents = discoverAgents({ versions: false });
+    if (!agents.some(agent => agent.bin)) console.log(noAgentMessage(agents));
+    return 2;
   }
   let targets;
   let report;
@@ -519,11 +521,10 @@ async function setupWork(command, args, onInstalled) {
     save(r);
     printSetupCommand({ ...r.choice, ...o, agent: r.targets.map(profileKey).join(",") });
     const nextCommand = summarizeSources(report, { targets: r.targets, hint: false });
-    if (r.names.includes("codex")) console.log("Open /hooks in Codex and trust the sk hooks.");
     if (r.names.includes("cursor")) console.log("Trust your workspace in Cursor.");
     if (command === "setup") await onInstalled?.();
-    console.log("Restart open agent sessions. Run sk doctor after using a library skill.");
-    if (nextCommand) console.log(nextCommand);
+    console.log("Restart open agent sessions.");
+    console.log(nextCommand ?? "Try sk find pdf to search for your first skill.");
     return 0;
   } finally { rmSync(lock, { force: true }); }
 }

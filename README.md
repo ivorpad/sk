@@ -16,7 +16,7 @@ npm install --global ./ivorpad-sk-0.4.0.tgz
 sk setup
 ```
 
-If you already have the tarball, start at `npm install`. Setup finds your agent profiles and asks which library to use. Try `sk find pdf` to search, or `sk use <name>` to load a skill from your library. [Instructions for an agent](INSTALL.md) · [Local installation and QA](docs/local-qa.md)
+If you already have the tarball, start at `npm install`. Setup finds your agent profiles and asks which library to use. From an agent shell, run `sk setup empty` to start fresh. `sk help setup` lists the other library choices. Try `sk find pdf` to search, or `sk use <name>` to load a skill from your library. Run `sk skill show` for the agent guide shipped with the CLI. [Installation instructions for agents](INSTALL.md) · [Local installation and QA](docs/local-qa.md)
 
 ### Install the standalone loader
 
@@ -145,7 +145,7 @@ Loading on demand suits the long tail. For the handful you use every week, keep 
 After installing the CLI, connect the repository that holds your team's skills.
 
 ```
-sk setup --repo https://github.com/you/skills.git
+sk setup repo https://github.com/you/skills.git
 sk add vault finish-task        # installs in every agent's folder at once
 sk claude                       # or: sk codex, sk opencode, sk cursor
 ```
@@ -154,9 +154,9 @@ sk claude                       # or: sk codex, sk opencode, sk cursor
 
 `sk sync` is the same install by hand, with `--dry-run` to see what would change.
 
-`sk setup` lets you pick agent profiles and prints the command that repeats your choices. Use `sk doctor --discover --json` to see the executables, profiles and MCP registrations it found.
+`sk setup` lets you pick agent profiles and prints the command that repeats your choices. Use `sk doctor discover --json` to see the executables, profiles and MCP registrations it found.
 
-`sk add ./my-skill` imports a directory and `sk add owner/repo --skill pdf` imports a skill from a repository. Both work before setup and alongside a team library. `sk outdated` lists imported skills and their status. `sk add --update pdf` refreshes a clean copy. If you have edited it, sk asks for `--force` before replacing it.
+`sk add ./my-skill` imports a directory and `sk add owner/repo@pdf` imports a skill from a repository. Both work before setup and alongside a team library. `sk outdated` lists imported skills and their status. `sk update pdf` refreshes a clean copy. If you have edited it, sk asks for `--force` before replacing it.
 
 ### The manifest
 

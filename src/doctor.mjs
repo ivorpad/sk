@@ -181,10 +181,9 @@ export async function doctor(args) {
   const flags = [...args],
     json = flags.includes("--json");
   if (json) flags.splice(flags.indexOf("--json"), 1);
-  const discover = flags.includes("--discover");
-  if (discover) flags.splice(flags.indexOf("--discover"), 1);
-  const name = flags.length === 2 && flags[0] === "--skill" ? flags[1] : undefined;
-  if ((flags.length && !name) || (discover && name)) throw Error("usage: sk doctor [--discover | --skill name] [--json]");
+  const discover = flags.length === 1 && ["discover", "--discover"].includes(flags[0]);
+  const name = flags.length === 2 && ["skill", "--skill"].includes(flags[0]) && !flags[1].startsWith("-") ? flags[1] : undefined;
+  if (flags.length && !discover && !name) throw Error("Usage: sk doctor [discover | skill <name>] [--json]");
   if (discover || (!name && !detected(false).length)) {
     const report = discoveryReport();
     if (json) console.log(JSON.stringify(report, null, 2));
@@ -239,12 +238,13 @@ export async function doctor(args) {
         skill: s?.id ?? null,
         menu: route,
         hook: { ok: !!hook, lastEvent: hook?.ts ?? null },
-        ...(!route.ok && { fallback: "/sk use " + (s?.target ?? "<name>") }),
+        ...(!route.ok && s && { fallback: "/sk use " + s.target }),
       };
     }),
   );
   if (json) console.log(JSON.stringify(reports, null, 2));
-  else
+  else {
+    if (!s && since) console.log("Setup is installed. Add a skill with sk add, then use it in a fresh agent session to check the picker and hooks.");
     for (const r of reports)
       console.log(
         r.agent +
@@ -259,5 +259,6 @@ export async function doctor(args) {
           (r.hook.lastEvent ?? "awaiting a fresh session") +
           (r.fallback ? " · " + r.fallback : ""),
       );
+  }
   return reports.length && reports.every((r) => r.menu.ok && r.hook.ok) ? 0 : 1;
 }

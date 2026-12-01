@@ -57,9 +57,9 @@ test("a qualified native task runs before and after apply, whose backups are pri
   for (const path of backups) assert.equal(statSync(path).mode & 0o777, 0o600);
   f.run(["codemode", "apply"]);
   assert.equal(f.saved().files.length, backups.length);
-  f.run(["codemode", "apply", "--undo", "--dry-run"]);
+  f.run(["codemode", "undo", "--dry-run"]);
   assert.ok(existsSync(f.ledger));
-  f.run(["codemode", "apply", "--undo"]);
+  f.run(["codemode", "undo"]);
   assert.equal(readFileSync(f.config, "utf8"), f.original);
   assert.equal(existsSync(f.ledger), false);
   assert.match(f.run(["run", "person", "owner-42"]), /Ada/);
@@ -230,7 +230,7 @@ test("archived conflicts remain qualified during discovery", t => {
   const f = fixture(t);
   f.write(join(f.home, ".codex-alt", "config.toml"), f.original.replace('"directory"', '"tickets"'));
   f.run(["codemode", "apply"]);
-  const output = f.run(["tool", "--list"]);
+  const output = f.run(["tool", "list"]);
   assert.match(output, /codex:people/);
   assert.match(output, /codex@alt:people/);
   f.assertClean();

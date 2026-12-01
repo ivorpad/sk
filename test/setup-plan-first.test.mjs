@@ -17,7 +17,7 @@ test("piped fresh setup requires a library choice and leaves every home entry un
   const before = snapshotTree(fixture.home);
   const result = fixture.run(["setup"]);
   assert.equal(result.status, 2, result.output);
-  for (const choice of ["--adopt", "--empty", "--dir", "--repo"]) assert.ok(result.output.includes(choice), result.output);
+  for (const choice of ["sk setup empty", "sk setup adopt", "sk setup dir <path>", "sk setup repo <url>"]) assert.ok(result.output.includes(choice), result.output);
   assert.deepEqual(snapshotTree(fixture.home), before);
 });
 
@@ -31,7 +31,7 @@ test("piped setup dry runs show a preview without writing a home entry", t => {
   }
 });
 
-for (const choice of ["--empty", "--yes"]) {
+for (const choice of ["empty", "--empty", "--yes"]) {
   test(`explicit setup ${choice} succeeds twice with one set of hooks`, t => {
     const fixture = createSetupHome(t);
     success(fixture.run(["setup", choice]));
@@ -106,6 +106,12 @@ test("a cached registry runner distinguishes an empty search from an outage", as
   }
 });
 
+test("registry results give an on-demand command for the first match", t => {
+  const fixture = createSetupHome(t);
+  writeFile(fixture.bin, "npx", `#!${process.execPath}\nconsole.log("example/skills@pdf   14 installs");\n`, { mode: 0o755 });
+  assert.match(success(fixture.run(["find", "pdf"])).stdout, /Load with sk use example\/skills@pdf/);
+});
+
 test("a registry command failure keeps a nonzero exit and its diagnostic", t => {
   const fixture = createSetupHome(t);
   writeFile(fixture.bin, "npx", `#!${process.execPath}\nconsole.error('fixture registry invocation failed'); process.exit(7);\n`, { mode: 0o755 });
@@ -119,6 +125,53 @@ test("top-level help exits zero and teaches the six common actions", t => {
   const result = success(fixture.run(["--help"]));
   for (const action of ["setup", "find", "use", "add", "codemode add", "run"]) assert.ok(result.stdout.includes(action), result.output);
   assert.equal(result.stderr, "");
+  assert.equal(result.stdout.split("\n").filter(line => line.startsWith("  sk ")).length, 6);
+  assert.doesNotMatch(result.stdout, /--dry-run|--agent|--tool/);
+  assert.match(result.stdout, /sk skill show/);
+});
+
+test("command help works in a pipe before setup without reading the manifest or launching agents", t => {
+  const fixture = createSetupHome(t);
+  writeFile(fixture.home, ".config/sk/manifest.json", "{broken");
+  const before = snapshotTree(fixture.home);
+  for (const topic of ["setup", "setup repo", "find", "use", "add", "run", "doctor discover", "codemode add", "codemode undo", "skill show"]) {
+    const words = topic.split(" ");
+    const page = success(fixture.run(["help", ...words]));
+    assert.ok(page.stdout.includes("Usage: sk " + topic));
+    assert.equal(page.stderr, "");
+    assert.equal(success(fixture.run([...words, "--help"])).stdout, page.stdout);
+  }
+  assert.match(success(fixture.run(["help", "setup"])).stdout, /sk setup adopt/);
+  assert.equal(success(fixture.run(["setup", "repo", "example", "--help"])).stdout, success(fixture.run(["help", "setup", "repo"])).stdout);
+  assert.doesNotMatch(success(fixture.run(["setup", "repo", "-h"])).stdout, /sk setup adopt|--resolve/);
+  assert.doesNotMatch(success(fixture.run(["codemode", "add", "-h"])).stdout, /sk codemode clean/);
+  assert.equal(success(fixture.run(["help", "all"])).stdout, success(fixture.run(["help", "--all"])).stdout);
+  assert.equal(fixture.run(["help", "setup", "unknown"]).status, 2);
+  assert.deepEqual(fixture.records(fixture.agentLog), []);
+  assert.deepEqual(fixture.records(fixture.serverLog), []);
+  assert.deepEqual(snapshotTree(fixture.home), before);
+});
+
+test("invalid setup commands leave a fresh home unchanged", t => {
+  const fixture = createSetupHome(t);
+  const before = snapshotTree(fixture.home);
+  for (const args of [["reop"], ["repo"], ["dir"], ["empty", "--adopt"], ["dir", ".", "--dir", ".."]]) {
+    const result = fixture.run(["setup", ...args]);
+    assert.equal(result.status, 2, result.output);
+    assert.match(result.stderr, /setup|library/i);
+    assert.deepEqual(snapshotTree(fixture.home), before);
+  }
+});
+
+test("a failed runner preserves its status and diagnostic without printing a saved path", t => {
+  const fixture = createSetupHome(t);
+  writeFile(fixture.bin, "npx", `#!${process.execPath}\nconsole.log("fixture runner failed"); process.exit(7);\n`, { mode: 0o755 });
+  const before = snapshotTree(fixture.env.TMPDIR);
+  const result = fixture.run(["use", "https://example.invalid/team", "--out"]);
+  assert.equal(result.status, 7, result.output);
+  assert.match(result.stderr, /fixture runner failed/);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(snapshotTree(fixture.env.TMPDIR), before);
 });
 
 test("doctor on an empty machine explains which agents it searched for", t => {
@@ -127,4 +180,16 @@ test("doctor on an empty machine explains which agents it searched for", t => {
   assert.notEqual(result.status, 0, result.output);
   assert.match(result.output, /claude|codex|opencode|cursor/i);
   assert.match(result.output, /install|searched|PATH/i);
+});
+
+test("doctor distinguishes a configured empty library from a missing agent", t => {
+  const fixture = createSetupHome(t, { agents: ["codex"] });
+  const setup = success(fixture.run(["setup", "empty"]));
+  assert.equal(setup.stdout.split("Open /hooks").length - 1, 1);
+  assert.match(setup.stdout, /sk find pdf/);
+  const doctor = fixture.run(["doctor"]);
+  assert.equal(doctor.status, 1, doctor.output);
+  assert.match(doctor.stdout, /Setup is installed\./);
+  assert.match(doctor.stdout, /library is empty/);
+  assert.doesNotMatch(doctor.stdout, /\/sk use <name>/);
 });

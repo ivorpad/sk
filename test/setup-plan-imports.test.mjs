@@ -39,7 +39,9 @@ function fixture(t) {
 
 test("path import creates the library and manifest before setup and survives sync", t => {
   const f = fixture(t), input = join(f.root,"pdf"); f.skill(input);
-  assert.match(f.run(["add",input]), /Run sk setup/);
+  const added = f.run(["add",input]);
+  assert.match(added, /Run sk setup/);
+  assert.ok(added.split("\n").includes("sk add " + input));
   const manifest = JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8"));
   assert.equal(manifest.sources[0].name,"local");
   assert.equal(manifest.skills.pdf.from,"local");
@@ -104,7 +106,8 @@ test("repository import preserves a team source and checks outdated and local ed
   writeFileSync(join(f.env.SKILLS_HOME,"notes/references/note.txt"),"local revision");
   assert.match(f.run(["add","--update","notes"],2),/local edits/);
   assert.equal(readFileSync(join(f.env.SKILLS_HOME,"notes/references/note.txt"),"utf8"),"local revision");
-  f.run(["add","--update","notes","--force"]);
+  assert.match(f.run(["update","notes"],2),/local edits/);
+  f.run(["update","notes","--force"]);
   assert.equal(readFileSync(join(f.env.SKILLS_HOME,"notes/references/note.txt"),"utf8"),"new version");
   f.run(["sync"]);
   assert.equal(readFileSync(join(f.home,".codex/skills/notes/references/note.txt"),"utf8"),"new version");
@@ -126,7 +129,7 @@ test("registry search lists replayable repository choices in a pipe", async t =>
   const server = createServer((req,res) => {
     assert.match(req.url,/^\/api\/search\?/);
     res.setHeader("content-type","application/json");
-    res.end(JSON.stringify({skills:[{name:"pdf",source:repo,id:"fixture/pdf",installs:1}]}));
+    res.end(JSON.stringify({skills:[{name:"pdf",source:repo,id:"fixture/pdf",installs:1},{name:"notes",source:"example/skills",id:"example/skills/notes",installs:1}]}));
   });
   await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -136,6 +139,7 @@ test("registry search lists replayable repository choices in a pipe", async t =>
   let out="";child.stdout.on("data",x=>out+=x);child.stderr.on("data",x=>out+=x);
   const code = await new Promise(resolve => child.on("close",resolve));
   assert.equal(code,2,out);
+  assert.match(out,/sk add example\/skills@notes/);
   assert.match(out,new RegExp("sk add " + repo.replace(/[.*+?^\u0024{}()|[\]\\]/g,"\\$&") + " --skill pdf"));
   assert.equal(existsSync(f.env.SK_MANIFEST),false);
   f.run(["add",repo,"--skill","pdf"]);

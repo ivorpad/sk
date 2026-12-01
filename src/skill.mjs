@@ -91,8 +91,12 @@ export function refresh(dir, { dry }) {
 // skill write <folder> [--force]
 export function skill(args) {
   const [verb, target, ...flags] = args;
+  if (verb === "show" && args.length === 1) {
+    process.stdout.write(readFileSync(scriptAsset("../references/guide.md"), "utf8"));
+    return 0;
+  }
   if (verb !== "write" || !target || flags.some((f) => f !== "--force")) {
-    process.stderr.write("sk: usage: skill write <folder> [--force]\n");
+    process.stderr.write("sk: usage: sk skill show | sk skill write <folder> [--force]\n");
     return 2;
   }
   const dir = resolve(target);

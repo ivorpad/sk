@@ -120,6 +120,11 @@ test("sk skill write makes a generated entry that runs the installed sk, and syn
   writeFileSync(fake, 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(7);\n');
   const run = spawnSync(process.execPath, [join(dir, "scripts", "sk.mjs"), "link", "pack:mode", "--x"], { encoding: "utf8", env: { PATH: "/nowhere", SK_BIN: fake } });
   assert.deepEqual([run.status, run.stdout.trim()], [7, '["link","pack:mode","--x"]']);
+  const guide = spawnSync(process.execPath, [join(dir, "scripts", "sk.mjs"), "skill", "show"], {
+    encoding: "utf8", env: { HOME: w.home, PATH: "/nowhere", SK_BIN: SK },
+  });
+  assert.equal(guide.status, 0, guide.stderr);
+  assert.equal(guide.stdout, readFileSync(new URL("../skills/sk/references/guide.md", import.meta.url), "utf8"));
 
   // An entry another sk generated, untouched since: sync writes it again.
   const mark = (files) => createHash("sha256").update(Object.keys(files).sort().map((k) => `${k}\0${files[k]}\0`).join("")).digest("hex").slice(0, 16);

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { createSetupHome, fixtureCredentials, snapshotTree, writeFile } from "./fixtures/setup-home.mjs";
 
-function report(fixture) {
-  const result = fixture.run(["doctor", "--discover", "--json"]);
+function report(fixture, command = "discover") {
+  const result = fixture.run(["doctor", command, "--json"]);
   assert.equal(result.status, 0, result.output);
   const value = JSON.parse(result.stdout);
   for (const credential of fixtureCredentials) assert.ok(!result.output.includes(credential), "discovery must redact credentials");
@@ -21,6 +21,7 @@ test("discovery reports off-PATH profiles, conflicts and malformed config alongs
   writeFile(fixture.home, ".cursor/mcp.json", '{"mcpServers": { broken');
   const before = snapshotTree(fixture.home);
   const value = report(fixture);
+  assert.deepEqual(report(fixture, "--discover"), value);
   const claude = value.agents.find(agent => agent.agent === "claude");
   assert.equal(claude.bin.onPath, false);
   assert.equal(claude.bin.path, join(localBin, "claude"));

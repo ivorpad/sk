@@ -49,13 +49,13 @@ test("setup expands a home-relative library path and rejects malformed profile s
   assert.match(run(fixture, ["use", "pdf"]), /TILDE_LIBRARY_BODY/);
 });
 
-test("explicit profile setup replays its printed flags and selectively restores one physical profile", t => {
+test("explicit profile setup replays its printed command and selectively restores one physical profile", t => {
   const fixture = twoProfiles(t);
   writeSkill(fixture.home, ".skills/pdf", "pdf", "PROFILE_SKILL_RESULT");
   const args = ["setup", "--agent", "claude@default,claude@work", "--empty"];
   const before = [".claude.json", ".claude-work/.claude.json"].map(path => readFileSync(join(fixture.home, path), "utf8"));
   const output = run(fixture, args);
-  assert.match(output, /sk setup --agent claude@default,claude@work --empty/);
+  assert.match(output, /sk setup empty --agent claude@default,claude@work/);
   const receipt = join(fixture.env.SK_STATE, "setup.json");
   assert.equal(JSON.parse(readFileSync(receipt, "utf8")).targets.length, 2);
   const installed = snapshotTree(fixture.home).filter(file => !file.path.includes(".sk-setup-") && !file.path.includes("setup.json"));
@@ -165,15 +165,15 @@ test("cancelling the setup profile picker leaves the disposable home unchanged",
   assert.ok(!existsSync(npmLog));
 });
 
-test("interactive setup and its printed flags produce the same native configurations", async t => {
+test("interactive setup and its printed command produce the same native configurations", async t => {
   const interactive = twoProfiles(t), replay = twoProfiles(t);
   for (const fixture of [interactive, replay]) writeSkill(fixture.home, ".skills/pdf", "pdf", "PROFILE_REPLAY_BODY");
   const output = await terminalSetup(interactive, [
     ["Which agents and profiles", ["\r"]],
-    ["Where should your skills live?", ["\x1b[B", "\x1b[B", "\x1b[B", "\r"]],
+    ["Where should your skills live?", ["\r"]],
   ]);
-  const printed = output.split("\n").find(line => line.startsWith("sk setup --agent "));
-  assert.equal(printed?.trim(), "sk setup --agent claude@default,claude@work --empty");
+  const printed = output.split("\n").find(line => line.startsWith("sk setup empty --agent "));
+  assert.equal(printed?.trim(), "sk setup empty --agent claude@default,claude@work");
   run(replay, printed.trim().split(" ").slice(1));
   for (const path of [".claude.json", ".claude-work/.claude.json", ".claude/settings.json", ".claude-work/settings.json", ".claude/commands/pdf/SKILL.md", ".claude-work/commands/pdf/SKILL.md"]) {
     const normalize = fixture => {
@@ -281,8 +281,7 @@ for (const kind of ["dir", "repo"]) test(`explicit ${kind} setup flags replay tw
     for (const command of [["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "fixture"]])
       execFileSync(git, [...args, ...command], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
   }
-  const flags = ["--" + kind, team, ...(kind === "repo" ? ["--ref", "main"] : [])];
-  const args = ["setup", "--agent", "claude@default", ...flags];
+  const args = ["setup", kind, team, ...(kind === "repo" ? ["--ref", "main"] : []), "--agent", "claude@default"];
   run(fixture, args);
   const hooks = readFileSync(join(fixture.home, ".claude/settings.json"), "utf8");
   const manifest = JSON.parse(readFileSync(fixture.env.SK_MANIFEST, "utf8"));
@@ -308,7 +307,7 @@ for (const kind of ["dir", "repo"]) test(`explicit ${kind} setup flags replay tw
   assert.ok(preview.includes("Library: " + team), preview);
   if (kind === "repo") symlinkSync("/usr/bin/git", join(fresh.bin, "git"));
   const output = run(fresh, ["setup"]);
-  assert.ok(output.includes("--" + kind + " " + team), output);
+  assert.ok(output.includes("sk setup " + kind + " " + team), output);
   if (kind === "repo") assert.ok(output.includes("--ref main"), output);
 });
 

@@ -392,25 +392,6 @@ export async function codeMode(command: string, args: string[]) {
   const gateways = new Map<string, Gateway>();
   const start = Date.now();
   try {
-    if (command === "codemode" && (!args.length || (args.length <= 2 && ["--help", "-h"].includes(args.at(-1)!)))) {
-      console.log(
-        [
-          "sk add <name> --tool [source:]server.tool [--script file.ts] [--cli command args...]",
-          "sk codemode add <task> [--append] [--from source] [--tool name]... [--set field=value]",
-          "sk codemode add <task> --from <package@version> [--executable name] --tool <name>",
-          "sk codemode add <docs-task> --library <name> [--choice /owner/library] [--confirm resolver]",
-          "sk run <task> [arguments...] [--args JSON]",
-          "sk codemode remove <task>               Remove a project task and its picker entries",
-          "sk codemode clean                       Clean stale project picker entries",
-          "sk codemode update --check               Compare saved npm versions with latest",
-          "sk codemode update [package|workflow]    Pick and verify a new version",
-          "sk codemode run <workflow> [--args JSON] [--confirm tool]",
-          "sk codemode run <servers> <file|workflow> [--args JSON] [--confirm server.tool]",
-          "sk codemode list [server] | types <servers> | gen <server> [folder] | apply [--dry-run|--undo]",
-        ].join("\n"),
-      );
-      return 0;
-    }
     const policies = codePolicies();
     if (command === "codemode" && ["add", "update", "remove", "clean"].includes(args[0])) {
       const { author } = await import("./codemode-author.ts");
@@ -467,6 +448,7 @@ export async function codeMode(command: string, args: string[]) {
       return 0;
     }
     if (command === "codemode" && args[0] === "apply") return await applyMode(args.slice(1), policies);
+    if (command === "codemode" && args[0] === "undo") return await applyMode(["--undo", ...args.slice(1)], policies);
     // A task can pass sk's own option names literally after the standard end-of-options marker.
     const taskName = command === "run" ? args[0] : command === "codemode" && args[0] === "run" ? args[1] : undefined;
     const savedTasks = command === "run" || (command === "codemode" && args.includes("run")) ? compositions() : undefined;
@@ -524,10 +506,10 @@ export async function codeMode(command: string, args: string[]) {
       rest.splice(1, 0, matches[0][0]);
     }
     const [operation, selector, scriptOrName] = rest;
-    const listing = command === "tool" && operation === "--list";
+    const listing = command === "tool" && ["list", "--list"].includes(operation);
     const direct = command === "tool" && !listing;
     const usage =
-      "usage: sk tool --list [server] | tool server.tool [--args JSON] | codemode gen <server> [folder] | codemode types <servers> | codemode run <server[,server...]> <script.ts|workflow> [--args JSON]";
+      "Use sk help tool or sk help codemode for commands and usage.";
     let names: string[];
     let workflow: CodeWorkflow | undefined;
     if (direct) {

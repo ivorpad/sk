@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -20,7 +20,16 @@ test("a standalone skill runs from either CLI filename under a CommonJS parent",
       encoding: "utf8",
       input,
     });
-  for (const file of ["sk.js", "sk.mjs"]) assert.equal(run(file, ["--version"]).trim(), metadata.version);
+  const guide = readFileSync(join(skill, "references", "guide.md"), "utf8");
+  assert.match(guide, /sk setup empty/);
+  assert.match(guide, /## Hand-offs/);
+  const loader = readFileSync(join(skill, "SKILL.md"), "utf8");
+  assert.match(loader, /sk skill show/);
+  assert.doesNotMatch(loader, /## Hand-offs/);
+  for (const file of ["sk.js", "sk.mjs"]) {
+    assert.equal(run(file, ["--version"]).trim(), metadata.version);
+    assert.equal(run(file, ["skill", "show"]), guide);
+  }
   const reply = run("sk.js", ["mcp"], '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n');
   assert.equal(JSON.parse(reply).result.serverInfo.version, metadata.version);
   assert.match(run("sk.js", ["setup", "--empty", "--dry-run"]), /[Cc]laude/);

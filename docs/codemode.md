@@ -2,6 +2,8 @@
 
 In a terminal at your project root, run `sk codemode add <name>`. Pick what to run and where its input comes from. Saving writes the steps to `.sk.json` and adds the task to your agents' command pickers. [Install the sk CLI](../README.md#a-few-skills-installed-everywhere-the-sk-cli)
 
+`sk help codemode` lists the task commands. `sk help codemode add` gives examples for an agent shell.
+
 ## Make `/orly` ask a question
 
 If you normally type `orly ask "how aws sqs works"`, save `ask` once and supply a new question each time. With `orly` installed, run this in a fresh project.
