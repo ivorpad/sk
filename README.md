@@ -8,9 +8,19 @@ Agents normally put installed skill descriptions in context at the start of ever
 
 ## Install
 
-For the local 0.4.0 build, run `sk setup --dry-run` to preview native registration. The local QA guide covers installation from a tarball, picker checks, undo and optional Phoenix export. [Local installation and QA](docs/local-qa.md)
+From this checkout, use Node.js 24 or later to install the CLI and connect it to your agents.
 
-On Claude Code, as a plugin:
+```sh
+npm pack
+npm install --global ./ivorpad-sk-0.4.0.tgz
+sk setup
+```
+
+If you already have the tarball, start at `npm install`. Setup finds your agent profiles and asks which library to use. Try `sk find pdf` to search, or `sk use <name>` to load a skill from your library. [Instructions for an agent](INSTALL.md) · [Local installation and QA](docs/local-qa.md)
+
+### Install the standalone loader
+
+To install the Claude Code plugin, run these commands inside Claude Code.
 
 ```
 /plugin marketplace add ivorpad/sk
@@ -19,17 +29,9 @@ On Claude Code, as a plugin:
 
 The plugin adds two hooks: `SessionEnd` removes the skill folders `sk` copied in for that session, and `SessionStart` removes any a crashed session left. If you installed `sk` with `npx skills add` before, delete `~/.claude/skills/sk`, or both load (`/sk` and `/sk:sk`).
 
-To also move your other skills into the library, or on any other agent, tell your agent:
-
-```text
-Follow https://raw.githubusercontent.com/ivorpad/sk/main/INSTALL.md
-```
-
-It installs `sk` only where it's missing, moves your other skills into one library folder after showing you the list and backing them up, and checks the result. It covers Claude Code's `/` autocomplete and Codex's optional `$` autocomplete. [INSTALL.md](INSTALL.md) has the steps.
+The agent installation guide also covers moving existing skills into one library and checking the native picker. [Standalone installation](INSTALL.md#standalone-plugin-or-copied-skill)
 
 By hand: `npx skills add ivorpad/sk -g`, then move your skills into `~/.skills/<name>/SKILL.md`, or `~/.skills/<category>/<name>/SKILL.md` to group them (or the folder `SKILLS_HOME` points at). With no library at all, `sk` searches the [skills.sh](https://skills.sh) registry only.
-
-Requires Node.js 24 or later on macOS, Linux or Windows.
 
 ## Use
 
@@ -140,13 +142,7 @@ With other plugins already enabled, Codex CLI 0.172.0 sent identical first-turn 
 
 Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk` put the same skills in every agent, on every machine.
 
-Install the CLI with npm.
-
-```
-npm install -g github:ivorpad/sk
-```
-
-With your skills in a Git repository, run
+After installing the CLI, connect the repository that holds your team's skills.
 
 ```
 sk setup --repo https://github.com/you/skills.git

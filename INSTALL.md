@@ -2,6 +2,18 @@
 
 Instructions for an agent. Set up [sk](https://github.com/ivorpad/sk) as the loader, with other skill bodies loaded on demand. Claude Code autocomplete uses MCP prompts. Codex autocomplete uses its native skill picker with the automatic model-visible catalog disabled.
 
+## CLI setup
+
+Install the CLI from this checkout or its tarball if needed. [Install the CLI](README.md#install)
+
+In a terminal, run `sk setup`. From an agent shell, pass the user's library choice in the same call. Use `sk setup --empty` for a new library, `sk setup --dir PATH` for an existing folder, or `sk setup --repo URL` for a team repository. Use `sk setup --adopt` when the user wants to move existing skills into the library. On a fresh machine, a pipe without a choice exits 2 and prints the choices to relay to the user.
+
+If the user names a specific profile, `sk doctor --discover --json` lists profile IDs. For example, `sk setup --agent codex@work --empty` sets up only that profile. After setup, `sk find pdf` searches for a skill. Use `sk use <name>` for one request or `sk add <name>` when the user asks to install it.
+
+## Standalone plugin or copied skill
+
+Use the following steps when the user wants the standalone loader.
+
 1. Check `node --version` is 24 or later. Stop and tell the user if not.
 2. Install sk where it's missing. For Claude Code, skip this if `claude plugin list` shows `sk@sk`; otherwise install the plugin: `claude plugin marketplace add ivorpad/sk`, then `claude plugin install sk@sk`. With the plugin in place, a `~/.claude/skills/sk` from an earlier `npx skills add` loads a second copy: tell the user and remove it once they agree. For any other agent, skip this if its skills folder already has sk; otherwise `npx skills add ivorpad/sk -g -y`.
 3. Use `~/.skills` as the skill library, unless SKILLS_HOME is already set; then use that. Create the folder if it's missing.
