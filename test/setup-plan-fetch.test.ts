@@ -205,7 +205,8 @@ test("built CLI installs identical Git and GitHub imports including origin, mode
   t.after(() => rmSync(temporary, { recursive: true, force: true }));
   const githubURL = `http://127.0.0.1:${address.port}`;
   const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
-  const gitCore = join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "git");
+  const gitExecPath = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
+  const gitCore = join(gitExecPath, "git");
   const gitExecutable = existsSync(gitCore) ? gitCore : process.env.PATH?.split(delimiter).map(path => join(path, "git")).find(path => existsSync(path));
   assert.ok(gitExecutable, "fixture requires Git for the Git import route");
   function disposable(name: string, withGit: boolean) {
@@ -217,6 +218,8 @@ test("built CLI installs identical Git and GitHub imports including origin, mode
       HOME: home, USERPROFILE: home, PATH: bin, TERM: "dumb", NO_COLOR: "1",
       SK_MANIFEST: join(home, "manifest.json"), SK_STATE: join(home, "state"), SK_DATA: join(home, "data"), SKILLS_HOME: join(home, "library"),
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
+      // A linked git looks for its helpers beside the link; Apple's git keeps them only in its own exec path.
+      ...(withGit ? { GIT_EXEC_PATH: gitExecPath } : {}),
       GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "url." + pathToFileURL(source.root).href + ".insteadOf", GIT_CONFIG_VALUE_0: "https://github.com/example/skills.git",
       GIT_CONFIG_KEY_1: "protocol.file.allow", GIT_CONFIG_VALUE_1: "always",
       SK_GITHUB_API_URL: githubURL, SK_GITHUB_RAW_URL: githubURL, TMPDIR: root,
