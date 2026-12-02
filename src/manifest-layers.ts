@@ -25,6 +25,8 @@ export type CodePolicy = {
   mode?: "mcp" | "code";
   output: "inline" | "file";
   workflows?: Map<string, CodeWorkflow>;
+  // argv that prints a bearer token for an HTTP server; run without a shell, never stored.
+  tokenCommand?: string[];
 };
 
 export function layerFiles(user = manifestPath(), cwd = process.cwd()) {
@@ -81,6 +83,9 @@ export function codePolicies(layers: Pick<ManifestLayer, "value" | "file">[] = m
         if (npm && (npm.executable !== executable || JSON.stringify(npm.args ?? []) !== JSON.stringify(args ?? []))) throw Error(`conflicting npm launch settings for ${name}`);
         npm = { package: next.npm.package, version: next.npm.version, ...(executable && { executable }), ...(args && { args }) };
       }
+      const tokenCommand = (next.tokenCommand === undefined ? current.tokenCommand : next.tokenCommand) as string[] | undefined;
+      if (next.tokenCommand !== undefined && (!Array.isArray(next.tokenCommand) || !next.tokenCommand.length || !next.tokenCommand.every(v => typeof v === "string") || !next.tokenCommand[0]))
+        throw Error(`${file}: ${name}.tokenCommand must be a command and its arguments, as a list of strings`);
       const workflows = new Map(current.workflows);
       if (next.workflows !== undefined && !isObject(next.workflows))
         throw Error(`${file}: ${name}.workflows must map names to script files`);
@@ -113,6 +118,7 @@ export function codePolicies(layers: Pick<ManifestLayer, "value" | "file">[] = m
         mode: current.mode ?? next.mode,
         output: next.output ?? current.output,
         ...(workflows.size && { workflows }),
+        ...(tokenCommand && { tokenCommand }),
       });
     }
   }

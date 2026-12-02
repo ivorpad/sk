@@ -42,15 +42,17 @@ export function registrationPolicy(policies: Map<string, CodePolicy>, row: Regis
   let allow = base?.allow;
   const deny = new Set(base?.deny);
   let restricted = false;
+  let tokenCommand = base?.tokenCommand;
   for (const source of new Set([row.source, row.profile])) {
     const policy = source && policies.get(source + ":" + row.name);
     if (!policy) continue;
     restricted = true;
+    if (policy.tokenCommand) tokenCommand = policy.tokenCommand;
     const permitted = policy.allow;
     if (permitted) allow = allow?.filter(tool => permitted.includes(tool)) ?? permitted;
     for (const tool of policy.deny) deny.add(tool);
   }
-  return restricted ? { output: "file" as const, ...base, allow, deny: [...deny] } : base;
+  return restricted ? { output: "file" as const, ...base, allow, deny: [...deny], ...(tokenCommand && { tokenCommand }) } : base;
 }
 
 export const allowed = (policy: CodePolicy | undefined, tool: string) =>

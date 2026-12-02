@@ -198,6 +198,28 @@ async function porterCall(dir: string, server: string, entry: Entry, tool: strin
     throw new PorterError(`${server}.${tool} failed (${file}): ${body || r.stderr || r.error?.message || ""}`, exit, bytes);
   return file;
 }
+// codeMode.<server>.tokenCommand: run the helper once for this connection, without a
+// shell, and send its output as the bearer token. The token stays in this process's
+// environment, so a config written for an adapter holds only the ${...} reference.
+function tokenEntry(server: string, entry: Entry, argv: string[], budget?: RunBudget): Entry {
+  const limit = Math.min(10_000, budget ? budget.remaining() : 10_000);
+  const run = spawnSync(argv[0], argv.slice(1), { cwd: process.cwd(), env: process.env, encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"], timeout: limit, killSignal: "SIGKILL", maxBuffer: 1024 * 1024, windowsHide: true });
+  const failed = (why: string) => Error(`tokenCommand for ${server} ${why}; no token was sent`);
+  if (run.error && (run.error as NodeJS.ErrnoException).code === "ETIMEDOUT") throw failed(`did not finish in ${Math.round(limit / 1000)} s`);
+  if (run.error) throw failed(`could not start (${(run.error as NodeJS.ErrnoException).code ?? run.error.message})`);
+  if (run.status !== 0) throw failed(`exited ${run.status ?? run.signal}`);
+  const token = run.stdout.trim();
+  if (!token) throw failed("printed nothing");
+  if (/[\r\n]/.test(token)) throw failed("printed more than one line");
+  const key = "SK_TOKEN_" + randomUUID().replace(/-/g, "");
+  process.env[key] = token;
+  const { http_headers, headers, env_http_headers, bearer_token_env_var: _bearer, ...rest } = entry as Record<string, unknown>;
+  const keep = (table: unknown) => Object.fromEntries(Object.entries(table && typeof table === "object" ? table : {}).filter(([name]) => name.toLowerCase() !== "authorization"));
+  return { ...rest, headers: { ...keep(http_headers ?? headers), Authorization: "Bearer ${" + key + "}" },
+    ...(env_http_headers !== undefined && { env_http_headers: keep(env_http_headers) }) } as Entry;
+}
+
 export async function gateway(
   dir: string,
   server: string,
@@ -210,6 +232,7 @@ export async function gateway(
   budget?: RunBudget,
 ): Promise<Gateway> {
   if (!entry) throw Error(`unknown MCP server ${server}`);
+  if (policy?.tokenCommand && (entry.url || entry.baseUrl)) entry = tokenEntry(server, entry, policy.tokenCommand, budget);
   const forced = process.env.SK_MCP_ADAPTER;
   if (forced && !["native", "mcporter"].includes(forced)) throw Error("invalid SK_MCP_ADAPTER");
   let connection: Connection;
