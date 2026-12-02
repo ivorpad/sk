@@ -4,11 +4,12 @@ import { skillsIn } from "./library.ts";
 import { claudeCommandId, codexEntry, codexLabel, codexPluginOn, folder, menuLabel } from "./menu.ts";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.ts";
+import type { HookEvent, SkillRecord } from "./telemetry.ts";
 import { inputs } from "./classify.ts";
 import { catalog, libraries } from "./sources.ts";
 import { stamp } from "./stamp.ts";
 
-function real(path) {
+function real(path: string) {
   try {
     return realpathSync(path);
   } catch {
@@ -17,22 +18,23 @@ function real(path) {
 }
 
 // A skill folder as a record's identity: where it sits and which version it is.
-function identify(dir) {
+function identify(dir: string) {
   const at = real(dir);
-  for (const root of libraries().map(real).filter(Boolean)) {
+  for (const root of libraries().map(real).filter((root): root is string => Boolean(root))) {
     if (at && (at + sep).startsWith(root + sep)) {
       return { dir: at, skill: basename(at), path: relative(root, at).split(sep).join("/"), source: "library", ...stamp(at) };
     }
     // A library skill that links to another checkout resolves outside the library.
     const known = skillsIn(root).find((s) => real(s.dir) === at);
-    if (known) return { dir: at, skill: known.name, path: known.path, source: "library", ...stamp(at) };
+    // An unresolvable folder leaves `at` undefined, and stamp and basename then throw: hook() logs the event as an error.
+    if (known) return { dir: at, skill: known.name, path: known.path, source: "library", ...stamp(at as string) };
   }
-  return { dir: at, skill: basename(at), path: null, source: "user", ...stamp(at) };
+  return { dir: at, skill: basename(at as string), path: null, source: "user", ...stamp(at as string) };
 }
 
 // A library skill by its folder name, else by the name in its frontmatter,
 // which is what an agent lists when the two differ.
-function inLibrary(name) {
+function inLibrary(name: string) {
   for (const root of libraries()) {
     const all = skillsIn(root);
     let hits = all.filter((s) => s.name === name);
@@ -45,10 +47,12 @@ function inLibrary(name) {
 // What an agent can call a skill or an id. Anything else in a hook event is
 // not a name, and is not written down.
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-const named = (value) => (typeof value === "string" && NAME.test(value) ? value : undefined);
+const named = (value: unknown) => (typeof value === "string" && NAME.test(value) ? value : undefined);
 
 // A skill sk cannot find on disk: a plugin's (plugin:skill) or one built into the agent.
-function unresolved(name, trigger, via) {
+const isName = (value: unknown): value is string => named(value) !== undefined;
+
+function unresolved(name: string, trigger: string, via: string) {
   return {
     skill: name,
     path: null,
@@ -63,7 +67,7 @@ function unresolved(name, trigger, via) {
 
 // Claude Code: the folder behind a skill name, or undefined for a slash
 // command that is not a skill. A copy made by `sk link` names its origin.
-function claudeFolder(name, cwd) {
+function claudeFolder(name: string, cwd: unknown): { dir: string; linked?: boolean; aliases?: string[] } | undefined {
   const config = agentHomes().claude;
   // The user's folder, then the project's, from the working folder up.
   const roots = [config];
@@ -76,10 +80,10 @@ function claudeFolder(name, cwd) {
   return undefined;
 }
 
-function claude(event) {
+function claude(event: HookEvent): SkillRecord[] {
   if (event.hook_event_name === "PostToolUse" && event.tool_name === "Skill") {
     if (event.tool_response?.success !== true) return [];
-    const name = named(event.tool_input?.skill);
+    const name = named(typeof event.tool_input === "object" ? event.tool_input?.skill : undefined);
     if (!name) return [];
     const found = claudeFolder(name, event.cwd);
     if (found)
@@ -118,10 +122,10 @@ function claude(event) {
 
 // Is this skill folder one Codex loads by itself: an entry of one of its skill
 // folders that is the skill, or leads to a folder that holds it?
-function codexHolds(dir, roots) {
+function codexHolds(dir: string, roots: string[]) {
   const at = real(dir);
   return roots.some((root) => {
-    let names = [];
+    let names: string[] = [];
     try {
       names = readdirSync(root);
     } catch {}
@@ -137,7 +141,7 @@ function codexHolds(dir, roots) {
 // (a sandbox may not let it read outside the workspace). Codex keeps about
 // 2,500 tokens of a hook's output and saves the whole of a longer one to a
 // file it names at the end, which is where the rest of a long skill is read.
-function injected(name, dir) {
+function injected(name: string, dir: string) {
   const at = real(dir) ?? dir;
   const file = join(at, "SKILL.md");
   return [
@@ -153,7 +157,7 @@ function injected(name, dir) {
   ].join("\n");
 }
 
-function codex(event, inject) {
+function codex(event: HookEvent, inject: string[]) {
   if (event.hook_event_name !== "UserPromptSubmit") return [];
   const homes = agentHomes();
   // $name at the start, after a space, or after an opening quote or bracket.
@@ -167,7 +171,7 @@ function codex(event, inject) {
     [...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*){0,2})/g)].map((m) => m[1]),
   );
   const roots = [join(homes.codex, "skills"), join(homes.shared, "skills")];
-  const records = [];
+  const records: SkillRecord[] = [];
   for (const name of names) {
     // $<group>:<name>, when sync wrote that entry and its plugin is on: Codex holds it.
     const listed = fromCodexMenu(homes.codex, name);
@@ -191,7 +195,7 @@ function codex(event, inject) {
 // entry whose plugin is off or missing is no pick, so the hook hands the skill
 // over instead. $lib:<id> is the single plugin of earlier versions, in
 // skills/<first character>/<name>, until a hand-run sync removes it.
-function fromCodexMenu(codexHome, name) {
+function fromCodexMenu(codexHome: string, name: string) {
   const at = name.indexOf(":");
   if (at < 1) return;
   const [plugin, rest] = [name.slice(0, at), name.slice(at + 1)];
@@ -214,8 +218,8 @@ function fromCodexMenu(codexHome, name) {
 // A skill by name: a menu entry's name first (security:vault), then, for a
 // pick typed in a picker, Cursor's folder name (security-vault), then the
 // skill's own id or title. A skill tool's name is never a Cursor folder name.
-function picked(name, via) {
-  if (!named(name)) return [];
+function picked(name: unknown, via: string): SkillRecord[] {
+  if (!isName(name)) return [];
   const all = catalog();
   const s =
     all.find((s) => menuLabel(s) === name) ??
@@ -224,9 +228,9 @@ function picked(name, via) {
   return s ? [{ ...identify(s.dir), trigger: "user", via: via === "slash-label" ? "slash" : via }] : [];
 }
 
-function extraLoads(agent, event) {
+function extraLoads(agent: string, event: HookEvent): SkillRecord[] {
   if (agent === "opencode" && event.hook_event_name === "session.tool.success" && event.tool_name === "skill")
-    return picked(event.skill_name ?? event.tool_input?.id, "skill-tool").map((s) => ({ ...s, trigger: "agent" }));
+    return picked(event.skill_name ?? (typeof event.tool_input === "object" ? event.tool_input?.id : undefined), "skill-tool").map((s) => ({ ...s, trigger: "agent" }));
   if (agent === "opencode" && event.hook_event_name === "session.skill.activated") return picked(event.skill_name, "activation");
   if (
     (agent === "cursor" && event.hook_event_name === "beforeSubmitPrompt") ||
@@ -236,7 +240,7 @@ function extraLoads(agent, event) {
     // OpenCode expands a command before enqueuing it. Sync's library
     // commands, like the sk mcp --text response, start with the skill's name.
     const handedOver = agent === "opencode" && /^The user called the skill "([\w.:-]+)" from the sk library\./.exec(event.prompt ?? "");
-    const names = [...(Array.isArray(event.skill_names) ? event.skill_names : []), match?.[1], handedOver?.[1]].filter(Boolean);
+    const names = [...(Array.isArray(event.skill_names) ? event.skill_names : []), match?.[1], handedOver ? handedOver[1] : undefined].filter(Boolean);
     // Cursor's names are folder names (security-vault); OpenCode's are too only on Windows.
     const folders = agent === "cursor" || process.platform === "win32";
     const loads = names.flatMap((n) => picked(n, folders ? "slash" : "slash-label"));
@@ -251,7 +255,7 @@ function extraLoads(agent, event) {
   return fromFiles(agent, paths, "agent");
 }
 
-function fromFiles(agent, paths, trigger) {
+function fromFiles(agent: string, paths: string[], trigger: string) {
   const files = paths.filter((p) => basename(p) === "SKILL.md" && existsSync(p)).map(real).filter(Boolean);
   if (!files.length) return [];
   const homes = agentHomes();
@@ -263,13 +267,13 @@ function fromFiles(agent, paths, trigger) {
   });
 }
 
-export function hook(agent, line) {
+export function hook(agent: string, line?: HookEvent | string) {
   let name = "unread";
   if (!["claude", "codex", "cursor", "opencode"].includes(agent)) return 0;
   try {
-    const event = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readFileSync(0, "utf8"));
+    const event: HookEvent = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readFileSync(0, "utf8"));
     name = named(event.hook_event_name) ?? "unknown";
-    const inject = [];
+    const inject: string[] = [];
     const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
     if (inject.length) process.stdout.write(inject.join("\n\n") + "\n");
     record(agent, event, [...loads, ...extraLoads(agent, event)]);
@@ -279,7 +283,7 @@ export function hook(agent, line) {
       mkdirSync(stateDir, { recursive: true, mode: 0o700 });
       appendFileSync(
         join(stateDir, "hook-errors.log"),
-        new Date().toISOString() + " " + agent + " " + name + " " + (named(e.code) ?? named(e.name) ?? "error") + "\n",
+        new Date().toISOString() + " " + agent + " " + name + " " + (named((e as NodeJS.ErrnoException).code) ?? named((e as NodeJS.ErrnoException).name) ?? "error") + "\n",
         { mode: 0o600 },
       );
     } catch {}
@@ -289,10 +293,10 @@ export function hook(agent, line) {
 
 // A standalone OpenCode server may exit immediately after its last model
 // response. EOF on its private pipe is then our final lifecycle observation.
-export async function openCodeStream(lines) {
+export async function openCodeStream(lines: AsyncIterable<string>) {
   const active = new Map();
   for await (const line of lines) {
-    let e;
+    let e: HookEvent;
     try {
       e = JSON.parse(line);
     } catch {

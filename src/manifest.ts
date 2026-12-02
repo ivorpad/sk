@@ -1,6 +1,6 @@
 // sk init, add and remove: the manifest and the agents' hooks, without editing JSON by hand.
 import { existsSync, readFileSync } from "node:fs";
-import { bundleNames } from "./bundles.ts";
+import { bundleNames, type SkillEntry } from "./bundles.ts";
 import { catalog } from "./sources.ts";
 import { manifestPath } from "./paths.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
@@ -13,15 +13,26 @@ export { outdated } from "./skill-import.ts";
 
 import { tiers, isTier } from "./manifest-data.ts";
 
-function fail(message) {
+type SourceEntry = { name: string; repo?: string; dir?: string; ref?: string; branch?: string };
+// The parts of the manifest init, add and remove change; the rest is carried as it is.
+export type EditableManifest = {
+  version?: number;
+  skills?: Record<string, SkillEntry>;
+  bundles?: Record<string, SkillEntry>;
+  source?: Omit<SourceEntry, "name">;
+  sources?: SourceEntry[];
+};
+type Change = (skills: Record<string, SkillEntry>, manifest: EditableManifest) => string | number;
+
+function fail(message: string) {
   process.stderr.write(`sk: ${message}\n`);
   return 2;
 }
 
-const read = (file) => existsSync(file) ? readFileSync(file, "utf8") : undefined;
+const read = (file: string) => existsSync(file) ? readFileSync(file, "utf8") : undefined;
 
 // A flag's value, removed from args. Undefined when the flag is absent.
-function take(args, flag) {
+function take(args: string[], flag: string) {
   const i = args.indexOf(flag);
   if (i === -1) return undefined;
   const value = args[i + 1];
@@ -32,7 +43,7 @@ function take(args, flag) {
 // init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]
 // With --repo or --dir it adds that source, or updates the one of that name.
 // The first source is the team's; later ones only add.
-export function init(args) {
+export function init(args: string[]) {
   args = [...args];
   const repo = take(args, "--repo");
   const dir = take(args, "--dir");
@@ -46,7 +57,7 @@ export function init(args) {
   if (repo) requireRepositoryGit();
   const file = manifestPath();
   const text = read(file);
-  const manifest = text === undefined ? { version: 1, skills: {} } : JSON.parse(text);
+  const manifest: EditableManifest = text === undefined ? { version: 1, skills: {} } : JSON.parse(text);
   const before = JSON.stringify(manifest);
   if (repo || dir || ref) {
     // An earlier manifest's single "source" becomes the first of "sources".
@@ -75,12 +86,12 @@ export function init(args) {
 }
 
 // Sync against a proposed selection. A failed install has no manifest write to undo.
-function edit(change, { create = false } = {}) {
+function edit(change: Change, { create = false } = {}) {
   const file = manifestPath();
   if (!existsSync(file) && !create) return fail(`no manifest at ${file}; run: sk init`);
   const text = read(file);
-  const before = text === undefined ? undefined : JSON.parse(text);
-  const manifest = structuredClone(before ?? { version: 1, skills: {} });
+  const before: EditableManifest | undefined = text === undefined ? undefined : JSON.parse(text);
+  const manifest: EditableManifest = structuredClone(before ?? { version: 1, skills: {} });
   manifest.skills ??= {};
   const previous = new Set(Object.keys(manifest.skills));
   const beforeBundles = new Set(Object.keys(manifest.bundles ?? {}));
@@ -103,7 +114,7 @@ function edit(change, { create = false } = {}) {
 }
 
 // add <name>... [--tier always-on|core|domain] [--from <source>]
-export async function add(args) {
+export async function add(args: string[]) {
   const bundles = bundleNames();
   const available = catalog(undefined, { includeSelf: true });
   if (needsImport(args, bundles, available)) return importSkill(args);
@@ -126,7 +137,7 @@ export async function add(args) {
 }
 
 // remove <name>...
-export function remove(args) {
+export function remove(args: string[]) {
   if (args.length === 0 || args.some((a) => a.startsWith("--"))) return fail("usage: remove <skill name>...");
   return edit((skills, manifest) => {
     const absent = args.filter((name) => !Object.hasOwn(skills,name) && !Object.hasOwn(manifest.bundles ?? {},name));

@@ -3,30 +3,44 @@ import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readFi
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { library } from "./library.ts";
-import { manifestSources } from "./manifest-data.ts";
+import { manifestSources, type ManifestSource } from "./manifest-data.ts";
+import type { SkillEntry } from "./bundles.ts";
 import { dataDir, manifestPath, physicalPath } from "./paths.ts";
 import { checkoutPath } from "./source.ts";
 import { now } from "./sync.ts";
-import { catalog, layers, tilde } from "./sources.ts";
+import { catalog, layers, tilde, type CatalogSkill } from "./sources.ts";
 import { searchMultiselect } from "./vendor/skills-ui.ts";
 import { runSearchPrompt, searchSkills } from "./vendor/skills-find.ts";
 import { shellArg } from "./task-picker.ts";
-import { openSkillRepository, repositoryHead } from "./skill-fetch.ts";
+import { openSkillRepository, repositoryHead, type RepositorySkill, type SkillRepository } from "./skill-fetch.ts";
+
+// Where an imported skill came from, as .sk-origin.json beside it records it.
+type Origin = { version: 1; skill?: string; subpath?: string; digest?: string }
+  & ({ kind: "local"; repo: string; ref: null; commit: null } | { kind: "repo"; repo: string; ref: string; commit: string });
+type Journal = { items: { name: string; digest: string | undefined; hadOriginal: boolean }[]; committed?: boolean };
+type ImportOptions = {
+  targets: string[]; skills: string[]; allPaths: boolean; force: boolean; update: boolean;
+  yes?: boolean; as?: string; ref?: string | null; tier?: string; from?: string;
+};
+type ImportManifest = { version?: number; skills?: Record<string, SkillEntry>; source?: unknown; sources?: ManifestSource[] };
+type Picked = { name: string; path: string; dir: string };
+type Planned = { skill: Picked; name: string; dest: string; origin: Origin; stage: string | null; backup: string | null; written: boolean };
+const errorCode = (error: unknown) => (error instanceof Error && "code" in error ? error.code : undefined);
 
 const originFile = ".sk-origin.json";
 const skillName = /^[a-z0-9][a-z0-9._:-]*$/i;
-const readJSON = file => JSON.parse(readFileSync(file, "utf8"));
+const readJSON = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 const tty = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
-const clean = value => stripVTControlCharacters(String(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-const localPath = value => value.startsWith("./") || value.startsWith("../") || value.startsWith("~") || isAbsolute(value);
-const repoTarget = value => /^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/.test(value) || /^[^\s/@]+\/[^\s/@]+(?:@[^\s]+)?$/.test(value);
+const clean = (value: unknown) => stripVTControlCharacters(String(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+const localPath = (value: string) => value.startsWith("./") || value.startsWith("../") || value.startsWith("~") || isAbsolute(value);
+const repoTarget = (value: string) => /^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/.test(value) || /^[^\s/@]+\/[^\s/@]+(?:@[^\s]+)?$/.test(value);
 
-function recoverImport(transaction) {
+function recoverImport(transaction: string) {
   const file = join(transaction, "journal.json");
   if (!existsSync(file)) return;
-  const journal = readJSON(file);
+  const journal: Journal = readJSON(file);
   if (!Array.isArray(journal.items) || !journal.items.every(item =>
-    typeof item.name === "string" && skillName.test(item.name) && /^[a-f0-9]{64}$/.test(item.digest)
+    typeof item.name === "string" && skillName.test(item.name) && typeof item.digest === "string" && /^[a-f0-9]{64}$/.test(item.digest)
     && typeof item.hadOriginal === "boolean")) throw Error("Invalid skill import journal at " + file);
   if (journal.committed) return;
   for (const [index, item] of journal.items.entries()) {
@@ -42,19 +56,19 @@ function recoverImport(transaction) {
   }
 }
 
-function withImportTransaction(directory, work) {
+function withImportTransaction<T>(directory: string, work: (transaction: string) => T): T {
   const transaction = join(directory, ".sk-import-transaction");
   const deadline = Date.now() + 5_000;
   for (;;) {
     try { mkdirSync(transaction, { mode: 0o700 }); break; }
     catch (error) {
-      if (error.code !== "EEXIST") throw error;
+      if (errorCode(error) !== "EEXIST") throw error;
       if (!lstatSync(transaction).isDirectory()) throw Error("Expected an import transaction directory at " + transaction);
       const ownerFile = join(transaction, "owner.json");
       if (existsSync(ownerFile)) {
         const owner = readJSON(ownerFile);
         let alive = true;
-        try { process.kill(owner.pid, 0); } catch (error) { if (error.code === "ESRCH") alive = false; }
+        try { process.kill(owner.pid, 0); } catch (error) { if (errorCode(error) === "ESRCH") alive = false; }
         if (!alive) { recoverImport(transaction); rmSync(transaction, { recursive: true }); continue; }
       }
       if (Date.now() >= deadline) throw Error("Skill import is busy. Retry the command.");
@@ -69,7 +83,9 @@ function withImportTransaction(directory, work) {
   }
 }
 
-function safeTarget(target) {
+function safeTarget(target: string | undefined) {
+  // A registry hit carries a source or a slug; one with neither names nothing to fetch.
+  if (target === undefined) throw Error("the search result names no repository");
   if (/^(?:https?|ssh):\/\//i.test(target)) {
     const url = new URL(target);
     if ((url.protocol !== "ssh:" && url.username) || url.password || url.search || url.hash) throw Error("use a repository URL without credentials, query parameters, or fragments; configure Git authentication separately");
@@ -77,9 +93,9 @@ function safeTarget(target) {
   return target;
 }
 
-export function importedDigest(dir) {
+export function importedDigest(dir: string) {
   const hash = createHash("sha256");
-  function visit(path, name) {
+  function visit(path: string, name: string) {
     const st = lstatSync(path);
     hash.update(JSON.stringify([name, st.mode & 0o777, st.isDirectory() ? "directory" : st.isSymbolicLink() ? "link" : "file"]));
     if (st.isDirectory()) {
@@ -92,17 +108,17 @@ export function importedDigest(dir) {
   return hash.digest("hex");
 }
 
-function writableDirectory(path) {
+function writableDirectory(path: string) {
   let parent = path;
   while (!existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
   try { accessSync(parent, constants.W_OK); return statSync(parent).isDirectory(); } catch { return false; }
 }
 
-function destination(manifest, preferred) {
+function destination(manifest: ImportManifest | undefined, preferred: string | undefined) {
   const explicit = manifest ? manifestSources(manifest, library) : [];
   const checkouts = [join(dataDir(), "sources"), join(dataDir(), "checkouts"),
     ...explicit.filter(item => item.repo).map(checkoutPath)].map(physicalPath);
-  function managed(directory) {
+  function managed(directory: string) {
     const path = physicalPath(directory);
     return checkouts.some(root => {
       const suffix = relative(root, path);
@@ -114,7 +130,9 @@ function destination(manifest, preferred) {
   if (source?.repo) throw Error(preferred + " is a repository source; choose a local library folder for imports");
   if (preferred && !source && preferred !== "local" && (manifest || preferred !== "library"))
     throw Error("unknown import destination: " + preferred);
-  const directory = resolve(source ? tilde(source.dir) : library);
+  // A source that is not a repository is a folder (manifestSources checks it).
+  if (source && !source.dir) throw Error(source.name + " has no folder; choose a local library folder for imports");
+  const directory = resolve(source?.dir ? tilde(source.dir) : library);
   if (!writableDirectory(directory)) throw Error("skill library is not writable: " + directory);
   if (managed(directory)) throw Error("sk manages this checkout; choose a local library folder for imports: " + directory);
   if (source) return { directory, source: source.name, sources: explicit };
@@ -123,13 +141,13 @@ function destination(manifest, preferred) {
   return { directory, source: name, sources: [...explicit, { name, dir: directory }] };
 }
 
-function selectionArgs(source, names) {
+function selectionArgs(source: string, names: string[]) {
   if (names.length === 1 && /^[a-z0-9][\w.-]*\/[a-z0-9][\w.-]*$/i.test(source) && skillName.test(names[0]))
     return [source + "@" + names[0]];
   return [source, ...names.flatMap(name => ["--skill", name])];
 }
 
-async function selectSkills(skills, names, source, options) {
+async function selectSkills(skills: RepositorySkill[], names: string[], source: string, options: ImportOptions): Promise<RepositorySkill[] | null> {
   const valid = [...new Set(skills.map(skill => skill.name))];
   if (names.length) {
     const missing = names.filter(name => !valid.includes(name));
@@ -148,16 +166,16 @@ async function selectSkills(skills, names, source, options) {
   return Array.isArray(picked) ? skills.filter(skill => picked.includes(skill.path)) : null;
 }
 
-function parse(args) {
-  const options = { targets: [], skills: [], allPaths: false, force: false, update: false };
-  const valueFlags = new Map([["--skill", "skills"], ["--as", "as"], ["--ref", "ref"], ["--tier", "tier"], ["--from", "from"]]);
+function parse(args: string[]) {
+  const options: ImportOptions = { targets: [], skills: [], allPaths: false, force: false, update: false };
+  const valueFlags = new Map<string, "skills" | "as" | "ref" | "tier" | "from">([["--skill", "skills"], ["--as", "as"], ["--ref", "ref"], ["--tier", "tier"], ["--from", "from"]]);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (valueFlags.has(arg)) {
       const value = args[++i];
       if (!value || value.startsWith("--")) throw Error(arg + " needs a value");
       const key = valueFlags.get(arg);
-      if (key === "skills") options.skills.push(...value.split(",").filter(Boolean)); else options[key] = value;
+      if (key === "skills") options.skills.push(...value.split(",").filter(Boolean)); else if (key) options[key] = value;
     } else if (arg === "--all-paths") options.allPaths = true;
     else if (arg === "--force") options.force = true;
     else if (arg === "--update") options.update = true;
@@ -171,7 +189,7 @@ function parse(args) {
   return options;
 }
 
-function importFlags({ as, ref, allPaths, tier, from, force }) {
+function importFlags({ as, ref, allPaths, tier, from, force }: Partial<ImportOptions>) {
   const flags = [];
   if (as) flags.push("--as", as);
   if (ref) flags.push("--ref", ref);
@@ -182,7 +200,7 @@ function importFlags({ as, ref, allPaths, tier, from, force }) {
   return flags;
 }
 
-async function registryTarget(query, options) {
+async function registryTarget(query: string, options: ImportOptions) {
   if (tty()) {
     const picked = await runSearchPrompt(query);
     return picked ? { target: safeTarget(picked.source || picked.slug), skill: picked.name } : null;
@@ -192,15 +210,15 @@ async function registryTarget(query, options) {
   throw Error("Choose a registry skill" + (commands.length ? "\n" + commands.join("\n") : ": no matches for " + clean(query)) + "\nRun sk add " + shellArg(query) + " in a terminal to search.");
 }
 
-function sameOrigin(a, b) {
+function sameOrigin(a: Origin, b: Origin) {
   return a.kind === b.kind && a.repo === b.repo && a.subpath === b.subpath;
 }
 
-function existingOrigin(dir) {
+function existingOrigin(dir: string): Origin | null {
   return existsSync(join(dir, originFile)) ? readJSON(join(dir, originFile)) : null;
 }
 
-export function needsImport(args, bundles, available = catalog(undefined, { includeSelf: true })) {
+export function needsImport(args: string[], bundles: Set<string>, available: CatalogSkill[] = catalog(undefined, { includeSelf: true })) {
   if (args.some(arg => ["--skill", "--as", "--ref", "--all-paths", "--force", "--update"].includes(arg))) return true;
   const flags = [...args];
   for (const flag of ["--tier", "--from"]) {
@@ -226,10 +244,10 @@ export function needsImport(args, bundles, available = catalog(undefined, { incl
   return localPath(target) || repoTarget(target) || !existsSync(manifestPath()) || !available.some(skill => skill.name === target);
 }
 
-export async function importSkill(args) {
+export async function importSkill(args: string[]) {
   const options = parse(args);
   const file = manifestPath();
-  const before = existsSync(file) ? readJSON(file) : undefined;
+  const before: ImportManifest | undefined = existsSync(file) ? readJSON(file) : undefined;
   let target = safeTarget(options.targets[0]);
   let previousSelection;
   if (options.update) {
@@ -245,9 +263,9 @@ export async function importSkill(args) {
     options.skills = [origin.skill ?? skill.name];
     options.as ??= skill.name;
   }
-  let repository;
-  let selected;
-  let origin;
+  let repository: SkillRepository | undefined;
+  let selected: Picked[];
+  let origin: Origin;
   try {
     const disk = resolve(tilde(target));
     if (localPath(target) && existsSync(join(disk, "SKILL.md"))) {
@@ -263,7 +281,7 @@ export async function importSkill(args) {
       }
       const at = /^([^\s/@]+\/[^\s/@]+)@([^\s]+)$/.exec(target);
       if (at) { target = at[1]; if (!options.skills.length) options.skills = [at[2]]; }
-      repository = await openSkillRepository(target, { ref: options.ref, allPaths: options.allPaths });
+      repository = await openSkillRepository(target, { ref: options.ref ?? undefined, allPaths: options.allPaths });
       const choices = await selectSkills(repository.skills, options.skills, target, options);
       if (!choices) return 0;
       if (!choices.length) throw Error("no published skills in " + clean(target));
@@ -273,7 +291,7 @@ export async function importSkill(args) {
     if (options.as && selected.length !== 1) throw Error("--as requires one selected skill");
     const into = destination(before, options.from ?? previousSelection?.from);
     const names = new Set();
-    const planned = selected.map(skill => {
+    const planned = selected.map((skill): Planned => {
       const name = options.as ?? skill.name;
       if (!skillName.test(name)) throw Error("invalid imported skill name " + clean(name));
       if (names.has(name)) throw Error("two selected skills share " + name + "; add one with --as");
@@ -304,7 +322,7 @@ export async function importSkill(args) {
           item.origin.digest = importedDigest(item.stage);
           writeFileSync(join(item.stage, originFile), JSON.stringify(item.origin, null, 2) + "\n", { mode: 0o600 });
         }
-        const journal = { items: planned.map(item => ({ name: item.name, digest: item.origin.digest, hadOriginal: existsSync(item.dest) })) };
+        const journal: Journal = { items: planned.map(item => ({ name: item.name, digest: item.origin.digest, hadOriginal: existsSync(item.dest) })) };
         const saveJournal = () => {
           writeFileSync(join(transaction, "journal.tmp"), JSON.stringify(journal), { mode: 0o600 });
           renameSync(join(transaction, "journal.tmp"), join(transaction, "journal.json"));
@@ -315,10 +333,11 @@ export async function importSkill(args) {
             item.backup = join(transaction, "backup-" + index);
             renameSync(item.dest, item.backup);
           }
+          if (!item.stage) throw Error(item.name + " was not staged");
           renameSync(item.stage, item.dest);
           item.written = true;
         }
-        const after = structuredClone(before ?? { version: 1, skills: {} });
+        const after: ImportManifest = structuredClone(before ?? { version: 1, skills: {} });
         after.sources = into.sources;
         delete after.source;
         after.skills ??= {};
@@ -329,7 +348,7 @@ export async function importSkill(args) {
         journal.committed = true;
         saveJournal();
         console.log("Imported " + planned.map(item => item.name).join(", ") + " into " + into.directory);
-        const tiers = new Set(planned.map(item => after.skills[item.name].tier));
+        const tiers = new Set(planned.map(item => after.skills?.[item.name].tier));
         for (const group of tiers.size === 1 ? [planned] : planned.map(item => [item])) {
           const names = origin.kind === "repo" ? group.map(item => item.skill.name) : [];
           const tier = after.skills[group[0].name].tier;
@@ -355,7 +374,7 @@ export async function importSkill(args) {
   } finally { repository?.cleanup(); }
 }
 
-export async function outdated(args) {
+export async function outdated(args: string[]) {
   const json = args.includes("--json");
   const names = args.filter(arg => arg !== "--json");
   if (names.some(arg => arg.startsWith("--"))) throw Error("usage: sk outdated [name...] [--json]");

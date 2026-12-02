@@ -4,8 +4,15 @@ import { library } from "./library.ts";
 import { catalog } from "./sources.ts";
 import { readUsage, skillStats } from "./stats.ts";
 
+// A library skill as find ranks it.
+export type FindSkill = { name: string; category: string; description: string; path: string; target: string };
+// One Jev answer: a choice distribution or a fit score, as the API returns it.
+export type JevAnswer = { type: string; confidence: number; choice: string; probabilities: Record<string, number>; noul: number };
+export type JevAnswers = Record<string, JevAnswer>;
+export type JevSend = (state: object, questions: object) => Promise<JevAnswers>;
+
 const MAX_CANDIDATES = 128;
-function lexical(skills, terms) {
+function lexical<T extends FindSkill>(skills: T[], terms: string[]) {
   return skills
     .map((skill) => {
       const [name, path, description] = [
@@ -31,14 +38,15 @@ function lexical(skills, terms) {
     );
 }
 
-const probability = (n) => Number.isFinite(n) && n >= 0 && n <= 1;
-export function choice(answer, options) {
+const probability = (n: number) => Number.isFinite(n) && n >= 0 && n <= 1;
+export function choice(answer: JevAnswer | undefined, options: string[]) {
   const probs = answer?.probabilities,
     keys = Object.keys(probs ?? {});
   if (
     answer?.type !== "choice" ||
     !probability(answer.confidence) ||
     keys.length !== options.length ||
+    !probs ||
     !options.every((k) => Object.hasOwn(probs, k) && probability(probs[k])) ||
     Math.abs(Object.values(probs).reduce((a, b) => a + b, 0) - 1) > 0.0001 ||
     !keys.includes(answer.choice) ||
@@ -47,7 +55,7 @@ export function choice(answer, options) {
     throw Error("Jev returned an invalid choice distribution");
   return probs;
 }
-async function ask(state, questions, apiKey) {
+async function ask(state: object, questions: object, apiKey: string | undefined): Promise<JevAnswers> {
   const request = JSON.stringify({ model: "jev-latest", state, questions });
   if (Buffer.byteLength(request) > 96 * 1024)
     throw Error("Jev search request exceeds 96 KiB");
@@ -62,7 +70,8 @@ async function ask(state, questions, apiKey) {
     body: request,
   });
   if (!response.ok) throw Error(`Jev returned HTTP ${response.status}`);
-  const chunks = [];
+  if (!response.body) throw Error("Jev returned no body");
+  const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.length;
@@ -74,7 +83,7 @@ async function ask(state, questions, apiKey) {
 
 // SkillRanker's Choice contract includes an abstention option. The second
 // request checks fit for shortlisted candidates using their fuller descriptions.
-export async function jevRank(skills, query, context, evidence, send) {
+export async function jevRank<T extends FindSkill>(skills: T[], query: string, context: string, evidence: Map<string, object>, send: JevSend): Promise<(T & { fit: number })[]> {
   if (!skills.length) return [];
   const options = Object.fromEntries(
     skills.slice(0, MAX_CANDIDATES).map((s, i) => ["s" + i, s]),
@@ -83,7 +92,7 @@ export async function jevRank(skills, query, context, evidence, send) {
     request: query.slice(0, 3000),
     ...(context && { context: context.slice(0, 3000) }),
   };
-  const criteria = { none: "No listed skill fits this request." };
+  const criteria: Record<string, string> = { none: "No listed skill fits this request." };
   for (const [id, s] of Object.entries(options))
     criteria[id] = `${s.name}: ${s.description.slice(0, 160)}`;
   const answers = await send(state, {
@@ -102,8 +111,8 @@ export async function jevRank(skills, query, context, evidence, send) {
         wide[b] - wide[a] || options[a].path.localeCompare(options[b].path),
     )
     .slice(0, 8);
-  const questions = {},
-    details = {};
+  const questions: Record<string, { type: string; instructions: string }> = {},
+    details: Record<string, object> = {};
   for (const id of shortlist) {
     const s = options[id];
     details[id] = {
@@ -131,12 +140,12 @@ export async function jevRank(skills, query, context, evidence, send) {
     .map((id) => ({ ...options[id], fit: fits[id].noul }));
 }
 
-export async function search(args) {
-  const config = existsSync(manifestPath())
+export async function search(args: string[]) {
+  const config: { rank?: string } = existsSync(manifestPath())
     ? (JSON.parse(readFileSync(manifestPath(), "utf8")).search ?? {})
     : {};
   const flags = [...args],
-    take = (flag) => {
+    take = (flag: string) => {
       const i = flags.indexOf(flag);
       if (i < 0) return false;
       flags.splice(i, 1);
@@ -165,16 +174,16 @@ export async function search(args) {
   const query = flags.join(" "),
     terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const entries = lexical(catalog(undefined, { includeSelf: true }), terms);
-  let hits = entries.filter((s) => s.score > 0).slice(0, 10),
+  let hits: (FindSkill & { fit?: number })[] = entries.filter((s) => s.score > 0).slice(0, 10),
     method = "keyword",
-    warning;
+    warning: string | undefined;
   if (!offline && (explicit || config.rank === "jev")) {
     if (!process.env.TYPESAFE_API_KEY)
       warning = "Jev requires TYPESAFE_API_KEY";
     else
       try {
         const stats = skillStats((await readUsage(undefined, new Date(Date.now() - 29 * 86400000))).rows, { rolling: true }),
-          evidence = new Map();
+          evidence = new Map<string, object>();
         for (const g of stats.skills) {
           const m = g.overall;
           if (!m.retention.loadRecords) continue;
@@ -195,7 +204,7 @@ export async function search(args) {
         );
         method = "jev";
       } catch (e) {
-        warning = e.message;
+        warning = (e as Error).message;
       }
     if (warning) warning += "; showing keyword matches";
   }

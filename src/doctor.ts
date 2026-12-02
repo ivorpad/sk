@@ -11,11 +11,17 @@ import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.ts";
 import { discoveryReport } from "./mcp-inventory.ts";
 
-async function native(bin, args, conversation, env = process.env) {
+// The library skill doctor checks, and the usage rows it reads.
+type DoctorSkill = { name: string; id: string; path: string; target: string; category?: string; bundle?: string };
+type UsageRow = { event?: string; skill?: string; via?: string };
+type Send = (message: object) => boolean;
+type Conversation = (send: Send, msg?: { id?: unknown }) => boolean;
+
+async function native(bin: string, args: string[], conversation?: Conversation, env = process.env) {
   const child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "ignore"] });
   const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
-  const messages = [];
-  const send = (message) => child.stdin.write(JSON.stringify(message) + "\n");
+  const messages: string[] = [];
+  const send = (message: object) => child.stdin.write(JSON.stringify(message) + "\n");
   child.stdin.on("error", () => {});
   const lines = createInterface({ input: child.stdout });
   const done = new Promise((res, rej) => {
@@ -49,7 +55,7 @@ async function native(bin, args, conversation, env = process.env) {
 }
 // A standalone command-list request can arrive before OpenCode has loaded a
 // location's plugins. Create a probe session and query the same private server.
-async function openCodeCommands(bin, expected) {
+async function openCodeCommands(bin: string, expected: string) {
   const env = { ...process.env, OPENCODE_PASSWORD: randomBytes(32).toString("hex") };
   const child = spawn(bin, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
     env,
@@ -57,8 +63,8 @@ async function openCodeCommands(bin, expected) {
   });
   const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
   const lines = createInterface({ input: child.stdout });
-  let session, remote;
-  const api = (...args) => native(bin, ["api", "--server", remote, ...args], undefined, env);
+  let session: string | undefined, remote: string | undefined;
+  const api = (...args: string[]) => remote === undefined ? Promise.reject(Error("OpenCode server address unknown")) : native(bin, ["api", "--server", remote, ...args], undefined, env);
   try {
     for await (const line of lines) {
       let message;
@@ -95,20 +101,20 @@ async function openCodeCommands(bin, expected) {
 }
 // Paths a hook or Claude's sk server runs that are gone (a Node upgrade, sk
 // reinstalled at another prefix): every agent calling them fails quietly.
-function deadCommands(targets) {
+function deadCommands(targets: { agent: string; id: string; dir: string }[] | undefined) {
   const files = (targets ?? []).flatMap(({ agent, id, dir }) =>
     agent === "claude" ? [join(dir, "settings.json"), id === "default" ? join(homedir(), ".claude.json") : join(dir, ".claude.json")]
       : agent === "opencode" ? [join(dir, "plugins", "sk-telemetry.js")]
       : [join(dir, "hooks.json")]);
-  const gone = new Set();
+  const gone = new Set<string>();
   for (const file of files) {
-    let text;
+    let text: string;
     try { text = readFileSync(file, "utf8"); } catch { continue; }
     for (const m of text.matchAll(/(\/[^\s"'\\]*?\/(?:sk\.js|bin\/node))(?=["'\s\\])/g)) if (!existsSync(m[1])) gone.add(m[1]);
   }
   return [...gone];
 }
-async function menu(agent, bin, s, rows) {
+async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows: UsageRow[]): Promise<{ ok: boolean; detail: string; pending?: boolean }> {
   if (!s) return { ok: false, detail: "library is empty" };
   if (agent === "claude") {
     const log = await native(bin, [
@@ -169,7 +175,7 @@ async function menu(agent, bin, s, rows) {
         .find((m) => m.id === 2)?.result?.data ?? [];
     const name = codexLabel(agentHomes().codex, s);
     return {
-      ok: lists.some((l) => l.skills?.some((k) => [name, name.split(":")[1]].includes(k.name) && k.path?.includes("/plugins/cache/sk/" + name.split(":")[0] + "/"))),
+      ok: lists.some((l: { skills?: { name: string; path?: string }[] }) => l.skills?.some((k) => [name, name.split(":")[1]].includes(k.name) && k.path?.includes("/plugins/cache/sk/" + name.split(":")[0] + "/"))),
       detail: "Codex skills/list $" + name,
     };
   }
@@ -180,12 +186,12 @@ async function menu(agent, bin, s, rows) {
     try {
       const result = JSON.parse(list);
       const commands = Array.isArray(result) ? result : result.data;
-      found = (commands?.some((x) => x.name === name) ?? false) && openCodeCommandId(agentHomes().opencode, name) === s.id;
+      found = (commands?.some((x: { name?: string }) => x.name === name) ?? false) && openCodeCommandId(agentHomes().opencode, name) === s.id;
     } catch {}
     return { ok: found, detail: "OpenCode command.list /" + name };
   }
   const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
-  const observed = rows.some((r) => r.event === "skill" && r.skill === s.name && r.via === "slash");
+  const observed = rows.some((r: UsageRow) => r.event === "skill" && r.skill === s.name && r.via === "slash");
   return {
     ok: installed && observed,
     // Written and waiting for its first pick: not a fault.
@@ -195,7 +201,7 @@ async function menu(agent, bin, s, rows) {
       : "open Cursor and select /" + folder(menuLabel(s)) + " to verify its picker",
   };
 }
-export async function doctor(args) {
+export async function doctor(args: string[]) {
   const flags = [...args],
     json = flags.includes("--json");
   if (json) flags.splice(flags.indexOf("--json"), 1);
@@ -224,7 +230,7 @@ export async function doctor(args) {
   // The agents setup was given; an agent installed but left out has no menu to check.
   const setUp = Array.isArray(setupReceipt?.names) ? setupReceipt.names : null;
   const all = catalog(),
-    s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
+    s = name ? all.find((x: DoctorSkill) => [x.name, x.id, x.path].includes(name)) : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
   const { rows } = await readUsage(undefined, new Date(Date.now() - 86400000));
   const reports = await Promise.all(

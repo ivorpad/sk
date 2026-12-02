@@ -16,11 +16,13 @@ import { layerFiles } from "./manifest-layers.ts";
 import { hasWorkflowMenuReceipt } from "./workflow-menus.ts";
 import { lockPath, quietly } from "./sync.ts";
 import { findAgentBinary } from "./profiles.ts";
+import type { AgentName } from "./paths.ts";
 
 export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
 const FRESH = 600_000;
+const isAgent = (agent: string): agent is AgentName => Object.hasOwn(AGENTS, agent);
 
-const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 function refresh() {
   const manifest = manifestPath();
@@ -32,11 +34,11 @@ function refresh() {
     return hash.update(read(lockPath(manifest))).digest("hex");
   };
   const file = join(stateDir(), "launch.json");
-  let last = {};
+  let last: { key?: unknown; at?: number } = {};
   try {
     last = JSON.parse(read(file) || "{}");
   } catch {}
-  if (configured && last.key === key() && Date.now() - last.at < FRESH) return;
+  if (configured && last.key === key() && Date.now() - (last.at ?? NaN) < FRESH) return;
   const { problem } = quietly();
   if (problem) {
     process.stderr.write(`sk: skills not refreshed: ${problem.split("\n")[0]}\n`);
@@ -47,21 +49,21 @@ function refresh() {
 }
 
 // Resolves when the agent has exited, with this process exiting the way it did.
-export function launch(agent, args) {
+export function launch(agent: string, args: string[]) {
   try {
     refresh();
   } catch (e) {
-    process.stderr.write(`sk: skills not refreshed: ${e.message}\n`);
+    process.stderr.write(`sk: skills not refreshed: ${(e as Error).message}\n`);
   }
-  let program = AGENTS[agent];
+  let program: string | undefined = isAgent(agent) ? AGENTS[agent] : undefined;
   try {
-    program = findAgentBinary(agent, false)?.path ?? JSON.parse(read(manifestPath()) || "{}").launch?.[agent] ?? program;
+    program = (isAgent(agent) ? findAgentBinary(agent, false)?.path : undefined) ?? (JSON.parse(read(manifestPath()) || "{}") as { launch?: Record<string, string | undefined> }).launch?.[agent] ?? program;
   } catch {}
   return new Promise(() => {
-    const child = spawn(program, args, { stdio: "inherit", shell: process.platform === "win32" });
+    const child = spawn(program ?? agent, args, { stdio: "inherit", shell: process.platform === "win32" });
     // The terminal sends an interrupt to both; the agent decides what it means.
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
-    child.on("error", (e) => {
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal));
+    child.on("error", (e: NodeJS.ErrnoException) => {
       process.stderr.write(`sk: could not start ${program} (${e.code}); is it installed? "launch": {"${agent}": "<program>"} in the manifest names another\n`);
       process.exit(127);
     });

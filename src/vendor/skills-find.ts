@@ -5,11 +5,15 @@
 // takes an optional third argument { label, none, search } so the same prompt can search Context7
 // libraries. Without it, it is upstream's prompt unchanged.
 import * as readline from "readline";
+// sk: types for the strict build.
+export type SearchHit = { name: string; slug?: string; source?: string; installs?: number };
+export type SearchResult = { skills: SearchHit[]; exactCount?: number };
+export type SearchOptions = { label?: string; none?: string; failed?: string; search?(query: string, owner: string | undefined, signal?: AbortSignal): Promise<SearchResult> };
 const env = process.env;
 const argv = process.argv;
 const isTTY = process.stdout.isTTY === true;
 const colorEnabled = !(env.NO_COLOR || argv.includes("--no-color")) && !!(env.FORCE_COLOR || argv.includes("--color") || env.CI || isTTY && env.TERM !== "dumb");
-const sgr = (code) => colorEnabled ? `\x1b[${code}m` : "";
+const sgr = (code: string) => colorEnabled ? `\x1b[${code}m` : "";
 const RESET = sgr("0");
 const BOLD = sgr("1");
 const DIM = sgr("38;5;102");
@@ -22,26 +26,26 @@ const DCS_PM_APC_RE = /\x1b[P^_][\s\S]*?(?:\x1b\\)/g;
 const SIMPLE_ESC_RE = /\x1b[\x20-\x7e]/g;
 const C1_RE = /[\x80-\x9f]/g;
 const CONTROL_RE = /[\x00-\x06\x07\x08\x0b\x0c\x0d-\x1a\x1c-\x1f\x7f]/g;
-function stripTerminalEscapes(str) {
+function stripTerminalEscapes(str: string) {
 	return str.replace(OSC_RE, "").replace(DCS_PM_APC_RE, "").replace(CSI_RE, "").replace(SIMPLE_ESC_RE, "").replace(C1_RE, "").replace(CONTROL_RE, "");
 }
-function sanitizeMetadata(str) {
+function sanitizeMetadata(str: string) {
 	return stripTerminalEscapes(str).replace(/[\r\n]+/g, " ").trim();
 }
-function formatInstalls(count) {
+function formatInstalls(count: number | undefined) {
 	if (!count || count <= 0) return "";
 	if (count >= 1e6) return `${(count / 1e6).toFixed(1).replace(/\.0$/, "")}M installs`;
 	if (count >= 1e3) return `${(count / 1e3).toFixed(1).replace(/\.0$/, "")}K installs`;
 	return `${count} install${count === 1 ? "" : "s"}`;
 }
-async function searchSkillsAPI(query, owner) {
+async function searchSkillsAPI(query: string, owner?: string): Promise<SearchHit[]> {
 	try {
 		const params = new URLSearchParams({ q: query });
 		if (owner) params.set("owner", owner);
 		const url = `${SEARCH_API_BASE}/api/search?${params.toString()}`;
 		const res = await fetch(url);
 		if (!res.ok) return [];
-		return (await res.json()).skills.map((skill) => ({
+		return (await res.json()).skills.map((skill: { name: string; id: string; source?: string; installs?: number }) => ({
 			name: sanitizeMetadata(skill.name),
 			slug: sanitizeMetadata(skill.id),
 			source: sanitizeMetadata(skill.source || ""),
@@ -54,7 +58,7 @@ async function searchSkillsAPI(query, owner) {
 const MIN_EXACT_RESULTS = 10;
 const MAX_FALLBACK_TERMS = 6;
 const MAX_MERGED_RESULTS = 25;
-async function searchSkills(query, owner) {
+async function searchSkills(query: string, owner?: string) {
 	const exact = await searchSkillsAPI(query, owner);
 	const terms = [...new Set(query.trim().split(/\s+/).filter(Boolean))];
 	if (exact.length >= MIN_EXACT_RESULTS || terms.length < 2 || terms.length > MAX_FALLBACK_TERMS) return {
@@ -64,7 +68,7 @@ async function searchSkills(query, owner) {
 	const subqueries = terms.map((_, i) => terms.filter((_, j) => j !== i).join(" "));
 	const partialLists = await Promise.all(subqueries.map((q) => searchSkillsAPI(q, owner)));
 	const seen = new Set(exact.map((skill) => skill.slug));
-	const candidates = /* @__PURE__ */ new Map();
+	const candidates = /* @__PURE__ */ new Map<string | undefined, { skill: SearchHit; hits: number; bestRank: number }>();
 	for (const list of partialLists) list.forEach((skill, rank) => {
 		if (seen.has(skill.slug)) return;
 		const entry = candidates.get(skill.slug);
@@ -86,16 +90,16 @@ async function searchSkills(query, owner) {
 const HIDE_CURSOR = "\x1B[?25l";
 const SHOW_CURSOR = "\x1B[?25h";
 const CLEAR_DOWN = "\x1B[J";
-const MOVE_UP = (n) => `\x1b[${n}A`;
-const MOVE_TO_COL = (n) => `\x1b[${n}G`;
-async function runSearchPrompt(initialQuery = "", owner, sk = {}) { /* sk: optional label, noun and search function */
-	let results = [];
+const MOVE_UP = (n: number) => `\x1b[${n}A`;
+const MOVE_TO_COL = (n: number) => `\x1b[${n}G`;
+async function runSearchPrompt(initialQuery = "", owner?: string, sk: SearchOptions = {}) { /* sk: optional label, noun and search function */
+	let results: SearchHit[] = [];
 	let selectedIndex = 0;
 	let query = initialQuery;
 	let loading = false;
-	let debounceTimer = null;
+	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 	// sk: cancel superseded adapter requests and only offer rows for the current query.
-	let request, failed = false;
+	let request: AbortController | undefined, failed = false;
 	let lastRenderedLines = 0;
 	if (process.stdin.isTTY) process.stdin.setRawMode(true);
 	readline.emitKeypressEvents(process.stdin);
@@ -104,7 +108,7 @@ async function runSearchPrompt(initialQuery = "", owner, sk = {}) { /* sk: optio
 	function render() {
 		if (lastRenderedLines > 0) process.stdout.write(MOVE_UP(lastRenderedLines) + MOVE_TO_COL(1));
 		process.stdout.write(CLEAR_DOWN);
-		const lines = [];
+		const lines: string[] = [];
 		const cursor = `${BOLD}_${RESET}`;
 		lines.push(`${TEXT}${sk.label ?? "Search skills:"}${RESET} ${query}${cursor}`); /* sk */
 		lines.push("");
@@ -131,7 +135,7 @@ async function runSearchPrompt(initialQuery = "", owner, sk = {}) { /* sk: optio
 		for (const line of lines) process.stdout.write(line + "\n");
 		lastRenderedLines = lines.length;
 	}
-	function triggerSearch(q) {
+	function triggerSearch(q: string) {
 		// sk: default find retains upstream's behaviour.
 		if (sk.search) {
 			request?.abort();
@@ -176,10 +180,10 @@ async function runSearchPrompt(initialQuery = "", owner, sk = {}) { /* sk: optio
 	}
 	if (initialQuery) triggerSearch(initialQuery);
 	render();
-	return new Promise((resolve) => {
+	return new Promise<SearchHit | null>((resolve) => {
 		function cleanup() {
 			if (sk.search) {
-				clearTimeout(debounceTimer);
+				clearTimeout(debounceTimer ?? undefined);
 				request?.abort();
 			}
 			process.stdin.removeListener("keypress", handleKeypress);
@@ -187,7 +191,7 @@ async function runSearchPrompt(initialQuery = "", owner, sk = {}) { /* sk: optio
 			process.stdout.write(SHOW_CURSOR);
 			process.stdin.pause();
 		}
-		function handleKeypress(_ch, key) {
+		function handleKeypress(_ch: string | undefined, key: readline.Key | undefined) {
 			if (!key) return;
 			if (key.name === "escape" || key.ctrl && key.name === "c") {
 				cleanup();

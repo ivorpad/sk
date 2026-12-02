@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { configurationInventory, discoveryReport } from "./mcp-inventory.ts";
 import { mcporterState } from "./profiles.ts";
-import { appliedRegistrations, appliedServers, archivedSources } from "./codemode-apply.ts";
+import { appliedRegistrations, appliedServers, archivedSources, type AppliedRow } from "./codemode-apply.ts";
+import type { Registration } from "./mcp-inventory.ts";
 
 export { configurationInventory, discoveryReport, appliedServers, archivedSources };
 export { applyMode } from "./codemode-apply.ts";
@@ -16,7 +17,7 @@ export function hasPorter() {
   return mcporterState().state === "ok";
 }
 
-export function porter(args, timeout = 45_000) {
+export function porter(args: string[], timeout = 45_000) {
   const path = porterPath();
   const run = spawnSync(path, args, { encoding: "utf8", timeout, maxBuffer: 32 * 1024 * 1024 });
   if (run.error || run.status !== 0) throw Error("mcporter could not read the server configuration or schema");
@@ -25,8 +26,8 @@ export function porter(args, timeout = 45_000) {
   catch { throw Error("mcporter returned invalid configuration or schema JSON"); }
 }
 
-function usable(registrations) {
-  const values = new Map();
+function usable(registrations: Registration[]) {
+  const values = new Map<string, Registration>();
   const managed = new Set(registrations.filter(row => row.scope === "managed").map(row => row.source));
   for (const row of registrations) {
     if (managed.has(row.source) && row.scope !== "managed") continue;
@@ -40,24 +41,24 @@ export function taskSources({ aliases = true } = {}) {
   return [...new Set(["claude", "codex", "mcporter", "cursor", "opencode", ...registrations.map(row => row.source), ...(aliases ? registrations.filter(row => !row.profile.endsWith("@project")).map(row => row.profile) : []), ...archivedSources({ aliases })])];
 }
 
-export function taskRegistrations(source) {
+export function taskRegistrations(source: string): Map<string, Registration | AppliedRow> {
   const { registrations } = configurationInventory({ project: true });
   const rows = registrations.filter(row => row.source === source || row.profile === source);
-  const map = appliedRegistrations(source);
+  const map: Map<string, Registration | AppliedRow> = appliedRegistrations(source);
   for (const [name, row] of usable(rows)) map.set(name, row);
   return map;
 }
 
-export function taskServers(source, _withPorter = hasPorter()) {
+export function taskServers(source: string, _withPorter = hasPorter()) {
   return new Map([...taskRegistrations(source)].map(([name, row]) => [name, row.entry]));
 }
 
 export function discover(source = "all", _withPorter = hasPorter()) {
   const { registrations, warnings } = configurationInventory({ project: true });
   const selected = registrations.filter(row => source === "all" || source === "harness" && row.kind !== "mcporter" || row.source === source || row.profile === source);
-  const bindings = source === "all" ? appliedRegistrations() : new Map();
+  const bindings: Map<string, Registration | AppliedRow> = source === "all" ? appliedRegistrations() : new Map();
   const origins = new Map([...bindings.keys()].map(name => [name, "sk"]));
-  const byName = new Map();
+  const byName = new Map<string, Registration[]>();
   const managedSources = new Set(selected.filter(row => row.scope === "managed").map(row => row.source));
   for (const row of selected) {
     if (managedSources.has(row.source) && row.scope !== "managed") continue;
@@ -66,7 +67,7 @@ export function discover(source = "all", _withPorter = hasPorter()) {
     byName.set(row.name, found);
   }
   for (const [name, rows] of byName) {
-    const perSource = new Map();
+    const perSource = new Map<string, Registration>();
     for (const row of rows) {
       if (rows.some(other => other.source === row.source && other.scope === "managed") && row.scope !== "managed") continue;
       perSource.set(row.source, row);
@@ -86,7 +87,7 @@ export function discover(source = "all", _withPorter = hasPorter()) {
       origins.set(name, row.source);
     }
   }
-  const files = new Map();
+  const files = new Map<string, { kind: Registration["kind"]; file: string; entries: { name: string; entry: Registration["entry"] }[] }>();
   for (const row of selected) {
     const key = row.kind + ":" + row.file;
     const group = files.get(key) ?? { kind: row.kind, file: row.file, entries: [] };

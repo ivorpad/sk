@@ -4,14 +4,16 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+export type Stamp = { version: string | null; dirty: boolean; digest: string };
+
 // The last commit that touched the skill, whether its files differ from that
 // commit, and a hash of the files themselves, which is what identifies a skill
 // with uncommitted changes. For a skill folder that links into another
 // checkout, the commit is that checkout's. The hash covers what git tracks or
 // would track, so a __pycache__ git ignores does not make a new version, and
 // it reads through links, so a linked file's content counts.
-export function stamp(dir) {
-  const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 30_000 });
+export function stamp(dir: string): Stamp {
+  const git = (...a: string[]) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 30_000 });
   const version = git("log", "-1", "--format=%H", "--", ".").stdout?.trim() || null;
   const dirty = version === null || git("status", "--porcelain", "--", ".").stdout.trim() !== "";
   const hash = createHash("sha256");
@@ -26,14 +28,14 @@ export function stamp(dir) {
 
 // Use the same inventory for the version digest and telemetry. A symlink
 // may point into another checkout, or back to a parent already being visited.
-export function shippedPaths(dir) {
+export function shippedPaths(dir: string): string[] {
   const listed = spawnSync("git", ["-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."], {
     encoding: "utf8",
     timeout: 30000,
     maxBuffer: 64 * 1024 * 1024,
   });
-  const parents = new Set();
-  function visit(rel) {
+  const parents = new Set<string>();
+  function visit(rel: string): string[] {
     const file = join(dir, rel);
     const st = statSync(file, { throwIfNoEntry: false });
     if (!st) return [];

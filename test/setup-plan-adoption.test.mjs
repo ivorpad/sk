@@ -5,7 +5,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
-import { cli, createSetupHome, snapshotTree, writeSkill } from "./fixtures/setup-home.ts";
+import { cli, createSetupHome, snapshotTree, writeSkill } from "./fixtures/setup-home.mjs";
 
 function run(f,args,code=0) {
   const result=f.run(args);

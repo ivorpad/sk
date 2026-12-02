@@ -6,6 +6,10 @@ import * as readline from "readline";
 import { Writable } from "stream";
 import { stripVTControlCharacters } from "node:util";
 import picocolors from "picocolors";
+// sk: types for the strict build.
+export type MultiselectItem = { value: string; label: string; hint?: string; detail?: string; group?: string };
+export type SearchEntry = { type: "item"; item: MultiselectItem } | { type: "group"; group: string; items: MultiselectItem[]; collapsed: boolean };
+export type MultiselectOptions = { message: string; items: MultiselectItem[]; maxVisible?: number; initialSelected?: string[]; required?: boolean; lockedSection?: { title: string; items: { value: string; label: string }[]; hiddenCount?: number }; searchable?: boolean; showDetail?: boolean; detailLines?: number; showSelectedSummary?: boolean; selectGroups?: boolean; selectAll?: boolean; unit?: string };
 const env = process.env;
 const argv = process.argv;
 const isTTY = process.stdout.isTTY === true;
@@ -24,26 +28,26 @@ const S_BULLET = pc.green("•");
 const S_BAR = pc.dim("│");
 const S_BAR_H = pc.dim("─");
 const cancelSymbol = Symbol("cancel");
-function approxStringWidth(plain) {
+function approxStringWidth(plain: string) {
 	let width = 0;
 	for (const ch of plain) {
 		const code = ch.codePointAt(0);
-		if (code === 0) continue;
+		if (code === undefined || code === 0) continue;
 		width += code >= 4352 && code <= 4447 || code >= 8986 && code <= 8987 || code >= 9001 && code <= 9002 || code >= 9193 && code <= 9196 || code === 9200 || code === 9203 || code >= 9725 && code <= 9726 || code >= 9748 && code <= 9749 || code >= 9800 && code <= 9811 || code >= 9855 && code <= 9855 || code >= 9875 && code <= 9875 || code >= 9889 && code <= 9889 || code >= 9898 && code <= 9899 || code >= 9917 && code <= 9918 || code >= 9924 && code <= 9925 || code >= 9934 && code <= 9934 || code >= 9940 && code <= 9940 || code >= 9962 && code <= 9962 || code >= 9970 && code <= 9971 || code >= 9973 && code <= 9973 || code >= 9978 && code <= 9978 || code >= 9981 && code <= 9981 || code >= 9989 && code <= 9989 || code >= 9994 && code <= 9995 || code >= 10024 && code <= 10024 || code >= 10060 && code <= 10060 || code >= 10062 && code <= 10062 || code >= 10067 && code <= 10069 || code >= 10071 && code <= 10071 || code >= 10133 && code <= 10135 || code >= 10160 && code <= 10160 || code >= 10175 && code <= 10175 || code >= 11035 && code <= 11036 || code >= 11088 && code <= 11088 || code >= 11093 && code <= 11093 || code >= 11904 && code <= 42191 && code !== 12351 || code >= 43360 && code <= 43388 || code >= 44032 && code <= 55203 || code >= 63744 && code <= 64255 || code >= 65040 && code <= 65049 || code >= 65072 && code <= 65135 || code >= 65280 && code <= 65376 || code >= 65504 && code <= 65510 || code >= 126976 && code <= 129535 ? 2 : 1;
 	}
 	return width;
 }
-function visualRowsForLine(line, columns) {
+function visualRowsForLine(line: string, columns: number) {
 	const plain = stripVTControlCharacters(line);
 	const cols = Math.max(1, columns);
 	const w = approxStringWidth(plain);
 	return Math.max(1, Math.ceil(w / cols));
 }
-function countVisualRowsForLines(lines, columns) {
+function countVisualRowsForLines(lines: string[], columns?: number) {
 	const cols = columns !== void 0 && columns > 0 ? columns : process.stdout.columns && process.stdout.columns > 0 ? process.stdout.columns : 80;
 	return lines.reduce((sum, line) => sum + visualRowsForLine(line, cols), 0);
 }
-function truncateToWidth(text, width) {
+function truncateToWidth(text: string, width: number) {
 	let truncated = "";
 	for (const char of text) {
 		if (approxStringWidth(truncated + char) > width) break;
@@ -51,10 +55,10 @@ function truncateToWidth(text, width) {
 	}
 	return truncated;
 }
-function formatDetailLines(detail, width, maxLines) {
+function formatDetailLines(detail: string | undefined, width: number, maxLines: number) {
 	const safeWidth = Math.max(1, width);
 	const normalized = detail?.replace(/\s+/g, " ").trim() ?? "";
-	const lines = [];
+	const lines: string[] = [];
 	let remaining = normalized;
 	while (remaining && lines.length < maxLines) {
 		if (approxStringWidth(remaining) <= safeWidth) {
@@ -79,12 +83,12 @@ function formatDetailLines(detail, width, maxLines) {
 	while (lines.length < maxLines) lines.push("");
 	return lines;
 }
-function buildSearchEntries(items, selectGroups, collapsedGroups = /* @__PURE__ */ new Set()) {
-	if (!selectGroups) return items.map((item) => ({
+function buildSearchEntries(items: MultiselectItem[], selectGroups: boolean, collapsedGroups: Set<string> = /* @__PURE__ */ new Set()): SearchEntry[] {
+	if (!selectGroups) return items.map<SearchEntry>((item) => ({
 		type: "item",
 		item
 	}));
-	const entries = [];
+	const entries: SearchEntry[] = [];
 	let index = 0;
 	while (index < items.length) {
 		const item = items[index];
@@ -96,7 +100,7 @@ function buildSearchEntries(items, selectGroups, collapsedGroups = /* @__PURE__ 
 			index += 1;
 			continue;
 		}
-		const groupItems = [];
+		const groupItems: MultiselectItem[] = [];
 		while (index < items.length && items[index].group === item.group) {
 			groupItems.push(items[index]);
 			index += 1;
@@ -108,14 +112,14 @@ function buildSearchEntries(items, selectGroups, collapsedGroups = /* @__PURE__ 
 			items: groupItems,
 			collapsed
 		});
-		if (!collapsed) entries.push(...groupItems.map((groupItem) => ({
+		if (!collapsed) entries.push(...groupItems.map<SearchEntry>((groupItem) => ({
 			type: "item",
 			item: groupItem
 		})));
 	}
 	return entries;
 }
-function toggleSearchEntry(selected, entry) {
+function toggleSearchEntry(selected: Set<string>, entry: SearchEntry | undefined) {
 	if (entry?.type === "group") {
 		const allSelected = entry.items.every((item) => selected.has(item.value));
 		for (const item of entry.items) if (allSelected) selected.delete(item.value);
@@ -125,20 +129,20 @@ function toggleSearchEntry(selected, entry) {
 		else selected.add(entry.item.value);
 	}
 }
-function getSelectAllState(selected, items) {
+function getSelectAllState(selected: Set<string>, items: MultiselectItem[]) {
 	const selectedCount = items.filter((item) => selected.has(item.value)).length;
 	if (selectedCount === 0) return "none";
 	if (selectedCount === items.length) return "all";
 	return "partial";
 }
-function toggleAllItems(selected, items) {
+function toggleAllItems(selected: Set<string>, items: MultiselectItem[]) {
 	const shouldClear = getSelectAllState(selected, items) === "all";
 	for (const item of items) if (shouldClear) selected.delete(item.value);
 	else selected.add(item.value);
 }
-async function searchMultiselect(options) {
+async function searchMultiselect(options: MultiselectOptions) {
 	const { message, items, maxVisible = 8, initialSelected = [], required = false, lockedSection, searchable = true, showDetail = false, detailLines = 2, showSelectedSummary = true, selectGroups = false, selectAll = false } = options;
-	return new Promise((resolve) => {
+	return new Promise<string[] | typeof cancelSymbol>((resolve) => {
 		const rl = readline.createInterface({
 			input: process.stdin,
 			output: silentOutput,
@@ -148,11 +152,11 @@ async function searchMultiselect(options) {
 		readline.emitKeypressEvents(process.stdin, rl);
 		let query = "";
 		let cursor = 0;
-		const selected = new Set(initialSelected);
-		const collapsedGroups = /* @__PURE__ */ new Set();
+		const selected = new Set<string>(initialSelected);
+		const collapsedGroups = /* @__PURE__ */ new Set<string>();
 		let lastRenderHeight = 0;
 		const lockedValues = lockedSection ? lockedSection.items.map((i) => i.value) : [];
-		const filter = (item, q) => {
+		const filter = (item: MultiselectItem, q: string) => {
 			if (!q) return true;
 			const lowerQ = q.toLowerCase();
 			return item.label.toLowerCase().includes(lowerQ) || String(item.value).toLowerCase().includes(lowerQ);
@@ -161,7 +165,7 @@ async function searchMultiselect(options) {
 			return items.filter((item) => filter(item, query));
 		};
 		const render = (state = "active") => {
-			const lines = [];
+			const lines: string[] = [];
 			const filtered = getFiltered();
 			const entries = buildSearchEntries(filtered, selectGroups, collapsedGroups);
 			const hasSelectAll = selectAll && items.length > 0;
@@ -195,8 +199,8 @@ async function searchMultiselect(options) {
 					lines.push(`${S_BAR}   ${S_BAR_H.repeat(36)}`);
 				}
 				const columns = process.stdout.columns && process.stdout.columns > 0 ? process.stdout.columns : 80;
-				const buildFooterLines = (includeDetail, includeSelectedSummary) => {
-					const footerLines = [];
+				const buildFooterLines = (includeDetail: boolean, includeSelectedSummary: boolean) => {
+					const footerLines: string[] = [];
 					if (includeDetail) {
 						const entry = entries[entryCursor];
 						const detail = hasSelectAll && cursor === 0 ? `Select or clear all ${items.length} ${options.unit ?? "skills"}.` /* sk: unit */ : entry?.type === "group" ? `Select all ${entry.items.length} ${options.unit ?? "skills"} in ${entry.group}.` /* sk: unit */ : entry?.item.detail;
@@ -221,9 +225,9 @@ async function searchMultiselect(options) {
 					footerLines.push(`${pc.dim("└")}`);
 					return footerLines;
 				};
-				const buildItemLines = (visibleLimit) => {
+				const buildItemLines = (visibleLimit: number) => {
 					if (filtered.length === 0) return [`${S_BAR}  ${pc.dim("No matches found")}`];
-					const itemLines = [];
+					const itemLines: string[] = [];
 					const visibleStart = Math.max(0, Math.min(entryCursor - Math.floor(visibleLimit / 2), entries.length - visibleLimit));
 					const visibleEnd = Math.min(entries.length, visibleStart + visibleLimit);
 					const visibleEntries = entries.slice(visibleStart, visibleEnd);
@@ -252,7 +256,7 @@ async function searchMultiselect(options) {
 					const hiddenBefore = visibleStart;
 					const hiddenAfter = entries.length - visibleEnd;
 					if (hiddenBefore > 0 || hiddenAfter > 0) {
-						const parts = [];
+						const parts: string[] = [];
 						if (hiddenBefore > 0) parts.push(`↑ ${hiddenBefore} more`);
 						if (hiddenAfter > 0) parts.push(`↓ ${hiddenAfter} more`);
 						itemLines.push(`${S_BAR}  ${pc.dim(parts.join("  "))}`);
@@ -261,7 +265,7 @@ async function searchMultiselect(options) {
 				};
 				const terminalRows = process.stdout.rows && process.stdout.rows > 0 ? process.stdout.rows : void 0;
 				const maxFrameRows = terminalRows ? Math.max(1, terminalRows - 1) : void 0;
-				const fitFrame = (includeDetail, includeSelectedSummary) => {
+				const fitFrame = (includeDetail: boolean, includeSelectedSummary: boolean) => {
 					const footerLines = buildFooterLines(includeDetail, includeSelectedSummary);
 					let visibleLimit = Math.max(1, maxVisible);
 					let itemLines = buildItemLines(visibleLimit);
@@ -330,7 +334,7 @@ async function searchMultiselect(options) {
 		const closeHandler = () => {
 			cancel();
 		};
-		const keypressHandler = (_str, key) => {
+		const keypressHandler = (_str: string | undefined, key: readline.Key | undefined) => {
 			if (!key) return;
 			const entries = buildSearchEntries(getFiltered(), selectGroups, collapsedGroups);
 			const hasSelectAll = selectAll && items.length > 0;
@@ -406,5 +410,5 @@ async function searchMultiselect(options) {
 		render();
 	});
 }
-const isCancelled = (value) => typeof value === "symbol";
+const isCancelled = (value: unknown) => typeof value === "symbol";
 export { searchMultiselect, isCancelled, cancelSymbol, pc, S_BAR, S_BAR_H, S_STEP_ACTIVE, S_STEP_SUBMIT, S_STEP_CANCEL, S_RADIO_ACTIVE, S_RADIO_INACTIVE, formatDetailLines, countVisualRowsForLines };

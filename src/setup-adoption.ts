@@ -3,12 +3,24 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, re
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-const entry = path => lstatSync(path, { throwIfNoEntry: false });
-const profileName = target => target.agent === "shared" ? "shared" : target.agent + "@" + target.id;
+export type AdoptionTarget = { agent: string; id: string; dir: string };
+export type AdoptionCopy = { name?: string; src: string; digest: string; mtime: number; profile: string; profiles: string[] };
+export type AdoptionConflict = { name: string; copies: AdoptionCopy[] };
+export type Resolutions = Map<string, string> | Record<string, string>;
+export type AdoptionOptions = { resolve?: Resolutions; sharedDir?: string; only?: string[] };
+// A receipt from an older setup may lack profiles and writes.
+export type AdoptionMove = {
+  profile: string; profiles?: string[]; name: string; src: string; dest: string; digest: string; keep: boolean; writes?: boolean;
+  backup: string; replaced?: { digest: string; backup: string };
+};
+export type AdoptionPlan = { moves: AdoptionMove[]; conflicts: AdoptionConflict[]; skipped: string[] };
 
-export function treeDigest(dir) {
+const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+const profileName = (target: AdoptionTarget) => target.agent === "shared" ? "shared" : target.agent + "@" + target.id;
+
+export function treeDigest(dir: string) {
   const hash = createHash("sha256");
-  function visit(path, rel) {
+  function visit(path: string, rel: string) {
     const st = lstatSync(path);
     hash.update(JSON.stringify([rel, st.mode & 0o777, st.isFile() ? "file" : st.isDirectory() ? "dir" : "link"]));
     if (st.isDirectory()) for (const name of readdirSync(path).sort()) visit(join(path, name), join(rel, name));
@@ -20,21 +32,21 @@ export function treeDigest(dir) {
   return hash.digest("hex");
 }
 
-export function planAdoptions(targets, library, options = {}) {
+export function planAdoptions(targets: readonly AdoptionTarget[], library: string, options: AdoptionOptions = {}): AdoptionPlan {
   const resolutions = options.resolve instanceof Map ? options.resolve : new Map(Object.entries(options.resolve ?? {}));
   const sources = [...targets, { agent: "shared", id: "default", dir: options.sharedDir ?? join(homedir(), ".agents") }];
-  const roots = new Map();
+  const roots = new Map<string, AdoptionTarget & { root: string; profiles: string[] }>();
   for (const target of sources) {
     const folder = join(target.dir, "skills");
     if (!existsSync(folder)) continue;
     const root = realpathSync(folder);
     if (!roots.has(root)) roots.set(root, { ...target, root, profiles: [] });
-    roots.get(root).profiles.push(profileName(target));
+    roots.get(root)?.profiles.push(profileName(target));
   }
-  const groups = new Map();
+  const groups = new Map<string, AdoptionCopy[]>();
   for (const target of roots.values()) for (const name of readdirSync(target.root).sort()) {
     const src = join(target.root, name);
-    if (name === "sk" || name.startsWith(".") || !existsSync(join(src, "SKILL.md")) || entry(src).isSymbolicLink()) continue;
+    if (name === "sk" || name.startsWith(".") || !existsSync(join(src, "SKILL.md")) || entry(src)?.isSymbolicLink()) continue;
     if (options.only && !options.only.includes(name)) continue;
     const dest = join(library, name);
     if (existsSync(dest) && realpathSync(dest) === realpathSync(src)) continue;
@@ -42,12 +54,12 @@ export function planAdoptions(targets, library, options = {}) {
     if (!inside.startsWith("..") && !isAbsolute(inside)) throw Error("Library is inside " + src);
     const item = { name, src, digest: treeDigest(src), mtime: statSync(src).mtimeMs, profile: profileName(target), profiles: target.profiles };
     if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(item);
+    groups.get(name)?.push(item);
   }
-  const moves = [], conflicts = [], skipped = [];
+  const moves: AdoptionMove[] = [], conflicts: AdoptionConflict[] = [], skipped: string[] = [];
   for (const [name, copies] of groups) {
     const base = join(library, name), current = entry(base);
-    const existing = current ? { src: base, digest: treeDigest(base), mtime: statSync(base).mtimeMs, profile: "library", profiles: [] } : null;
+    const existing: AdoptionCopy | null = current ? { src: base, digest: treeDigest(base), mtime: statSync(base).mtimeMs, profile: "library", profiles: [] } : null;
     const variants = new Set([...copies, ...(existing ? [existing] : [])].map(copy => copy.digest));
     const conflict = variants.size > 1;
     if (conflict) conflicts.push({ name, copies: [...copies, ...(existing ? [existing] : [])] });
@@ -58,13 +70,13 @@ export function planAdoptions(targets, library, options = {}) {
     }
     if (!["skip", "newest", "both"].includes(choice)) throw Error("Unknown adoption resolution for " + name);
     const newest = [...copies, ...(existing ? [existing] : [])].sort((a, b) => b.mtime - a.mtime || a.src.localeCompare(b.src))[0];
-    const destinations = new Map();
+    const destinations = new Map<string, string>();
     let replacementAssigned = false;
     for (const copy of copies) {
       let dest = base;
       if (conflict && choice === "both") {
         if (existing?.digest === copy.digest) dest = base;
-        else if (destinations.has(copy.digest)) dest = destinations.get(copy.digest);
+        else if (destinations.has(copy.digest)) dest = destinations.get(copy.digest) ?? dest;
         else {
           const suffix = copy.profile.replaceAll("@", "-");
           dest = join(library, name + "-" + suffix);
@@ -74,7 +86,7 @@ export function planAdoptions(targets, library, options = {}) {
       }
       destinations.set(copy.digest, dest);
       const writes = !conflict || choice === "both" || copy.digest === newest.digest;
-      const move = {
+      const move: AdoptionMove = {
         profile: copy.profile, profiles: copy.profiles, name, src: copy.src, dest,
         digest: copy.digest, keep: !!entry(dest) && !(conflict && choice === "newest" && existing?.digest !== newest.digest), writes,
         backup: join(dirname(dirname(copy.src)), ".sk-adopt-" + randomUUID(), name),
@@ -90,7 +102,7 @@ export function planAdoptions(targets, library, options = {}) {
 }
 
 
-export function moveSkill(move) {
+export function moveSkill(move: AdoptionMove) {
   if (entry(move.backup)) return;
   if (!entry(move.src) || treeDigest(move.src) !== move.digest) throw Error("Skill changed before adoption: " + move.src);
   if (move.writes !== false) {
@@ -114,7 +126,7 @@ export function moveSkill(move) {
   renameSync(move.src, move.backup);
 }
 
-export function restoreAdoptions(moves, options = {}) {
+export function restoreAdoptions(moves: AdoptionMove[], options: { retainedMoves?: AdoptionMove[] } = {}) {
   for (const move of moves) {
     if (!entry(move.backup)) continue;
     if (entry(move.src)) throw Error("Restore destination already exists: " + move.src);

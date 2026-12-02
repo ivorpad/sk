@@ -1,14 +1,20 @@
 import { libraries } from "./sources.ts";
-import { skillsIn } from "./library.ts";
+import { skillsIn, type LibrarySkill } from "./library.ts";
+
+// A manifest's entry for a skill or a bundle. Manifests sync stamped before the lock file carry the stamp too.
+export type SkillEntry = { tier?: string; from?: string; path?: string; bundle?: string; version?: string | null; dirty?: boolean; digest?: string };
+// An entry once picked: where it was asked for, and the tier it gets.
+export type Selected = SkillEntry & { origin: string; tier: string; listed?: string; alsoFrom?: string[] };
+export type SelectionManifest = { skills?: Record<string, SkillEntry>; bundles?: Record<string, SkillEntry> };
 
 // Library plugins already namespace their public skill names (matt:pr).
-export function bundleNames() {
+export function bundleNames(): Set<string> {
   return new Set(
-    libraries().flatMap((root) => skillsIn(root).flatMap((s) => [s.bundle, s.name.includes(":") && s.name.split(":")[0]].filter(Boolean))),
+    libraries().flatMap((root) => skillsIn(root).flatMap((s) => [s.bundle, s.name.includes(":") && s.name.split(":")[0]].filter((n): n is string => Boolean(n)))),
   );
 }
-export function selections(manifest, known, origin) {
-  const picked = new Map();
+export function selections(manifest: SelectionManifest, known: Map<string, LibrarySkill[]>, origin: string): Map<string, Selected> {
+  const picked = new Map<string, Selected>();
   const bundles = new Map(Object.entries(manifest.bundles ?? {}));
   const available = [...known.values()].flat();
   for (const [name, entry] of Object.entries(manifest.skills ?? {})) {

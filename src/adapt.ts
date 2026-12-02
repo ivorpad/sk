@@ -13,8 +13,8 @@
 // Nothing here varies by model: a harness can run any model.
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-// Bundle the pinned parser's ESM distribution in the standalone CLI.
-import { isAlias, parseDocument } from "../node_modules/yaml/browser/index.js";
+// The pinned yaml parser.
+import { isAlias, isMap, isNode, isScalar, parseDocument, type Document } from "yaml";
 /*! Bundled yaml license
 Copyright Eemeli Aro <eemeli@gmail.com>
 
@@ -31,14 +31,21 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 */
 
-const frontmatter = (text) => /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+type Step = (dir: string) => void;
+// What a harness needs changed in a skill: the steps to run on a copy, and a
+// check that an existing copy is still the one these steps make.
+export type Adaptation = { id: string; steps: Step[]; current?: (copy: string) => boolean };
+export type Materialize = { from: string; dir: string; change: Adaptation; digest: string; skill: string; agent: string };
+type Spellings = { explicit?: Step; paths?: (value: string) => Step };
+
+const frontmatter = (text: string) => /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
 
 // What the skill asks for.
-function requests(text) {
+function requests(text: string) {
   const fm = frontmatter(text);
   const meta = /^metadata:\s*\r?\n((?:[ \t]+.*\r?\n?)+)/m.exec(`${fm}\n`)?.[1] ?? "";
   // The value of a key: quoted, or bare up to a trailing "# comment".
-  const value = (key) => {
+  const value = (key: string) => {
     const raw = new RegExp(`^[ \\t]+${key}:[ \\t]*(.*)$`, "m").exec(meta)?.[1]?.trim();
     if (raw === undefined) return undefined;
     const quoted = /^(["'])(.*?)\1/.exec(raw);
@@ -48,7 +55,7 @@ function requests(text) {
 }
 
 // A frontmatter line added to SKILL.md, unless the skill already carries that field.
-const field = (name, value) => (dir) => {
+const field = (name: string, value: string): Step => (dir) => {
   const file = join(dir, "SKILL.md");
   const text = readFileSync(file, "utf8");
   if (new RegExp(`^${name}:`, "m").test(frontmatter(text))) return;
@@ -56,15 +63,15 @@ const field = (name, value) => (dir) => {
 };
 
 // Codex reads invocation policy from agents/openai.yaml beside SKILL.md.
-const policyFile = (dir) => join(dir, "agents", "openai.yaml");
-function codexPolicy(dir, explicit) {
+const policyFile = (dir: string) => join(dir, "agents", "openai.yaml");
+function codexPolicy(dir: string, explicit: boolean) {
   const file = policyFile(dir);
   const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const doc = parseDocument(text);
+  const doc: Document = parseDocument(text);
   try {
     if (doc.errors.length) throw doc.errors[0];
     const root = doc.toJS({ mapAsMap: true });
-    const empty = !doc.contents || (root === null && doc.contents.source === "");
+    const empty = !doc.contents || (root === null && isScalar(doc.contents) && doc.contents.source === "");
     if (!empty && !(root instanceof Map)) throw Error("expected a root mapping");
     const flag = "allow_implicit_invocation";
     const policy = root?.get("policy");
@@ -89,11 +96,11 @@ function codexPolicy(dir, explicit) {
     }
     if (!explicit) return;
     const node = doc.get("policy", true);
-    if (isAlias(node) || node?.anchor || (policy && !node)) {
+    if (isAlias(node) || (isNode(node) && node.anchor) || (policy && !node)) {
       // Detach shared YAML nodes so adding the flag cannot change another field.
       const updated = new Map([[flag, false], ...policy]);
       doc.contents = doc.createNode(new Map(root).set("policy", updated));
-    } else if (node) {
+    } else if (isMap(node)) {
       node.items.unshift(doc.createPair(flag, false));
     } else {
       if (empty && doc.contents) doc.contents = doc.createNode({});
@@ -101,28 +108,28 @@ function codexPolicy(dir, explicit) {
     }
     return doc.toString();
   } catch (error) {
-    throw Error(file + ": " + error.message, { cause: error });
+    throw Error(file + ": " + (error instanceof Error ? error.message : String(error)), { cause: error });
   }
 }
 
 const noModel = field("disable-model-invocation", "true");
-const SPELLINGS = {
+const SPELLINGS: Record<string, Spellings | undefined> = {
   claude: { explicit: noModel },
-  cursor: { explicit: noModel, paths: (value) => field("paths", JSON.stringify(value)) },
+  cursor: { explicit: noModel, paths: (value: string) => field("paths", JSON.stringify(value)) },
   opencode: { explicit: noModel },
 };
 
 // What `agent` needs changed in the skill at `dir`, or undefined when the base serves as it is.
-export function adaptation(agent, dir) {
+export function adaptation(agent: string, dir: string): Adaptation | undefined {
   const file = join(dir, "SKILL.md");
   if (!existsSync(file)) return undefined;
   const asks = requests(readFileSync(file, "utf8"));
   const table = SPELLINGS[agent] ?? {};
-  const steps = [];
+  const steps: [string, Step][] = [];
   // Wording for one model family never reaches an agent's folder: every one
   // of them is a folder Cursor also reads, and Cursor runs any model.
   if (existsSync(join(dir, "overlays"))) steps.push(["base-only", (copy) => rmSync(join(copy, "overlays"), { recursive: true, force: true })]);
-  let current;
+  let current: Adaptation["current"];
   if (agent === "codex") {
     const next = codexPolicy(dir, asks.explicit);
     if (asks.explicit) steps.push(["explicit", copy => {
@@ -141,7 +148,7 @@ export function adaptation(agent, dir) {
 // Writes the harness's copy: the skill's files, the changes, and a note of
 // which version of the skill it was made from. Built beside the target and
 // swapped in, so an agent never reads half a copy.
-export function materialize({ from, dir, change, digest, skill, agent }) {
+export function materialize({ from, dir, change, digest, skill, agent }: Materialize) {
   const staged = `${dir}.tmp-${process.pid}`;
   rmSync(staged, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });

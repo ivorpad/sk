@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import test from "node:test";
-import { cli, createSetupHome, snapshotTree, writeFile, writeSkill } from "./fixtures/setup-home.ts";
+import { cli, createSetupHome, snapshotTree, writeFile, writeSkill } from "./fixtures/setup-home.mjs";
 
 function run(fixture, args, expected = 0, options) {
   const result = fixture.run(args, options);
@@ -128,7 +128,7 @@ async function terminalSetup(fixture, answers) {
   const { spawn } = await import("node:child_process");
   const { once } = await import("node:events");
   const { stripVTControlCharacters } = await import("node:util");
-  const { cli } = await import("./fixtures/setup-home.ts");
+  const { cli } = await import("./fixtures/setup-home.mjs");
   const terminal = "data:text/javascript," + encodeURIComponent(`
     Object.assign(process.stdin, { isTTY:true, setRawMode(raw) { this.isRaw = raw; return this; } });
     Object.assign(process.stdout, { isTTY:true, columns:120, rows:40 });

@@ -62,7 +62,7 @@ export function toolResolver(policies: Map<string, CodePolicy>, localBindings = 
   const configs = new Map<string, Map<string, Registration>>();
   function from(scope: string) {
     if (!configs.has(scope)) configs.set(scope, taskRegistrations(scope));
-    return configs.get(scope)!;
+    return configs.get(scope) ?? new Map<string, Registration>();
   }
   return (ref: string) => {
     const { source, server, tool } = toolReference(ref);

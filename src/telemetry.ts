@@ -16,13 +16,67 @@ import {
 import { spawnSync } from "node:child_process";
 import { basename, join } from "node:path";
 import { canonical, classify, inputs, inventory, key, verdict } from "./classify.ts";
+import type { ToolInput } from "./classify.ts";
 import { reconcile } from "./transcript.ts";
+import type { Emit, Load, Observation, SessionState } from "./transcript.ts";
 import { stateDir } from "./paths.ts";
 import { dispatch, place, sink } from "./ship.ts";
+import type { Memory, Placed, UsageRow } from "./ship.ts";
 
-const id = (value) => (typeof value === "string" && /^[a-z\d][a-z\d_.:-]{0,180}$/i.test(value) ? value : null);
-const modelName = (s) => (typeof s === "string" && /^[\w.:-]+(?:\/[\w.:-]+)?(?:\[\d+[km]\])?$/i.test(s) ? s : null);
-const number = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
+/** Token counts under the names each agent reports them by. */
+type TokenUsage = {
+  input_tokens?: unknown;
+  input?: unknown;
+  output_tokens?: unknown;
+  output?: unknown;
+  cached_input_tokens?: unknown;
+  cache_read_tokens?: unknown;
+  cache?: { read?: unknown; write?: unknown };
+  cache_write_input_tokens?: unknown;
+  cache_write_tokens?: unknown;
+  reasoning_output_tokens?: unknown;
+  reasoning?: unknown;
+  total_tokens?: unknown;
+};
+/** A hook event from any agent. Only the fields sk reads are named. */
+export type HookEvent = TokenUsage & {
+  hook_event_name: string;
+  session_id?: unknown;
+  conversation_id?: unknown;
+  prompt_id?: unknown;
+  turn_id?: unknown;
+  generation_id?: unknown;
+  timestamp?: unknown;
+  model?: unknown;
+  cwd?: string;
+  workspace_roots?: string[];
+  observedVia?: unknown;
+  tool_use_id?: unknown;
+  tool_name?: unknown;
+  tool_input?: ToolInput | string;
+  tool_response?: { success?: unknown; exit_code?: unknown; exitCode?: unknown };
+  exit_code?: unknown;
+  transcript_path?: unknown;
+  duration_ms?: unknown;
+  duration?: unknown;
+  token_usage?: TokenUsage;
+  tokens?: TokenUsage;
+  cost?: unknown;
+  prompt?: string;
+  command_name?: unknown;
+  command_source?: unknown;
+  expansion_type?: unknown;
+  skill_name?: unknown;
+  skill_names?: unknown[];
+  attachments?: ({ file_path?: unknown } | null)[];
+};
+/** A skill a hook saw loaded, as it is recorded. */
+export type SkillRecord = { dir?: string; aliases?: string[]; skill: string; path: string | null; [field: string]: unknown };
+type Entry = { local: UsageRow } | (Placed & { local?: undefined });
+
+const id = (value: unknown) => (typeof value === "string" && /^[a-z\d][a-z\d_.:-]{0,180}$/i.test(value) ? value : null);
+const modelName = (s: unknown) => (typeof s === "string" && /^[\w.:-]+(?:\/[\w.:-]+)?(?:\[\d+[km]\])?$/i.test(s) ? s : null);
+const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
 const phases = {
   start: ["SessionStart", "sessionStart", "session.created"],
   prompt: ["UserPromptSubmit", "beforeSubmitPrompt", "session.inbox.enqueued"],
@@ -39,9 +93,9 @@ const kinds = new Map(Object.entries(phases).flatMap(([kind, events]) => events.
 // nothing is written here. Without one, they go to the local log. Records a
 // hook makes are held until its session state is saved: a hook that fails
 // part way sends nothing, so the next one cannot send them a second time.
-let outbox = null;
-let staged = null;
-function writeLocal(rows) {
+let outbox: Placed[] | null = null;
+let staged: Entry[] | null = null;
+function writeLocal(rows: unknown[]) {
   const dir = stateDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const fd = openSync(join(dir, "usage.jsonl"), "a", 0o600);
@@ -53,7 +107,7 @@ function writeLocal(rows) {
   }
 }
 // An entry is a span placed for Phoenix, or { local: row } for the local log.
-function commit(entries) {
+function commit(entries: Entry[]) {
   const local = entries.filter((x) => x.local).map((x) => x.local);
   const placed = entries.filter((x) => !x.local);
   if (local.length) writeLocal(local);
@@ -70,13 +124,13 @@ function commit(entries) {
   }
   outbox.push(...placed);
 }
-function append(record, memory = {}) {
-  const entries = sink() ? place(record, memory) : [{ local: record }];
+function append(record: UsageRow, memory: Memory = {}) {
+  const entries: Entry[] = sink() ? place(record, memory) : [{ local: record }];
   if (staged) staged.push(...entries);
   else commit(entries);
 }
 export { append as appendUsage };
-export function installRecord(skill, action) {
+export function installRecord(skill: string, action: string) {
   try {
     append({ ts: new Date().toISOString(), agent: "sk", session: null, model: null, event: "install", action, skill });
   } catch {}
@@ -84,7 +138,7 @@ export function installRecord(skill, action) {
 
 // One writer per session, including concurrently dispatched hooks. Keep only
 // the current turn's inventories and hashed identities of session-made files.
-function withSession(agent, session, fn) {
+function withSession(agent: string, session: string | null, fn: (state: SessionState) => void) {
   if (!session) {
     fn({});
     return;
@@ -100,7 +154,7 @@ function withSession(agent, session, fn) {
       closeSync(fd);
       break;
     } catch (e) {
-      if (e.code !== "EEXIST") throw e;
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 30000) {
         rmSync(lock, { force: true });
         continue;
@@ -110,14 +164,14 @@ function withSession(agent, session, fn) {
     }
   }
   try {
-    const state = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+    const state: SessionState = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
     fn(state);
     // Completed call ids suppress late asynchronous deliveries. Retain this
     // small tombstone briefly, then sweep it when another session starts.
     if (state.endedAt) {
       // A resumed session reads on from where its transcript left off and keeps
       // its running token totals, so nothing it already reported is counted twice.
-      for (const prop of Object.keys(state)) if (!["endedAt", "completed", "model", "transcript", "otlp"].includes(prop)) delete state[prop];
+      for (const prop of Object.keys(state) as (keyof SessionState)[]) if (!["endedAt", "completed", "model", "transcript", "otlp"].includes(prop)) delete state[prop];
     }
     const tmp = file + "." + process.pid;
     writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
@@ -127,7 +181,7 @@ function withSession(agent, session, fn) {
   }
 }
 
-function usage(e) {
+function usage(e: HookEvent) {
   const v = e.token_usage ?? e.tokens ?? e;
   const reading = {
     input: number(v.input_tokens ?? v.input),
@@ -141,16 +195,16 @@ function usage(e) {
   return Object.values(reading).some((n) => n !== null) ? reading : null;
 }
 
-function writeVerdicts(loads, turn, emit) {
+function writeVerdicts(loads: Load[], turn: string | null | undefined, emit: Emit) {
   for (const load of loads)
     emit("verdict", { skill: load.skill, path: load.path, prompt: turn, verdict: verdict(load.files, load.evidence) });
 }
-function endTurn(state, emit) {
+function endTurn(state: SessionState, emit: Emit) {
   if (state.loads?.length) (state.finishing ??= []).push({ turn: state.turn, loads: state.loads });
   state.loads = [];
   settle(state, emit);
 }
-function settle(state, emit) {
+function settle(state: SessionState, emit: Emit) {
   state.finishing = (state.finishing ?? []).filter(({ turn, loads }) => {
     if (Object.values(state.pending ?? {}).some((p) => p.prompt === (turn ?? null))) return true;
     writeVerdicts(loads, turn, emit);
@@ -168,19 +222,19 @@ function sweep() {
     const file = join(dir, name);
     const st = statSync(file, { throwIfNoEntry: false });
     if (st && now - st.mtimeMs > day && !existsSync(file + ".lock")) {
-      const old = JSON.parse(readFileSync(file, "utf8"));
+      const old: SessionState = JSON.parse(readFileSync(file, "utf8"));
       if (old.endedAt) rmSync(file, { force: true });
     }
   }
 }
 
 // A directory's project is its git repository's folder name, else its own name.
-function projectOf(dir) {
+function projectOf(dir: string) {
   const git = spawnSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
   return basename(git.status === 0 && git.stdout.trim() ? git.stdout.trim() : dir);
 }
 
-export function record(agent, e, loads) {
+export function record(agent: string, e: HookEvent, loads: SkillRecord[]) {
   const name = e.hook_event_name;
   const kind = kinds.get(name);
   if (!kind) return;
@@ -196,7 +250,16 @@ export function record(agent, e, loads) {
   }
 }
 
-function recordIn(agent, e, loads, name, kind, session, prompt, ts) {
+function recordIn(
+  agent: string,
+  e: HookEvent,
+  loads: SkillRecord[],
+  name: string,
+  kind: string,
+  session: string | null,
+  prompt: string | null,
+  ts: string,
+) {
   withSession(agent, session, (state) => {
     if (state.endedAt && kind !== "start") return;
     if (kind === "start" && state.endedAt) {
@@ -214,8 +277,8 @@ function recordIn(agent, e, loads, name, kind, session, prompt, ts) {
       for (const row of state.awaitingModel ?? []) append({ ...row, model: state.model ?? null }, (state.otlp ??= {}));
       delete state.awaitingModel;
     };
-    const emit = (event, fields = {}) => {
-      const row = { ts, agent, session, prompt: prompt ?? state.turn ?? null, model: state.model ?? null, dir: state.dir ?? null, project: state.project ?? null, event, ...fields };
+    const emit = (event: string, fields: Record<string, unknown> = {}) => {
+      const row: UsageRow = { ts, agent, session, prompt: prompt ?? state.turn ?? null, model: state.model ?? null, dir: state.dir ?? null, project: state.project ?? null, event, ...fields };
       // Both clients can publish a session before choosing a model. Hold
       // these sanitized rows in the durable session file until that choice.
       if (!state.model && session && state.start && !["end", "stop"].includes(kind)) (state.awaitingModel ??= []).push(row);
@@ -265,10 +328,10 @@ function recordIn(agent, e, loads, name, kind, session, prompt, ts) {
       state.pending ??= {};
       state.writes ??= [];
       if (callKey && state.completed?.includes(callKey)) return;
-      const observations = [];
+      const observations: Observation[] = [];
       const active = [...state.loads, ...(state.finishing ?? []).flatMap((t) => t.loads)];
       for (const l of active.filter((l) => !prompt || !l.turn || l.turn === prompt)) {
-        const evidence = classify(call, l.files, state.start, (h) => state.writes.includes(h));
+        const evidence = classify(call, l.files, state.start, (h) => state.writes?.includes(h) ?? false);
         if (evidence.length) observations.push({ skill: l.skill, path: l.path, evidence });
         if (kind === "tool") l.evidence.push(...evidence);
       }
@@ -288,7 +351,7 @@ function recordIn(agent, e, loads, name, kind, session, prompt, ts) {
           const h = key(canonical(path));
           if (!state.writes.includes(h)) state.writes.push(h);
         }
-      const began = state.pending[callKey]?.ts;
+      const began = callKey ? state.pending[callKey]?.ts : undefined;
       if (callKey) {
         delete state.pending[callKey];
         (state.completed ??= []).push(callKey);

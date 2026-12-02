@@ -18,9 +18,14 @@ import { libraries } from "./sources.ts";
 // harness, and sync's adapters write it from `metadata` (adapt.mjs).
 const SPEC_FIELDS = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"];
 
-function frontmatter(text) {
+export type Frontmatter = { fields: Record<string, string>; body: string; missing?: boolean };
+// What every rule reads of one skill.
+export type LintSkill = { dir: string; text: string; fm: Frontmatter; body: string; words: string; all: string[] };
+export type LintRule = [rule: string, level: "error" | "warning", run: (skill: LintSkill) => string[]];
+
+function frontmatter(text: string): Frontmatter {
   const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  const fields = {};
+  const fields: Record<string, string> = {};
   if (!block) return { fields, body: text, missing: true };
   const lines = block[1].split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -28,7 +33,7 @@ function frontmatter(text) {
     if (!m) continue;
     let value = m[2].trim();
     if (value === "" || /^[>|][-+]?$/.test(value)) {
-      const block = [];
+      const block: string[] = [];
       while (i + 1 < lines.length && /^(\s+\S|\s*$)/.test(lines[i + 1])) block.push(lines[++i].trim());
       value = block.join(" ").trim();
     }
@@ -38,9 +43,9 @@ function frontmatter(text) {
 }
 
 // Prose only: fenced code and inline code are commands and names, not wording.
-const prose = (text) => text.replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, "").replace(/`[^`\n]*`/g, "");
+const prose = (text: string) => text.replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, "").replace(/`[^`\n]*`/g, "");
 
-function files(dir, rel = "") {
+function files(dir: string, rel = ""): string[] {
   return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((e) => {
     if ([".git", "node_modules"].includes(e.name)) return [];
     const path = rel ? `${rel}/${e.name}` : e.name;
@@ -62,7 +67,7 @@ function files(dir, rel = "") {
 // procedure of its own, says so with `sk-kind: reference` under metadata, and
 // the three rules that ask for a procedure do not apply to it.
 const PROCEDURE = ["done", "steps", "recovery-table"];
-const RULES = [
+const RULES: LintRule[] = [
   ["frontmatter", "error", ({ fm }) => (fm.missing ? ["SKILL.md has no frontmatter block"] : [])],
   ["name", "error", ({ fm }) => (fm.missing || /^[a-z0-9]+(-[a-z0-9]+)*$/.test(fm.fields.name ?? "") ? [] : [`name "${fm.fields.name ?? ""}" is not lowercase words joined by hyphens`])],
   ["name-folder", "warning", ({ fm, dir }) => (fm.fields.name && fm.fields.name !== basename(dir) ? [`name "${fm.fields.name}" differs from the folder "${basename(dir)}"`] : [])],
@@ -73,7 +78,7 @@ const RULES = [
       const d = fm.fields.description ?? "";
       if (fm.missing) return [];
       if (!d) return ["no description"];
-      const out = [];
+      const out: string[] = [];
       if (d.length > 1024) out.push(`description is ${d.length} characters; the limit is 1024`);
       if (!/\b(use (it |this |only )?(when|for|to|whenever|if|after|before)|(should|can|to) be used (when|for|whenever)|when (the user|you|asked|a |an )|whenever|trigger(s|ed)? (on|when|by))\b/i.test(d)) {
         out.push('description does not say when to use the skill; write "Does X. Use when Y."');
@@ -88,7 +93,7 @@ const RULES = [
     "shouting",
     "error",
     ({ words }) => {
-      const out = [];
+      const out: string[] = [];
       const loud = [...new Set(words.match(/\b(MUST( NOT)?|NEVER|ALWAYS|CRITICAL|IMPORTANT|MANDATORY|REQUIRED|WARNING|URGENT|STOP|ATTENTION|FORBIDDEN|PROHIBITED|ABSOLUTELY|STRICTLY|ESSENTIAL|DO NOT)\b/g) ?? [])];
       if (loud.length > 0) out.push(`emphasis in capitals (${loud.join(", ")}); say it plainly and give the reason`);
       // Three or more words in capitals in a row with only spaces between,
@@ -129,13 +134,13 @@ const RULES = [
     "steps",
     "error",
     ({ body, words }) => {
-      const out = [];
+      const out: string[] = [];
       // A step is a numbered line and the lines under it, up to the next step or a blank line.
       const listed = words.match(/^[ \t]*\d+[.)][ \t]+\S.*(?:\n(?![ \t]*\d+[.)][ \t])(?![ \t]*$).*)*/gm) ?? [];
       // Or the skill writes its steps as headings, "Step N" or "N.": two or more at one level.
       // Such a step runs to the next heading, and stops early at a table or a "Done when" line,
       // so a check named only in the recovery table does not count. Lists under it are part of it.
-      const levels = {};
+      const levels: Record<number, string[]> = {};
       for (const m of words.matchAll(/^(#{1,6})[ \t]+(?:Step[ \t]+\d{1,2}\b|\d{1,2}[.)][ \t]).*(?:\n(?!#{1,6}[ \t]).*)*/gim)) {
         (levels[m[1].length] ??= []).push(m[0].split(/^[ \t]*\|.*\|[ \t]*$|\bdone when\b/im)[0]);
       }
@@ -170,7 +175,7 @@ const RULES = [
     "error",
     ({ dir, all }) => {
       // Files for people (README, LICENSE, NOTICE, CHANGELOG) are not reference files.
-      const human = (f) => /^(readme|license|notice|changelog)\b/i.test(basename(f));
+      const human = (f: string) => /^(readme|license|notice|changelog)\b/i.test(basename(f));
       const deep = all
         .filter((f) => f.endsWith(".md") && f !== "SKILL.md" && !human(f))
         .flatMap((f) => {
@@ -195,7 +200,7 @@ const RULES = [
   ],
 ];
 
-function check(dir) {
+function check(dir: string) {
   const text = readFileSync(join(dir, "SKILL.md"), "utf8");
   const fm = frontmatter(text);
   const skill = { dir, text, fm, body: fm.body, words: prose(fm.body), all: files(dir) };
@@ -204,7 +209,7 @@ function check(dir) {
 }
 
 // The skill folders a target names: one skill, or every skill under a folder.
-function expand(target) {
+function expand(target: string): string[] {
   const dir = resolve(target);
   if (existsSync(join(dir, "SKILL.md"))) return [dir];
   const inside = skillsIn(dir).map((s) => s.dir);
@@ -213,7 +218,7 @@ function expand(target) {
   return named.slice(0, 1);
 }
 
-export function lint(args) {
+export function lint(args: string[]) {
   const flags = args.filter((a) => a.startsWith("--"));
   const unknown = flags.filter((f) => !["--all", "--json", "--strict"].includes(f));
   if (unknown.length > 0) {
@@ -221,7 +226,7 @@ export function lint(args) {
     return 2;
   }
   const targets = args.filter((a) => !a.startsWith("--"));
-  let dirs;
+  let dirs: string[];
   if (targets.length > 0) {
     dirs = targets.flatMap((t) => {
       const found = expand(t);
@@ -237,13 +242,13 @@ export function lint(args) {
       process.stderr.write(`sk: no manifest at ${file}; name a folder, or use --all for the whole library\n`);
       return 2;
     }
-    const wanted = Object.entries(JSON.parse(readFileSync(file, "utf8")).skills ?? {});
+    const wanted = Object.entries<{ path?: string }>(JSON.parse(readFileSync(file, "utf8")).skills ?? {});
     const known = libraries().flatMap((root) => skillsIn(root));
     dirs = wanted.flatMap(([name, entry]) => known.filter((s) => (entry.path ? s.path === entry.path : s.name === name)).slice(0, 1).map((s) => s.dir));
   }
   const results = dirs.map((dir) => ({ skill: basename(dir), dir, findings: check(dir) }));
-  const count = (level) => results.reduce((n, r) => n + r.findings.filter((f) => f.level === level).length, 0);
-  const failed = (r) => r.findings.some((f) => f.level === "error" || flags.includes("--strict"));
+  const count = (level: string) => results.reduce((n, r) => n + r.findings.filter((f) => f.level === level).length, 0);
+  const failed = (r: { findings: { level: string }[] }) => r.findings.some((f) => f.level === "error" || flags.includes("--strict"));
   if (flags.includes("--json")) {
     console.log(JSON.stringify({ skills: results.length, passed: results.filter((r) => !failed(r)).length, errors: count("error"), warnings: count("warning"), results }, null, 1));
   } else {

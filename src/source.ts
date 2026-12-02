@@ -21,13 +21,30 @@ import { dataDir } from "./paths.ts";
 // Thrown when sync must not go on. The message is for the person, and nothing was changed.
 export class Refusal extends Error {}
 
+// What names a git source: the manifest's fields, or setup's choice before it is saved.
+export type GitSource = { repo?: string | null; path?: string | null; ref?: string | null; branch?: string | null; commit?: string | null };
+export type GitResult = { ok: boolean; out: string; why: string };
+// A source's checkout as prepare leaves it: `target` is null only until prepare has found the commit.
+export type Checkout = {
+  dir: string;
+  root: string;
+  head: string | null;
+  target: string | null;
+  ref: string;
+  kind: "branch" | "tag";
+  notes: string[];
+  done: () => void;
+  move: () => void;
+};
+export type PrepareOptions = { dry?: boolean; unattended?: boolean; timeout: number };
+
 export function requireRepositoryGit() {
   if (!git(undefined, ["--version"], 5_000).ok)
     throw new Refusal("git is required for a repository library");
 }
 
 // Can this machine read the repository, before setup writes anything for it?
-export function requireReachable(repo, ref) {
+export function requireReachable(repo: string, ref?: string | null) {
   const found = git(undefined, ["ls-remote", "--exit-code", repo, ref || "HEAD"], 30_000);
   if (found.ok) return;
   const why = !found.why || /exited 2$/.test(found.why) ? `it has no ${ref ? "branch or tag " + ref : "default branch"}`
@@ -39,7 +56,7 @@ export function requireReachable(repo, ref) {
 
 // https://github.com/You/Skills.git, git@github.com:you/skills, ssh://git@github.com/you/skills,
 // a user name or token before the host and a trailing slash are all one repository.
-function canonical(repo) {
+function canonical(repo: string | null | undefined) {
   return String(repo)
     .trim()
     .replace(/^[^@/\s]+@([^:/]+):/, "https://$1/")
@@ -49,7 +66,7 @@ function canonical(repo) {
     .toLowerCase();
 }
 
-export function checkoutPath(source) {
+export function checkoutPath(source: GitSource) {
   if (source.path) return source.path.replace(/^~(?=$|\/)/, homedir());
   const slug = canonical(source.repo).split(/[/:]/).filter(Boolean).slice(-2).join("-").replace(/[^a-z0-9._-]/g, "-");
   // Checkouts lived in "checkouts" before. One made then stays where it is, so
@@ -59,10 +76,10 @@ export function checkoutPath(source) {
 }
 
 // A URL as it is safe to print: without the user name or token some remotes carry.
-const plain = (text) => String(text).replace(/\/\/[^/@\s]+@/g, "//");
+const plain = (text: string | null | undefined) => String(text).replace(/\/\/[^/@\s]+@/g, "//");
 
 // git that never stops to ask for a password and never outlives its timeout.
-function git(dir, args, timeout = 60_000) {
+function git(dir: string | undefined, args: string[], timeout = 60_000): GitResult {
   const result = spawnSync("git", dir ? ["-C", dir, ...args] : args, {
     encoding: "utf8",
     timeout,
@@ -75,7 +92,7 @@ function git(dir, args, timeout = 60_000) {
   const ok = result.status === 0 && !result.error;
   // git's own reason: its error line when it prints one, else the last thing it said.
   const said = (result.stderr || "").split("\n").map((l) => l.trim()).filter(Boolean);
-  const why = result.error?.code === "ETIMEDOUT" ? `no answer in ${timeout / 1000} s` : plain(said.find((l) => /^(fatal|error)|rejected|clobber/i.test(l)) ?? said.pop() ?? `git exited ${result.status}`);
+  const why = result.error && "code" in result.error && result.error.code === "ETIMEDOUT" ? `no answer in ${timeout / 1000} s` : plain(said.find((l) => /^(fatal|error)|rejected|clobber/i.test(l)) ?? said.pop() ?? `git exited ${result.status}`);
   return { ok, out: (result.stdout || "").trim(), why };
 }
 
@@ -87,16 +104,16 @@ function git(dir, args, timeout = 60_000) {
 // manifest the new commit cannot satisfy leaves the agents on the old one.
 // `done` removes whatever was thrown up. `unattended` (an agent starting)
 // never clones and skips a fetch made in the last ten minutes.
-export function prepare(source, { dry, unattended, timeout }) {
+export function prepare(source: GitSource, { dry, unattended, timeout }: PrepareOptions): Checkout {
   if (!source.repo) throw new Refusal('the manifest\'s "source" needs a "repo"');
   const dir = checkoutPath(source);
   const managed = !source.path;
   const branch = source.ref || source.branch || "main";
-  const notes = [];
-  const result = { dir, root: dir, head: null, target: null, ref: branch, kind: "branch", notes, done: () => {}, move: () => {} };
+  const notes: string[] = [];
+  const result: Checkout = { dir, root: dir, head: null, target: null, ref: branch, kind: "branch", notes, done: () => {}, move: () => {} };
   // A pinned commit, else the branch of that name on origin, else the tag.
-  const pick = (at) => {
-    const find = (name) => git(at, ["rev-parse", "--verify", "--quiet", name]).out;
+  const pick = (at: string) => {
+    const find = (name: string) => git(at, ["rev-parse", "--verify", "--quiet", name]).out;
     if (source.commit) return find(`${source.commit}^{commit}`);
     const tip = find(`refs/remotes/origin/${branch}`);
     const tag = find(`refs/tags/${branch}^{commit}`);
@@ -105,7 +122,7 @@ export function prepare(source, { dry, unattended, timeout }) {
     result.kind = tag ? "tag" : "branch";
     return tip || tag;
   };
-  const missing = (at) => new Refusal(`${plain(source.repo)} has no ${source.commit ? `commit ${source.commit}` : `branch or tag ${branch}`} that ${at} knows of`);
+  const missing = (at: string) => new Refusal(`${plain(source.repo)} has no ${source.commit ? `commit ${source.commit}` : `branch or tag ${branch}`} that ${at} knows of`);
 
   if (!existsSync(join(dir, ".git"))) {
     if (!managed) throw new Refusal(`${dir} is not a git checkout; clone ${plain(source.repo)} there, or drop "path" to let sync keep its own`);

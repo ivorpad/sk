@@ -3,21 +3,31 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { dirname, basename, join, resolve, relative, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
-import { parse as parseJsonc, modify, applyEdits } from "jsonc-parser";
-import { parse as parseToml } from "smol-toml";
-import { configurationInventory, normalizedEntry } from "./mcp-inventory.ts";
+import { parse as parseJsonc, modify, applyEdits, type ParseError } from "jsonc-parser";
+import { parse as parseToml, type TomlTable, type TomlValue } from "smol-toml";
+import { configurationInventory, normalizedEntry, type Registration, type RegistrationKind } from "./mcp-inventory.ts";
 import { stateDir, agentHomes } from "./paths.ts";
+import type { ServerEntry } from "./mcp-client.ts";
+
+export type Alias = { source: string; profile: string };
+// One registration a receipt file removed; legacy receipts carry no scope.
+export type ArchivedRegistration = { name: string; source: string; profile: string; kind: RegistrationKind; scope?: Registration["scope"]; path: string[]; aliases?: Alias[]; project?: string; fingerprint: string };
+export type ReceiptFile = { file: string; backup: string; before: string; after: string; preserveEdits?: boolean; registrations: ArchivedRegistration[] };
+export type Receipt = { version: 2; files: ReceiptFile[] };
+export type ArchivedRow = ArchivedRegistration & { file: string; entry: ServerEntry };
+export type AppliedRow = ArchivedRow & { priority: number };
+type LegacyReceipt = { version?: number; files?: Omit<ReceiptFile, "registrations">[]; servers?: Record<string, unknown> };
 
 const ledger = () => join(stateDir(), "codemode", "applied.json");
-const read = file => readFileSync(file, "utf8");
-const digest = value => createHash("sha256").update(value).digest("hex");
-const at = (value, path) => path.reduce((parent, key) => parent?.[key], value);
-const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
-  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-const fingerprint = value => digest(JSON.stringify(canonical(value)));
-const physical = file => existsSync(file) ? realpathSync(file) : resolve(file);
+const read = (file: string) => readFileSync(file, "utf8");
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const at = (value: unknown, path: string[]) => path.reduce<unknown>((parent, key) => (parent as Record<string, unknown> | null | undefined)?.[key], value);
+const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])])) : value;
+const fingerprint = (value: unknown) => digest(JSON.stringify(canonical(value)));
+const physical = (file: string) => existsSync(file) ? realpathSync(file) : resolve(file);
 
-function atomic(file, text, mode = 0o600) {
+function atomic(file: string, text: string, mode = 0o600) {
   const target = existsSync(file) ? realpathSync(file) : file;
   const tmp = target + ".sk-" + randomUUID();
   try {
@@ -28,10 +38,10 @@ function atomic(file, text, mode = 0o600) {
     rmSync(tmp, { force: true });
   }
 }
-function parse(text, kind, file) {
+function parse(text: string, kind: RegistrationKind, file: string): Record<string, unknown> {
   try {
     if (kind === "codex") return parseToml(text);
-    const errors = [];
+    const errors: ParseError[] = [];
     const value = parseJsonc(text, errors, { allowTrailingComma: true });
     if (errors.length || !value || typeof value !== "object") throw Error();
     return value;
@@ -39,60 +49,60 @@ function parse(text, kind, file) {
     throw Error("invalid MCP configuration: " + file);
   }
 }
-function legacyKind(file) {
+function legacyKind(file: string): RegistrationKind {
   if (basename(file) === "config.toml") return "codex";
   if (basename(file).startsWith("opencode.") || process.env.OPENCODE_CONFIG && resolve(process.env.OPENCODE_CONFIG) === resolve(file)) return "opencode";
   if (basename(file) === ".claude.json") return "claude";
   if (basename(file) === "mcp.json" && dirname(file).endsWith(".cursor")) return "cursor";
   return "mcporter";
 }
-function legacySource(kind, file) {
+function legacySource(kind: RegistrationKind, file: string) {
   const home = dirname(file);
   const match = new RegExp("^\\." + kind + "[-_](.+)$").exec(basename(home));
-  const active = agentHomes()[kind];
+  const active = (agentHomes() as Partial<Record<string, string>>)[kind];
   return match && active && resolve(active) !== resolve(home) ? kind + "@" + match[1] : kind;
 }
-function readReceipt() {
+function readReceipt(): Receipt {
   if (!existsSync(ledger())) return { version: 2, files: [] };
-  let saved;
+  let saved: LegacyReceipt;
   try { saved = JSON.parse(read(ledger())); }
   catch { throw Error("invalid MCP apply receipt: " + ledger()); }
-  if (saved.version === 2) return saved;
+  if (saved.version === 2) return saved as Receipt;
   const files = (saved.files ?? []).map(row => {
     const kind = legacyKind(row.file), source = legacySource(kind, row.file);
     const original = parse(read(row.backup), kind, row.file);
     const parent = kind === "codex" ? "mcp_servers" : kind === "opencode" ? "mcp" : "mcpServers";
-    const registrations = Object.entries(original[parent] ?? {}).filter(([name]) => Object.hasOwn(saved.servers ?? {}, name))
+    const registrations = Object.entries((original[parent] ?? {}) as Record<string, unknown>).filter(([name]) => Object.hasOwn(saved.servers ?? {}, name))
       .map(([name, value]) => ({ name, source, profile: source, kind, path: [parent, name], fingerprint: fingerprint(value) }));
     return { ...row, registrations };
   });
   return { version: 2, files };
 }
-function backup(row) {
-  let original;
+function backup(row: ReceiptFile) {
+  let original: string;
   try { original = read(row.backup); }
   catch { throw Error("MCP backup is missing: " + row.backup); }
   if (digest(original) !== row.before) throw Error("MCP backup changed: " + row.backup);
   return original;
 }
-function archivedRows() {
+function archivedRows(): ArchivedRow[] {
   return readReceipt().files.flatMap(row => {
     const original = backup(row);
     return row.registrations.flatMap(registration => {
       const value = at(parse(original, registration.kind, row.file), registration.path);
       if (value === undefined || fingerprint(value) !== registration.fingerprint) throw Error("MCP backup registration changed: " + row.backup);
       return (registration.aliases ?? [{ source: registration.source, profile: registration.profile }]).map(alias =>
-        ({ ...registration, ...alias, file: row.file, entry: normalizedEntry(value, row.file) }));
+        ({ ...registration, ...alias, file: row.file, entry: normalizedEntry(value as Record<string, unknown>, row.file) }));
     });
   });
 }
 export function archivedSources({ aliases = true } = {}) {
   return [...new Set(archivedRows().flatMap(row => aliases ? [row.source, row.profile] : [row.source]).filter(Boolean))];
 }
-function activeProfileMatches(row, source) {
+function activeProfileMatches(row: ArchivedRow, source: string) {
   if (row.scope === "project") return true;
   if (source.includes("@") || !["claude", "codex", "cursor", "opencode"].includes(source)) return true;
-  const home = agentHomes()[source];
+  const home = agentHomes()[source as "claude" | "codex" | "cursor" | "opencode"];
   const file = source === "claude" ? join(physical(home) === physical(join(homedir(), ".claude")) ? homedir() : home, ".claude.json")
     : source === "codex" ? join(home, "config.toml")
     : source === "cursor" ? join(home, "mcp.json") : process.env.OPENCODE_CONFIG;
@@ -100,7 +110,7 @@ function activeProfileMatches(row, source) {
   return existsSync(home) && realpathSync(home) === realpathSync(dirname(row.file));
 }
 export function appliedRegistrations(source = "all") {
-  const result = new Map(), choices = new Map();
+  const result = new Map<string, AppliedRow>(), choices = new Map<string, AppliedRow>();
   for (const row of archivedRows()) {
     const projectPath = row.project && relative(physical(row.project), physical(process.cwd()));
     if (projectPath && (projectPath === ".." || projectPath.startsWith(".." + (process.platform === "win32" ? "\\" : "/")) || isAbsolute(projectPath))) continue;
@@ -119,24 +129,24 @@ export function appliedRegistrations(source = "all") {
 export function appliedServers(source = "all") {
   return new Map([...appliedRegistrations(source)].map(([name, row]) => [name, row.entry]));
 }
-function tomlSections(text) {
+function tomlSections(text: string) {
   const headers = [...text.matchAll(/^[ \t]*\[\[?[^\r\n]+?\]\]?[ \t]*(?:#[^\r\n]*)?\r?$/gm)];
   return headers.map((header, index) => {
-    let path;
+    let path: string[];
     try {
-      let value = parseToml(header[0] + "\n__sk_probe__ = 1\n");
+      let value: TomlValue = parseToml(header[0] + "\n__sk_probe__ = 1\n");
       path = [];
       while (value && typeof value === "object" && !Object.hasOwn(value, "__sk_probe__")) {
-        const keys = Object.keys(value);
+        const keys: string[] = Object.keys(value);
         if (keys.length !== 1 || Array.isArray(value)) throw Error();
         path.push(keys[0]);
-        value = value[keys[0]];
+        value = (value as TomlTable)[keys[0]];
       }
     } catch { path = []; }
     return { path, start: header.index, end: headers[index + 1]?.index ?? text.length };
   });
 }
-function remove(text, registrations, file) {
+function remove(text: string, registrations: Pick<ArchivedRegistration, "name" | "kind" | "path">[], file: string) {
   const kind = registrations[0].kind;
   const before = parse(text, kind, file);
   if (kind === "codex") {
@@ -147,7 +157,7 @@ function remove(text, registrations, file) {
     let after = text;
     for (const section of sections.reverse()) after = after.slice(0, section.start) + after.slice(section.end);
     const expected = structuredClone(before);
-    for (const name of names) delete expected.mcp_servers[name];
+    for (const name of names) delete (expected.mcp_servers as Record<string, unknown>)[name];
     if (expected.mcp_servers && !Object.keys(expected.mcp_servers).length) delete expected.mcp_servers;
     const actual = parse(after, kind, file);
     if (actual.mcp_servers && !Object.keys(actual.mcp_servers).length) delete actual.mcp_servers;
@@ -161,7 +171,7 @@ function remove(text, registrations, file) {
     throw Error("cannot safely isolate " + row.name + " in " + file);
   return after;
 }
-function restore(row, now, partial = false) {
+function restore(row: ReceiptFile, now: string, partial = false) {
   const original = backup(row);
   if (!partial && !row.preserveEdits && [row.after, row.before].includes(digest(now))) return original;
   const kind = row.registrations[0]?.kind ?? legacyKind(row.file);
@@ -183,23 +193,23 @@ function restore(row, now, partial = false) {
   parse(after, kind, row.file);
   return after;
 }
-function lockDirectory(dir) {
+function lockDirectory(dir: string) {
   try { mkdirSync(dir, { mode: 0o700 }); }
   catch (error) {
-    if (error.code !== "EEXIST") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     const owner = join(dir, "owner.json");
     if (!existsSync(owner)) throw Error("Another MCP edit holds " + dir);
-    const { pid } = JSON.parse(read(owner));
+    const { pid }: { pid: number } = JSON.parse(read(owner));
     try { process.kill(pid, 0); throw Error("Another MCP edit holds " + dir); }
-    catch (failure) { if (failure.code !== "ESRCH") throw failure; }
+    catch (failure) { if ((failure as NodeJS.ErrnoException).code !== "ESRCH") throw failure; }
     rmSync(dir, { recursive: true });
     mkdirSync(dir, { mode: 0o700 });
   }
   writeFileSync(join(dir, "owner.json"), JSON.stringify({ pid: process.pid }), { mode: 0o600 });
 }
-function applyOptions(args) {
+function applyOptions(args: string[]) {
   const flags = [...args], profileIndex = flags.indexOf("--profile");
-  let profile;
+  let profile: string | undefined;
   if (profileIndex !== -1) {
     profile = flags[profileIndex + 1];
     if (!profile || profile.startsWith("--")) throw Error("--profile requires a profile name");
@@ -209,9 +219,9 @@ function applyOptions(args) {
     throw Error("usage: sk codemode apply [--dry-run] [--undo] [--profile name]");
   return { dry: flags.includes("--dry-run"), undo: flags.includes("--undo"), profile };
 }
-const matchesProfile = (row, selected) => !selected || [row.source, row.profile, row.profile?.split("@")[1] ?? row.source.split("@")[1] ?? "default"].includes(selected)
+const matchesProfile = (row: { source: string; profile?: string; aliases?: Alias[] }, selected: string | undefined): boolean | undefined => !selected || [row.source, row.profile, row.profile?.split("@")[1] ?? row.source.split("@")[1] ?? "default"].includes(selected)
   || row.aliases?.some(alias => matchesProfile(alias, selected));
-export async function applyMode(args, policies) {
+export async function applyMode(args: string[], policies: Map<string, { mode?: string }>) {
   const { dry, undo, profile } = applyOptions(args);
   const dir = dirname(ledger()), lock = join(dir, "edit.lock");
   if (!dry) { mkdirSync(dir, { recursive: true, mode: 0o700 }); lockDirectory(lock); }
@@ -219,8 +229,8 @@ export async function applyMode(args, policies) {
     const saved = readReceipt();
     if (undo) {
       const selected = saved.files.filter(row => row.registrations.some(registration => matchesProfile(registration, profile)) || !profile);
-      const originals = new Map();
-      const edited = new Map();
+      const originals = new Map<string, string>();
+      const edited = new Map<ReceiptFile, boolean>();
       for (const row of [...selected].reverse()) {
         const now = originals.get(row.file) ?? read(row.file);
         edited.set(row, row.preserveEdits || digest(now) !== row.after);
@@ -235,7 +245,9 @@ export async function applyMode(args, policies) {
         saved.files = saved.files.flatMap(row => {
           if (!selected.includes(row)) return [row];
           const registrations = row.registrations.filter(registration => !matchesProfile(registration, profile));
-          return registrations.length ? [{ ...row, registrations, preserveEdits: edited.get(row), after: digest(originals.get(row.file)) }] : [];
+          const restored = originals.get(row.file);
+          if (restored === undefined) throw Error("no restored text for " + row.file);
+          return registrations.length ? [{ ...row, registrations, preserveEdits: edited.get(row), after: digest(restored) }] : [];
         });
         if (saved.files.length) atomic(ledger(), JSON.stringify(saved));
         else rmSync(ledger(), { force: true });
@@ -249,12 +261,13 @@ export async function applyMode(args, policies) {
     const inventory = configurationInventory({ project: false, versions: false });
     const selected = inventory.registrations.filter(row => !row.managed && row.scope !== "plugin" && matchesProfile(row, profile)
       && (policies.get(row.source + ":" + row.name) ?? policies.get(row.name))?.mode === "code");
-    const groups = new Map();
+    const groups = new Map<string, (Registration & { aliases: Alias[] })[]>();
     for (const registration of selected) {
       const physical = realpathSync(registration.file);
       if (inventory.registrations.some(row => row.managed && realpathSync(row.file) === physical)) continue;
       if (!groups.has(physical)) groups.set(physical, []);
       const rows = groups.get(physical);
+      if (!rows) continue;
       const same = rows.find(row => JSON.stringify(row.path) === JSON.stringify(registration.path));
       if (same) same.aliases.push({ source: registration.source, profile: registration.profile });
       else {
@@ -263,7 +276,7 @@ export async function applyMode(args, policies) {
         rows.push({ ...registration, aliases });
       }
     }
-    const edits = [];
+    const edits: { file: string; before: string; after: string; registrations: ArchivedRegistration[] }[] = [];
     for (const [file, registrations] of groups) {
       const before = read(file), after = remove(before, registrations, file);
       const raw = parse(before, registrations[0].kind, file);

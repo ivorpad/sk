@@ -25,7 +25,7 @@
 // $SK_RUNNER_TIMEOUT milliseconds, else 90 seconds.
 // --out writes the output to a temp file and prints the path instead.
 
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -43,7 +43,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { helpPage, helpRequest } from "./cli-help.ts";
 import { cliPath, skCommand, version } from "./distribution.ts";
-import { library } from "./library.ts";
+import { library, type LibrarySkill } from "./library.ts";
 import { catalog } from "./sources.ts";
 import { Refusal } from "./source.ts";
 import { skill } from "./skill.ts";
@@ -65,7 +65,7 @@ if (Object.hasOwn(AGENTS, process.argv[2])) await launch(process.argv[2], proces
 const args = process.argv.slice(2);
 const helpTopic = helpRequest(args);
 const forwarded = args[0] === "run" || (args[0] === "codemode" && args[1] === "run");
-const optionIndex = flag => {
+const optionIndex = (flag: string) => {
   const at = args.indexOf(flag), end = forwarded ? args.indexOf("--") : -1;
   return end >= 0 && at > end ? -1 : at;
 };
@@ -84,7 +84,7 @@ const [command, ...rest] = args;
 // Claude Code watches this folder and picks up a new skill mid-session.
 const claudeSkills = join(agentHomes().claude, "skills");
 
-function fail(message, status = 2) {
+function fail(message: string, status = 2): never {
   process.stderr.write(`sk: ${message}\n`);
   process.exit(status);
 }
@@ -96,22 +96,22 @@ const SKILLS_CLI = "skills@1.9.0";
 const RUNNER_TIMEOUT = Number(process.env.SK_RUNNER_TIMEOUT) || 90_000;
 
 // `skills` through the chosen runner. Windows needs a shell to find npx.cmd.
-function skills(...cliArgs) {
+function skills(...cliArgs: string[]) {
   return run(cliArgs, {});
 }
 
-function finished(bin, result) {
+function finished(bin: string, result: SpawnSyncReturns<string | Buffer>) {
   if (result.error || result.signal) {
-    fail(`${bin} ${SKILLS_CLI} did not finish (${result.error?.code ?? result.signal}); no network or npm cache?`);
+    fail(`${bin} ${SKILLS_CLI} did not finish (${(result.error as NodeJS.ErrnoException | undefined)?.code ?? result.signal}); no network or npm cache?`);
   }
   return result.status ?? 1;
 }
 
-async function findResult(bin, result, words) {
+async function findResult(bin: string, result: SpawnSyncReturns<Buffer>, words: string[]) {
   const errors = result.stderr?.toString() ?? "";
   let printed = result.stdout?.toString() ?? "";
   const networkError = /\b(?:EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT)\b|fetch failed|network is unreachable/i;
-  let unreachable = result.error?.code === "ETIMEDOUT" || networkError.test(errors) || (result.status !== 0 && networkError.test(printed));
+  let unreachable = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" || networkError.test(errors) || (result.status !== 0 && networkError.test(printed));
   // skills@1.9.0 reports both a registry outage and a genuine empty search as "No skills found".
   if (!unreachable && result.status === 0 && /^No skills found for /m.test(stripVTControlCharacters(printed))) {
     const url = new URL("/api/search", process.env.SKILLS_API_URL || "https://skills.sh");
@@ -136,12 +136,12 @@ async function findResult(bin, result, words) {
   return status;
 }
 
-function run(cliArgs, { cwd, quiet }) {
-  const [bin, pre] = {
+function run(cliArgs: string[], { cwd, quiet }: { cwd?: string; quiet?: boolean }) {
+  const [bin, pre] = ({
     npx: ["npx", ["--yes"]],
     pnpm: ["pnpm", ["dlx"]],
     bun: ["bunx", []],
-  }[runner] ?? fail(`unknown runner ${runner}; use npx, pnpm or bun`);
+  } as Record<string, [string, string[]]>)[runner] ?? fail(`unknown runner ${runner}; use npx, pnpm or bun`);
   const windows = process.platform === "win32";
   // With a shell, Windows splits unquoted arguments at spaces ("C:\Users\Jane Doe\...").
   const argv = [...pre, SKILLS_CLI, ...cliArgs].map((a) =>
@@ -168,14 +168,14 @@ function run(cliArgs, { cwd, quiet }) {
   return status;
 }
 
-function save(text) {
+function save(text: string) {
   const file = join(mkdtempSync(join(tmpdir(), "sk-")), "skill.txt");
   writeFileSync(file, text);
   console.log(`Saved ${text.split("\n").length} lines to ${file}. Read all of it before acting.`);
 }
 
 // Extra flags (--skill <name>, as skills.sh prompts give) pass through to `skills use`.
-async function use(target, extra) {
+async function use(target: string | undefined, extra: string[]) {
   target = alias(target);
   if (!target) fail("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = resolve(target.replace(/^~(?=$|[\/\\])/, homedir()));
@@ -205,8 +205,8 @@ async function use(target, extra) {
 
 // A skill already on disk needs no runner or registry. This is the prompt
 // `skills use <dir>` prints (skills@1.9.0 src/use.ts), built in-process.
-function useLocal(dir) {
-  const skillDir = join(mkdtempSync(join(tmpdir(), "skills-use-")), dir.split(sep).filter(Boolean).at(-1));
+function useLocal(dir: string) {
+  const skillDir = join(mkdtempSync(join(tmpdir(), "skills-use-")), dir.split(sep).filter(Boolean).at(-1) ?? fail(`${dir} has no folder name`));
   cpSync(dir, skillDir, { recursive: true, dereference: true });
   const parts = [
     "You are being given a Skill to execute for the user's next request.",
@@ -226,7 +226,7 @@ function useLocal(dir) {
 
 // What Claude Code inserts when the user picks a skill from the @ menu (mcp --resources):
 // @lib:vault from a server added as `lib`, @plugin:sk:lib:vault from a plugin one.
-function alias(target) {
+function alias(target: string | undefined) {
   return target?.replace(/^@(plugin:[^:]+:)?[^:\s]+:(?!\/\/)/, "");
 }
 
@@ -234,14 +234,14 @@ function alias(target) {
 // category, then a skill installed in this project's or the user's
 // .claude/skills. An installed skill the Skill tool won't take
 // (disable-model-invocation) still loads here when the user asks for it.
-function named(name) {
+function named(name: string) {
   const all = catalog(undefined, { includeSelf: true });
-  if (name.includes("/")) return all.find((skill) => skill.path === name)?.dir;
-  let hits = all.filter((s) => s.name === name);
+  if (name.includes("/")) return all.find((skill: LibrarySkill) => skill.path === name)?.dir;
+  let hits = all.filter((s: LibrarySkill) => s.name === name);
   // A folder name beats a frontmatter name; the frontmatter one is the fallback.
-  if (hits.length === 0) hits = all.filter((s) => s.title === name);
+  if (hits.length === 0) hits = all.filter((s: LibrarySkill) => s.title === name);
   if (hits.length > 1) {
-    fail(`${hits.length} skills named ${name}: ${hits.map((s) => s.path).join(", ")}. Pick one by path`);
+    fail(`${hits.length} skills named ${name}: ${hits.map((s: LibrarySkill) => s.path).join(", ")}. Pick one by path`);
   }
   if (hits.length === 1) return hits[0].dir;
   const dirs = [join(process.cwd(), ".claude", "skills"), claudeSkills];
@@ -249,7 +249,7 @@ function named(name) {
 }
 
 // owner/repo@skill, or a source plus --skill <name>.
-function remote(target, extra) {
+function remote(target: string, extra: string[]): { source: string; skill: string | undefined } {
   const si = extra.indexOf("--skill");
   if (si !== -1) return { source: target, skill: extra[si + 1] };
   const at = target.lastIndexOf("@");
@@ -262,7 +262,7 @@ function remote(target, extra) {
 
 // The skill's folder on disk: the library copy, or a registry skill fetched
 // into a temp project with `skills add --copy`, which never touches real skill folders.
-function resolveDir(target, extra) {
+function resolveDir(target: string, extra: string[]) {
   // A folder on disk: path/to/skill
   if (existsSync(join(resolve(target), "SKILL.md"))) return resolve(target);
   const local = named(target);
@@ -296,11 +296,11 @@ function resolveDir(target, extra) {
 // under claudeSkills/<name>, and a copy keeps them working after unlink with
 // nothing to dangle. The copy's SKILL.md drops disable-model-invocation, since
 // sk only loads a skill the user asked for.
-function link(target, extra) {
+function link(target: string | undefined, extra: string[]) {
   target = alias(target);
   if (!target) fail("link needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = resolveDir(target, extra);
-  const name = folderName(dir.split(/[\\/]/).pop());
+  const name = folderName(dir.split(/[\\/]/).pop() ?? "");
   const path = join(claudeSkills, name);
   if (existsSync(path) && !isOurs(path)) {
     fail(`${path} already exists; not replacing it. Load that one, or use: ${skCommand()} use ${target} --out`);
@@ -328,7 +328,7 @@ function link(target, extra) {
 }
 
 // SKILL.md without a `disable-model-invocation:` line in its frontmatter.
-function modelInvocable(text) {
+function modelInvocable(text: string) {
   const fm = /^---\r?\n[\s\S]*?\r?\n---/.exec(text)?.[0];
   if (!fm) return text;
   return fm.replace(/^disable-model-invocation:.*\r?\n/m, "") + text.slice(fm.length);
@@ -337,7 +337,7 @@ function modelInvocable(text) {
 // <session>-<name>: two sessions loading the same skill get a folder each, so
 // one ending never removes files the other is using. The Skill tool takes this
 // folder name, and lists the skill's own name beside it.
-function folderName(skill) {
+function folderName(skill: string) {
   const session = (process.env.CLAUDE_CODE_SESSION_ID || "").slice(0, 8);
   return session ? `${session}-${skill}` : skill;
 }
@@ -346,16 +346,16 @@ function folderName(skill) {
 // made in (CLAUDE_PID) so prune leaves it alone while that session runs.
 const MARK = ".sk-link";
 
-function owner(source) {
+function owner(source: string) {
   const pid = Number(process.env.CLAUDE_PID) || undefined;
   return { source, pid, session: process.env.CLAUDE_CODE_SESSION_ID };
 }
 
-function isOurs(path) {
+function isOurs(path: string) {
   return existsSync(join(path, MARK));
 }
 
-function readMark(path) {
+function readMark(path: string): { source?: string; pid?: number; session?: string } {
   try {
     return JSON.parse(readFileSync(join(path, MARK), "utf8"));
   } catch {
@@ -363,18 +363,18 @@ function readMark(path) {
   }
 }
 
-function alive(pid) {
+function alive(pid: number | undefined) {
   if (!pid) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return e.code === "EPERM";
+    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
 // The sk-* folder resolveDir fetched a registry skill into, if dir is one.
-function fetchedRoot(dir) {
+function fetchedRoot(dir: string) {
   const parts = relative(tmpdir(), dir).split(sep);
   const fetched = parts.length === 4 && /^sk-/.test(parts[0]) && parts[1] === ".claude" && parts[2] === "skills";
   return fetched ? join(tmpdir(), parts[0]) : undefined;
@@ -383,7 +383,7 @@ function fetchedRoot(dir) {
 // Drop the skill from the listing once the Skill tool has loaded it. Only
 // SKILL.md goes: scripts/, references/ and the rest stay at the paths the skill
 // was given until the session ends and prune removes them.
-function unlink(given) {
+function unlink(given: string | undefined) {
   if (!given) fail("unlink needs a skill name");
   // The name link printed, or the skill's own name in this session.
   const name = isOurs(join(claudeSkills, given)) ? given : folderName(given);
@@ -405,11 +405,11 @@ function unlink(given) {
 // --hook: run from a SessionStart or SessionEnd hook, which passes the session
 // as JSON on stdin. SessionEnd fires while the process is still alive, so the
 // ending session's folders are matched by session_id instead.
-function prune(flags) {
+function prune(flags: string[]) {
   const hook = flags.includes("--hook");
   // As a hook it says nothing: an agent puts what a SessionStart hook prints into the conversation.
-  const say = hook ? () => {} : (line) => console.log(line);
-  let ending;
+  const say = hook ? () => {} : (line: string) => console.log(line);
+  let ending: string | undefined;
   if (hook) {
     try {
       const event = JSON.parse(readFileSync(0, "utf8"));
@@ -462,7 +462,7 @@ function prune(flags) {
 
 switch (helpTopic === undefined ? command : "help") {
   case "help": {
-    const page = helpPage(helpTopic);
+    const page = helpPage(helpTopic ?? "");
     if (!page) fail("unknown help topic " + helpTopic + ". Run sk help all for the command list.");
     console.log(page);
     break;
@@ -475,11 +475,11 @@ switch (helpTopic === undefined ? command : "help") {
         console.log("\nRegistry (skills.sh):");
         process.exitCode = await skills("find", ...words);
       }
-    } catch (e) { fail(e.message); }
+    } catch (e) { fail((e as Error).message); }
     break;
   }
   case "use":
-    try { process.exitCode = await use(rest[0], rest.slice(1)); } catch (error) { fail(error.message); }
+    try { process.exitCode = await use(rest[0], rest.slice(1)); } catch (error) { fail((error as Error).message); }
     break;
   case "link":
     process.exit(link(rest[0], rest.slice(1)));
@@ -490,7 +490,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "index":
     process.exit(index(rest));
   case "init":
-    try { process.exitCode = init(rest); } catch (error) { fail(error.message); }
+    try { process.exitCode = init(rest); } catch (error) { fail((error as Error).message); }
     break;
   case "add": {
     if (rest.some(arg => ["--tool", "--script", "--cli"].includes(arg))) {
@@ -499,11 +499,11 @@ switch (helpTopic === undefined ? command : "help") {
       break;
     }
     try { process.exitCode = await add(rest); }
-    catch (error) { fail(error.message, error instanceof Refusal ? 1 : 2); }
+    catch (error) { fail((error as Error).message, error instanceof Refusal ? 1 : 2); }
     break;
   }
   case "outdated":
-    try { process.exitCode = await outdated(rest); } catch (error) { fail(error.message); }
+    try { process.exitCode = await outdated(rest); } catch (error) { fail((error as Error).message); }
     break;
   case "remove":
     process.exit(remove(rest));
@@ -532,7 +532,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "update":
     if (rest[0] && !rest[0].startsWith("-")) {
       try { process.exitCode = await add(["--update", ...rest]); }
-      catch (error) { fail(error.message, error instanceof Refusal ? 1 : 2); }
+      catch (error) { fail((error as Error).message, error instanceof Refusal ? 1 : 2); }
       break;
     }
     // With no skill name, update refreshes the installed setup.
@@ -542,7 +542,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "service":
   case "telemetry": {
     try {
-      if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true));
+      if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true, undefined));
       if (command === "doctor") process.exitCode = await (await import("./doctor.ts")).doctor(rest);
       else if (command === "telemetry") process.exitCode = await (await import("./ship.ts")).telemetry(rest);
       else if (command === "service") process.exitCode = await (await import("./service.ts")).service(rest);
@@ -554,7 +554,7 @@ switch (helpTopic === undefined ? command : "help") {
           for (const policy of codePolicies().values()) if (policy.npm) npmEntry(policy.npm);
         });
       }
-    } catch (error) { fail(error.message); }
+    } catch (error) { fail((error as Error).message); }
     break;
   }
   case "hook":
@@ -563,7 +563,7 @@ switch (helpTopic === undefined ? command : "help") {
       await openCodeStream(createInterface({input:process.stdin,crlfDelay:Infinity}));
       break;
     }
-    process.exit(hook(rest[0]));
+    process.exit(hook(rest[0], undefined));
   case "skill":
     process.exitCode = skill(rest);
     break;
@@ -572,5 +572,5 @@ switch (helpTopic === undefined ? command : "help") {
     break;
   default:
     if (command) fail(`unknown command ${command}. Run sk help all for the command list.`);
-    fail(helpPage(""));
+    fail(helpPage("") ?? "");
 }

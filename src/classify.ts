@@ -6,8 +6,32 @@ import { basename, join, resolve } from "node:path";
 
 import { shippedPaths } from "./stamp.ts";
 
-export const key = (word) => createHash("sha256").update(word).digest("hex");
-export function canonical(path) {
+/** A file a skill ships, as telemetry identifies it. */
+export type ShippedFile = { path: string; digest: string; size: number; runnable: boolean; keys: string[] };
+/** What one tool call touched: the paths it named, read, ran or wrote. */
+export type ToolCall = { write?: boolean; shell?: boolean; paths: string[]; readPaths?: string[]; runPaths?: string[]; length?: number | null };
+/** A tool's input as a hook event carries it. Only the fields read here are named. */
+export type ToolInput = {
+  file_path?: unknown;
+  filePath?: unknown;
+  path?: unknown;
+  command?: unknown;
+  cmd?: unknown;
+  patchText?: unknown;
+  patch?: unknown;
+  input?: unknown;
+  id?: unknown;
+  skill?: unknown;
+  workdir?: string;
+  working_directory?: string;
+  workingDirectory?: string;
+  cwd?: string;
+};
+/** One observation behind a script verdict. */
+export type Evidence = { class: "skill-file" | "copy" | "session-file" | "inline"; path?: string; runnable?: boolean; shell?: boolean; length?: number };
+
+export const key = (word: string) => createHash("sha256").update(word).digest("hex");
+export function canonical(path: string) {
   try {
     return realpathSync(path);
   } catch {
@@ -15,7 +39,7 @@ export function canonical(path) {
   }
 }
 
-function fingerprint(path) {
+function fingerprint(path: string) {
   const fd = openSync(path, "r");
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(65536);
@@ -33,8 +57,8 @@ function fingerprint(path) {
   return { digest: hash.digest("hex"), shebang };
 }
 
-export function inventory(dir, aliases = []) {
-  const files = [];
+export function inventory(dir: string, aliases: string[] = []) {
+  const files: ShippedFile[] = [];
   for (const name of shippedPaths(dir)) {
     if (name === "SKILL.md" || name === ".sk-link") continue;
     const file = join(dir, name);
@@ -54,9 +78,9 @@ export function inventory(dir, aliases = []) {
 
 // Tokenize ordinary quoted paths without executing substitutions. Redirection
 // destinations create files; mentioning that destination does not run it.
-function commandShape(cmd) {
-  const segments = [];
-  let words = [],
+function commandShape(cmd: string) {
+  const segments: string[][] = [];
+  let words: string[] = [],
     word = "",
     quote = "",
     length = 0,
@@ -131,10 +155,11 @@ const fileOperations = new Set([
 const shells = new Set(["bash", "shell", "exec_command", "shell_command", "functions.exec_command", "terminal", "run_terminal_cmd"]);
 const reads = new Set(["read", "read_file", "readfile"]);
 const writes = new Set(["write", "write_file", "writefile", "edit", "edit_file", "strreplace"]);
-export function inputs(tool, args, cwd) {
+export function inputs(tool: unknown, args: ToolInput | string | null | undefined, cwd: string): ToolCall {
   const kind = String(tool).toLowerCase();
-  const file = args?.file_path ?? args?.filePath ?? args?.path;
-  const cmd = args?.command ?? args?.cmd;
+  const fields: ToolInput = typeof args === "object" && args !== null ? args : {};
+  const file = fields.file_path ?? fields.filePath ?? fields.path;
+  const cmd = fields.command ?? fields.cmd;
   if (["patch", "apply_patch", "functions.apply_patch"].includes(kind)) {
     const patch = typeof args === "string" ? args : (args?.patchText ?? args?.patch ?? args?.command ?? args?.input);
     if (typeof patch === "string")
@@ -145,7 +170,7 @@ export function inputs(tool, args, cwd) {
   }
   if (shells.has(kind) && typeof cmd === "string") {
     const { segments, program } = commandShape(cmd);
-    let base = resolve(cwd, args.workdir ?? args.working_directory ?? args.workingDirectory ?? args.cwd ?? ".");
+    let base = resolve(cwd, fields.workdir ?? fields.working_directory ?? fields.workingDirectory ?? fields.cwd ?? ".");
     const paths = [],
       readPaths = [],
       runPaths = [];
@@ -185,8 +210,8 @@ export function inputs(tool, args, cwd) {
   return { paths, readPaths: reads.has(kind) ? paths : [], write: writes.has(kind) };
 }
 
-export function classify(call, files, start, wasWritten) {
-  const evidence = [];
+export function classify(call: ToolCall, files: ShippedFile[], start: number | undefined, wasWritten: (hash: string) => boolean) {
+  const evidence: Evidence[] = [];
   if (call.write) return evidence;
   for (const path of new Set(call.paths)) {
     const id = key(canonical(path));
@@ -217,7 +242,7 @@ export function classify(call, files, start, wasWritten) {
   return evidence;
 }
 
-export function verdict(files, evidence) {
+export function verdict(files: ShippedFile[], evidence: Evidence[]) {
   if (!files.some((f) => f.runnable)) return "ships-none";
   if (evidence.some((e) => e.runnable && (e.shell || e.class === "copy"))) return "used-shipped";
   if (evidence.some((e) => ["session-file", "inline"].includes(e.class))) return "wrote-its-own";

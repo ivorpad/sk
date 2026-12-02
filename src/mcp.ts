@@ -1,12 +1,23 @@
 // `sk mcp`: the library as an MCP server, for autocomplete in Claude Code.
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { skCommand, version } from "./distribution.ts";
 import { join } from "node:path";
 import { folders } from "./library.ts";
 import { menuLabel } from "./menu-files.ts";
 import { agentHomes } from "./paths.ts";
 import { catalog, libraries } from "./sources.ts";
+import type { CatalogSkill } from "./sources.ts";
+
+type RpcParams = { protocolVersion?: unknown; name?: unknown; uri?: unknown };
+/** A JSON-RPC message as a client sent it. Only the fields read here are named. */
+type RpcMessage = { id?: unknown; method?: string; params?: RpcParams };
+type Handlers = Record<string, (p: RpcParams | undefined) => unknown>;
+type MakeHandlers = (withResources: boolean, whole?: boolean) => Handlers;
+type Answer = (handlers: Handlers, msg: RpcMessage | null) => object | null;
+type Watch = (onChange: () => void) => void;
 
 // A minimal MCP server (JSON-RPC 2.0) that lists each library skill as a prompt
 // named <group>:<name>, the name it has in every agent's menu. Claude Code
@@ -37,12 +48,12 @@ import { catalog, libraries } from "./sources.ts";
 //   127.0.0.1 unless a host is given, and refuses browser requests whose Origin
 //   is not localhost. Added with:
 //   claude mcp add -s user --transport http lib http://127.0.0.1:<port>/mcp
-export function mcp(flags) {
-  const brief = (s) => (s.description.length > 200 ? `${s.description.slice(0, 199)}…` : s.description);
+export function mcp(flags: string[]) {
+  const brief = (s: CatalogSkill) => (s.description.length > 200 ? `${s.description.slice(0, 199)}…` : s.description);
   // A skill Claude already has in its own skills folder (the manifest's
   // "skills" links it there) is listed there, not again here; and one menu
   // name is one prompt, the first skill to take it, as in the file menus.
-  const real = (path) => {
+  const real = (path: string) => {
     try {
       return realpathSync(path);
     } catch {
@@ -67,13 +78,13 @@ export function mcp(flags) {
   };
   // A prompt is the skill's menu name; a client holding an older list may still ask by id.
   // A pick from a list a session fetched earlier may name a skill the list now leaves out: the whole catalog answers it.
-  const find = (name) => {
+  const find = (name: unknown) => {
     const all = catalog();
     return all.find((s) => menuLabel(s) === name) ?? all.find((s) => s.id === name);
   };
 
   // The skill as the message a pick puts in front of the model.
-  const handedOver = (s) => {
+  const handedOver = (s: CatalogSkill) => {
     let dir = s.dir;
     try {
       dir = realpathSync(s.dir);
@@ -89,8 +100,8 @@ export function mcp(flags) {
     ].join("\n");
   };
 
-  const makeHandlers = (withResources, whole = false) => {
-    const handlers = {
+  const makeHandlers: MakeHandlers = (withResources, whole = false) => {
+    const handlers: Handlers = {
       initialize: (p) => ({
         protocolVersion: p?.protocolVersion ?? "2025-06-18",
         capabilities: {
@@ -140,7 +151,7 @@ export function mcp(flags) {
           })),
         }),
         "resources/templates/list": () => ({ resourceTemplates: [] }),
-        "resources/read": (p) => {
+        "resources/read": (p: RpcParams | undefined) => {
           const s = find(p?.uri);
           if (!s) throw { code: -32002, message: `no skill named ${p?.uri} in ${libraries().join(", ")}` };
           const text = `Library skill ${s.target} (${s.path}). The user picked it; load it with: node <sk> use ${s.target}`;
@@ -152,7 +163,7 @@ export function mcp(flags) {
   };
 
   // One JSON-RPC message in, its reply out; null for notifications and client replies.
-  const answer = (handlers, msg) => {
+  const answer: Answer = (handlers, msg) => {
     if (msg === null || typeof msg !== "object" || msg.id === undefined || msg.method === undefined) return null;
     // Only a method this server defines: "constructor" and "toString" are not methods.
     const handler = Object.hasOwn(handlers, msg.method) ? handlers[msg.method] : undefined;
@@ -160,7 +171,8 @@ export function mcp(flags) {
     try {
       return { jsonrpc: "2.0", id: msg.id, result: handler(msg.params) };
     } catch (e) {
-      return { jsonrpc: "2.0", id: msg.id, error: { code: e.code ?? -32603, message: e.message ?? String(e) } };
+      const failure = e as { code?: unknown; message?: unknown };
+      return { jsonrpc: "2.0", id: msg.id, error: { code: failure.code ?? -32603, message: failure.message ?? String(e) } };
     }
   };
 
@@ -179,7 +191,7 @@ export function mcp(flags) {
       return null;
     }
   };
-  const watch = (onChange) => {
+  const watch: Watch = (onChange) => {
     let seen = scan() ?? "";
     setInterval(() => {
       const now = scan();
@@ -194,17 +206,17 @@ export function mcp(flags) {
 
   const withResources = flags.includes("--resources");
   const handlers = makeHandlers(withResources, flags.includes("--text"));
-  const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
+  const send = (msg: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
   let buffer = "";
   process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk) => {
+  process.stdin.on("data", (chunk: string) => {
     buffer += chunk;
     let nl;
     while ((nl = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, nl).trim();
       buffer = buffer.slice(nl + 1);
       if (!line) continue;
-      let msg;
+      let msg: RpcMessage | null;
       try {
         msg = JSON.parse(line);
       } catch {
@@ -229,16 +241,16 @@ export function mcp(flags) {
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const MAX_BODY = 1 << 20;
 
-function serveHttp(spec, makeHandlers, answer, watch) {
+function serveHttp(spec: string | undefined, makeHandlers: MakeHandlers, answer: Answer, watch: Watch) {
   const [given, port] = spec?.includes(":") ? [spec.slice(0, spec.lastIndexOf(":")), spec.slice(spec.lastIndexOf(":") + 1)] : ["127.0.0.1", spec];
   const host = given.replace(/^\[(.*)\]$/, "$1");
   if (!/^\d+$/.test(port ?? "") || Number(port) > 65535) {
     console.error(`usage: ${skCommand()} mcp --http [host:]port`);
     process.exit(2);
   }
-  const endpoints = { "/mcp": makeHandlers(false), "/mcp/resources": makeHandlers(true), "/mcp/text": makeHandlers(false, true) };
-  const streams = new Set(); // { res, withResources }
-  const json = (res, status, body) => {
+  const endpoints: Record<string, Handlers | undefined> = { "/mcp": makeHandlers(false), "/mcp/resources": makeHandlers(true), "/mcp/text": makeHandlers(false, true) };
+  const streams = new Set<{ res: ServerResponse; withResources: boolean }>();
+  const json = (res: ServerResponse, status: number, body?: unknown) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(body === undefined ? undefined : JSON.stringify(body));
   };
@@ -267,8 +279,8 @@ function serveHttp(spec, makeHandlers, answer, watch) {
       return res.end();
     }
     let size = 0;
-    const chunks = [];
-    req.on("data", (chunk) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size <= MAX_BODY) return void chunks.push(chunk);
       if (!res.headersSent) json(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "request body over 1 MiB" } });
@@ -276,7 +288,7 @@ function serveHttp(spec, makeHandlers, answer, watch) {
     });
     req.on("end", () => {
       if (size > MAX_BODY) return;
-      let msg;
+      let msg: RpcMessage | RpcMessage[] | null;
       try {
         msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
@@ -308,5 +320,5 @@ function serveHttp(spec, makeHandlers, answer, watch) {
     }
   });
   // Port 0 asks the system for a free one; the line below says which it gave.
-  server.listen(Number(port), host, () => console.error(`sk mcp: http://${host}:${server.address().port}/mcp, /mcp/resources and /mcp/text`));
+  server.listen(Number(port), host, () => console.error(`sk mcp: http://${host}:${(server.address() as AddressInfo).port}/mcp, /mcp/resources and /mcp/text`));
 }
