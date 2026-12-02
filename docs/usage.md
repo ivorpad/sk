@@ -17,6 +17,8 @@ The hook examines tool input locally. It matches filenames against the skill and
 
 The log excludes prompts, commands, tool output, file contents and paths outside the skill, except the session's working directory and its project name, which say where a session ran. OpenCode marks idle as the end of a turn and reports a session end on deletion or when its plugin disconnects. Private session files under `$SK_STATE/sessions` hold hashed path identities and numeric readings for correlating events across hook processes. Without a sink the hook sends no network requests. Bare Codex `$name` delivery still runs synchronously when it needs to supply the skill text to that turn.
 
+The prompt hooks (`UserPromptSubmit` in Claude Code and Codex, `beforeSubmitPrompt` in Cursor) run in the foreground, because a prompt that is exactly `/name args` (`$name args` in Codex) for an executable skill or task runs it there before the model replies. `SK_DISPATCH=0` turns that off. [Run a typed command](codemode.md#run-a-typed-command-before-the-model-replies)
+
 Run `sk uninstall --hooks` to restore the files from setup. An untouched config returns byte for byte. After an ordinary settings edit, sk removes its own hooks and keeps the new settings. The local usage history remains available.
 
 ## Daily skill statistics

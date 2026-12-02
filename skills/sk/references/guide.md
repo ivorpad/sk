@@ -106,6 +106,8 @@ node <sk> run ticket-lookup T-17
 
 In a fresh project session the task is available as `/ticket-lookup` in Claude Code, Cursor and OpenCode and `$ticket-lookup` in Codex.
 
+To keep a task as a library skill that runs from any project, add `--skill` to `codemode add`. When an ad-hoc script works, `node <sk> codemode save <name> <server> <script.ts> --args JSON` runs it once and saves it as a draft skill; tell the user to edit its `Draft:` description.
+
 Use `node <sk> codemode remove <task>` to remove a project task and its generated commands. After a manual manifest edit, use `node <sk> codemode clean` to remove stale commands.
 
 ## Clean up

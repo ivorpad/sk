@@ -2,7 +2,7 @@
 
 In a terminal at your project root, run `sk codemode add <name>`. Pick what to run and where its input comes from. Saving writes the steps to `.sk.json` and adds the task to your agents' command pickers. [Install the sk CLI](../README.md#install)
 
-`sk help codemode` lists the task commands. `sk help codemode add` gives examples for an agent shell.
+`sk help codemode` lists the task commands. `sk help codemode add` gives examples for an agent shell. Add `--skill` to write a task to your library as a skill, or keep a script that worked with `sk codemode save <name> <server> <script.ts>`.
 
 ## Make `/orly` ask a question
 
@@ -97,6 +97,51 @@ The JSON file contains `schemaVersion: 1`, a positive integer `timeoutMs` and a 
 
 The skill deadline covers worker startup, tool discovery and all steps together. At expiry sk cancels pending host calls. On POSIX it kills the worker's process group, including child commands and descendants that stay in the group. A descendant that creates its own session can outlive that group. On Windows sk requests process-tree termination with `taskkill /T /F`. A remote service may already have applied a request when cancellation arrives.
 
+### Write a skill instead of a project task
+
+Add `--skill` to `sk codemode add` and the task becomes a skill folder in your library (`$SKILLS_HOME/<name>/`) instead of an entry in `.sk.json`. The folder holds `SKILL.md` with the contract pointer, `references/sk.json`, copies of the scripts and `references/tools.d.ts` with the types of the tools it calls. The contract also records a digest of each used tool's input schema under `toolSchemas`. The project's `.sk.json` is left alone. sk refuses to overwrite an existing folder.
+
+```sh
+sk codemode add owner --tool directory.lookup --skill
+sk run owner T-1
+```
+
+### Save a script that works
+
+Once an ad-hoc script does what you want, `sk codemode save` runs it once more through the normal gateway and keeps it as a draft skill.
+
+```sh
+sk codemode save owner2 directory ./adhoc.ts --args '{"id":"T-1"}'
+sk run owner2 T-1
+```
+
+The trial run must succeed. If it throws, sk shows the error and writes nothing. Otherwise `$SKILLS_HOME/owner2/` gets the script byte for byte as `scripts/owner2.ts`, `references/tools.d.ts`, and a `SKILL.md` whose description starts with `Draft:`. Edit that description before you share the skill. `references/sk.json` lists the tools the trial actually called under `requires`, with their schema digests:
+
+```json
+{ "schemaVersion": 1, "timeoutMs": 30000,
+  "requires": { "mcp": { "directory": { "tools": ["lookup"] } } },
+  "toolSchemas": { "directory.lookup": "<sha256 of the input schema>" },
+  "task": { "code": "scripts/owner2.ts", "servers": ["directory"], "inputKey": "id", "inputType": "string" } }
+```
+
+`inputKey` is set when `--args` has exactly one string field, so `sk run owner2 T-1` works without JSON. Neither the folder nor the contract holds a credential or the trial's result. The binding stays on each machine: run the skill from a folder whose registrations include `directory`, as with any skill.
+
+A `code` task runs the script's default export in workerd with the tools of the servers in `servers`, under the same deadline, policy and confirmations as step tasks. Write it as `export default async (input) => { ... }` and call tools as `codemode.<tool>(args)`.
+
+### Notice a changed tool
+
+For a skill that records `toolSchemas`, `sk check` and the preflight of `sk run` compare each used tool's current input schema with the recorded digest. A change fails with `SK_SCHEMA_DRIFT directory.lookup` before any step runs. A new tool on the server that the skill doesn't use is not drift. After checking the script still fits the new schema, save the skill again to record the new digest.
+
+### Call another skill
+
+A step can run another executable skill by name:
+
+```json
+{ "task": { "steps": [{ "skill": "owner" }, { "script": "scripts/fmt.ts#fmt" }], "inputKey": "id", "inputType": "string" } }
+```
+
+The child gets the previous step's result, or the task's input when it is the first step, and its result becomes the step's result. It runs inside the parent's deadline and under the caller's policy. A CLI step inside the child asks for confirmation under the child's name, for example `--confirm owner.step1`. A cycle (a skill that reaches itself through its children) is rejected before any step runs, with an error that says `cycle`.
+
 Add an optional `requires` field to the skill contract to check tools and minimum CLI versions before the first step.
 
 ```json
@@ -106,6 +151,26 @@ Add an optional `requires` field to the skill contract to check tools and minimu
 `sk check report` prints `ready` after verification. Both check and run resolve tools against the caller's registrations and policy. A missing tool, executable or credential produces `SK_REQUIREMENT_MISSING`. A failed connection or ambiguous registration produces `SK_REQUIREMENT_UNVERIFIED`. Version checks invoke the executable with `--version`.
 
 For a Streamable HTTP registration with OAuth protected-resource metadata, use `sk codemode login directory`. The client registers with the issuer and opens its authorization URL with `$BROWSER`, or prints the URL when that variable is unset. The authorization code returns to a loopback listener. Tokens are stored under the registration name and URL in the private state file `credentials.json`. A 401 triggers one refresh attempt per connection. Use `sk codemode logout directory` to remove that entry. After a successful login sk remembers the native adapter for that server name, including after logout or a URL change. Set `SK_MCP_ADAPTER=native` or `SK_MCP_ADAPTER=mcporter` to select an adapter explicitly.
+
+### Get a token from a credential helper
+
+When a server's token lives in a secret store, set `tokenCommand` in the manifest instead of signing in. It is the helper's argv, and the key can be bare or source-qualified, like the other `codeMode` settings:
+
+```json
+{ "codeMode": { "directory": { "tokenCommand": ["op", "read", "op://API Keys/directory/token"] } } }
+```
+
+sk runs the command without a shell, from the folder you ran sk in, once for each connection to that HTTP server, and stops it after 10 seconds. The trimmed output is sent as `Authorization: Bearer <token>`. It replaces a stored OAuth credential and any `Authorization` header in the registration. The token stays in sk's memory and environment for that run and is never written to `credentials.json`, result files, receipts or logs. A helper that exits non-zero, prints nothing, isn't found or runs out of time fails `sk check` and the run preflight before any step, with an error naming `tokenCommand`. `pass`, `bw`, `secret-tool` and `printenv` work the same way as `op`.
+
+## Run a typed command before the model replies
+
+With sk's hooks installed (`sk init --hooks`), a prompt that is exactly a typed command runs it at once, before the model answers: `/report T-1` in Claude Code and Cursor, `$report T-1` in Codex. The name must be an executable skill or a saved task. The words after it are split like a shell would split them, with `'…'` and `"…"` quoting, and are passed to `sk run` as arguments. Nothing goes through a shell, so `$(...)`, backticks and `;` arrive as text. A mention later in the prompt, inside quotes or in a code block runs nothing.
+
+sk runs the command once, through the same preflight, policy and deadline as `sk run`. The model then gets context that starts `sk already ran report`, gives the status, the result file and a preview of at most 2048 characters, and tells it not to run the command again. A run that needs a `--confirm` token, fails a requirement or fails outright is reported in the same way, not retried. Set `SK_DISPATCH=0` in the agent's environment to turn this off. Hooks installed by an older sk ran the Claude and Cursor prompt hooks in the background, where their output can't reach the model, so run `sk init --hooks` again after updating. OpenCode isn't covered: its command templates go through a shell.
+
+For Pi, add `"pi"` to `"agents"` in the manifest and run `sk sync`. sync writes `~/.pi/agent/extensions/sk-dispatch/index.js` (under `$PI_CODING_AGENT_DIR` when set), which registers one command, such as `/report`, for each executable skill sync installed for Pi. The command runs `sk run` with the node and sk.js paths sync saw, and sends the same context into the session. Run `sk sync` again after moving node or sk. Taking `"pi"` out of `"agents"` removes the extension.
+
+Pi's own MCP registrations work like the other agents'. `~/.pi/agent/mcp.json` is the source `pi`, so `directory.lookup` and `pi:directory.lookup` both resolve to it. A project's `.pi/mcp.json` is read only when Pi trusts the project: the closest saved decision for the folder or a parent in `~/.pi/agent/trust.json` is `true`, or `~/.pi/agent/settings.json` has `"defaultProjectTrust": "always"`.
 
 ## Reference
 
@@ -197,7 +262,7 @@ The [runnable MCP examples](../examples/codemode/README.md) include direct mcpor
 
 Generation writes `cm-context7/SKILL.md` and `tools.d.ts` to the library. Write a TypeScript or JavaScript async arrow function. sk strips TypeScript annotations before isolated execution. It can pass results between typed methods such as `codemode.resolve_library_id` and `codemode.query_docs` and return selected fields. Cloudflare’s DynamicWorkerExecutor runs it in a local workerd isolate. The host holds MCP credentials and calls the selected transport. Each call writes its full result to a private file and prints the path, byte count and up to 20 lines. The usage log records the server, method, exit status, size and elapsed time. For tools with unconfirmed side effects, obtain approval and pass `--confirm <tool>` for each approved method. [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/)
 
-For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Limit the change to one profile with `--profile codex@work`. Apply saves a private backup beside each config. Saved tasks read their registration from the verified backup. `sk codemode undo` restores the original bytes of an untouched config, preserves unrelated edits and leaves the 0600 backup in place.
+For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-library-id", "query-docs"], "output": "file"}}` in the manifest. Use `"output": "inline"` to print the complete result. A deny list takes precedence, and successive allow lists narrow the selection. `"tokenCommand": ["op", "read", "op://…"]` gets an HTTP server's bearer token from a command each time sk connects. [Credential helper](#get-a-token-from-a-credential-helper) Preview removal of native MCP registrations with `sk codemode apply --dry-run`. Limit the change to one profile with `--profile codex@work`. Apply saves a private backup beside each config. Saved tasks read their registration from the verified backup. `sk codemode undo` restores the original bytes of an untouched config, preserves unrelated edits and leaves the 0600 backup in place.
 
 ### Register your own workflow
 

@@ -58,7 +58,7 @@ If a source named `team` already points to a folder, change its `dir` to `repo` 
 }
 ```
 
-`init --repo <url>` or `--dir <folder>` adds a source (`--name`, `--ref`). `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others.
+`init --repo <url>` or `--dir <folder>` adds a source (`--name`, `--ref`). `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others. Without `"agents"`, sk serves Claude Code, Codex, OpenCode and Cursor. Pi is served only when named, as in `"agents": ["claude", "codex", "pi"]`: sk links skills into `$PI_CODING_AGENT_DIR/skills` or `~/.pi/agent/skills`, and writes Pi's [command extension](docs/codemode.md#run-a-typed-command-before-the-model-replies).
 
 ## Sources are layers
 
@@ -91,19 +91,19 @@ metadata:
   sk-paths: "src/**/*.sql"     # offer only when working on matching files
 ```
 
-| Request | Claude Code, OpenCode | Cursor | Codex |
+| Request | Claude Code, OpenCode, Pi | Cursor | Codex |
 |---|---|---|---|
 | `sk-invocation: explicit` | `disable-model-invocation: true` | `disable-model-invocation: true` | `agents/openai.yaml` with `policy.allow_implicit_invocation: false` |
 | `sk-paths` | not mapped | `paths` | not mapped |
 
-A skill that asks for nothing is a symlink in each agent's folder. One that asks gets a copy per harness, in sk's data folder, with that one change and the rest byte for byte. Each row was checked against that harness's own skills docs on 26 Nov 2026. Tool names are not mapped. A skill that carries an `overlays/` folder of per-model wording is installed as a copy without that folder, and sync says so: every agent's folder is one Cursor also reads, and Cursor runs any model. A copy nothing asks for any more is removed.
+A skill that asks for nothing is a symlink in each agent's folder. One that asks gets a copy per harness, in sk's data folder, with that one change and the rest byte for byte. Each row was checked against that harness's own skills docs on 26 Nov 2026, and Pi's on 2 Dec 2026. In Pi an explicit skill still runs as `/skill:<name>`. Tool names are not mapped. A skill that carries an `overlays/` folder of per-model wording is installed as a copy without that folder, and sync says so: every agent's folder is one Cursor also reads, and Cursor runs any model. A copy nothing asks for any more is removed.
 
 ## What it touches
 
 With a manifest you wrote by hand, sync writes only its own symlinks, in each agent's own skill folder, and keeps the list in `state.json`; `"menu"` is the one thing that writes elsewhere. `sk setup` turns `"menu"` on and installs hooks as well, listed in [What setup changes](https://github.com/ivorpad/sk/blob/main/README.md#what-setup-changes).
 
 - It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
-- A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
+- A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode, Cursor and Pi), since the agent would list both.
 - A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
 - With `"menu"`, the `sk` entry of each Claude profile's `mcpServers` (through `claude mcp`), OpenCode's commands folder, Codex's `plugins/cache/sk` and Cursor's `skills/sk-library` (all in [the library in every agent's own menu](menus.md)), and one table per group in Codex's `config.toml`.
 - With Code Mode tasks, each task's command in Claude Code (`commands/<name>`), OpenCode, Codex and Cursor ([Code Mode](codemode.md)).
@@ -124,7 +124,7 @@ Everything sk keeps of its own is in one folder, `~/.sk` (`$SK_HOME` moves it). 
 | `state.json` (setup's receipt, sync's links, hook records, the launcher's last refresh), `receipts.jsonl`, `usage.jsonl`, `sessions/` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.sk` |
 | Checkouts of git sources (`sources/`), per-agent copies, Code Mode packages | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.sk` |
 | The library | `$SKILLS_HOME`, else `~/.skills`, unless the manifest names its sources |
-| Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor` |
+| Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor`, `$COPILOT_HOME` or `~/.copilot`, `$PI_CODING_AGENT_DIR` or `~/.pi/agent` |
 
 Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short.
 

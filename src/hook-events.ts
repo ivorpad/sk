@@ -21,8 +21,9 @@ export function desiredHooks(agent: keyof typeof events): HookSpec[] {
   const result: HookSpec[] = events[agent].map((event) => ({
     event,
     args: "hook " + agent,
-    // A short Claude turn can exit before a background slash expansion runs.
-    async: event !== "SessionEnd" && event !== "UserPromptExpansion" && !(agent === "codex" && event === "UserPromptSubmit"),
+    // A short Claude turn can exit before a background slash expansion runs. The prompt
+    // hooks wait, because a typed /name command runs there and its result is the context.
+    async: event !== "SessionEnd" && event !== "UserPromptExpansion" && event !== "UserPromptSubmit" && event !== "beforeSubmitPrompt",
   }));
   if (agent !== "cursor") result.push({ event: "SessionStart", args: "sync --hook" });
   if (agent === "claude") for (const event of ["SessionStart", "SessionEnd"]) result.push({ event, args: "prune --hook" });
