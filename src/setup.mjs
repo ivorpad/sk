@@ -334,8 +334,11 @@ function underProfile(path, target) {
 function removeTrackedLinks(r, removed, remaining) {
   const chosen = (r.addedLinks ?? []).filter((link) => removed.some((target) => underProfile(link.path, target)) && !remaining.some((target) => underProfile(link.path, target)));
   if (!remaining.length) chosen.push(...(r.addedLinks ?? []).filter((link) => !chosen.includes(link)));
-  for (const link of chosen) if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === link.target) rmSync(link.path);
   const syncState = join(stateDir(), "sync.json");
+  // The last profile out also takes the links later syncs made (a skill sk add installed), not only setup's own.
+  if (!remaining.length && existsSync(syncState))
+    chosen.push(...(JSON.parse(read(syncState)).links ?? []).filter((link) => !(r.previousLinks ?? []).some((old) => same(old, link)) && !chosen.some((owned) => same(owned, link))));
+  for (const link of chosen) if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === link.target) rmSync(link.path);
   if (existsSync(syncState) && chosen.length) {
     const state = JSON.parse(read(syncState));
     state.links = state.links.filter((link) => !chosen.some((owned) => same(link, owned)));
@@ -407,6 +410,13 @@ async function uninstall(r, o) {
   if (remaining.length) save(r);
   if (!remaining.length) removeSetupReceipt(receipt());
   console.log("Restored setup-managed files. Restart open agent sessions.");
+  if (!remaining.length) {
+    // What is the user's and stays: said, with the way to remove each.
+    const manifestFile = r.files.find((file) => file.file === physical(manifestPath()));
+    if (existsSync(manifestPath()) && manifestFile?.before == null) console.log(`Kept ${manifestPath()}: it changed after setup (skills you added or removed). Delete it to forget them.`);
+    if (existsSync(library)) console.log(`Kept your library at ${library}.`);
+    console.log(`Kept usage records in ${stateDir()}. To remove the sk command too: npm uninstall -g @ivorpad/sk`);
+  }
   return 0;
 }
 async function setupWork(command, args, onInstalled) {

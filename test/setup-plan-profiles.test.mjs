@@ -352,3 +352,15 @@ test("setup with a repository this machine cannot read stops before writing anyt
   assert.match(result, /could not read .*no-such-repo: .*Nothing was changed\./);
   assert.deepEqual(snapshotTree(fixture.home), before);
 });
+
+test("uninstall takes out a skill added after setup too, and says what it leaves", t => {
+  const fixture = createSetupHome(t, { agents: ["claude"] });
+  writeSkill(fixture.home, ".skills/security/vault", "vault", "VAULT_AFTER_SETUP");
+  run(fixture, ["setup", "--agent", "claude@default", "--empty"]);
+  run(fixture, ["add", "vault"]);
+  assert.ok(existsSync(join(fixture.home, ".claude/skills/vault/SKILL.md")));
+  const out = run(fixture, ["uninstall"]);
+  assert.equal(existsSync(join(fixture.home, ".claude/skills/vault")), false);
+  assert.match(out, /Kept .*manifest\.json: it changed after setup/);
+  assert.match(out, /npm uninstall -g @ivorpad\/sk/);
+});

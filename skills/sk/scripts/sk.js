@@ -23344,8 +23344,10 @@ function underProfile(path, target2) {
 function removeTrackedLinks(r2, removed, remaining) {
   const chosen = (r2.addedLinks ?? []).filter((link2) => removed.some((target2) => underProfile(link2.path, target2)) && !remaining.some((target2) => underProfile(link2.path, target2)));
   if (!remaining.length) chosen.push(...(r2.addedLinks ?? []).filter((link2) => !chosen.includes(link2)));
-  for (const link2 of chosen) if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === link2.target) rmSync23(link2.path);
   const syncState = join38(stateDir(), "sync.json");
+  if (!remaining.length && existsSync36(syncState))
+    chosen.push(...(JSON.parse(read8(syncState)).links ?? []).filter((link2) => !(r2.previousLinks ?? []).some((old) => same3(old, link2)) && !chosen.some((owned3) => same3(owned3, link2))));
+  for (const link2 of chosen) if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === link2.target) rmSync23(link2.path);
   if (existsSync36(syncState) && chosen.length) {
     const state2 = JSON.parse(read8(syncState));
     state2.links = state2.links.filter((link2) => !chosen.some((owned3) => same3(link2, owned3)));
@@ -23422,6 +23424,12 @@ async function uninstall(r2, o) {
   if (remaining.length) save(r2);
   if (!remaining.length) removeSetupReceipt(receipt());
   console.log("Restored setup-managed files. Restart open agent sessions.");
+  if (!remaining.length) {
+    const manifestFile = r2.files.find((file2) => file2.file === physical4(manifestPath()));
+    if (existsSync36(manifestPath()) && manifestFile?.before == null) console.log(`Kept ${manifestPath()}: it changed after setup (skills you added or removed). Delete it to forget them.`);
+    if (existsSync36(library)) console.log(`Kept your library at ${library}.`);
+    console.log(`Kept usage records in ${stateDir()}. To remove the sk command too: npm uninstall -g @ivorpad/sk`);
+  }
   return 0;
 }
 async function setupWork(command3, args2, onInstalled) {
