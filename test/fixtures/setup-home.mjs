@@ -55,7 +55,7 @@ export function createSetupHome(t, { agents = ["claude"], full = false, mcporter
     TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
     SK_FIXTURE_AGENT_LOG: agentLog, SK_FIXTURE_PORTER_LOG: porterLog, SK_FIXTURE_SERVER_LOG: serverLog,
   };
-  const versions = { claude: "2.1.332 (Claude Code)", codex: "codex-cli 0.172.0", "cursor-agent": "2026.11.22-e9042b2", cursor: "2.2.0", opencode: "2.4.2" };
+  const versions = { claude: "2.1.334 (Claude Code)", codex: "codex-cli 0.173.0", "cursor-agent": "2026.12.02-5c6ebdc", cursor: "2.2.0", opencode: "2.4.3" };
   function installAgent(agent, location = bin) {
     const name = agent === "cursor" ? "cursor-agent" : agent === "cursor-ide" ? "cursor" : agent;
     // claude mcp add-json and claude mcp remove change the profile's .claude.json as Claude's CLI does.

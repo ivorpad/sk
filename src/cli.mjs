@@ -200,7 +200,7 @@ async function use(target, extra) {
     }
     return skills("use", target, ...extra);
   }
-  fail(`no skill named ${target} in ${library} or .claude/skills; run: node sk.mjs find ${target}`);
+  fail(`no skill named ${target} in ${library} or .claude/skills; run: ${skCommand()} find ${target}`);
 }
 
 // A skill already on disk needs no runner or registry. This is the prompt
@@ -268,7 +268,7 @@ function resolveDir(target, extra) {
   const local = named(target);
   if (local) return local;
   if (!target.includes("/")) {
-    fail(`no skill named ${target} in ${library} or .claude/skills; run: node sk.mjs find ${target}`);
+    fail(`no skill named ${target} in ${library} or .claude/skills; run: ${skCommand()} find ${target}`);
   }
   const { source, skill } = remote(target, extra);
   const tmp = mkdtempSync(join(tmpdir(), "sk-"));
@@ -282,7 +282,7 @@ function resolveDir(target, extra) {
     ? readdirSync(root).filter((n) => existsSync(join(root, n, "SKILL.md")))
     : [];
   if (status !== 0 || found.length === 0) {
-    fail(`could not fetch ${skill ?? "a skill"} from ${source}; use: node sk.mjs use ${target} ${extra.join(" ")} --out`);
+    fail(`could not fetch ${skill ?? "a skill"} from ${source}; use: ${skCommand()} use ${target} ${extra.join(" ")} --out`);
   }
   if (skill) return join(root, skill);
   if (found.length > 1) {
@@ -303,7 +303,7 @@ function link(target, extra) {
   const name = folderName(dir.split(/[\\/]/).pop());
   const path = join(claudeSkills, name);
   if (existsSync(path) && !isOurs(path)) {
-    fail(`${path} already exists; not replacing it. Load that one, or use: node sk.mjs use ${target} --out`);
+    fail(`${path} already exists; not replacing it. Load that one, or use: ${skCommand()} use ${target} --out`);
   }
   mkdirSync(claudeSkills, { recursive: true });
   // Build beside it, then swap, so a failure leaves nothing half-copied in the listing.

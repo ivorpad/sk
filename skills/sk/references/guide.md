@@ -138,7 +138,7 @@ Not for you to run unasked. `sk setup` puts `"menu": true` in the manifest, and 
 
 A loaded skill that says to call the Skill tool with another skill, or to use another skill by name, means **use** on that name. Skills that aren't installed are only reachable this way.
 
-When the user asks to load a skill in another agent's session (another terminal or pane), use whatever tool the user has for sending text to it. Put the invocation at the start of the message and use the exact name from `sk find`. In Codex, send the skill name and the request together, for example `$sk use security:vault <request>`.
+When the user asks to load a skill in another agent's session (another terminal or pane), use whatever tool the user has for sending text to it. Put the invocation at the start of the message and use the exact name from `sk find`. In Codex, send the skill name and the request together, for example `$sk use security/vault <request>` (`sk use` takes the library path or the bare name, not the menu name).
 
 | Agent | Invocation in the other session |
 | --- | --- |

@@ -58,10 +58,10 @@ export function put(file, data) {
 }
 const save = (r) => saveSetupReceipt(receipt(), r);
 export const tested = {
-  claude: "2.1.332",
-  codex: "0.172.0",
-  cursor: "2026.11.22-e9042b2",
-  opencode: "2.4.2",
+  claude: "2.1.334",
+  codex: "0.173.0",
+  cursor: "2026.12.02-5c6ebdc",
+  opencode: "2.4.3",
 };
 export function detected(versions = true) {
   return discoverAgents({ versions }).flatMap(({ agent, bin }) => bin
@@ -253,7 +253,7 @@ function selectedTargets(o, manifest, discovered) {
       const match = id ? all.find((profile) => profile.agent === agent && profile.id === id)
         : all.find((profile) => profile.agent === agent && resolve(profile.dir) === resolve(agentHomes()[agent] ?? "."));
       if (!match) throw Error(all.length
-        ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ") + ". A second profile is a folder beside the first, named for its id (~/.claude-work for claude@work, ~/.codex-work for codex@work); create it, then run setup again"
+        ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ") + ". A second profile is a folder beside the first, named for its id (~/.claude-work for claude@work, ~/.codex-work for codex@work), that the agent has used: it holds .claude.json for Claude, config.toml for Codex. Start the agent once with CLAUDE_CONFIG_DIR or CODEX_HOME set to that folder, or run sk setup with the variable set"
         : noAgentMessage(discovered));
       if (match.readOnly) throw Error("Windows agents must be set up from Windows: " + selector);
       return match;

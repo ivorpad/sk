@@ -1,7 +1,7 @@
 // `sk mcp`: the library as an MCP server, for autocomplete in Claude Code.
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
-import { version } from "./distribution.ts";
+import { skCommand, version } from "./distribution.ts";
 import { join } from "node:path";
 import { folders } from "./library.ts";
 import { menuLabel } from "./menu-files.ts";
@@ -122,7 +122,7 @@ export function mcp(flags) {
         const text =
           `Load the library skill "${s.target}". ` +
           `Step 1: call the Skill tool with skill "sk" (or "sk:sk" if it is listed that way) and args "link ${s.target}". ` +
-          `Step 2: do what sk's instructions say for an agent with a Skill tool, which Claude Code has: run its link command for "${s.target}", call the Skill tool with the name that command prints, then run the unlink command it prints. ` +
+          `Step 2: do what sk's instructions say for an agent with a Skill tool, which Claude Code has: run its link command for "${s.target}" (\`${skCommand()} link ${s.target}\`), call the Skill tool with the name that command prints, then run the unlink command it prints. ` +
           `Only an agent with no Skill tool, or a link that fails, takes the text path (use ${s.target} --out). ` +
           `Text typed after this command (the <command-args> tag) is the user's request for the loaded skill; act on it after these steps.`;
         return { description: brief(s), messages: [{ role: "user", content: { type: "text", text } }] };
@@ -233,7 +233,7 @@ function serveHttp(spec, makeHandlers, answer, watch) {
   const [given, port] = spec?.includes(":") ? [spec.slice(0, spec.lastIndexOf(":")), spec.slice(spec.lastIndexOf(":") + 1)] : ["127.0.0.1", spec];
   const host = given.replace(/^\[(.*)\]$/, "$1");
   if (!/^\d+$/.test(port ?? "") || Number(port) > 65535) {
-    console.error("usage: node sk.mjs mcp --http [host:]port");
+    console.error(`usage: ${skCommand()} mcp --http [host:]port`);
     process.exit(2);
   }
   const endpoints = { "/mcp": makeHandlers(false), "/mcp/resources": makeHandlers(true), "/mcp/text": makeHandlers(false, true) };

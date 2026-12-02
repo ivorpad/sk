@@ -373,7 +373,7 @@ test("setup in a shell with CLAUDE_CONFIG_DIR sets up that profile and writes fo
   assert.ok(existsSync(join(fixture.home, ".claude-work/skills/sk")));
   const agents = JSON.parse(readFileSync(fixture.env.SK_MANIFEST, "utf8")).agents;
   assert.ok(!Array.isArray(agents) && Object.values(agents.claude).some((dir) => dir.endsWith(".claude-work")), JSON.stringify(agents));
-  assert.match(run(fixture, ["setup", "--agent", "claude@nope", "--empty"], 2), /~\/\.claude-work for claude@work/);
+  assert.match(run(fixture, ["setup", "--agent", "claude@nope", "--empty"], 2), /~\/\.claude-work for claude@work.*holds \.claude\.json/);
 });
 
 test("a second setup that adds an agent writes it into the manifest, so sync gives it a menu", t => {

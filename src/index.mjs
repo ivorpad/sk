@@ -1,6 +1,7 @@
 // sk index: INDEX.md and INDEX.json at the library root, from each skill's frontmatter.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { skCommand } from "./distribution.ts";
 import { library, localSkills } from "./library.ts";
 
 function fail(message) {
@@ -66,7 +67,7 @@ export function index(flags) {
     if (current === text) continue;
     stale++;
     if (check) {
-      console.log(`${file} is out of date; run: node sk.mjs index`);
+      console.log(`${file} is out of date; run: ${skCommand()} index`);
       continue;
     }
     writeFileSync(`${file}.tmp`, text);

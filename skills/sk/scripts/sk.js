@@ -12819,7 +12819,7 @@ function requireRepositoryGit() {
 function requireReachable(repo, ref) {
   const found = git(void 0, ["ls-remote", "--exit-code", repo, ref || "HEAD"], 3e4);
   if (found.ok) return;
-  const why = !found.why || /exited 2$/.test(found.why) ? `it has no ${ref ? "branch or tag " + ref : "default branch"}` : /Username|terminal prompts|Permission denied|publickey|Authentication|not found|does not exist/i.test(found.why) ? "it does not exist, or it is private and this machine has no Git credentials for it (an SSH key, or a credential helper for HTTPS)" : found.why;
+  const why = !found.why || /exited 2$/.test(found.why) ? `it has no ${ref ? "branch or tag " + ref : "default branch"}` : /Username|terminal prompts|Permission denied|publickey|Authentication|not found|does not exist|Could not read from remote/i.test(found.why) ? "it does not exist, or it is private and this machine has no Git credentials for it (an SSH key, or a credential helper for HTTPS)" : found.why;
   throw new Refusal(`could not read ${repo}: ${why}. Nothing was changed.`);
 }
 function canonical3(repo) {
@@ -16767,7 +16767,7 @@ function mcp(flags2) {
         const s = find(p?.name);
         if (!s) throw { code: -32602, message: `no skill named ${p?.name} in ${libraries().join(", ")}` };
         if (whole) return { description: brief(s), messages: [{ role: "user", content: { type: "text", text: handedOver(s) } }] };
-        const text2 = `Load the library skill "${s.target}". Step 1: call the Skill tool with skill "sk" (or "sk:sk" if it is listed that way) and args "link ${s.target}". Step 2: do what sk's instructions say for an agent with a Skill tool, which Claude Code has: run its link command for "${s.target}", call the Skill tool with the name that command prints, then run the unlink command it prints. Only an agent with no Skill tool, or a link that fails, takes the text path (use ${s.target} --out). Text typed after this command (the <command-args> tag) is the user's request for the loaded skill; act on it after these steps.`;
+        const text2 = `Load the library skill "${s.target}". Step 1: call the Skill tool with skill "sk" (or "sk:sk" if it is listed that way) and args "link ${s.target}". Step 2: do what sk's instructions say for an agent with a Skill tool, which Claude Code has: run its link command for "${s.target}" (\`${skCommand()} link ${s.target}\`), call the Skill tool with the name that command prints, then run the unlink command it prints. Only an agent with no Skill tool, or a link that fails, takes the text path (use ${s.target} --out). Text typed after this command (the <command-args> tag) is the user's request for the loaded skill; act on it after these steps.`;
         return { description: brief(s), messages: [{ role: "user", content: { type: "text", text: text2 } }] };
       }
     };
@@ -16859,7 +16859,7 @@ function serveHttp(spec, makeHandlers, answer, watch) {
   const [given, port] = spec?.includes(":") ? [spec.slice(0, spec.lastIndexOf(":")), spec.slice(spec.lastIndexOf(":") + 1)] : ["127.0.0.1", spec];
   const host = given.replace(/^\[(.*)\]$/, "$1");
   if (!/^\d+$/.test(port ?? "") || Number(port) > 65535) {
-    console.error("usage: node sk.mjs mcp --http [host:]port");
+    console.error(`usage: ${skCommand()} mcp --http [host:]port`);
     process.exit(2);
   }
   const endpoints = { "/mcp": makeHandlers(false), "/mcp/resources": makeHandlers(true), "/mcp/text": makeHandlers(false, true) };
@@ -19348,7 +19348,7 @@ function index(flags2) {
     if (current2 === text2) continue;
     stale++;
     if (check2) {
-      console.log(`${file2} is out of date; run: node sk.mjs index`);
+      console.log(`${file2} is out of date; run: ${skCommand()} index`);
       continue;
     }
     writeFileSync17(`${file2}.tmp`, text2);
@@ -19362,6 +19362,7 @@ function index(flags2) {
 var init_index = __esm({
   "src/index.mjs"() {
     "use strict";
+    init_distribution();
     init_library();
   }
 });
@@ -23283,7 +23284,7 @@ function selectedTargets(o, manifest, discovered) {
       if (selector.split("@").length > 2) throw Error("Invalid agent profile " + selector);
       const [agent, id2] = selector.split("@");
       const match = id2 ? all.find((profile) => profile.agent === agent && profile.id === id2) : all.find((profile) => profile.agent === agent && resolve25(profile.dir) === resolve25(agentHomes()[agent] ?? "."));
-      if (!match) throw Error(all.length ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ") + ". A second profile is a folder beside the first, named for its id (~/.claude-work for claude@work, ~/.codex-work for codex@work); create it, then run setup again" : noAgentMessage(discovered));
+      if (!match) throw Error(all.length ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ") + ". A second profile is a folder beside the first, named for its id (~/.claude-work for claude@work, ~/.codex-work for codex@work), that the agent has used: it holds .claude.json for Claude, config.toml for Codex. Start the agent once with CLAUDE_CONFIG_DIR or CODEX_HOME set to that folder, or run sk setup with the variable set" : noAgentMessage(discovered));
       if (match.readOnly) throw Error("Windows agents must be set up from Windows: " + selector);
       return match;
     });
@@ -23653,10 +23654,10 @@ var init_setup = __esm({
     same3 = (a2, b) => JSON.stringify(a2) === JSON.stringify(b);
     save = (r2) => saveSetupReceipt(receipt(), r2);
     tested = {
-      claude: "2.1.332",
-      codex: "0.172.0",
-      cursor: "2026.11.22-e9042b2",
-      opencode: "2.4.2"
+      claude: "2.1.334",
+      codex: "0.173.0",
+      cursor: "2026.12.02-5c6ebdc",
+      opencode: "2.4.3"
     };
     get = (obj, path) => path.reduce((v, k) => v?.[k], obj);
     edit2 = (text2, path, value) => applyEdits(
@@ -24045,7 +24046,7 @@ async function use(target2, extra) {
     }
     return skills("use", target2, ...extra);
   }
-  fail3(`no skill named ${target2} in ${library} or .claude/skills; run: node sk.mjs find ${target2}`);
+  fail3(`no skill named ${target2} in ${library} or .claude/skills; run: ${skCommand()} find ${target2}`);
 }
 function useLocal(dir) {
   const skillDir2 = join40(mkdtempSync6(join40(tmpdir4(), "skills-use-")), dir.split(sep9).filter(Boolean).at(-1));
@@ -24100,7 +24101,7 @@ function resolveDir(target2, extra) {
   const local = named2(target2);
   if (local) return local;
   if (!target2.includes("/")) {
-    fail3(`no skill named ${target2} in ${library} or .claude/skills; run: node sk.mjs find ${target2}`);
+    fail3(`no skill named ${target2} in ${library} or .claude/skills; run: ${skCommand()} find ${target2}`);
   }
   const { source, skill: skill2 } = remote(target2, extra);
   const tmp = mkdtempSync6(join40(tmpdir4(), "sk-"));
@@ -24112,7 +24113,7 @@ function resolveDir(target2, extra) {
   const root = join40(tmp, ".claude", "skills");
   const found = existsSync38(root) ? readdirSync17(root).filter((n3) => existsSync38(join40(root, n3, "SKILL.md"))) : [];
   if (status !== 0 || found.length === 0) {
-    fail3(`could not fetch ${skill2 ?? "a skill"} from ${source}; use: node sk.mjs use ${target2} ${extra.join(" ")} --out`);
+    fail3(`could not fetch ${skill2 ?? "a skill"} from ${source}; use: ${skCommand()} use ${target2} ${extra.join(" ")} --out`);
   }
   if (skill2) return join40(root, skill2);
   if (found.length > 1) {
@@ -24127,7 +24128,7 @@ function link(target2, extra) {
   const name = folderName(dir.split(/[\\/]/).pop());
   const path = join40(claudeSkills, name);
   if (existsSync38(path) && !isOurs(path)) {
-    fail3(`${path} already exists; not replacing it. Load that one, or use: node sk.mjs use ${target2} --out`);
+    fail3(`${path} already exists; not replacing it. Load that one, or use: ${skCommand()} use ${target2} --out`);
   }
   mkdirSync28(claudeSkills, { recursive: true });
   const staged2 = mkdtempSync6(join40(claudeSkills, `.${name}.sk-`));
