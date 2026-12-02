@@ -8,7 +8,7 @@ import { isObject } from "./manifest-data.ts";
 import { manifestLayers, validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
-export type Step = { tool: string } | { script: string } | { cli: string[] };
+export type Step = { tool: string } | { script: string } | { cli: string[] } | { skill: string };
 export type Argument = string | { literal: unknown };
 export type Binding = string | Argument[] | Record<string, Argument>;
 export type Composition = {
@@ -22,6 +22,9 @@ export type Composition = {
   bindings?: Record<string, Binding>;
   steps: Step[];
   file: string;
+  code?: string;
+  servers?: string[];
+  toolSchemas?: Record<string, string>;
   skillRoot?: string;
   requires?: import("./task-requirements.ts").Requirements;
   description?: string;
@@ -45,8 +48,9 @@ export function toolReference(ref: string) {
   return { source: match[1] ?? "all", server: match[2], tool: match[3] };
 }
 
-function step(value: unknown): Step {
+function step(value: unknown, portable = false): Step {
   if (isObject(value) && Object.keys(value).length === 1) {
+    if (portable && validMcpName(value.skill)) return { skill: value.skill };
     if (typeof value.tool === "string") {
       toolReference(value.tool);
       return { tool: value.tool };
@@ -64,7 +68,7 @@ function step(value: unknown): Step {
   throw Error("expected a tool reference, a JS/TS script, or a CLI argv array");
 }
 
-export function compositions(layers = manifestLayers()) {
+export function compositions(layers = manifestLayers(), portable = false) {
   const result = new Map<string, Composition>();
   for (const { file, value } of layers) {
     if (!isObject(value) || value.workflows === undefined) continue;
@@ -83,7 +87,7 @@ export function compositions(layers = manifestLayers()) {
         throw Error("named calls specify their arguments beside each call");
       const steps = calls
         ? calls.map(call => step("tool" in call ? { tool: call.tool } : { cli: call.cli }))
-        : spec.steps.map(step);
+        : spec.steps.map(s => step(s, portable));
       if (spec.mode !== undefined && (spec.mode !== "tools" || steps.some((s) => !("tool" in s))))
         throw Error(`invalid tool selection for ${name}`);
       if (
@@ -228,6 +232,7 @@ export async function executeComposition(
   words?: string[], trace?: Trace,
   approveHost?: (argv: string[]) => Promise<boolean>,
   budget?: RunBudget,
+  runChild?: (name: string, value: unknown) => Promise<unknown>,
 ) {
   const scriptRoot = flow.skillRoot ?? dirname(flow.file);
   const cwd = flow.skillRoot ? process.cwd() : scriptRoot;
@@ -291,7 +296,10 @@ export async function executeComposition(
     } else {
       if ("cli" in s && !confirmed.has(name + "." + key))
         throw Error(`confirm host command ${JSON.stringify(s.cli)} in ${name}, then pass --confirm ${name}.${key}`);
-      handlers.set(key, "tool" in s ? (value) => call(s.tool, value) : (value) => command(s.cli, cwd, value, budget));
+      if ("skill" in s) {
+        if (!runChild) throw Error("missing skill runner");
+        handlers.set(key, value => runChild(s.skill, value));
+      } else handlers.set(key, "tool" in s ? (value) => call(s.tool, value) : (value) => command(s.cli, cwd, value, budget));
       methods.push({ name: key, inputSchema: { type: "object", properties: { value: {} }, required: ["value"] } });
       lines.push(`value = await codemode.${key}({value});`);
     }

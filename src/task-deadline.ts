@@ -27,16 +27,37 @@ export async function runWorker({ name, flow, input, confirmed, policies, dir, w
     if (ms <= 0) throw Error("task deadline exceeded");
     return Math.min(ms, 2 ** 31 - 1);
   } };
-  const gateways = new Map<string, Gateway>();
+  const graph = new Map<string, { flow: Composition; gateways: Map<string, Gateway> }>();
+  const { libraryTask } = await import("./portable-skill.ts");
+  function visit(id: string, task: Composition, ancestors: Set<string>) {
+    budget.remaining();
+    if (ancestors.has(id)) throw Error("skill cycle: " + [...ancestors, id].join(" -> "));
+    if (graph.has(id)) return;
+    graph.set(id, { flow: task, gateways: new Map() });
+    ancestors.add(id);
+    for (const step of task.steps) {
+      if (!("skill" in step)) continue;
+      const child = graph.get(step.skill)?.flow ?? libraryTask(step.skill, false)?.flow;
+      if (!child) throw Error("unknown child skill " + step.skill);
+      visit(step.skill, child, ancestors);
+    }
+    ancestors.delete(id);
+  }
+  visit(name, flow, new Set());
   try {
     const { checkRequirements } = await import("./task-requirements.ts");
     const checking = (requirement: string | null) => process.send?.({ requirement });
-    await checkRequirements(flow, policies, gateways, dir, budget, checking);
+    for (const node of graph.values()) await checkRequirements(node.flow, policies, node.gateways, dir, budget, checking);
     checking(null);
     if (checkOnly) return;
-    await runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice, true, undefined, budget);
+    const run = async (id: string, value: unknown, root = false): Promise<unknown> => {
+      const node = graph.get(id)!;
+      return runComposition(id, node.flow, value, confirmed, policies, node.gateways, dir,
+        root ? words : undefined, root ? choice : undefined, root, undefined, budget, run);
+    };
+    await run(name, input, true);
   } finally {
-    await Promise.allSettled([...gateways.values()].map(g => g.connection.close()));
+    await Promise.allSettled([...graph.values()].flatMap(node => [...node.gateways.values()].map(g => g.connection.close())));
   }
 }
 

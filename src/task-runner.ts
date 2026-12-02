@@ -21,6 +21,7 @@ export async function runComposition(
   displayResult = true,
   trace?: Trace,
   budget?: RunBudget,
+  runChild?: (name: string, value: unknown) => Promise<unknown>,
 ) {
   budget?.remaining();
   const refs = [...new Set(referencedTools(flow))];
@@ -127,7 +128,25 @@ export async function runComposition(
   }
   const approve = displayResult && flow.calls && process.stdin.isTTY && process.stdout.isTTY
     ? async (argv: string[]) => (await import("./task-picker.ts")).confirmHostRun(argv) : undefined;
-  const result = target ? await invoke(target, input ?? {}) : await executeComposition(name, flow, input ?? {}, confirmed, invoke, words, trace, approve, budget);
+  let result: unknown;
+  const servers = flow.servers;
+  if (flow.code && servers && flow.skillRoot) {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const { runIsolate, scriptCode } = await import("./codemode-runtime.ts");
+    const providers = servers.map(server => {
+      const ctx = gateways.get("all:" + server)!;
+      return { server, tools: ctx.tools };
+    });
+    const path = resolve(flow.skillRoot, flow.code);
+    const execution = await runIsolate(await scriptCode(readFileSync(path), path), providers, (server, tool, args) => {
+      budget?.remaining();
+      const ctx = gateways.get("all:" + server);
+      if (!servers.includes(server) || !ctx) throw Error("undeclared server: " + server);
+      return toolResult({ ...ctx, confirmed, multi: providers.length > 1 }, tool, args, budget?.signal);
+    }, input);
+    result = execution.result;
+  } else result = target ? await invoke(target, input ?? {}) : await executeComposition(name, flow, input === undefined ? {} : input, confirmed, invoke, words, trace, approve, budget, runChild);
   budget?.remaining();
   if (displayResult) showResult(result, calls.size > 0 && [...gateways.values()].every((ctx) => ctx.policy?.output === "inline"));
   return result;

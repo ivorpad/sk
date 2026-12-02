@@ -10,7 +10,7 @@ import { allowed, npmEntry, registrationPolicy, toolResolver } from "./mcp-regis
 import type { McpTool } from "./codemode-worker.ts";
 import { callTool, confirmation, gateway, show, showResult, toolResult, type Entry, type Gateway } from "./task-gateway.ts";
 import { runComposition } from "./task-runner.ts";
-import { exportTask, libraryTask } from "./portable-skill.ts";
+import { exportTask, libraryTask, writeSkill } from "./portable-skill.ts";
 import { runWithDeadline } from "./task-deadline.ts";
 
 function printSkill(server: string, tools: McpTool[], types: string, root: string, workflows?: Map<string, CodeWorkflow>) {
@@ -224,6 +224,34 @@ export async function codeMode(command: string, args: string[]) {
         throw Error(matches.length ? "ambiguous workflow, supply its server" : `unknown workflow ${rest[1]}`);
       rest.splice(1, 0, matches[0][0]);
     }
+    if (command === "codemode" && rest[0] === "save") {
+      const [, name, server, path, flag, raw] = rest;
+      if (!valid(name) || !valid(server) || !(rest.length === 4 || rest.length === 6 && flag === "--args"))
+        throw Error("usage: sk codemode save <name> <server> <script.ts> [--args JSON]");
+      if (existsSync(join(library, name))) throw Error("existing skill " + name);
+      const input = readInput(raw);
+      const bytes = readFileSync(path);
+      const { scriptCode, runIsolate } = await import("./codemode-runtime.ts");
+      const code = await scriptCode(bytes, path);
+      mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+      dir = mkdtempSync(join(stateDir(), "cm-"));
+      const { entry, native, policy } = toolResolver(policies, true)(server + ".list");
+      const ctx = await gateway(dir, server, entry, policy, confirmed, false, native);
+      gateways.set(server, ctx);
+      const observed = new Map<string, McpTool>();
+      await runIsolate(code, [{ server, tools: ctx.tools }], async (_, tool, args) => {
+        const schema = ctx.tools.find(t => t.name === tool);
+        if (!schema) throw Error("tool unavailable or denied: " + server + "." + tool);
+        observed.set(server + "." + tool, schema);
+        return toolResult(ctx, tool, args, undefined, true);
+      }, input);
+      const keys = Object.keys(input);
+      const task = { code: "scripts/" + name + ".ts", servers: [server],
+        ...(keys.length === 1 && typeof input[keys[0]] === "string" && { inputKey: keys[0], inputType: "string" }) };
+      console.log(await writeSkill(name, library, task, { file: path, steps: [], description: "Draft: Run " + name + "." },
+        observed, { bytes, server }));
+      return 0;
+    }
     const [operation, selector, scriptOrName] = rest;
     const listing = command === "tool" && ["list", "--list"].includes(operation);
     const direct = command === "tool" && !listing;
@@ -332,11 +360,9 @@ export async function codeMode(command: string, args: string[]) {
       code = { tool: workflow.tool };
     } else {
       const script = workflow?.file ?? scriptOrName;
-      code = readFileSync(script, "utf8").replace(/^\s*export\s+default\s+/, "");
-      if (/\.[cm]?ts$/.test(script)) {
-        const { transform } = await import("esbuild");
-        code = (await transform(code, { loader: "ts", target: "es2022" })).code;
-      }
+      const bytes = readFileSync(script);
+      const { scriptCode } = await import("./codemode-runtime.ts");
+      code = await scriptCode(bytes, script);
     }
     const { result } = await runIsolate(
       code,

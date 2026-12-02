@@ -25,6 +25,7 @@ function fieldType(tool: McpTool | undefined, key: string) {
 function defaultName(step: Composition["steps"][number]) {
   if ("tool" in step) return toolReference(step.tool).server;
   if ("cli" in step) return basename(step.cli[0]);
+  if ("skill" in step) return step.skill;
   const path = step.script.split("#")[0];
   return basename(path, extname(path));
 }
@@ -82,6 +83,7 @@ function taskView(name: string, flow: Composition, schemas: Schemas, scriptParam
   const methods = flow.steps.map(step => {
     if ("tool" in step) { const {server, tool} = toolReference(step.tool); return server + "." + tool; }
     if ("cli" in step) return "cli";
+    if ("skill" in step) return step.skill;
     return step.script.split("#")[1] ?? ident(defaultName(step));
   });
   const rows = flow.steps.map((step, i): Row => {

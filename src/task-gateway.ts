@@ -235,7 +235,11 @@ export async function gateway(
       listTools() {
         const config = join(dir, randomUUID() + ".json");
         saveConfig(config, server, entry);
-        try { return descriptor(config, server, budget); }
+        try {
+          const tools = descriptor(config, server, budget);
+          checkToolOutput(tools, secrets);
+          return tools;
+        }
         finally { rmSync(config, { force: true }); }
       },
       call: (tool, args, signal) => porterCall(dir, server, entry, tool, args, secrets, signal, budget),

@@ -74,7 +74,8 @@ export async function checkRequirements(flow: Composition, policies: Map<string,
   }
 
   const groups = new Map<string, Set<string>>();
-  for (const ref of referencedTools(flow)) {
+  for (const server of flow.servers ?? []) groups.set("all:" + server, new Set());
+  for (const ref of [...referencedTools(flow), ...Object.keys(flow.toolSchemas ?? {})]) {
     const { source, server, tool } = toolReference(ref);
     const key = source + ":" + server;
     if (!groups.has(key)) groups.set(key, new Set());
@@ -94,10 +95,17 @@ export async function checkRequirements(flow: Composition, policies: Map<string,
       const { entry, native, policy } = resolveTool(ref);
       const ctx = await gateway(dir, server, entry, policy, new Set(), true, native, tools, budget);
       gateways.set(key, ctx);
-      for (const tool of tools) if (!ctx.tools.some(t => t.name === tool)) missing(server + "." + tool + " unavailable or denied");
+      for (const tool of tools) {
+        const schema = ctx.tools.find(t => t.name === tool);
+        if (!schema) missing(server + "." + tool + " unavailable or denied");
+        const ref = (source === "all" ? "" : source + ":") + server + "." + tool;
+        const expected = flow.toolSchemas?.[ref];
+        if (expected && (await import("./portable-skill.ts")).schemaDigest(schema) !== expected)
+          throw Error("SK_SCHEMA_DRIFT " + server + "." + tool + (source === "all" ? "" : " (" + source + ")"));
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (message.startsWith("SK_REQUIREMENT_")) throw error;
+      if (message.startsWith("SK_REQUIREMENT_") || message.startsWith("SK_SCHEMA_DRIFT ")) throw error;
       const known = /unknown MCP server|authentication required|authentication failed|credentials rejected|missing environment variable/.test(message);
       throw Error("SK_REQUIREMENT_" + (known ? "MISSING " : "UNVERIFIED ") + server + ": " + message);
     }

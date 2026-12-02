@@ -72,6 +72,7 @@ export async function openMcp(entry: ServerEntry, server: string, budget?: RunBu
     let cursor: string | undefined;
     do {
       const page = await client.listTools({ cursor }, { signal: budget?.signal, timeout: budget?.remaining() });
+      checkToolOutput(page.tools, secrets);
       for (const tool of page.tools) {
         if (validMcpName(tool.name)) tools.push(tool as McpTool);
       }

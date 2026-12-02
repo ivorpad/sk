@@ -25,7 +25,7 @@ export async function compose(
   name: string, ui: UI, sources: Choice[],
   inspect: (source: string) => Promise<McpTool[]>,
   preview: Preview,
-  save: (calls: Call[]) => void,
+  save: (calls: Call[]) => void | Promise<void>,
   existing?: Composition, cwd = process.cwd(),
 ) {
   const cliChoice = (bin: string) => ({ value: "cli:" + bin, title: bin, label: "CLI" });
@@ -37,7 +37,7 @@ export async function compose(
   if (replacing) {
     ui.start();
     const current = existing.steps.map(step =>
-      "tool" in step ? step.tool : "script" in step ? step.script : step.cli.map(shellArg).join(" "));
+      "tool" in step ? step.tool : "script" in step ? step.script : "skill" in step ? step.skill : step.cli.map(shellArg).join(" "));
     ui.note([...current, "", "Choose an action below. Press Esc to keep the current command."].join("\n"), "Current /" + name);
   }
   const pick = (first: boolean) => ui.suggest("Choose a CLI or MCP tool for /" + name, first
@@ -188,8 +188,8 @@ export async function compose(
         tried = false; failed = undefined;
       }
     },
-    actions: [answers => {
-      save(readCalls(answers.calls));
+    actions: [async answers => {
+      await save(readCalls(answers.calls));
       return "Saved " + name;
     }],
   });

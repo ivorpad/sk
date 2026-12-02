@@ -23,7 +23,7 @@ const pages: Record<string, Page> = {
   sk codemode add person --tool codex:people.lookup
   sk codemode add <task> --from <source> --tool <name>
   sk codemode add <task> --from <package@version> --tool <name>
-Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for fixed input, or --append to extend a task. A docs task can use --library NAME and --choice /owner/library. The sk add <task> --tool shortcut also saves a task.`],
+Add --skill to write an executable skill to your library. Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for fixed input, or --append to extend a task. A docs task can use --library NAME and --choice /owner/library. The sk add <task> --tool shortcut also saves a task.`],
   "codemode list": ["List project tasks and workflows", "[server]"],
   "codemode login": ["Sign in to a registered HTTP MCP server", "<server>"],
   "codemode logout": ["Remove the credential for this registration and URL", "<server>"],
@@ -35,6 +35,7 @@ Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for f
   "codemode undo": ["Restore registrations removed by apply", "", "Use --profile NAME for a partial restore or --dry-run to preview."],
   "codemode types": ["Print types for tools on the selected servers", "<server[,server...]>"],
   "codemode gen": ["Generate tool bindings for a server", "<server> [folder]"],
+  "codemode save": ["Run a script once and save it as a draft skill", "<name> <server> <script.ts> [--args JSON]", "Records the tools the script calls. Run the saved skill with sk run <name>."],
   "codemode run": ["Run a saved workflow or a script against selected servers", "<workflow> | <servers> <script|workflow>", "Use --args JSON for input and --confirm TOKEN for an approval requested by the workflow."],
   tool: ["Inspect or invoke an MCP tool", "<server.tool> [--args JSON]"],
   "tool list": ["List available MCP tools", "[server]"],

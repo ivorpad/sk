@@ -77,7 +77,7 @@ export async function draftBindings(steps: Step[], schemas: Map<string, McpTool>
         bindings[String(i + 1)] = paths;
         route = args.map((n, j) => n + " ← " + paths[j]).join(", ");
       }
-    } else label = s.cli.join(" ");
+    } else label = "cli" in s ? s.cli.join(" ") : s.skill;
     notes.push(`step${i + 1}  ${label}  ←  ${route}`);
   }
   return { ...input, bindings, notes, unresolved, scriptParams };

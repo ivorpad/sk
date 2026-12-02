@@ -2,6 +2,21 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ServerTools } from "./codemode-worker.ts";
 
+export async function scriptCode(bytes: Buffer, path: string) {
+  const source = bytes.toString("utf8");
+  const loader = /\.[cm]?ts$/.test(path) ? "ts" : "js";
+  const { build, transform } = await import("esbuild");
+  if (/\bexport\b/.test(source)) {
+    const module = await build({ stdin: { contents: source, loader }, format: "esm", write: false,
+      metafile: true, logLevel: "silent", target: "es2022" });
+    if (Object.values(module.metafile.outputs).some(out => out.exports.includes("default"))) {
+      const wrapped = await transform(source, { loader, format: "iife", globalName: "skillModule", target: "es2022" });
+      return `async (input) => { ${wrapped.code}\nreturn await skillModule.default(input); }`;
+    }
+  }
+  return loader === "ts" ? (await transform(source, { loader, target: "es2022" })).code : source;
+}
+
 export async function runIsolate(
   code: string | { tool: string } | null,
   providers: ServerTools[],
