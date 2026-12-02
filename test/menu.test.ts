@@ -701,3 +701,14 @@ test("loose skills share one Codex plugin, a lib group gets its own, and an agen
   assert.match(readFileSync(join(w.home, ".codex", "config.toml"), "utf8"), /\[plugins\."fresh@sk"\]/);
   assert.equal(existsSync(join(w.home, ".codex", "config.toml.bak-sk-menu")), false);
 });
+
+test("sync says when Codex has plugins turned off", () => {
+  const w = world();
+  writeFileSync(join(w.home, ".codex", "config.toml"), '[features]\nplugins = false\n');
+  w.write({ menu: true });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /plugins = false under \[features\], so Codex loads no plugin/);
+  writeFileSync(join(w.home, ".codex", "config.toml"), '[features]\nplugins = true\n');
+  assert.doesNotMatch(w.sk("sync").stdout, /plugins = false/);
+});

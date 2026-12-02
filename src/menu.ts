@@ -320,6 +320,9 @@ function codexMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], e
   for (const plugin of earlier.filter((p) => !groups.has(p) || p === "lib"))
     said.push(...clear(`codex ${plugin}@sk`, menu(plugin), options, !enabled ? '"menu" no longer asks for it' : plugin === "lib" ? "each group of skills has its own plugin now" : "no library skill is in that group now"));
   for (const [plugin, list] of groups) said.push(...build(`codex ${plugin}@sk`, codexMenu(homes, plugin), list, options));
+  const config = read(join(homes.codex, "config.toml")) ?? "";
+  if (groups.size && !options.unattended && /^[ \t]*\[[ \t]*features[ \t]*\][^\n]*\n(?:(?!^[ \t]*\[)[\s\S])*?^[ \t]*plugins[ \t]*=[ \t]*false/m.test(config))
+    said.push(`${join(homes.codex, "config.toml")} has plugins = false under [features], so Codex loads no plugin and its $ menu has no library; set it to true`);
   return said;
 }
 

@@ -17453,6 +17453,9 @@ function codexMenus(homes, skills2, enabled, options2) {
   for (const plugin of earlier.filter((p) => !groups2.has(p) || p === "lib"))
     said.push(...clear2(`codex ${plugin}@sk`, menu2(plugin), options2, !enabled ? '"menu" no longer asks for it' : plugin === "lib" ? "each group of skills has its own plugin now" : "no library skill is in that group now"));
   for (const [plugin, list2] of groups2) said.push(...build(`codex ${plugin}@sk`, codexMenu(homes, plugin), list2, options2));
+  const config = read2(join23(homes.codex, "config.toml")) ?? "";
+  if (groups2.size && !options2.unattended && /^[ \t]*\[[ \t]*features[ \t]*\][^\n]*\n(?:(?!^[ \t]*\[)[\s\S])*?^[ \t]*plugins[ \t]*=[ \t]*false/m.test(config))
+    said.push(`${join23(homes.codex, "config.toml")} has plugins = false under [features], so Codex loads no plugin and its $ menu has no library; set it to true`);
   return said;
 }
 function libServer(agent, homes, { unattended }) {
