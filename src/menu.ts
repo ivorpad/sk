@@ -433,7 +433,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
       // The command files go once the server is there to take their place, or with the menu.
       const server = claudeServer(homes.claude, on, options);
       // With the menu off, as for the other agents, only a run someone watches takes the files out.
-      return [...server.said, ...(server.ready || (!on && !unattended) ? claudeCommands(homes.claude, options) : []), ...extra];
+      return [...server.said, ...(server.ready || (!on && !unattended) ? claudeCommands(homes.claude, options, on) : []), ...extra];
     }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];

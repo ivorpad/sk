@@ -17116,12 +17116,12 @@ function prune(owned3, keep, roots, dry) {
   }
   return removed;
 }
-function claudeCommands(home2, { dry }) {
+function claudeCommands(home2, { dry }, served = true) {
   const root = join21(home2, "commands");
   const skillsRoot = join21(home2, "skills");
   const owned3 = new Map([...scan(root, 2).owned, ...scan(skillsRoot, 1).owned]);
   const removed = prune(owned3, /* @__PURE__ */ new Set(), [root, skillsRoot], dry);
-  return removed ? [`${dry ? "would" : "did"} remove ${removed} Claude command files earlier versions of sync wrote; Claude lists the library from sk's MCP server`] : [];
+  return removed ? [`${dry ? "would" : "did"} remove ${removed} Claude command files earlier versions of sync wrote${served ? "; Claude lists the library from sk's MCP server" : ""}`] : [];
 }
 function claudeCommandId(home2, name) {
   const parts = name.split(":");
@@ -17480,7 +17480,7 @@ function menus(manifest, skills2, { dry, unattended, sourceRoot, targets }) {
     const extra = on ? libServer(agent, homes, options2) : [];
     if (agent === "claude") {
       const server = claudeServer(homes.claude, on, options2);
-      return [...server.said, ...server.ready || !on && !unattended ? claudeCommands(homes.claude, options2) : [], ...extra];
+      return [...server.said, ...server.ready || !on && !unattended ? claudeCommands(homes.claude, options2, on) : [], ...extra];
     }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills2, on, options2), ...extra];
     if (agent === "codex") return [...codexMenus(homes, skills2, on, options2), ...extra];

@@ -103,12 +103,12 @@ function prune(owned: Map<string, string>, keep: Set<string>, roots: string[], d
 // <home>/commands, nested, linked or hidden, as a command of its own. The
 // command files earlier versions wrote are taken out here, in Claude's skills
 // folder too; a file whose checksum no longer matches was edited and stays.
-export function claudeCommands(home: string, { dry }: Pick<MenuOptions, "dry">) {
+export function claudeCommands(home: string, { dry }: Pick<MenuOptions, "dry">, served = true) {
   const root = join(home, "commands");
   const skillsRoot = join(home, "skills");
   const owned = new Map([...scan(root, 2).owned, ...scan(skillsRoot, 1).owned]);
   const removed = prune(owned, new Set(), [root, skillsRoot], dry);
-  return removed ? [`${dry ? "would" : "did"} remove ${removed} Claude command files earlier versions of sync wrote; Claude lists the library from sk's MCP server`] : [];
+  return removed ? [`${dry ? "would" : "did"} remove ${removed} Claude command files earlier versions of sync wrote${served ? "; Claude lists the library from sk's MCP server" : ""}`] : [];
 }
 
 // The library id behind a Claude command name (security:vault, or plantuml), when sync wrote that command.
