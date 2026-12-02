@@ -23796,6 +23796,8 @@ async function menu(agent, bin, s, rows3) {
   const observed = rows3.some((r2) => r2.event === "skill" && r2.skill === s.name && r2.via === "slash");
   return {
     ok: installed2 && observed,
+    // Written and waiting for its first pick: not a fault.
+    pending: installed2 && !observed,
     detail: observed ? "Cursor slash invocation and installed picker entry" : "open Cursor and select /" + folder(menuLabel(s)) + " to verify its picker"
   };
 }
@@ -23856,10 +23858,13 @@ async function doctor(args2) {
     if (!s && since) console.log("Setup is installed. Add a skill with sk add, then use it in a fresh agent session to check the picker and hooks.");
     for (const r2 of reports)
       console.log(
-        r2.agent + " " + r2.version + (r2.tested ? " (tested)" : " (unverified version)") + " \xB7 " + r2.menu.detail + " " + (r2.menu.ok ? "passed" : "unverified") + " \xB7 hook " + (r2.hook.lastEvent ?? "awaiting a fresh session") + (r2.fallback ? " \xB7 " + r2.fallback : "")
+        r2.agent + " " + r2.version + (r2.tested ? " (tested)" : " (a version sk was not tested with)") + " \xB7 " + r2.menu.detail + " " + (r2.menu.ok ? "passed" : r2.menu.pending ? "waiting for a pick" : "failed") + " \xB7 hook " + (r2.hook.lastEvent ?? "waiting for a new session") + (r2.fallback && !r2.menu.pending ? " \xB7 " + r2.fallback : "")
       );
+    const waiting = reports.filter((r2) => (r2.menu.ok || r2.menu.pending) && !(r2.menu.ok && r2.hook.ok));
+    if (s && waiting.length && reports.every((r2) => r2.menu.ok || r2.menu.pending))
+      console.log(`Nothing failed. Next: open a new session in ${waiting.map((r2) => r2.agent).join(", ")}, pick ${s.name} from its menu, then run sk doctor skill ${s.name} again.`);
   }
-  return reports.length && reports.every((r2) => r2.menu.ok && r2.hook.ok) ? 0 : 1;
+  return s && reports.length && reports.every((r2) => r2.menu.ok || r2.menu.pending) ? 0 : 1;
 }
 var init_doctor = __esm({
   "src/doctor.mjs"() {

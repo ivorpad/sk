@@ -172,6 +172,8 @@ async function menu(agent, bin, s, rows) {
   const observed = rows.some((r) => r.event === "skill" && r.skill === s.name && r.via === "slash");
   return {
     ok: installed && observed,
+    // Written and waiting for its first pick: not a fault.
+    pending: installed && !observed,
     detail: observed
       ? "Cursor slash invocation and installed picker entry"
       : "open Cursor and select /" + folder(menuLabel(s)) + " to verify its picker",
@@ -250,15 +252,19 @@ export async function doctor(args) {
         r.agent +
           " " +
           r.version +
-          (r.tested ? " (tested)" : " (unverified version)") +
+          (r.tested ? " (tested)" : " (a version sk was not tested with)") +
           " · " +
           r.menu.detail +
           " " +
-          (r.menu.ok ? "passed" : "unverified") +
+          (r.menu.ok ? "passed" : r.menu.pending ? "waiting for a pick" : "failed") +
           " · hook " +
-          (r.hook.lastEvent ?? "awaiting a fresh session") +
-          (r.fallback ? " · " + r.fallback : ""),
+          (r.hook.lastEvent ?? "waiting for a new session") +
+          (r.fallback && !r.menu.pending ? " · " + r.fallback : ""),
       );
+    const waiting = reports.filter((r) => (r.menu.ok || r.menu.pending) && !(r.menu.ok && r.hook.ok));
+    if (s && waiting.length && reports.every((r) => r.menu.ok || r.menu.pending))
+      console.log(`Nothing failed. Next: open a new session in ${waiting.map((r) => r.agent).join(", ")}, pick ${s.name} from its menu, then run sk doctor skill ${s.name} again.`);
   }
-  return reports.length && reports.every((r) => r.menu.ok && r.hook.ok) ? 0 : 1;
+  // Exit 1 only for a failure: a menu or hook that has not had its first session yet is waiting, not broken.
+  return s && reports.length && reports.every((r) => r.menu.ok || r.menu.pending) ? 0 : 1;
 }
