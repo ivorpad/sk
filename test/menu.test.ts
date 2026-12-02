@@ -601,3 +601,27 @@ test("Claude: a library skill already in Claude's skills folder gets no second c
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "stdio", command: "my-lib-server" } } }));
   assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server/);
 });
+
+test("OpenCode brings the library's commands up to date as it starts, through sk's plugin", async () => {
+  const w = world();
+  w.write({ menu: ["opencode"] });
+  mkdirSync(join(w.home, ".config", "opencode"), { recursive: true });
+  const init = w.sk("init", "--hooks");
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  const plugin = join(w.home, ".config", "opencode", "plugins", "sk-telemetry.js");
+  assert.ok(existsSync(plugin));
+  rmSync(w.opencode, { recursive: true, force: true });
+  // OpenCode loads the plugin and calls setup; the sync it starts inherits OpenCode's environment.
+  const env = { HOME: process.env.HOME, SKILLS_HOME: process.env.SKILLS_HOME };
+  Object.assign(process.env, { HOME: w.home, SKILLS_HOME: w.lib });
+  try {
+    const { default: hooks } = await import(plugin);
+    const idle = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) };
+    hooks.setup({ event: { subscribe: () => idle } });
+    const vault = join(w.opencode, "security:vault.md");
+    for (let i = 0; i < 100 && !existsSync(vault); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(existsSync(vault), "the plugin's sync wrote no OpenCode command");
+  } finally {
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});

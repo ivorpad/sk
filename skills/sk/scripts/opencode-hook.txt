@@ -23,6 +23,11 @@ const types = [
 export default {
   id: "sk.telemetry",
   setup(ctx) {
+    // Bring the library's commands up to date as OpenCode starts, as Claude
+    // Code's and Codex's SessionStart hooks do. Detached: startup never waits.
+    try {
+      spawn(argv[0], [...argv.slice(1), "sync", "--hook"], { stdio: "ignore", detached: true }).unref();
+    } catch {}
     const controller = new AbortController();
     const sessions = new Map();
     const stream = ctx.event.subscribe({ types, signal: controller.signal });
