@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "sk.js");
 
 // claude mcp add-json and claude mcp remove, as Claude's CLI does them, without the real CLI.
 const CLAUDE_STUB = `const fs=require("node:fs"),p=require("node:path");const a=process.argv.slice(2);const f=process.env.CLAUDE_CONFIG_DIR?p.join(process.env.CLAUDE_CONFIG_DIR,".claude.json"):p.join(process.env.HOME,".claude.json");const c=fs.existsSync(f)?JSON.parse(fs.readFileSync(f,"utf8")):{};c.mcpServers??={};if(a[1]==="add-json"){if(c.mcpServers[a[4]])process.exit(1);c.mcpServers[a[4]]=JSON.parse(a[5]);}else if(a[1]==="remove"){if(!c.mcpServers[a[2]])process.exit(1);delete c.mcpServers[a[2]];}fs.writeFileSync(f,JSON.stringify(c,null,2)+"\\n");`;

@@ -10,7 +10,7 @@ import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "sk.js");
 const sh = (dir, ...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).trim();
 
 function skill(dir, path, description = path, extra = "") {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const cli = fileURLToPath(new URL("../../skills/sk/scripts/sk.js", import.meta.url));
+export const cli = fileURLToPath(new URL("../../dist/sk.js", import.meta.url));
 export const fixtureCredentials = ["SK_FIXTURE_ENV_CREDENTIAL", "SK_FIXTURE_HEADER_CREDENTIAL", "SK_FIXTURE_CODEX_CREDENTIAL"];
 
 export function writeFile(home, path, text, { mode = 0o600 } = {}) {

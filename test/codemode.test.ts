@@ -19,7 +19,7 @@ import { codePolicies } from "../src/manifest-layers.ts";
 import type { McpTool } from "../src/codemode-worker.ts";
 import { runIsolate } from "../src/codemode-runtime.ts";
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 test("Cloudflare executes two tool calls and keeps intermediate data inside workerd", async () => {
   const tools: McpTool[] = [
     { name: "read-one", inputSchema: { type: "object" } },

@@ -29,7 +29,7 @@ const folders = [dirname(process.execPath), ...(process.env.PATH ?? "").split(de
 // SK_BIN names the sk to run, for a machine with more than one.
 const found = process.env.SK_BIN || folders.flatMap((f) => names.map((n) => join(f, n))).find((p) => existsSync(p));
 const missing = () => {
-  console.error("sk is not installed. Install it with: npm install -g --install-links github:ivorpad/sk");
+  console.error("sk is not installed. From a checkout of github.com/ivorpad/sk: npm install, npm pack, then npm install -g ./ivorpad-sk-*.tgz");
   process.exit(127);
 };
 if (!found || !existsSync(found)) missing();

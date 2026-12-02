@@ -63,7 +63,7 @@ test("add remembers a non-first choice in the project; run needs only the saved 
     join(root, "config", "mcporter.json"),
     JSON.stringify({ mcpServers: { manuals: { command: process.execPath, args: [server, calls, offline] } } }),
   );
-  const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+  const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
   function run(args: string[], stdin = "", status = 0) {
     const r = spawnSync(process.execPath, [cli, ...args], {
       cwd: root,

@@ -11,15 +11,16 @@ It works with Claude Code, Codex, OpenCode and Cursor, on macOS and Linux.
 You need Node.js 24 or later and Git.
 
 ```sh
-npm install -g --install-links github:ivorpad/sk
+git clone https://github.com/ivorpad/sk && cd sk
+npm install                        # the build tools
+npm pack                           # builds dist/ and writes ivorpad-sk-<version>.tgz
+npm install -g ./ivorpad-sk-*.tgz
 sk setup
 ```
 
-Keep `--install-links`: without it npm 11 links the package to a temporary clone that it then deletes, and `sk` is a dead link. If npm stops with `EACCES` (a system Node, such as NodeSource's on Linux, installs globally under `/usr`), either use `sudo`, or run `npm config set prefix ~/.npm-global` once and add `~/.npm-global/bin` to your PATH.
+The tarball is the release: it holds the compiled `dist/` and the `sk` skill, and installing it needs no build. If npm stops with `EACCES` (a system Node, such as NodeSource's on Linux, installs globally under `/usr`), either use `sudo`, or run `npm config set prefix ~/.npm-global` once and add `~/.npm-global/bin` to your PATH.
 
 `sk setup` finds the agents on the machine and asks which library to use: press Enter for a new one at `~/.skills`, or choose a folder you already have, including one you keep in Git. In a script, give the choice directly: `sk setup empty`, `sk setup dir ~/my-skills`, `sk setup repo <git-url>`, or `sk setup adopt` to move the skills already in your agents into the library. [Set up sk on a new machine](https://github.com/ivorpad/sk/blob/main/docs/new-machine.md)
-
-From a checkout instead: `git clone https://github.com/ivorpad/sk && cd sk && npm pack && npm install -g ./ivorpad-sk-*.tgz`.
 
 ## What setup changes
 

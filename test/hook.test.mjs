@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "sk.js");
 const CANARY = "zebra-canary-7f3a";
 
 function world() {

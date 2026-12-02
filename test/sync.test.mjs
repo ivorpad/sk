@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "sk.js");
 
 function world(skills = { "security/vault": "Vault", "git/commit": "Commit" }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-test-")));

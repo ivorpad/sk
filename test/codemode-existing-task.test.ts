@@ -9,7 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 // Exercise the terminal path through the CLI using pipes controlled by the test.
 const terminal = "data:text/javascript," + encodeURIComponent(`
   Object.assign(process.stdin, { isTTY: true, setRawMode(raw) { this.isRaw = raw; return this; } });

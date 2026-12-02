@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serviceUnit } from "../src/service.mjs";
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 test("setup dry-run, adoption, update and uninstall restore config and the original skill", (t) => {
   const root = mkdtempSync(join(tmpdir(), "sk-setup-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

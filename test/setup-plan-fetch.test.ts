@@ -204,7 +204,7 @@ test("built CLI installs identical Git and GitHub imports including origin, mode
   const temporary = mkdtempSync(join(tmpdir(), "sk-cli-fetch-test-"));
   t.after(() => rmSync(temporary, { recursive: true, force: true }));
   const githubURL = `http://127.0.0.1:${address.port}`;
-  const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+  const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
   const gitExecPath = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
   const gitCore = join(gitExecPath, "git");
   const gitExecutable = existsSync(gitCore) ? gitCore : process.env.PATH?.split(delimiter).map(path => join(path, "git")).find(path => existsSync(path));

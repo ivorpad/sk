@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const cli = join(root, "skills/sk/scripts/sk.js");
+const cli = join(root, "dist/sk.js");
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const dir = mkdtempSync(join(tmpdir(), "sk-targets-"));

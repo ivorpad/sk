@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { scriptAsset } from "./distribution.ts";
+import { fileURLToPath } from "node:url";
 import type { ServerTools } from "./codemode-worker.ts";
 
 export async function runIsolate(
@@ -9,7 +9,8 @@ export async function runIsolate(
   input: unknown = {},
 ): Promise<{ types?: string; result?: unknown }> {
   const [{ Miniflare }, { build }] = await Promise.all([import("miniflare"), import("esbuild")]);
-  const worker = scriptAsset("codemode-worker.js");
+  // Built into dist/ by npm run build (from src/ or dist/, one folder up is the package root), with its Cloudflare imports bundled for workerd.
+  const worker = fileURLToPath(new URL("../dist/codemode-worker.bundle.js", import.meta.url));
   const bundle = await build({
     entryPoints: [worker],
     bundle: true,

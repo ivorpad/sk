@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 const server = fileURLToPath(new URL("../examples/codemode/server.ts", import.meta.url));
 
 function write(file, contents) {

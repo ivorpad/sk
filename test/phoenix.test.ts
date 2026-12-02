@@ -15,7 +15,7 @@ const hex = (b?: Uint8Array) => Buffer.from(b ?? []).toString("hex");
 type AnyValue = { stringValue?: string; boolValue?: boolean; intValue?: number | { toString(): string }; doubleValue?: number };
 const value = (v: AnyValue) => v.stringValue ?? v.boolValue ?? Number(v.intValue ?? v.doubleValue);
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-phoenix-")));
 after(() => rmSync(root, { recursive: true, force: true }));
 const lib = join(root, "library"),

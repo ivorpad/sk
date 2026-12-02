@@ -19,3 +19,5 @@ node_modules/
 /.agents/skills/ticket-report/
 /.cursor/skills/ticket-report/
 /.opencode/commands/ticket-report.md
+
+/dist/

@@ -17,6 +17,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm run typecheck
-      - run: npm run build:cli
-      - run: git diff --exit-code -- skills/sk/scripts
+      # npm test builds dist/ first.
       - run: npm test
+      # The package a user installs: packed, installed at its own prefix, and run.
+      - run: npm pack && npm install -g --prefix "$RUNNER_TEMP/sk" ./ivorpad-sk-*.tgz && "$RUNNER_TEMP/sk/bin/sk" --version

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Refuse a commit that leaves a source file over the line ceiling bigger than it was.
+#
+# Every staged source file is measured as it will be committed (the index). The
+# commit stops when a file is over LIMIT lines and is new or longer than in HEAD;
+# a renamed file is compared with its old name. A commit that shrinks a file
+# still over the ceiling goes through, so an old file can be split down in steps.
+#
+# Turned on per clone with: git config core.hooksPath .githooks
+set -uo pipefail
+
+LIMIT=500
+over=()
+while IFS=$'\t' read -r st a b; do
+  case "$st" in R*) f=$b; old=$a ;; *) f=$a; old=$a ;; esac
+  case "$f" in
+    dist/*|vendor/*|*/vendor/*|node_modules/*|*.d.ts|*.min.js|*lock.json) continue ;;
+  esac
+  case "${f##*.}" in ts|tsx|mts|cts|js|jsx|mjs|cjs|py|sh) ;; *) continue ;; esac
+  now=$(git show ":$f" 2>/dev/null | wc -l | tr -d '[:space:]')
+  [ "${now:-0}" -gt "$LIMIT" ] || continue
+  before=$(git show "HEAD:$old" 2>/dev/null | wc -l | tr -d '[:space:]')
+  before=${before:-0}
+  if [ "$before" -eq 0 ]; then over+=("$f: $now lines, new")
+  elif [ "$now" -gt "$before" ]; then over+=("$f: $now lines, was $before"); fi
+done < <(git diff --cached --name-status -M --diff-filter=ACMR)
+
+[ ${#over[@]} -eq 0 ] && exit 0
+{
+  echo "Commit refused: over the ${LIMIT}-line ceiling and growing:"
+  printf '  %s\n' "${over[@]}"
+  echo "Split each file along its seams (one responsibility per file, shared helpers in one place), stage the result and commit again."
+  echo "Shrinking a file that is still over ${LIMIT} lines is allowed."
+} >&2
+exit 1

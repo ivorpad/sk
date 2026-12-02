@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { readUsage, skillStats, formatStats } from "../src/stats.mjs";
 
 const fixture = fileURLToPath(new URL("./fixtures/stats-live.jsonl", import.meta.url));
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 const day = "2026-11-27";
 test("recorded loads in four real clients retain their distinct counters and outcomes", async () => {
   const { rows } = await readUsage(fixture);

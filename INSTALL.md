@@ -5,7 +5,7 @@ Instructions for an agent setting up [sk](https://github.com/ivorpad/sk) for its
 ## Set it up
 
 1. Check `node --version` is 24 or later and `git --version` works. Stop and tell the user if not.
-2. If `sk --version` fails, install the CLI: `npm install -g --install-links github:ivorpad/sk`. Keep `--install-links`; without it npm 11 leaves `sk` as a dead link. On `EACCES`, ask the user whether to use `sudo` or a user prefix (`npm config set prefix ~/.npm-global`, then add `~/.npm-global/bin` to PATH).
+2. If `sk --version` fails, install the CLI from a checkout: `git clone https://github.com/ivorpad/sk && cd sk && npm install && npm pack && npm install -g ./ivorpad-sk-*.tgz`. `npm pack` builds `dist/` into the tarball, so the global install needs no build. On `EACCES`, ask the user whether to use `sudo` or a user prefix (`npm config set prefix ~/.npm-global`, then add `~/.npm-global/bin` to PATH).
 3. Run `sk doctor discover --json` and show the user the agents and profiles it found. A second profile is a folder beside the first named for its id, one the agent has used (it holds `.claude.json` for Claude, `config.toml` for Codex): `~/.claude-work` is `claude@work`. Setting `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to a folder before `sk setup` sets up that folder too.
 4. Ask the user which library to use, and show them what setup changes ([What setup changes](https://github.com/ivorpad/sk/blob/main/README.md#what-setup-changes)):
    - `sk setup empty`: a new library at `~/.skills` (or `$SKILLS_HOME`).

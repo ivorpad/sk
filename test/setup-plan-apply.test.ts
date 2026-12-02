@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import { parse as parseToml } from "smol-toml";
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 const server = fileURLToPath(new URL("../examples/codemode/server.ts", import.meta.url));
 const credential = "SK_FIXTURE_CREDENTIAL_DO_NOT_COPY";
 

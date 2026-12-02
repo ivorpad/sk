@@ -50,7 +50,7 @@ test("a command that takes a skill name finds a bundle skill by its prefixed nam
     "engineering/pack/skills/mode/SKILL.md": skill("pack:mode", "Sets the mode. Use when asked for the mode."),
   });
   // lint resolves a name the way use and link do, and needs no network.
-  const sk = (...args: string[]) => spawnSync(process.execPath, [join(SCRIPTS, "sk.js"), ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home"), SKILLS_HOME: root } });
+  const sk = (...args: string[]) => spawnSync(process.execPath, [join(SCRIPTS, "..", "..", "..", "dist", "sk.js"), ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home"), SKILLS_HOME: root } });
   const run = sk("lint", "pack:mode", "--json");
   assert.equal(JSON.parse(run.stdout).results[0].dir, join(root, "engineering", "pack", "skills", "mode"));
   assert.equal(sk("lint", "mode").status, 2);

@@ -34,7 +34,7 @@ test("missing key falls back to offline search including sk itself", t=>{
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   mkdirSync(join(root,"skills","sk"),{recursive:true});
   writeFileSync(join(root,"skills","sk","SKILL.md"),"---\nname: sk\ndescription: Synthetic search tool\n---\n");
-  const cli=fileURLToPath(new URL("../skills/sk/scripts/sk.js",import.meta.url));
+  const cli=fileURLToPath(new URL("../dist/sk.js",import.meta.url));
   const result=spawnSync(process.execPath,[cli,"find","--jev","--json","--local","search"],{encoding:"utf8",cwd:root,env:{PATH:process.env.PATH,HOME:root,SKILLS_HOME:join(root,"skills"),SK_MANIFEST:join(root,"manifest.json")}});
   assert.equal(result.status,0,result.stderr);
   const output=JSON.parse(result.stdout);

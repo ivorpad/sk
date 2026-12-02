@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { loadSetupReceipt, removeSetupReceipt, saveSetupReceipt } from "../src/setup-receipt.mjs";
 
 const marker = "SETUP_RECEIPT_FIXTURE_CREDENTIAL";
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-receipt-")));

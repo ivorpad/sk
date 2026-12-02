@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute } from "node:path";
-import { cliPath } from "./distribution.ts";
+import { cliPath, skillHome } from "./distribution.ts";
 import { parse, modify, applyEdits } from "jsonc-parser";
 import { agentHomes, agentTargets, stateDir, manifestPath } from "./paths.ts";
 import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
@@ -34,7 +34,7 @@ import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { catalog, tilde } from "./sources.mjs";
 
 const cli = cliPath;
-const skillDir = dirname(dirname(cli));
+const skillDir = skillHome;
 const receipt = () => join(stateDir(), "setup.json");
 const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 const entry = (file) => lstatSync(file, { throwIfNoEntry: false });

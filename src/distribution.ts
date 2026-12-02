@@ -1,13 +1,16 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import metadata from "../package.json" with { type: "json" };
 
-export const version = metadata.version;
-// Both the checkout and a standalone skill resolve this to the shipped CLI.
-const cliURL = import.meta.resolve("#sk-cli");
-export const cliPath = fileURLToPath(cliURL);
-export const scriptAsset = (name: string) => fileURLToPath(new URL(name, cliURL));
+// src/ and the compiled dist/ both sit one folder below the package root.
+const root = new URL("../", import.meta.url);
+export const version: string = JSON.parse(readFileSync(new URL("package.json", root), "utf8")).version;
+// The CLI hooks and servers run: the compiled entry point.
+export const cliPath = fileURLToPath(new URL("dist/sk.js", root));
+// The sk skill folder agents get a link to: SKILL.md, references/, scripts/.
+export const skillHome = fileURLToPath(new URL("skills/sk", root));
+// Files the skill ships beside its scripts: the guide, the OpenCode plugin, the Code Mode worker.
+export const scriptAsset = (name: string) => fileURLToPath(new URL(name, new URL("skills/sk/scripts/", root)));
 
 // The node a hook or server command names. A node on PATH that is this same
 // binary (Homebrew's /opt/homebrew/bin/node, not the versioned Cellar path it

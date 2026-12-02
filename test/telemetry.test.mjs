@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const cli = fileURLToPath(new URL("../skills/sk/scripts/sk.js", import.meta.url));
+const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));
 const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-telemetry-")));
 const lib = join(root, "library");
 const canary = "ORANGE-PRIVATE-P7";
@@ -271,9 +271,12 @@ test("uninstall after a settings edit and a launcher relocation keeps unrelated 
   const current = JSON.parse(readFileSync(cf));
   current.permissions = { allow: ["Read"] };
   writeFileSync(cf, JSON.stringify(current));
+  // The package installed at another prefix: its own dist/ and skill, the same dependencies.
   const moved = join(root, "relocated-sk");
-  cpSync(dirname(cli), moved, { recursive: true });
-  const launcher = join(moved, "sk.mjs");
+  const pkg = join(dirname(cli), "..");
+  for (const part of ["dist", "skills", "package.json"]) cpSync(join(pkg, part), join(moved, part), { recursive: true });
+  symlinkSync(join(pkg, "node_modules"), join(moved, "node_modules"));
+  const launcher = join(moved, "dist", "sk.js");
   run(launcher, "init", "--hooks");
   assert.equal(JSON.parse(readFileSync(cursor)).hooks.postToolUse.length, 1);
   run(launcher, "uninstall", "--hooks");
