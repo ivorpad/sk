@@ -81,3 +81,18 @@ To use an orly answer as the docs query, run `sk codemode add check-answer`. Pic
 If you reopen an older task and see **Current /docs**, the picker shows the saved steps. Choose your new steps and select **Replace /docs** to save them. For an ordered sequence, **Edit existing step bindings…** keeps the steps and lets you change where an argument comes from. Choose a command argument, a fixed value, or a previous result or field. Press Esc to discard the edit.
 
 For an npm MCP package, the picker lets you choose a version and tools. To start a task with a local function, select **Script function…** and enter its path, such as `format.ts#summary`. You can edit its arguments or try it before saving. [npm MCP packages](../README.md#install-an-npm-mcp-server) · [Script steps](../README.md#compose-an-ordered-task)
+
+## Run a task from a skill folder
+
+From a project with a workflow named `report` in `.sk.json`, run `sk codemode export report ./staging`. Copy the new `staging/report` folder into `$SKILLS_HOME` or a configured skill source. From another project, invoke `sk run report` with the same arguments and confirmation tokens. A project task and library skill with the same name make that invocation ambiguous. Use `sk codemode run report` to select the project task.
+
+An executable skill declares its contract in the frontmatter of `SKILL.md`:
+
+```yaml
+metadata:
+  sk-contract: "references/sk.json"
+```
+
+The JSON file contains `schemaVersion: 1`, a positive integer `timeoutMs` and a `task` object with the same fields as a manifest workflow. Export sets the deadline to 30000 ms and requires a new destination folder. Script paths are relative to the skill folder. Script imports must also resolve inside it. CLI steps receive argv directly and run in the directory where you invoked sk. Skills without the pointer still load with `sk use`.
+
+The skill deadline covers worker startup, tool discovery and all steps together. At expiry sk cancels pending host calls. On POSIX it kills the worker's process group, including child commands and descendants that stay in the group. A descendant that creates its own session can outlive that group. On Windows sk requests process-tree termination with `taskkill /T /F`. A remote service may already have applied a request when cancellation arrives.

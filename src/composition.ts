@@ -1,3 +1,4 @@
+import type { RunBudget } from "./task-deadline.ts";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -21,6 +22,7 @@ export type Composition = {
   bindings?: Record<string, Binding>;
   steps: Step[];
   file: string;
+  skillRoot?: string;
   description?: string;
   picker?: string | false;
 };
@@ -201,9 +203,10 @@ export function referencedTools(flow: Composition) {
   return flow.steps.flatMap((s) => ("tool" in s ? [s.tool] : []));
 }
 
-function command(argv: string[], cwd: string, input: unknown): Promise<unknown> {
+function command(argv: string[], cwd: string, input: unknown, budget?: RunBudget): Promise<unknown> {
   return new Promise((done, reject) => {
-    const child = execFile(argv[0], argv.slice(1), { cwd, timeout: 25_000, maxBuffer: 16 * 1024 * 1024 },
+    budget?.remaining();
+    const child = execFile(argv[0], argv.slice(1), { cwd, signal: budget?.signal, timeout: budget ? 0 : 25_000, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) return reject(Error(argv[0] + " failed: " + (stderr.trim().slice(0, 500) || error.message)));
         try { done(JSON.parse(stdout)); } catch { done(stdout); }
@@ -223,8 +226,10 @@ export async function executeComposition(
   call: (ref: string, input: unknown) => Promise<unknown>,
   words?: string[], trace?: Trace,
   approveHost?: (argv: string[]) => Promise<boolean>,
+  budget?: RunBudget,
 ) {
-  const cwd = dirname(flow.file);
+  const scriptRoot = flow.skillRoot ?? dirname(flow.file);
+  const cwd = flow.skillRoot ? process.cwd() : scriptRoot;
   if (flow.calls) {
     for (const [i, step] of flow.calls.entries()) {
       const token = name + ".step" + (i + 1);
@@ -234,7 +239,7 @@ export async function executeComposition(
         if (!await approveHost(argv)) throw Error("Run cancelled");
       }
     }
-    return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin), words, trace);
+    return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin, budget), words, trace);
   }
   const methods: McpTool[] = [];
   const lines = ["async (input) => { let value = input; const results = [];"];
@@ -258,13 +263,14 @@ export async function executeComposition(
       );
     if ("script" in s) {
       const [module, member = "default"] = s.script.split("#");
-      const path = resolve(cwd, module);
+      const path = resolve(scriptRoot, module);
       const { build } = await import("esbuild");
       const result = await build({
         stdin: {
           contents: `import { ${member} as fn } from ${JSON.stringify(path)}; export default fn;`,
-          resolveDir: cwd,
+          resolveDir: scriptRoot,
         },
+        metafile: !!flow.skillRoot,
         bundle: true,
         write: false,
         format: "iife",
@@ -274,11 +280,17 @@ export async function executeComposition(
         logLevel: "silent",
         legalComments: "none",
       });
+      if (flow.skillRoot) {
+        const { inside } = await import("./portable-skill.ts");
+        for (const file of Object.keys(result.metafile!.inputs)) {
+          if (file !== "<stdin>" && !inside(flow.skillRoot, resolve(file))) throw Error(`script import escapes skill: ${file}`);
+        }
+      }
       lines.push(`{ ${result.outputFiles[0].text}\nvalue = await transformStep.default(${values}); }`);
     } else {
       if ("cli" in s && !confirmed.has(name + "." + key))
         throw Error(`confirm host command ${JSON.stringify(s.cli)} in ${name}, then pass --confirm ${name}.${key}`);
-      handlers.set(key, "tool" in s ? (value) => call(s.tool, value) : (value) => command(s.cli, cwd, value));
+      handlers.set(key, "tool" in s ? (value) => call(s.tool, value) : (value) => command(s.cli, cwd, value, budget));
       methods.push({ name: key, inputSchema: { type: "object", properties: { value: {} }, required: ["value"] } });
       lines.push(`value = await codemode.${key}({value});`);
     }
@@ -290,6 +302,7 @@ export async function executeComposition(
     lines.join("\n"),
     [{ server: name, tools: methods }],
     (_server, method, args) => {
+      budget?.remaining();
       const handler = handlers.get(method);
       if (!handler || !isObject(args)) throw Error(`unknown step in ${name}`);
       return handler(args.value);

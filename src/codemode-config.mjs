@@ -16,9 +16,9 @@ export function hasPorter() {
   return mcporterState().state === "ok";
 }
 
-export function porter(args) {
+export function porter(args, timeout = 45_000) {
   const path = porterPath();
-  const run = spawnSync(path, args, { encoding: "utf8", timeout: 45_000, maxBuffer: 32 * 1024 * 1024 });
+  const run = spawnSync(path, args, { encoding: "utf8", timeout, maxBuffer: 32 * 1024 * 1024 });
   if (run.error || run.status !== 0) throw Error("mcporter could not read the server configuration or schema");
   if (args.includes("import") && run.stdout.trim() === "No entries found.") return { entries: [] };
   try { return JSON.parse(run.stdout); }

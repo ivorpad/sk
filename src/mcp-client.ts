@@ -1,3 +1,4 @@
+import type { RunBudget } from "./task-deadline.ts";
 import { validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
@@ -39,13 +40,13 @@ async function transport(entry: ServerEntry) {
     cwd: typeof entry.cwd === "string" ? entry.cwd : undefined, env, stderr: "ignore" });
 }
 
-export async function openMcp(entry: ServerEntry) {
+export async function openMcp(entry: ServerEntry, budget?: RunBudget) {
   const [{ Client }, { CallToolResultSchema }] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"), import("@modelcontextprotocol/sdk/types.js"),
   ]);
   const client = new Client({ name: "sk", version: "1" });
   try {
-    await client.connect(await transport(entry), { timeout: 45_000 });
+    await client.connect(await transport(entry), { signal: budget?.signal, timeout: budget?.remaining() ?? 45_000 });
     const allow = [entry.allowedTools, entry.allowed_tools, entry.enabled_tools];
     const deny = [entry.blockedTools, entry.blocked_tools, entry.disabled_tools];
     if ([...allow, ...deny].some(list => list !== undefined && !Array.isArray(list))) throw Error("invalid native MCP tool filter");
@@ -53,7 +54,7 @@ export async function openMcp(entry: ServerEntry) {
     const cursors = new Set<string>();
     let cursor: string | undefined;
     do {
-      const page = await client.listTools({ cursor });
+      const page = await client.listTools({ cursor }, { signal: budget?.signal, timeout: budget?.remaining() });
       for (const tool of page.tools) {
         if (validMcpName(tool.name) && allow.every(list => !Array.isArray(list) || list.includes(tool.name))
             && deny.every(list => !Array.isArray(list) || !list.includes(tool.name))) tools.push(tool as McpTool);
@@ -66,7 +67,7 @@ export async function openMcp(entry: ServerEntry) {
       tools,
       close: () => client.close(),
       async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
-        const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args }, undefined, { signal }));
+        const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args }, undefined, { signal, timeout: budget?.remaining() }));
         if (result.isError) throw Error(result.content.find(item => item.type === "text")?.text ?? `MCP call failed: ${tool}`);
         return result.structuredContent ?? result;
       },
