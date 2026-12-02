@@ -511,6 +511,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "eval":
     process.exit(evaluate(rest));
   case "tool":
+  case "check":
   case "run":
   case "codemode": {
     const { codeMode } = await import("./codemode.ts");

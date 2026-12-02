@@ -14,12 +14,13 @@ type Invocation = {
   dir: string;
   words: string[];
   choice?: string;
+  checkOnly?: boolean;
 };
 
 export type RunBudget = { signal: AbortSignal; remaining(): number };
 const now = () => performance.timeOrigin + performance.now();
 
-export async function runWorker({ name, flow, input, confirmed, policies, dir, words, choice, expires }: Invocation & { expires: number }, signal: AbortSignal) {
+export async function runWorker({ name, flow, input, confirmed, policies, dir, words, choice, checkOnly, expires }: Invocation & { expires: number }, signal: AbortSignal) {
   const budget: RunBudget = { signal, remaining() {
     signal.throwIfAborted();
     const ms = Math.ceil(expires - now());
@@ -28,9 +29,14 @@ export async function runWorker({ name, flow, input, confirmed, policies, dir, w
   } };
   const gateways = new Map<string, Gateway>();
   try {
+    const { checkRequirements } = await import("./task-requirements.ts");
+    const checking = (requirement: string | null) => process.send?.({ requirement });
+    await checkRequirements(flow, policies, gateways, dir, budget, checking);
+    checking(null);
+    if (checkOnly) return;
     await runComposition(name, flow, input, confirmed, policies, gateways, dir, words, choice, true, undefined, budget);
   } finally {
-    await Promise.allSettled([...gateways.values()].map(g => g.native?.close()));
+    await Promise.allSettled([...gateways.values()].map(g => g.connection.close()));
   }
 }
 
@@ -73,12 +79,15 @@ export async function runWithDeadline(invocation: Invocation, timeoutMs: number)
   try {
     await new Promise<void>((done, reject) => {
       let failure: string | undefined;
+      let requirement: string | null = invocation.name;
       child.on("message", message => {
-        if (typeof message === "object" && message && "error" in message) failure = String(message.error);
+        if (typeof message !== "object" || !message) return;
+        if ("error" in message) failure = String(message.error);
+        if ("requirement" in message) requirement = typeof message.requirement === "string" ? message.requirement : null;
       });
       child.once("error", reject);
       child.once("exit", (status, reason) => {
-        if (expired || now() >= deadline) reject(Error(`task deadline exceeded (${timeoutMs} ms)`));
+        if (expired || now() >= deadline) reject(Error((requirement ? "SK_REQUIREMENT_UNVERIFIED " + requirement + ": " : "") + `task deadline exceeded (${timeoutMs} ms)`));
         else if (status !== 0) reject(Error(failure ?? `task worker exited with ${reason ?? status}`));
         else done();
       });

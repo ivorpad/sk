@@ -54,14 +54,14 @@ export function normalizedEntry(raw: Record<string, unknown>, file: string, plug
   return entry;
 }
 
-type InventoryOptions = { project?: boolean; versions?: boolean };
+type InventoryOptions = { project?: boolean; versions?: boolean; nativeOnly?: boolean };
 const inventories = new Map<string, { value: ReturnType<typeof readInventory>; watched: Map<string, string> }>();
 function stamp(file: string) {
   try { const stat = statSync(file); return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`; }
   catch { return "missing"; }
 }
 export function configurationInventory(options: InventoryOptions = {}) {
-  const key = JSON.stringify([options.project ?? false, options.versions ?? false, process.cwd(), homedir(), process.env.PATH,
+  const key = JSON.stringify([options.project ?? false, options.versions ?? false, options.nativeOnly ?? false, process.cwd(), homedir(), process.env.PATH,
     process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME, process.env.OPENCODE_CONFIG_DIR, process.env.OPENCODE_CONFIG,
     process.env.XDG_CONFIG_HOME, process.env.MCPORTER_CONFIG, process.env.SK_MANIFEST]);
   const cached = inventories.get(key);
@@ -142,7 +142,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
       path.push("servers");
     }
     const native = object(table) ? table : {};
-    if (config && mcporter.canImport && mcporter.path && Object.keys(native).length) {
+    if (!options.nativeOnly && config && mcporter.canImport && mcporter.path && Object.keys(native).length) {
       const args = kind === "mcporter"
         ? ["--config", file, "config", "list", "--source", "local", "--json"]
         : ["config", "import", kind === "claude" ? "claude-code" : kind, "--path", file, "--json"];

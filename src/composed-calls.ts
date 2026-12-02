@@ -23,7 +23,7 @@ export type Trace = (index: number, name: string, args: unknown, result: unknown
 export class StepError extends Error {
   index: number;
   constructor(index: number, name: string, cause: unknown) {
-    super("Step " + (index + 1) + " (" + name + "): " + (cause instanceof Error ? cause.message : String(cause)), { cause });
+    super("Step " + (index + 1) + " (" + name + "): " + (cause instanceof Error ? cause.message : String(cause)) + (index ? "\ncompleted steps: " + index : ""), { cause });
     this.index = index;
   }
 }

@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { contractPointer } from "./skill-frontmatter.mjs";
 import type { LibrarySkill } from "./library.ts";
 import { compositions, type Composition } from "./composition.ts";
+import { readRequirements } from "./task-requirements.ts";
 import { catalog } from "./sources.mjs";
 
 const pointer = "references/sk.json";
@@ -24,7 +25,7 @@ export function libraryTask(name: string, hasTask: boolean) {
   try {
     const file = join(skill.dir, pointer);
     if (!inside(skill.dir, file)) throw Error("contract escapes skill folder");
-    const { schemaVersion, timeoutMs, task } = JSON.parse(readFileSync(file, "utf8"));
+    const { schemaVersion, timeoutMs, task, requires } = JSON.parse(readFileSync(file, "utf8"));
     if (schemaVersion !== 1) throw Error("unsupported schemaVersion");
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw Error("invalid timeoutMs");
     const flow = compositions([{ file, name: "directory", value: { workflows: { [name]: task } } }]).get(name)!;
@@ -35,6 +36,7 @@ export function libraryTask(name: string, hasTask: boolean) {
       if (isAbsolute(module) || !inside(skill.dir, path) || !statSync(path).isFile())
         throw Error(`invalid skill script: ${module}`);
     }
+    flow.requires = readRequirements(requires);
     flow.skillRoot = skill.dir;
     return { flow, timeoutMs };
   } catch (error) {

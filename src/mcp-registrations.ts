@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { hasPorter, taskSources, taskRegistrations } from "./codemode-config.mjs";
+import { configurationInventory, hasPorter, taskSources, taskRegistrations } from "./codemode-config.mjs";
 import { appliedRegistrations } from "./codemode-apply.mjs";
 import type { CodePolicy } from "./manifest-layers.ts";
 import type { ServerEntry } from "./mcp-client.ts";
@@ -57,7 +57,7 @@ export const allowed = (policy: CodePolicy | undefined, tool: string) =>
   !policy?.deny.includes(tool) && (!policy?.allow || policy.allow.includes(tool));
 
 // Resolve an exact reference again at run time, keeping transport details in the source config.
-export function toolResolver(policies: Map<string, CodePolicy>) {
+export function toolResolver(policies: Map<string, CodePolicy>, localBindings = false) {
   const withPorter = hasPorter();
   const configs = new Map<string, Map<string, Registration>>();
   function from(scope: string) {
@@ -68,7 +68,19 @@ export function toolResolver(policies: Map<string, CodePolicy>) {
     const { source, server, tool } = toolReference(ref);
     const pin = source === "all" ? policies.get(server)?.npm : undefined;
     if (pin) return { entry: npmEntry(pin), native: true, reference: ref, policy: policies.get(server) };
-    const matches = (source === "all" ? taskSources() : [source]).flatMap((s) => {
+    let matches: {row: Registration; ref: string}[];
+    if (localBindings) {
+      const inventory = configurationInventory({ project: true, nativeOnly: true });
+      const rows = inventory.registrations.filter(row => row.name === server &&
+        (source === "all" || row.source === source || row.profile === source));
+      const managed = new Set(rows.filter(row => row.scope === "managed").map(row => row.source));
+      const active: Registration[] = rows.filter(row => row.scope === "managed" || !managed.has(row.source));
+      for (const archived of appliedRegistrations(source).values()) {
+        if (archived.name === server && !active.some(row => row.source === archived.source)) active.push(archived);
+      }
+      matches = active.map(row => ({ row, ref: row.profile + ":" + server + "." + tool }));
+      if (!matches.length && inventory.warnings.length) throw Error("could not verify MCP registration " + server);
+    } else matches = (source === "all" ? taskSources() : [source]).flatMap((s) => {
       const row = from(s).get(server);
       return row ? [{ row, ref: s + ":" + server + "." + tool }] : [];
     });

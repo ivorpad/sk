@@ -23,6 +23,7 @@ export type Composition = {
   steps: Step[];
   file: string;
   skillRoot?: string;
+  requires?: import("./task-requirements.ts").Requirements;
   description?: string;
   picker?: string | false;
 };
@@ -242,7 +243,7 @@ export async function executeComposition(
     return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin, budget), words, trace);
   }
   const methods: McpTool[] = [];
-  const lines = ["async (input) => { let value = input; const results = [];"];
+  const lines = ["async (input) => { let value = input; const results = []; try {"];
   const handlers = new Map<string, (value: unknown) => unknown>();
   for (const [i, s] of flow.steps.entries()) {
     const key = "step" + (i + 1);
@@ -296,7 +297,7 @@ export async function executeComposition(
     }
     lines.push("results.push(value);");
   }
-  lines.push("return value; }");
+  lines.push('return value; } catch (error) { if (results.length) throw Error(error.message + "\\ncompleted steps: " + results.length); throw error; } }');
   const { runIsolate } = await import("./codemode-runtime.ts");
   const { result } = await runIsolate(
     lines.join("\n"),

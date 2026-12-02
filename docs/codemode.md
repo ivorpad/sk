@@ -96,3 +96,13 @@ metadata:
 The JSON file contains `schemaVersion: 1`, a positive integer `timeoutMs` and a `task` object with the same fields as a manifest workflow. Export sets the deadline to 30000 ms and requires a new destination folder. Script paths are relative to the skill folder. Script imports must also resolve inside it. CLI steps receive argv directly and run in the directory where you invoked sk. Skills without the pointer still load with `sk use`.
 
 The skill deadline covers worker startup, tool discovery and all steps together. At expiry sk cancels pending host calls. On POSIX it kills the worker's process group, including child commands and descendants that stay in the group. A descendant that creates its own session can outlive that group. On Windows sk requests process-tree termination with `taskkill /T /F`. A remote service may already have applied a request when cancellation arrives.
+
+Add an optional `requires` field to the skill contract to check tools and minimum CLI versions before the first step.
+
+```json
+{"requires":{"mcp":{"directory":{"tools":["lookup"]}},"cli":{"node":{"version":">=24.0.0"}}}}
+```
+
+`sk check report` prints `ready` after verification. Both check and run resolve tools against the caller's registrations and policy. A missing tool, executable or credential produces `SK_REQUIREMENT_MISSING`. A failed connection or ambiguous registration produces `SK_REQUIREMENT_UNVERIFIED`. Version checks invoke the executable with `--version`.
+
+For a Streamable HTTP registration with OAuth protected-resource metadata, use `sk codemode login directory`. The client registers with the issuer and opens its authorization URL with `$BROWSER`, or prints the URL when that variable is unset. The authorization code returns to a loopback listener. Tokens are stored under the registration name and URL in the private state file `credentials.json`. A 401 triggers one refresh attempt per connection. Use `sk codemode logout directory` to remove that entry. After a successful login sk remembers the native adapter for that server name, including after logout or a URL change. Set `SK_MCP_ADAPTER=native` or `SK_MCP_ADAPTER=mcporter` to select an adapter explicitly.

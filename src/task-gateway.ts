@@ -7,6 +7,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -17,13 +18,20 @@ import { appendUsage } from "./telemetry.mjs";
 import { validMcpName as valid, type CodePolicy } from "./manifest-layers.ts";
 import { porter, porterPath } from "./codemode-config.mjs";
 
-import type { openMcp, ServerEntry } from "./mcp-client.ts";
+import { checkLargeToolOutput, checkToolOutput } from "./mcp-output.ts";
+import { registrationHeaders, type ServerEntry } from "./mcp-client.ts";
 import { allowed } from "./mcp-registrations.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
 export type Entry = ServerEntry;
+type Connection = {
+  auth: "native" | "unverified";
+  listTools(): McpTool[];
+  call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
+  close(): Promise<void>;
+};
 export type Gateway = {
-  native?: Awaited<ReturnType<typeof openMcp>>;
+  connection: Connection;
   dir: string;
   server: string;
   entry: Entry;
@@ -93,7 +101,7 @@ export function confirmation(server: string, tool: McpTool, entry: Entry) {
 function saveConfig(file: string, server: string, entry: Entry) {
   writeFileSync(file, JSON.stringify({ imports: [], mcpServers: { [server]: entry } }), { mode: 0o600, flag: "wx" });
 }
-export async function callTool({ native, dir, server, entry, policy, tools, confirmed, multi, budget }: Gateway, tool: string, args: unknown, signal?: AbortSignal) {
+export async function callTool({ connection, server, entry, policy, tools, confirmed, multi }: Gateway, tool: string, args: unknown, signal?: AbortSignal) {
   const ts = new Date().toISOString(),
     start = performance.now();
   let exit = 2,
@@ -105,52 +113,13 @@ export async function callTool({ native, dir, server, entry, policy, tools, conf
     const qualified = `${server}.${tool}`;
     if (confirmation(server, schema, entry) && !confirmed.has(qualified) && (multi || !confirmed.has(tool)))
       throw Error(`confirm ${server}.${tool} with the user, then pass --confirm ${multi ? qualified : tool}`);
-    if (native) {
-      const result = await native.call(tool, args as Record<string, unknown>, signal);
-      const file = outputFile();
-      writeFileSync(file, JSON.stringify(result) + "\n", { mode: 0o600, flag: "wx" });
-      bytes = statSync(file).size;
-      exit = 0;
-      return file;
-    }
-    const config = join(dir, randomUUID() + ".json");
-    const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest } = entry;
-    // The listed schema has already passed native restrictions. Pin the transport
-    // to the exact name as mcporter otherwise tries to correct misspellings.
-    saveConfig(config, server, { ...rest, allowedTools: [tool] });
-    const file = outputFile(),
-      fd = openSync(file, "wx", 0o600);
-    let r, discard = false;
-    try {
-      const argv = ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args), "--output", "json", "--no-oauth"];
-      if (signal) {
-        r = await new Promise<{ status: number | null; stderr: string; error?: Error }>((done, reject) => {
-          const child = spawn(porterPath(), argv, { stdio: ["ignore", fd, "pipe"], signal, timeout: budget?.remaining() ?? 45_000 });
-          let stderr = "";
-          child.stderr!.setEncoding("utf8").on("data", chunk => {
-            if (stderr.length < 500) stderr += chunk.slice(0, 500 - stderr.length);
-          });
-          child.once("error", reject);
-          child.once("close", status => done({ status, stderr }));
-        });
-      } else {
-        r = spawnSync(porterPath(), argv, { stdio: ["ignore", fd, "pipe"], timeout: 45_000, maxBuffer: 1024 * 1024 });
-      }
-    } catch (error) {
-      discard = true;
-      throw error;
-    } finally {
-      closeSync(fd);
-      if (discard) rmSync(file, { force: true });
-      rmSync(config, { force: true });
-    }
+    const file = await connection.call(tool, args as Record<string, unknown>, signal);
     bytes = statSync(file).size;
-    exit = r.status ?? 1;
-    if (exit !== 0)
-      throw Error(
-        `${server}.${tool} failed (${file}): ${summary(file) || String(r.stderr ?? r.error?.message ?? "").slice(0, 500)}`,
-      );
+    exit = 0;
     return file;
+  } catch (error) {
+    if (error instanceof PorterError) { exit = error.status; bytes = error.bytes; }
+    throw error;
   } finally {
     appendUsage({
       ts,
@@ -164,6 +133,71 @@ export async function callTool({ native, dir, server, entry, policy, tools, conf
     });
   }
 }
+class PorterError extends Error {
+  status: number;
+  bytes: number;
+  constructor(message: string, status: number, bytes: number) {
+    super(message);
+    this.status = status;
+    this.bytes = bytes;
+  }
+}
+async function porterCall(dir: string, server: string, entry: Entry, tool: string, args: unknown, secrets: Set<string>, signal?: AbortSignal, budget?: RunBudget) {
+  const config = join(dir, randomUUID() + ".json");
+  const { allowedTools, allowed_tools, blockedTools, blocked_tools, ...rest } = entry;
+  // The listed schema has already passed native restrictions. Pin the transport
+  // to the exact name as mcporter otherwise tries to correct misspellings.
+  saveConfig(config, server, { ...rest, allowedTools: [tool] });
+  const file = outputFile();
+  const staged = secrets.size ? join(dir, randomUUID() + ".result") : file;
+  const fd = openSync(staged, "wx", 0o600);
+  let r, discard = false;
+  try {
+    const argv = ["--config", config, "call", `${server}.${tool}`, "--args", JSON.stringify(args), "--output", "json", "--no-oauth"];
+    if (signal) {
+      r = await new Promise<{ status: number | null; stderr: string; error?: Error }>((done, reject) => {
+        const child = spawn(porterPath(), argv, { stdio: ["ignore", fd, "pipe"], signal, timeout: budget?.remaining() ?? 45_000 });
+        let stderr = "";
+        child.stderr!.setEncoding("utf8").on("data", chunk => {
+          if (stderr.length < 1024 * 1024) stderr += chunk.slice(0, 1024 * 1024 - stderr.length);
+        });
+        child.once("error", reject);
+        child.once("close", status => done({ status, stderr }));
+      });
+    } else {
+      r = spawnSync(porterPath(), argv, { stdio: ["ignore", fd, "pipe"], timeout: 45_000, maxBuffer: 1024 * 1024 });
+    }
+  } catch (error) {
+    discard = true;
+    throw error;
+  } finally {
+    closeSync(fd);
+    if (discard) rmSync(staged, { force: true });
+    rmSync(config, { force: true });
+  }
+
+  const exit = r.status ?? 1;
+  const bytes = statSync(staged).size;
+  // Large successful results stay on disk. The isolate applies the same 16 MiB limit.
+  const body = bytes <= 16 * 1024 * 1024 ? readFileSync(staged, "utf8") : undefined;
+  let result;
+  if (body) { try { result = JSON.parse(body); } catch {} }
+  if (secrets.size) {
+    try {
+      if (body === undefined) await checkLargeToolOutput(staged, secrets);
+      else checkToolOutput(result ?? body, secrets);
+      checkToolOutput(String(r.stderr ?? ""), secrets);
+      renameSync(staged, file);
+    } finally { rmSync(staged, { force: true }); }
+  }
+  if (result?.isError === true) {
+    const blocks = Array.isArray(result.content) ? result.content.filter((v: {type?: string}) => v?.type === "text") : [];
+    throw new PorterError(blocks.map((v: {text: string}) => v.text).join("\n") || `MCP call failed: ${tool}`, exit || 1, bytes);
+  }
+  if (exit !== 0)
+    throw new PorterError(`${server}.${tool} failed (${file}): ${body || r.stderr || r.error?.message || ""}`, exit, bytes);
+  return file;
+}
 export async function gateway(
   dir: string,
   server: string,
@@ -176,17 +210,48 @@ export async function gateway(
   budget?: RunBudget,
 ): Promise<Gateway> {
   if (!entry) throw Error(`unknown MCP server ${server}`);
-  const native = nativeTransport ? await (await import("./mcp-client.ts")).openMcp(entry, budget) : undefined;
-  let tools: McpTool[];
-  if (native) tools = native.tools;
-  else {
-    const config = join(dir, randomUUID() + ".json");
-    saveConfig(config, server, entry);
-    tools = descriptor(config, server, budget);
+  const forced = process.env.SK_MCP_ADAPTER;
+  if (forced && !["native", "mcporter"].includes(forced)) throw Error("invalid SK_MCP_ADAPTER");
+  let connection: Connection;
+  let nativeSelected = forced ? forced === "native" : nativeTransport;
+  if (!forced && !nativeSelected && (entry.url || entry.baseUrl)) {
+    const { usesNativeOAuth } = await import("./mcp-oauth.ts");
+    nativeSelected = entry.auth === "oauth" || entry.oauth === true || usesNativeOAuth(server);
+  }
+  if (nativeSelected) {
+    const native = await (await import("./mcp-client.ts")).openMcp(entry, server, budget);
+    connection = { auth: "native", listTools: () => native.tools, close: native.close,
+      async call(tool, args, signal) {
+        const result = await native.call(tool, args, signal);
+        const file = outputFile();
+        writeFileSync(file, JSON.stringify(result) + "\n", { mode: 0o600, flag: "wx" });
+        return file;
+      },
+    };
+  } else {
+    const secrets = new Set<string>();
+    if (entry.url || entry.baseUrl) registrationHeaders(entry, secrets);
+    connection = { auth: "unverified", async close() {},
+      listTools() {
+        const config = join(dir, randomUUID() + ".json");
+        saveConfig(config, server, entry);
+        try { return descriptor(config, server, budget); }
+        finally { rmSync(config, { force: true }); }
+      },
+      call: (tool, args, signal) => porterCall(dir, server, entry, tool, args, secrets, signal, budget),
+    };
+  }
+  let tools = connection.listTools();
+  for (const key of ["enabled_tools", "allowed_tools", "allowedTools", "disabled_tools", "blocked_tools", "blockedTools"]) {
+    const list = entry[key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) { await connection.close(); throw Error("invalid MCP tool filter"); }
+    const include = key.startsWith("allowed") || key.startsWith("enabled");
+    tools = tools.filter(t => include === list.includes(t.name));
   }
   const selected = policy?.npm && !policy.allow ? selectedTools ?? new Set(Array.from(policy.workflows?.values() ?? [], w => w.tool)) : undefined;
   tools = tools.filter(tool => allowed(policy, tool.name) && (!selected || selected.has(tool.name)));
-  return { dir, server, entry, policy, tools, confirmed, multi, native, budget };
+  return { dir, server, entry, policy, tools, confirmed, multi, connection, budget };
 }
 
 export async function toolResult(ctx: Gateway, tool: string, value: unknown, signal?: AbortSignal, temporary = !!signal) {

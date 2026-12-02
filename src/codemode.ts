@@ -77,6 +77,26 @@ export async function codeMode(command: string, args: string[]) {
   const start = Date.now();
   try {
     const policies = codePolicies();
+    if (command === "check") {
+      if (args.length !== 1) throw Error("usage: sk check <skill>");
+      const name = args[0];
+      const skill = libraryTask(name, compositions().has(name) || [...policies.values()].some(p => p.workflows?.has(name)));
+      if (!skill) throw Error("unknown skill " + name);
+      mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+      dir = mkdtempSync(join(stateDir(), "cm-"));
+      await runWithDeadline({ name, flow: skill.flow, confirmed: new Set(), policies, dir, words: [], input: undefined, checkOnly: true }, skill.timeoutMs);
+      console.log("ready");
+      return 0;
+    }
+    if (command === "codemode" && ["login", "logout"].includes(args[0])) {
+      const [action, server] = args;
+      if (args.length !== 2 || !valid(server)) throw Error("usage: sk codemode " + action + " <server>");
+      const { entry } = toolResolver(policies, true)(server + ".login");
+      const { registrationUrl } = await import("./mcp-client.ts");
+      const { oauthCommand } = await import("./mcp-oauth.ts");
+      await oauthCommand(action, server, registrationUrl(entry));
+      return 0;
+    }
     if (command === "codemode" && ["add", "update", "remove", "clean"].includes(args[0])) {
       const { author } = await import("./codemode-author.ts");
       return await author(
@@ -89,7 +109,7 @@ export async function codeMode(command: string, args: string[]) {
           try {
             return g.tools;
           } finally {
-            await g.native?.close();
+            await g.connection.close();
           }
         },
         async (name, flow, input, confirmed, trialPolicies, displayResult, trace) => {
@@ -99,7 +119,7 @@ export async function codeMode(command: string, args: string[]) {
           try {
             return await runComposition(name, flow, input, confirmed, trialPolicies, connections, dir, undefined, undefined, displayResult, trace);
           } finally {
-            await Promise.allSettled([...connections.values()].map((g) => g.native?.close()));
+            await Promise.allSettled([...connections.values()].map((g) => g.connection.close()));
           }
         },
         async (ref, lookupPolicies) => {
@@ -347,7 +367,7 @@ export async function codeMode(command: string, args: string[]) {
         bytes: 0,
         durationMs: Date.now() - start,
       });
-    await Promise.allSettled([...gateways.values()].map((gateway) => gateway.native?.close()));
+    await Promise.allSettled([...gateways.values()].map((gateway) => gateway.connection.close()));
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }

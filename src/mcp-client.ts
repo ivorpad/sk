@@ -1,3 +1,4 @@
+import { checkToolOutput } from "./mcp-output.ts";
 import type { RunBudget } from "./task-deadline.ts";
 import { validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
@@ -18,16 +19,34 @@ function strings(value: unknown) {
   return Object.fromEntries(Object.entries(value).map(([key, text]) => [key, environment(text)]));
 }
 
-async function transport(entry: ServerEntry) {
+export function registrationUrl(entry: ServerEntry) {
+  const value = entry.baseUrl ?? entry.url;
+  if (!value) throw Error("expected an HTTP MCP registration");
+  return new URL(environment(value));
+}
+
+export function registrationHeaders(entry: ServerEntry, secrets: Set<string>) {
+  const headers = strings(entry.http_headers ?? entry.headers);
+  for (const [key, variable] of Object.entries(entry.env_http_headers ?? {})) headers[key] = environment("${" + variable + "}");
+  if (entry.bearer_token_env_var) headers.Authorization = "Bearer " + environment("${" + entry.bearer_token_env_var + "}");
+  for (const [name, value] of Object.entries(headers)) {
+    if (/^(?:authorization|proxy-authorization|cookie|(?:.*[-_])?(?:token|api[-_]?key|secret))$/i.test(name) && value)
+      secrets.add(value.replace(/^(?:Bearer|Basic) /i, ""));
+  }
+  return headers;
+}
+
+async function transport(entry: ServerEntry, server: string, secrets: Set<string>, budget?: RunBudget) {
   const url = entry.baseUrl ?? entry.url;
-  if (entry.auth || entry.oauth || entry.type === "sse" || entry.transport === "sse")
+  if ((entry.auth && entry.auth !== "oauth") || (entry.oauth && entry.oauth !== true) || entry.type === "sse" || entry.transport === "sse")
     throw Error("this MCP transport needs mcporter or a configured HTTP bearer token");
   if (url) {
-    const headers = strings(entry.http_headers ?? entry.headers);
-    for (const [key, variable] of Object.entries(entry.env_http_headers ?? {})) headers[key] = environment("${" + variable + "}");
-    if (entry.bearer_token_env_var) headers.Authorization = "Bearer " + environment("${" + entry.bearer_token_env_var + "}");
+    const headers = registrationHeaders(entry, secrets);
     const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-    return new StreamableHTTPClientTransport(new URL(environment(url)), { requestInit: { headers } });
+    const endpoint = registrationUrl(entry);
+    const { endpointFetch } = await import("./mcp-oauth.ts");
+    return new StreamableHTTPClientTransport(endpoint, { requestInit: { headers },
+      fetch: endpointFetch(server, endpoint, new Headers(headers).has("authorization"), budget?.signal, secrets) });
   }
   if (typeof entry.command !== "string" || (entry.args !== undefined && !Array.isArray(entry.args)))
     throw Error("expected an MCP command with argv or a Streamable HTTP URL");
@@ -40,24 +59,21 @@ async function transport(entry: ServerEntry) {
     cwd: typeof entry.cwd === "string" ? entry.cwd : undefined, env, stderr: "ignore" });
 }
 
-export async function openMcp(entry: ServerEntry, budget?: RunBudget) {
+export async function openMcp(entry: ServerEntry, server: string, budget?: RunBudget) {
   const [{ Client }, { CallToolResultSchema }] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"), import("@modelcontextprotocol/sdk/types.js"),
   ]);
   const client = new Client({ name: "sk", version: "1" });
+  const secrets = new Set<string>();
   try {
-    await client.connect(await transport(entry), { signal: budget?.signal, timeout: budget?.remaining() ?? 45_000 });
-    const allow = [entry.allowedTools, entry.allowed_tools, entry.enabled_tools];
-    const deny = [entry.blockedTools, entry.blocked_tools, entry.disabled_tools];
-    if ([...allow, ...deny].some(list => list !== undefined && !Array.isArray(list))) throw Error("invalid native MCP tool filter");
+    await client.connect(await transport(entry, server, secrets, budget), { signal: budget?.signal, timeout: budget?.remaining() ?? 45_000 });
     const tools: McpTool[] = [];
     const cursors = new Set<string>();
     let cursor: string | undefined;
     do {
       const page = await client.listTools({ cursor }, { signal: budget?.signal, timeout: budget?.remaining() });
       for (const tool of page.tools) {
-        if (validMcpName(tool.name) && allow.every(list => !Array.isArray(list) || list.includes(tool.name))
-            && deny.every(list => !Array.isArray(list) || !list.includes(tool.name))) tools.push(tool as McpTool);
+        if (validMcpName(tool.name)) tools.push(tool as McpTool);
       }
       cursor = page.nextCursor;
       if (cursor && cursors.has(cursor)) throw Error("MCP server repeated a tools/list cursor");
@@ -68,7 +84,8 @@ export async function openMcp(entry: ServerEntry, budget?: RunBudget) {
       close: () => client.close(),
       async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
         const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args }, undefined, { signal, timeout: budget?.remaining() }));
-        if (result.isError) throw Error(result.content.find(item => item.type === "text")?.text ?? `MCP call failed: ${tool}`);
+        checkToolOutput(result, secrets);
+        if (result.isError) throw Error(result.content.filter(item => item.type === "text").map(item => item.text).join("\n") || `MCP call failed: ${tool}`);
         return result.structuredContent ?? result;
       },
     };
