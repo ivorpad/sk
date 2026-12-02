@@ -32,8 +32,9 @@ From a checkout instead: `git clone https://github.com/ivorpad/sk && cd sk && np
 | OpenCode | `plugins/sk-telemetry.js`, and one command per library skill in `commands/` |
 | Cursor | hooks in `hooks.json`, and one entry per library skill in `skills/sk-library` |
 | `setup adopt` only | each skill already in an agent's folder moved into the library, with a backup |
+| Beside edited files | backups named `*.sk-setup-*.bak`, `<hooks file>.bak-sk` and `config.toml.bak-sk-menu`, removed by uninstall |
 
-The hooks log which skills and tools each session used to `usage.jsonl` in `~/.local/state/sk`, and send nothing over the network unless you name an endpoint ([usage records](https://github.com/ivorpad/sk/blob/main/docs/usage.md)). Setup keeps each file's previous content in its receipt, `~/.local/state/sk/setup.json`, so uninstall can put it back. In Codex, open `/hooks` once and trust sk's entries. In Cursor, trust the workspace.
+The hooks keep the menus current (each session start runs `sk sync --hook`), clean up skill copies sk made for a session, and log which skills and tools each session used to `usage.jsonl` in `~/.local/state/sk`, and send nothing over the network unless you name an endpoint ([usage records](https://github.com/ivorpad/sk/blob/main/docs/usage.md)). Setup keeps each file's previous content in its receipt, `~/.local/state/sk/setup.json`, so uninstall can put it back. In Codex, open `/hooks` once and trust sk's entries. In Cursor, trust the workspace.
 
 ## Your first pick
 
@@ -41,7 +42,14 @@ Put a skill in the library, then sync:
 
 ```sh
 mkdir -p ~/.skills/security/vault     # or copy in a skill folder you already have
-$EDITOR ~/.skills/security/vault/SKILL.md
+cat > ~/.skills/security/vault/SKILL.md <<'EOF'
+---
+name: vault
+description: Reads and rotates secrets. Use when the user asks for an API key or to rotate one.
+---
+
+Steps for the agent go here.
+EOF
 sk sync
 ```
 
@@ -72,7 +80,7 @@ In Codex, `$sk find pdf`. Saying "use the pdf skill" or "is there a skill for X"
 
 ## When something doesn't work
 
-Run `sk doctor skill <name>` first. It checks each agent's menu for that skill, says when a hook last saw a session, and exits 1 only for a failure.
+Run `sk doctor skill <name>` first. It starts each agent briefly to read its menu (`claude -p`, `codex app-server`, `opencode serve`), checks that skill is there, says when a hook last saw a session, and exits 1 only for a failure.
 
 - **The skill isn't in the menu.** Start a new session: the menus are read at start. Run `sk sync` by hand. It names every skill it left out and why, including a `SKILL.md` that sits too deep (deeper than `<category>/<skill>` outside a plugin bundle).
 - **Claude Code asks to run `sk` commands on the first pick.** A pick loads the skill through `sk skill show`, `sk link` and `sk unlink`, which your permission mode may ask about. Allow them, or allow `Bash(sk:*)`.

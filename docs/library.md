@@ -64,7 +64,7 @@ The first source is the team's. Later ones, a personal repository or a plain fol
 
 - A source can carry `sk.json` at its root, `{ "skills": { "deploy": { "tier": "always-on" } } }`: the skills everyone using that source gets, without listing them. Your manifest adds to those and can't remove them.
 - A name two sources both have is never picked for you. sync stops and asks for `sk add <name> --from <source>`. A skill the team lists can't be replaced by one of yours with the same name, and sync says when yours is being left out for that reason.
-- Imports go to a writable directory source outside Git. With only a team repository configured, sk adds a personal source at `$SKILLS_HOME` or `~/.skills`.
+- Imports go to a directory source, a folder of yours rather than one sk checks out from a repository. With only a team repository configured, sk adds a personal source at `$SKILLS_HOME` or `~/.skills`.
 - With no sources, the one layer is the folder `SKILLS_HOME` points at, as it stands.
 
 ## Versions
@@ -104,6 +104,7 @@ With a manifest you wrote by hand, sync writes only its own symlinks, in each ag
 - A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
 - A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
 - With `"menu"`, the `sk` entry of each Claude profile's `mcpServers` (through `claude mcp`), OpenCode's commands folder, Codex's `plugins/cache/sk` and Cursor's `skills/sk-library` (all in [the library in every agent's own menu](menus.md)), and one table per group in Codex's `config.toml`.
+- With Code Mode tasks, each task's command in Claude Code (`commands/<name>`), OpenCode, Codex and Cursor ([Code Mode](codemode.md)).
 - Dangling links that aren't sk's stay unless you run `sk sync --prune`, which prints where each pointed. `"keep": ["name"]` protects one even then.
 - A link of sk's that you repointed is yours from then on.
 

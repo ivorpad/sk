@@ -44,7 +44,7 @@ To change the saved command to `/orly search <question>`, reopen `sk codemode ad
 
 ## Save a server's tools for individual use
 
-This repository includes a local `tickets` MCP server. From the repository root, run `sk codemode add ticket-tools`. Choose **Add an MCP tool collection…**, then **mcporter:tickets**. Press Space on `lookup` and Enter to save. For a larger collection, toggle the tools you want or press Space on **Select All**. [Local server configuration](../config/mcporter.json)
+The sk repository includes a local `tickets` MCP server (`git clone https://github.com/ivorpad/sk`). From the root of that clone, run `sk codemode add ticket-tools`. Choose **Add an MCP tool collection…**, then **mcporter:tickets**. Press Space on `lookup` and Enter to save. For a larger collection, toggle the tools you want or press Space on **Select All**. [Local server configuration](../config/mcporter.json)
 
 ```sh
 sk run ticket-tools lookup T-17
@@ -182,7 +182,7 @@ sk codemode update browser
 
 A bare package name opens a version picker with the exact `latest` release highlighted. An exact pin goes straight to the tools shipped by that version. sk saves the executable, launch arguments and selected names, installs the package under its data directory and reuses one stdio connection during the task. Setup or the first run restores a missing pin. An explicit update shows the available tools and detects removed methods or changed input schemas. Newly shipped tools require selection.
 
-mcporter is optional. The SDK handles stdio and Streamable HTTP. More examples, including how to run Chrome with its own CLI or with mcporter, are in the [MCP example guide](../examples/codemode/README.md). The [local QA notes](internal/local-qa.md#measure-task-context) record what each harness exposed before invocation.
+mcporter is optional. The SDK handles stdio and Streamable HTTP. More examples, including how to run Chrome with its own CLI or with mcporter, are in the [MCP example guide](../examples/codemode/README.md). Measured on macOS before a task was invoked: Claude Code's and OpenCode's first model requests were the same with and without it, Codex's skill inventory listed it, and Cursor's input token count did not change.
 
 With the Code Mode dependencies installed, `sk tool list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
 

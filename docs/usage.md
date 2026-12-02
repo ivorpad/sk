@@ -2,7 +2,7 @@
 
 `sk setup` installs the hooks in every profile it sets up. With a manifest you wrote by hand, `sk init --hooks` does the same for the Claude Code, Codex, Cursor and OpenCode profiles on this machine. It merges entries into each existing hooks file and writes an event subscriber into OpenCode's `plugins` folder. Open `/hooks` in Codex to review the commands. Cursor also needs a trusted workspace. Restart existing sessions to pick up the configuration.
 
-The four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` (see the paths table above), or send them to an OTLP endpoint instead when the manifest names one ([below](#send-usage-to-phoenix-instead-of-a-local-log)). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
+The four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` ([where sk keeps things](library.md#where-sk-keeps-things)), or send them to an OTLP endpoint instead when the manifest names one ([below](#send-usage-to-phoenix-instead-of-a-local-log)). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
 
 | Event | Recorded fields |
 |---|---|
@@ -50,4 +50,4 @@ Each hook starts a detached `sk telemetry send` and returns, so a slow or unreac
 
 A record holds timestamps, harness and model, the working directory and its project (the git repository's folder name), skill version and library-relative path, tool names, classified file activity, outcomes, durations and any available token and cost counters. Prompts, command arguments, tool results and file contents are never recorded.
 
-This release candidate was exercised on macOS. Native Windows hook execution, PowerShell quoting, picker integration and uninstall restoration are unverified. Windows has no shared-service installer.
+Native Windows hook execution, PowerShell quoting, picker integration and uninstall restoration are unverified. Windows has no shared-service installer.
