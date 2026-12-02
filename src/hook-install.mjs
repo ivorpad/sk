@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { cliPath, scriptAsset } from "./distribution.ts";
+import { cliPath, nodePath, scriptAsset } from "./distribution.ts";
 import { agentHomes, agentTargets, manifestPath, stateDir } from "./paths.ts";
 
 const hash = (s) => createHash("sha256").update(s).digest("hex");
@@ -40,10 +40,10 @@ function executable() {
   for (const dir of (process.env.PATH || "").split(delimiter)) {
     try {
       const bin = join(dir, "sk");
-      if (realpathSync(bin) === self) return [process.execPath, bin];
+      if (realpathSync(bin) === self) return [nodePath(), bin];
     } catch {}
   }
-  return [process.execPath, self];
+  return [nodePath(), self];
 }
 
 const quote = (s) =>

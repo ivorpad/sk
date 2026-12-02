@@ -269,7 +269,7 @@ test("shared Codex config retains the original snapshot until the final profile 
   writeSkill(fixture.home, ".skills/pdf", "pdf", "CODEX_SHARED_SKILL");
   run(fixture, ["setup", "--agent", "codex@default,codex@work", "--empty"]);
   run(fixture, ["uninstall", "--profile", "default"]);
-  assert.match(readFileSync(join(fixture.home, ".codex-work/config.toml"), "utf8"), /\[plugins\."pdf@sk"\]/);
+  assert.match(readFileSync(join(fixture.home, ".codex-work/config.toml"), "utf8"), /\[plugins\."skills@sk"\]/);
   run(fixture, ["uninstall"]);
   assert.equal(readFileSync(join(fixture.home, ".codex/config.toml"), "utf8"), original);
 });

@@ -36,6 +36,8 @@ function world() {
   writeFileSync(join(lib, "eng", "pack", ".claude-plugin", "plugin.json"), "{}");
   add("eng/pack/skills/mode", '---\nname: "pack:mode"\ndescription: A mode. Use when asked.\n---\n# Mode\n');
   mkdirSync(join(home, ".config", "sk"), { recursive: true });
+  // The four agents are installed: "menu": true writes only for the agents a machine has.
+  for (const dir of [".claude", ".codex", ".cursor", ".config/opencode"]) mkdirSync(join(home, dir), { recursive: true });
   const claude = join(root, "claude");
   writeFileSync(claude, `#!${process.execPath}\n${CLAUDE_STUB}\n`, { mode: 0o755 });
   const w = {
@@ -66,8 +68,8 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   assert.match(dry.stdout, /would add \[plugins\."security@sk"\] to .*config\.toml\n/);
   assert.match(dry.stdout, /would add sk's MCP server in .*\.claude\.json \(claude mcp add-json\)/);
   assert.match(dry.stdout, /would update OpenCode library commands: 5 written, 0 removed/);
-  assert.equal(existsSync(join(w.home, ".codex")), false);
-  assert.equal(existsSync(join(w.home, ".cursor")), false);
+  assert.equal(existsSync(w.codex), false);
+  assert.equal(existsSync(join(w.home, ".cursor", "skills")), false);
   assert.equal(existsSync(w.commands), false);
   assert.equal(existsSync(w.opencode), false);
 
@@ -333,7 +335,7 @@ test("what menu asks for is checked before anything is written, and a folder syn
     const run = w.sk("sync");
     assert.equal(run.status, 2);
     assert.match(run.stderr, said);
-    assert.equal(existsSync(join(w.home, ".cursor")), false);
+    assert.equal(existsSync(join(w.home, ".cursor", "skills")), false);
   }
   // "agents" narrows what true means.
   w.write({ menu: true, agents: ["claude", "cursor"] });
@@ -673,4 +675,29 @@ test("sk's server: a name is the first skill's, installed or not, and a pick of 
   const [list, got] = run.stdout.trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(list.result.prompts.some((p: { name: string }) => p.name === "security:vault"), false);
   assert.match(got.result.messages[0].content.text, /link /);
+});
+
+test("loose skills share one Codex plugin, a lib group gets its own, and an agent this machine lacks gets nothing", () => {
+  const w = world();
+  for (const [dir, name] of [["loose-one", "loose-one"], ["loose-two", "loose-two"], ["lib/libskill", "libskill"]]) {
+    mkdirSync(join(w.lib, dir), { recursive: true });
+    writeFileSync(join(w.lib, dir, "SKILL.md"), `---\nname: ${name}\ndescription: A ${name}. Use when asked.\n---\n\nBody.\n`);
+  }
+  rmSync(join(w.home, ".cursor"), { recursive: true });
+  w.write({ menu: true });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const plugins = readdirSync(w.codex).sort();
+  assert.ok(plugins.includes("skills") && plugins.includes("sk-lib") && !plugins.includes("lib") && !plugins.includes("loose-one"), plugins.join(","));
+  assert.deepEqual(readdirSync(join(w.codex, "skills", "local", "skills")).sort(), ["loose-one", "loose-two"]);
+  assert.doesNotMatch(run.stdout, /left out of Codex's menu/);
+  // No Cursor home, no Cursor menu: "menu": true is the agents this machine has.
+  assert.equal(existsSync(join(w.home, ".cursor")), false);
+  // config.toml did not exist, so there is no "file as it was" to keep, now or on a later sync.
+  writeFileSync(join(w.lib, "loose-one", "extra.md"), "x\n");
+  mkdirSync(join(w.lib, "fresh", "new"), { recursive: true });
+  writeFileSync(join(w.lib, "fresh", "new", "SKILL.md"), "---\nname: new\ndescription: New. Use when asked.\n---\n\nBody.\n");
+  assert.equal(w.sk("sync").status, 0);
+  assert.match(readFileSync(join(w.home, ".codex", "config.toml"), "utf8"), /\[plugins\."fresh@sk"\]/);
+  assert.equal(existsSync(join(w.home, ".codex", "config.toml.bak-sk-menu")), false);
 });

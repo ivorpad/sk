@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { cliPath } from "./distribution.ts";
+import { cliPath, nodePath } from "./distribution.ts";
 import { manifestPath, stateDir } from "./paths.ts";
 import { library } from "./library.ts";
 import { put } from "./setup.mjs";
@@ -13,7 +13,7 @@ const unit = (s) =>
 export function serviceUnit(platform, port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Port must be 1 through 65535");
   const argv = [
-    process.execPath,
+    nodePath(),
     cliPath,
     "mcp",
     "--http",

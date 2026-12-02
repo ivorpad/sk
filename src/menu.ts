@@ -35,7 +35,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { cliPath, version } from "./distribution.ts";
+import { cliPath, nodePath, version } from "./distribution.ts";
 import { library } from "./library.ts";
 import { claudeCommands, openCodeCommands } from "./menu-commands.ts";
 import { entry, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
@@ -73,12 +73,12 @@ function codexPluginsOf(config: string) {
   const tables = (read(config) ?? "").matchAll(/^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])([^"'@]+)@([^"']+)\1[ \t]*\]/gm);
   return new Set([...tables].filter((m) => m[3] !== "sk").map((m) => m[2]));
 }
-// The Codex plugin a skill's entry sits in: its group, or for a loose skill its
-// own name, with sk- in front when another plugin of that name is turned on.
+// The Codex plugin a skill's entry sits in: its group, or skills@sk for every
+// loose skill together, with sk- in front when another plugin of that name is
+// turned on, or for lib, the single plugin of earlier versions.
 function codexPlugin(s: Named, taken: Set<string>) {
-  const { group, name } = menuName(s);
-  const plugin = group || name;
-  return taken.has(plugin) ? "sk-" + plugin : plugin;
+  const plugin = menuName(s).group || "skills";
+  return taken.has(plugin) || plugin === "lib" ? "sk-" + plugin : plugin;
 }
 // Is <plugin>@sk turned on in Codex's config: its table there, not switched off?
 export function codexPluginOn(codexHome: string, plugin: string) {
@@ -253,7 +253,8 @@ function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unat
       if (unattended) said.push(`${agent} lists these skills once ${file} has ${table} with enabled = true; run sk sync by hand to add it`);
       else {
         const backup = `${file}.bak-sk-menu`;
-        const kept = text && !existsSync(backup);
+        // Only the file as the user had it: once sk has a table there, that moment is past.
+        const kept = text && !existsSync(backup) && !/^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*"[^"]+@sk"[ \t]*\]/m.test(text);
         if (!dry) {
           if (kept) {
             copyFileSync(file, backup);
@@ -318,8 +319,7 @@ function codexMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], e
   const said = [];
   for (const plugin of earlier.filter((p) => !groups.has(p) || p === "lib"))
     said.push(...clear(`codex ${plugin}@sk`, menu(plugin), options, !enabled ? '"menu" no longer asks for it' : plugin === "lib" ? "each group of skills has its own plugin now" : "no library skill is in that group now"));
-  for (const [plugin, list] of groups) if (plugin !== "lib") said.push(...build(`codex ${plugin}@sk`, codexMenu(homes, plugin), list, options));
-  if (groups.has("lib")) said.push(`a group named lib would take the name of the plugin earlier versions of sync wrote, so ${groups.get("lib")!.length} skills are left out of Codex's menu`);
+  for (const [plugin, list] of groups) said.push(...build(`codex ${plugin}@sk`, codexMenu(homes, plugin), list, options));
   return said;
 }
 
@@ -368,7 +368,7 @@ function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unatte
 // sk's MCP server as Claude Code runs it: this sk, with the manifest and
 // library it was given, so a server started from Claude's own environment
 // reads the same ones.
-export const skServer = () => ({ type: "stdio", command: process.execPath, args: [cliPath, "mcp"], env: { SK_MANIFEST: manifestPath(), SKILLS_HOME: library } });
+export const skServer = () => ({ type: "stdio", command: nodePath(), args: [cliPath, "mcp"], env: { SK_MANIFEST: manifestPath(), SKILLS_HOME: library } });
 
 // Claude Code's library menu is sk's MCP server, registered as sk in the
 // profile's .claude.json. Sync keeps it there the way it keeps Codex's plugin
@@ -427,7 +427,9 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
   return agentTargets(selected).filter(target => menuAgents().includes(target.agent)).flatMap((profile) => {
     const agent = profile.agent;
     const homes = agentHomes(profile);
-    const on = agents.includes(agent);
+    // "menu": true with no "agents" means the agents this machine has, not a folder for each.
+    const absent = !selected && !manifest.agents && manifest.menu === true && !existsSync(homes[agent as keyof typeof homes]);
+    const on = agents.includes(agent) && !absent;
     const extra = on ? libServer(agent, homes, options) : [];
     if (agent === "claude") {
       // The command files go once the server is there to take their place, or with the menu.

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { nodePath } from "./distribution.ts";
 import { dataDir } from "./paths.ts";
 import { validPackage, validVersion, type NpmPin } from "./manifest-layers.ts";
 import type { ServerEntry } from "./mcp-client.ts";
@@ -66,6 +67,6 @@ export function npmEntry(pin: NpmPin): ServerEntry {
   if (!statSync(path).isFile()) throw Error(`missing npm executable ${name}`);
   const isNode = /\.[cm]?js$/.test(path) || /^#![^\n]*\bnode\b/.test(readFileSync(path, "utf8").slice(0, 160));
   return isNode
-    ? { command: process.execPath, args: [path, ...(pin.args ?? [])] }
+    ? { command: nodePath(), args: [path, ...(pin.args ?? [])] }
     : { command: path, args: pin.args ?? [] };
 }
