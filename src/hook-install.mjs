@@ -77,7 +77,10 @@ function configJSON(text, file) {
 function rewrite(agent, before, argv, file, remove = false, original = null) {
   if (agent === "opencode")
     return (
-      generated + "const argv = " + JSON.stringify(argv) + ";\n" + readFileSync(scriptAsset("opencode-hook.txt"), "utf8")
+      generated + "const argv = " + JSON.stringify(argv) + ";\n" +
+      // The same manifest and library as the run that installed it, whatever environment OpenCode's service starts in.
+      "const env = " + JSON.stringify(Object.fromEntries(envKeys.filter((k) => process.env[k]).map((k) => [k, process.env[k]]))) + ";\n" +
+      readFileSync(scriptAsset("opencode-hook.txt"), "utf8")
     );
   const config = configJSON(before, file);
   const baseline = configJSON(original, file);

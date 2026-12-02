@@ -143,11 +143,10 @@ function prepareFiles(targets, manifest, desired) {
     .filter(([key, value]) => !same(manifest[key], value))
     .map(([key, value]) => ({ path: [key], value })));
   for (const target of targets) {
-    // Claude Code lists the library from sk's MCP server, registered as sk
-    // (/sk:security:vault). The other agents list it from the files sync
-    // writes ("menu"), so they get no server.
-    const { agent, dir } = target, owner = profileKey(target), configs = configFiles(target);
-    if (agent === "claude") json(configs.claude, [{ path: ["mcpServers", "sk"], value: mcpRegistration("claude") }], [owner]);
+    // Claude Code's library menu, sk's MCP server, is registered by the sync
+    // setup runs ("menu"), as Codex's plugin tables are, so every later sync
+    // keeps it current and an upgrade gets it too.
+    const { agent, dir } = target, owner = profileKey(target);
     if (agent !== "codex") continue;
     const file = physical(join(dir, "AGENTS.md")), before = read(file);
     const existing = files.find((item) => item.file === file);

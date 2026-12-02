@@ -73,7 +73,8 @@ test("explicit profile setup replays its printed command and selectively restore
     assert.deepEqual(JSON.parse(readFileSync(config, "utf8")).mcpServers.sk.args.slice(-1), ["mcp"]);
   }
   run(fixture, ["uninstall", "--profile", "work"]);
-  assert.equal(readFileSync(join(fixture.home, ".claude-work/.claude.json"), "utf8"), before[1]);
+  // Claude's CLI writes .claude.json in its own format: what it holds is what must come back.
+  assert.deepEqual(JSON.parse(readFileSync(join(fixture.home, ".claude-work/.claude.json"), "utf8")), JSON.parse(before[1]));
   assert.ok(!existsSync(join(fixture.home, ".claude-work/settings.json")));
   // The default profile keeps its sk server.
   assert.ok(JSON.parse(readFileSync(join(fixture.home, ".claude.json"), "utf8")).mcpServers.sk);
@@ -83,7 +84,7 @@ test("explicit profile setup replays its printed command and selectively restore
   run(fixture, ["setup"]);
   assert.ok(!existsSync(join(fixture.home, ".claude-work/settings.json")));
   run(fixture, ["uninstall"]);
-  assert.equal(readFileSync(join(fixture.home, ".claude.json"), "utf8"), before[0]);
+  assert.deepEqual(JSON.parse(readFileSync(join(fixture.home, ".claude.json"), "utf8")), JSON.parse(before[0]));
 });
 
 test("adoption skips conflicts, resolves them on retry and keeps shared skills available to surviving profiles", t => {
@@ -119,7 +120,7 @@ test("uninstall follows receipt-owned physical profiles after the active environ
   run(fixture, ["setup", "--agent", "claude@work", "--empty"]);
   const untouched = writeFile(fixture.home, "elsewhere/.claude.json", '{"outside":true}\n');
   run(fixture, ["uninstall"], 0, { env: { CLAUDE_CONFIG_DIR: join(fixture.home, "elsewhere") } });
-  assert.equal(readFileSync(join(fixture.home, ".claude-work/.claude.json"), "utf8"), original);
+  assert.deepEqual(JSON.parse(readFileSync(join(fixture.home, ".claude-work/.claude.json"), "utf8")), JSON.parse(original));
   assert.equal(readFileSync(untouched, "utf8"), '{"outside":true}\n');
 });
 
@@ -232,7 +233,7 @@ for (const mode of ["together", "retry"]) test(`profiles installed ${mode} retai
   assert.ok(existsSync(join(fixture.home, ".claude-work/skills/sk/SKILL.md")));
   assert.ok(JSON.parse(readFileSync(join(fixture.home, ".claude-work/settings.json"), "utf8")).hooks.SessionStart.length);
   run(fixture, ["uninstall", "--profile", "work"]);
-  assert.equal(readFileSync(workConfig, "utf8"), original);
+  assert.deepEqual(JSON.parse(readFileSync(workConfig, "utf8")), JSON.parse(original));
   assert.ok(!existsSync(join(fixture.home, ".claude-work/skills/sk")));
   assert.equal(readFileSync(join(fixture.home, ".claude/settings.json"), "utf8"), '{"originalSetting":true}\n');
 });

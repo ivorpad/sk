@@ -122,7 +122,8 @@ export function summarizeSources(report, { targets, hint = true } = {}) {
   const cwd = physical(process.cwd());
   const sources = [];
   for (const server of report.mcp ?? []) {
-    if (server.name === "lib") continue;
+    // sk's own server (sk, or lib from earlier versions) is the library, not a source of tools.
+    if (server.name === "lib" || server.name === "sk") continue;
     const registrations = new Map();
     for (const def of server.defs ?? []) {
       if (selectedProfiles && !selectedProfiles.has(def.profile)) continue;

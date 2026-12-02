@@ -32,7 +32,10 @@ export default {
       if (Date.now() - synced < 60000) return;
       synced = Date.now();
       try {
-        spawn(argv[0], [...argv.slice(1), "sync", "--hook"], { stdio: "ignore", detached: true }).unref();
+        const child = spawn(argv[0], [...argv.slice(1), "sync", "--hook"], { stdio: "ignore", detached: true, env: { ...process.env, ...env } });
+        // A missing binary is an error event, not a throw: without a listener it ends OpenCode's process.
+        child.on("error", () => {});
+        child.unref();
       } catch {}
     };
     sync();
@@ -44,7 +47,7 @@ export default {
     const forward = async (e) => {
       if (!worker) {
         if (Date.now()<retryAfter) return;
-        const child = spawn(argv[0],[...argv.slice(1),"hook","opencode","--stream"],{stdio:["pipe","ignore","ignore"]});
+        const child = spawn(argv[0],[...argv.slice(1),"hook","opencode","--stream"],{stdio:["pipe","ignore","ignore"],env:{...process.env,...env}});
         worker=child;
         const lost = () => {
           if (worker === child) {worker=undefined; retryAfter=Date.now()+1000;}

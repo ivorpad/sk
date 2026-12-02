@@ -11,6 +11,9 @@ import { fileURLToPath } from "node:url";
 
 const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
 
+// claude mcp add-json and claude mcp remove, as Claude's CLI does them, without the real CLI.
+const CLAUDE_STUB = `const fs=require("node:fs"),p=require("node:path");const a=process.argv.slice(2);const f=process.env.CLAUDE_CONFIG_DIR?p.join(process.env.CLAUDE_CONFIG_DIR,".claude.json"):p.join(process.env.HOME,".claude.json");const c=fs.existsSync(f)?JSON.parse(fs.readFileSync(f,"utf8")):{};c.mcpServers??={};if(a[1]==="add-json"){if(c.mcpServers[a[4]])process.exit(1);c.mcpServers[a[4]]=JSON.parse(a[5]);}else if(a[1]==="remove"){if(!c.mcpServers[a[2]])process.exit(1);delete c.mcpServers[a[2]];}fs.writeFileSync(f,JSON.stringify(c,null,2)+"\\n");`;
+
 function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-menu-")));
   const home = join(root, "home");
@@ -33,6 +36,8 @@ function world() {
   writeFileSync(join(lib, "eng", "pack", ".claude-plugin", "plugin.json"), "{}");
   add("eng/pack/skills/mode", '---\nname: "pack:mode"\ndescription: A mode. Use when asked.\n---\n# Mode\n');
   mkdirSync(join(home, ".config", "sk"), { recursive: true });
+  const claude = join(root, "claude");
+  writeFileSync(claude, `#!${process.execPath}\n${CLAUDE_STUB}\n`, { mode: 0o755 });
   const w = {
     root,
     home,
@@ -42,7 +47,7 @@ function world() {
     opencode: join(home, ".config", "opencode", "commands"),
     cursor: join(home, ".cursor", "skills", "sk-library"),
     write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
-    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib } }),
+    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, SK_CLAUDE_BIN: claude } }),
   };
   return w;
 }
@@ -59,7 +64,7 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   assert.match(dry.stdout, /would bring codex security@sk's library menu up to date: 2 written, 0 removed, 1 skills/);
   assert.match(dry.stdout, /would bring codex cloud@sk's library menu up to date: 3 written, 0 removed, 2 skills/);
   assert.match(dry.stdout, /would add \[plugins\."security@sk"\] to .*config\.toml\n/);
-  assert.match(dry.stdout, /Claude lists the library once .*\.claude\.json registers sk's MCP server: claude mcp add -s user sk -- sk mcp/);
+  assert.match(dry.stdout, /would add sk's MCP server in .*\.claude\.json \(claude mcp add-json\)/);
   assert.match(dry.stdout, /would update OpenCode library commands: 5 written, 0 removed/);
   assert.equal(existsSync(join(w.home, ".codex")), false);
   assert.equal(existsSync(join(w.home, ".cursor")), false);
@@ -455,11 +460,17 @@ test("the lib line, and the sk server Claude's menu needs, are named for each Cl
   const first = other.sk("sync").stdout;
   const quoted = dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   assert.match(first, new RegExp(`with CLAUDE_CONFIG_DIR=${quoted} claude mcp remove lib -s user`));
-  assert.match(first, new RegExp(`registers sk's MCP server: CLAUDE_CONFIG_DIR=${quoted} claude mcp add -s user sk -- sk mcp`));
+  assert.match(first, /did add sk's MCP server in .*work-profile\/\.claude\.json/);
+  // Without the claude command, sync prints it for that profile.
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { command: "sk", args: ["mcp"] } } }));
+  const noClaude = spawnSync(process.execPath, [SK, "sync"], { cwd: other.root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: other.home, SKILLS_HOME: other.lib, SK_CLAUDE_BIN: join(other.root, "no-claude") } });
+  assert.match(noClaude.stdout, new RegExp(`Claude lists the library once .* has sk's MCP server: CLAUDE_CONFIG_DIR=${quoted} claude mcp add-json -s user sk`));
   // An sk server that is not sk's is named; sk's is enough.
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { sk: { command: "other-tool" } } }));
   assert.match(other.sk("sync").stdout, /has an MCP server named sk that is not sk's/);
+  // One registered by hand (sk mcp) is sk's: sync brings it to its own form, then has nothing to do.
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { sk: { command: "sk", args: ["mcp"] } } }));
+  assert.match(other.sk("sync").stdout, /did update sk's MCP server/);
   assert.doesNotMatch(other.sk("sync").stdout, /MCP server/);
   // sk's global bin, and the service on another port, are sk's too.
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { command: "sk", args: ["mcp"] } } }));
@@ -557,3 +568,70 @@ test("Claude: sync writes no command files, removes the ones earlier versions wr
   assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));
 });
 
+
+test("an upgrade keeps Claude's old command files until sk's server is registered, and a hook never removes them first", () => {
+  const w = world();
+  mkdirSync(join(w.commands, "security", "vault"), { recursive: true });
+  writeFileSync(join(w.commands, "security", "vault", "SKILL.md"), signed('---\nname: "vault"\nsk-library-id: "vault"\n---\n\nold\n'));
+  w.write({ menu: ["claude"] });
+  // The SessionStart hook: no server yet, so the old menu stays.
+  assert.equal(w.sk("sync", "--hook").status, 0);
+  assert.ok(existsSync(join(w.commands, "security", "vault", "SKILL.md")));
+  // Without the claude command a hand-run sync prints it, and still keeps them.
+  const printed = spawnSync(process.execPath, [SK, "sync"], { cwd: w.root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib, SK_CLAUDE_BIN: join(w.root, "no-claude") } });
+  assert.match(printed.stdout, /claude mcp add-json -s user sk/);
+  assert.ok(existsSync(join(w.commands, "security", "vault", "SKILL.md")));
+  // With it, the server goes in and the old files go out.
+  const run = w.sk("sync");
+  assert.match(run.stdout, /did add sk's MCP server/);
+  assert.match(run.stdout, /did remove 1 Claude command files/);
+  assert.equal(existsSync(join(w.commands, "security")), false);
+  assert.equal(JSON.parse(readFileSync(join(w.home, ".claude.json"), "utf8")).mcpServers.sk.args.at(-1), "mcp");
+  // Taken out of "menu": the server goes with it.
+  w.write({});
+  assert.match(w.sk("sync").stdout, /did take sk's MCP server out of/);
+  assert.equal(JSON.parse(readFileSync(join(w.home, ".claude.json"), "utf8")).mcpServers.sk, undefined);
+});
+
+test("a source that fails to open leaves every menu as it was", () => {
+  const w = world();
+  // A team source with a skill $SKILLS_HOME does not hold.
+  const team = join(w.root, "team");
+  mkdirSync(join(team, "ops", "runbook"), { recursive: true });
+  writeFileSync(join(team, "ops", "runbook", "SKILL.md"), "---\nname: runbook\ndescription: x\n---\n");
+  w.write({ menu: ["cursor", "opencode"], sources: [{ name: "team", dir: team }] });
+  assert.equal(w.sk("sync").status, 0);
+  assert.ok(existsSync(join(w.opencode, "ops:runbook.md")));
+  const before = [readdirSync(w.cursor).sort(), readdirSync(w.opencode).sort()];
+  // A second source that refuses (not a git checkout): sync stops before its sources open.
+  mkdirSync(join(w.root, "broken"));
+  writeFileSync(join(w.root, "broken", "README"), "not a checkout");
+  w.write({ menu: ["cursor", "opencode"], sources: [{ name: "team", dir: team }, { name: "broken", repo: "https://example.invalid/x.git", path: join(w.root, "broken") }] });
+  assert.match(w.sk("sync").stderr, /is not a git checkout/);
+  w.sk("sync", "--hook");
+  assert.deepEqual([readdirSync(w.cursor).sort(), readdirSync(w.opencode).sort()], before);
+});
+test("sk's server leaves out a skill Claude has installed and lists one menu name once", () => {
+  const w = world();
+  mkdirSync(join(w.home, ".claude", "skills"), { recursive: true });
+  symlinkSync(join(w.lib, "security", "vault"), join(w.home, ".claude", "skills", "vault"));
+  mkdirSync(join(w.lib, "notes", "my skill"));
+  writeFileSync(join(w.lib, "notes", "my skill", "SKILL.md"), "---\nname: my skill\ndescription: x\n---\n");
+  mkdirSync(join(w.lib, "notes", "my-skill"));
+  writeFileSync(join(w.lib, "notes", "my-skill", "SKILL.md"), "---\nname: my-skill\ndescription: x\n---\n");
+  const rpc = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "prompts/list" });
+  const run = spawnSync(process.execPath, [SK, "mcp"], { cwd: w.root, encoding: "utf8", input: rpc + "\n", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
+  const names = JSON.parse(run.stdout.trim().split("\n")[0]).result.prompts.map((p: { name: string }) => p.name);
+  assert.equal(names.includes("security:vault"), false);
+  assert.equal(names.filter((n: string) => n === "notes:my-skill").length, 1);
+});
+
+test("sk's OpenCode plugin carries the manifest and library it was installed with", () => {
+  const w = world();
+  w.write({ menu: ["opencode"] });
+  mkdirSync(join(w.home, ".config", "opencode"), { recursive: true });
+  assert.equal(w.sk("init", "--hooks").status, 0);
+  const plugin = readFileSync(join(w.home, ".config", "opencode", "plugins", "sk-telemetry.js"), "utf8");
+  assert.match(plugin, new RegExp(`const env = \\{[^\\n]*"SKILLS_HOME":${JSON.stringify(w.lib).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(plugin, /child\.on\("error", \(\) => \{\}\)/);
+});

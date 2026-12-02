@@ -1,10 +1,11 @@
 // `sk mcp`: the library as an MCP server, for autocomplete in Claude Code.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import { version } from "./distribution.ts";
 import { join } from "node:path";
 import { folders } from "./library.ts";
 import { menuLabel } from "./menu-files.ts";
+import { agentHomes } from "./paths.ts";
 import { catalog, libraries } from "./sources.mjs";
 
 // A minimal MCP server (JSON-RPC 2.0) that lists each library skill as a prompt
@@ -38,7 +39,30 @@ import { catalog, libraries } from "./sources.mjs";
 //   claude mcp add -s user --transport http lib http://127.0.0.1:<port>/mcp
 export function mcp(flags) {
   const brief = (s) => (s.description.length > 200 ? `${s.description.slice(0, 199)}…` : s.description);
-  const listed = () => catalog();
+  // A skill Claude already has in its own skills folder (the manifest's
+  // "skills" links it there) is listed there, not again here; and one menu
+  // name is one prompt, the first skill to take it, as in the file menus.
+  const real = (path) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  const listed = () => {
+    const root = join(agentHomes().claude, "skills");
+    let installed = new Set();
+    try {
+      installed = new Set(readdirSync(root).map((name) => real(join(root, name))));
+    } catch {}
+    const seen = new Set();
+    return catalog().filter((s) => {
+      const key = menuLabel(s).toLowerCase();
+      if (installed.has(real(s.dir)) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
   // A prompt is the skill's menu name; a client holding an older list may still ask by id.
   const find = (name) => listed().find((s) => menuLabel(s) === name) ?? listed().find((s) => s.id === name);
 

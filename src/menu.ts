@@ -9,9 +9,9 @@
 // (security:vault). A loose skill at the library's top has no group. Each
 // agent gets that name the way it lists its own commands, and nothing else:
 //
-// - Claude Code: <claude home>/commands/<group>/<name>/SKILL.md, which its /
-//   menu lists as /<group>:<name>, with disable-model-invocation: true. Cursor
-//   imports flat files of that folder, not these nested ones.
+// - Claude Code: sk's MCP server, registered as sk, one prompt per skill
+//   (/sk:<group>:<name>). No files: Cursor imports every file under
+//   <claude home>/commands as a command of its own.
 // - OpenCode: <opencode home>/commands/<group>:<name>.md. The file is a short
 //   pointer to the skill's SKILL.md, not a copy: OpenCode runs !`...` and
 //   fills $1 and $ARGUMENTS in a command's text, and skills hold both.
@@ -35,10 +35,11 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { version } from "./distribution.ts";
+import { cliPath, version } from "./distribution.ts";
+import { library } from "./library.ts";
 import { claudeCommands, openCodeCommands } from "./menu-commands.ts";
 import { entry, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
-import { agentHomes, agentTargets, selectedAgentNames, type AgentSelection } from "./paths.ts";
+import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
 export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeCommandId } from "./menu-commands.ts";
 export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
@@ -322,41 +323,37 @@ function codexMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], e
   return said;
 }
 
+// JSONC: comments and trailing commas out, outside strings, before parsing.
+export const readJsonc = (file: string) => {
+  const text = (read(file) ?? "null").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1");
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+// Only a server that is sk's: one running sk's mcp command, or sk's local service.
+export const ours = (server: unknown) => {
+  const flat = (typeof server === "string" ? server : JSON.stringify(server ?? "")).replace(/\\?["'\[\],:{}=]/g, " ").replace(/\s+/g, " ");
+  // sk's command, or sk's local service: port 7339, or its /mcp/text and /mcp/resources on any port.
+  return /(^|[\s/\\])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost) 7339\/mcp\b|(127\.0\.0\.1|localhost) \d+\/mcp\/(text|resources)\b/.test(flat);
+};
+
 // A lib MCP server an older sk registered lists every library skill a second
 // time beside the menus. Sync names it in a run someone watches; removing it
 // is the user's call, since the registration is in their own config.
 function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unattended }: MenuOptions) {
   if (unattended) return [];
-  // JSONC: comments and trailing commas out, outside strings, before parsing.
-  const json = (file: string) => {
-    const text = (read(file) ?? "null").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1");
-    try {
-      return JSON.parse(text);
-    } catch {
-      return undefined;
-    }
-  };
-  // Only a server that is sk's: one running sk's mcp command, or sk's local service.
-  const ours = (server: unknown) => {
-    const flat = (typeof server === "string" ? server : JSON.stringify(server ?? "")).replace(/\\?["'\[\],:{}=]/g, " ").replace(/\s+/g, " ");
-    // sk's command, or sk's local service: port 7339, or its /mcp/text and /mcp/resources on any port.
-    return /(^|[\s/\\])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost) 7339\/mcp\b|(127\.0\.0\.1|localhost) \d+\/mcp\/(text|resources)\b/.test(flat);
-  };
   const how = "which lists every library skill a second time as /lib:<name>; remove it";
   if (agent === "claude") {
     const own = real(homes.claude) === real(join(homedir(), ".claude"));
     const file = join(own ? homedir() : homes.claude, ".claude.json");
     const prefix = own ? "" : `CLAUDE_CONFIG_DIR=${homes.claude} `;
-    const servers = json(file)?.mcpServers ?? {};
-    const said = ours(servers.lib) ? [`${file} registers sk's MCP server as lib, ${how} with ${prefix}claude mcp remove lib -s user`] : [];
-    // Claude's / menu is sk's MCP server, registered as sk (setup does it).
-    if (!servers.sk) said.push(`Claude lists the library once ${file} registers sk's MCP server: ${prefix}claude mcp add -s user sk -- sk mcp`);
-    else if (!ours(servers.sk)) said.push(`${file} has an MCP server named sk that is not sk's, so Claude's / menu has no library`);
-    return said;
+    return ours(readJsonc(file)?.mcpServers?.lib) ? [`${file} registers sk's MCP server as lib, ${how} with ${prefix}claude mcp remove lib -s user`] : [];
   }
   if (agent === "opencode") {
     const file = ["opencode.jsonc", "opencode.json"].map((n) => join(homes.opencode, n)).find(existsSync);
-    const config = file && json(file);
+    const config = file && readJsonc(file);
     return ours(config?.mcp?.lib ?? config?.mcp?.servers?.lib) ? [`${file} registers sk's MCP server as lib, ${how} from "mcp"`] : [];
   }
   if (agent === "codex") {
@@ -366,6 +363,55 @@ function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unatte
     return at && ours(at[2]) ? [`${file} registers sk's MCP server as lib, ${how} from [mcp_servers]`] : [];
   }
   return [];
+}
+
+// sk's MCP server as Claude Code runs it: this sk, with the manifest and
+// library it was given, so a server started from Claude's own environment
+// reads the same ones.
+export const skServer = () => ({ type: "stdio", command: process.execPath, args: [cliPath, "mcp"], env: { SK_MANIFEST: manifestPath(), SKILLS_HOME: library } });
+
+// Claude Code's library menu is sk's MCP server, registered as sk in the
+// profile's .claude.json. Sync keeps it there the way it keeps Codex's plugin
+// tables, added and kept current by a run someone watches, and taken out with
+// "menu" when it is still sk's. Claude rewrites that file often, so the write
+// is Claude's own: claude mcp add-json and claude mcp remove, for that profile.
+// A hook only reports, and so does a run without the claude command, which
+// then prints it. A server named sk that is not sk's stays.
+// Returns whether the profile has sk's server, which is when the command files
+// earlier versions wrote may go.
+function claudeServer(home: string, on: boolean, { dry, unattended }: MenuOptions) {
+  const own = real(home) === real(join(homedir(), ".claude"));
+  const file = join(own ? homedir() : home, ".claude.json");
+  const current = readJsonc(file)?.mcpServers?.sk;
+  const want = skServer();
+  const verb = dry ? "would" : "did";
+  const env = { ...process.env };
+  if (own) delete env.CLAUDE_CONFIG_DIR;
+  else env.CLAUDE_CONFIG_DIR = home;
+  const prefix = own ? "" : `CLAUDE_CONFIG_DIR=${home} `;
+  const quoteArg = (a: string) => (/^[\w./:=@-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
+  const claude = process.env.SK_CLAUDE_BIN || "claude";
+  // One claude mcp command; false when it could not run or failed.
+  const run = (args: string[]) => {
+    if (dry) return true;
+    const done = spawnSync(claude, args, { env, encoding: "utf8", timeout: 20000 });
+    return done.status === 0;
+  };
+  const add = ["mcp", "add-json", "-s", "user", "sk", JSON.stringify(want)];
+  const remove = ["mcp", "remove", "sk", "-s", "user"];
+  const shown = (args: string[]) => prefix + ["claude", ...args].map(quoteArg).join(" ");
+  if (!on) {
+    if (!current || !ours(current) || unattended) return { ready: false, said: [] };
+    return { ready: false, said: [run(remove) ? `${verb} take sk's MCP server out of ${file} ("menu" no longer asks for Claude)` : `take sk's MCP server out of ${file}: ${shown(remove)}`] };
+  }
+  if (current && !ours(current)) return { ready: false, said: [`${file} has an MCP server named sk that is not sk's, so Claude's / menu has no library; rename it or remove it`] };
+  if (JSON.stringify(current) === JSON.stringify(want)) return { ready: true, said: [] };
+  if (unattended) return { ready: !!current, said: [] };
+  // add-json refuses a name that is taken, so a server to bring up to date goes first.
+  // Registered is what the file says afterwards, not what the command exited with.
+  const ok = (!current || run(remove)) && run(add) && (dry || JSON.stringify(readJsonc(file)?.mcpServers?.sk) === JSON.stringify(want));
+  if (!ok) return { ready: !!current, said: [`Claude lists the library once ${file} has sk's MCP server: ${current ? shown(remove) + " && " : ""}${shown(add)}`] };
+  return { ready: !dry || !!current, said: [`${verb} ${current ? "update" : "add"} sk's MCP server in ${file} (claude mcp add-json): Claude lists the library as /sk:<group>:<name> in a new session`] };
 }
 
 // Called by sync once the sources are in place. `skills` is the catalog.
@@ -378,7 +424,11 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     const homes = agentHomes(profile);
     const on = agents.includes(agent);
     const extra = on ? libServer(agent, homes, options) : [];
-    if (agent === "claude") return [...claudeCommands(homes.claude, options), ...extra];
+    if (agent === "claude") {
+      // The command files go once the server is there to take their place, or with the menu.
+      const server = claudeServer(homes.claude, on, options);
+      return [...server.said, ...(server.ready || !on ? claudeCommands(homes.claude, options) : []), ...extra];
+    }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     return on ? build(agent, cursorMenu(homes), skills, options) : clear(agent, cursorMenu(homes), options);

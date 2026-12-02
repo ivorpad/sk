@@ -133,7 +133,7 @@ It reads every SKILL.md's frontmatter and writes `INDEX.md` (skills grouped by c
 
 ## The library in each agent's menu
 
-Not for you to run unasked. With `"menu": true` in the manifest, `sk sync` lists every library skill in each agent's own picker as `<group>:<name>`, the group being its bundle or category folder: `/security:vault` in Claude Code and OpenCode, `$security:vault` in Codex, `/security-vault` in Cursor. Steps 12 to 14 of https://raw.githubusercontent.com/ivorpad/sk/main/INSTALL.md set it up. `node <sk> mcp` still serves the library as MCP prompts (`/lib:vault (MCP)`), but nothing registers it any more, and registered beside the menus it lists every skill twice. With `--resources` it also fills the `@` menu, so `/sk use @lib:vau` autocompletes to `@lib:vault`.
+Not for you to run unasked. With `"menu": true` in the manifest, `sk sync` lists every library skill in each agent's own picker as `<group>:<name>`, the group being its bundle or category folder: `/sk:security:vault (MCP)` in Claude Code (sk's MCP server, which sync registers), `/security:vault` in OpenCode, `$security:vault` in Codex, `/security-vault` in Cursor. Steps 12 to 14 of https://raw.githubusercontent.com/ivorpad/sk/main/INSTALL.md set it up. `node <sk> mcp` still serves the library as MCP prompts (`/lib:vault (MCP)`), but nothing registers it any more, and registered beside the menus it lists every skill twice. With `--resources` it also fills the `@` menu, so `/sk use @lib:vau` autocompletes to `@lib:vault`.
 
 ## Hand-offs
 
@@ -149,7 +149,7 @@ env -u HC_TERMINAL_ID hc send <terminal> '$sk use pstack:poteto-mode <request>'
 
 | Agent | Invocation in the destination pane |
 | --- | --- |
-| Claude Code | `/<group>:<name> <request>` from the native menu, or `/sk use <name> <request>` |
+| Claude Code | `/sk:<group>:<name> <request>` from the native menu (sk's MCP server), or `/sk use <name> <request>` |
 | Codex | `$<group>:<name> <request>` from the native picker, or `$sk use <name> <request>` |
 | Cursor | `/<group>-<name>` from the native menu, or `/sk use <name> <request>` |
 | OpenCode | `/<group>:<name> <request>` from the native menu |

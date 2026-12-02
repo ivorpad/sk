@@ -58,7 +58,9 @@ export function createSetupHome(t, { agents = ["claude"], full = false, mcporter
   const versions = { claude: "2.1.332 (Claude Code)", codex: "codex-cli 0.172.0", "cursor-agent": "2026.11.22-e9042b2", cursor: "2.2.0", opencode: "2.4.2" };
   function installAgent(agent, location = bin) {
     const name = agent === "cursor" ? "cursor-agent" : agent === "cursor-ide" ? "cursor" : agent;
-    return nodeStub(join(location, name), `const fs=require('node:fs'); fs.appendFileSync(process.env.SK_FIXTURE_AGENT_LOG,JSON.stringify({name:${JSON.stringify(name)},args:process.argv.slice(2)})+'\\n'); console.log(${JSON.stringify(versions[name] ?? "1.0.0")});`);
+    // claude mcp add-json and claude mcp remove change the profile's .claude.json as Claude's CLI does.
+    const mcp = name !== "claude" ? "" : `const a=process.argv.slice(2); if(a[0]==='mcp'){const p=require('node:path'); const f=process.env.CLAUDE_CONFIG_DIR?p.join(process.env.CLAUDE_CONFIG_DIR,'.claude.json'):p.join(process.env.HOME,'.claude.json'); const c=fs.existsSync(f)?JSON.parse(fs.readFileSync(f,'utf8')):{}; c.mcpServers??={}; if(a[1]==='add-json'){if(c.mcpServers[a[4]]){console.error('already exists');process.exit(1);} c.mcpServers[a[4]]=JSON.parse(a[5]);} else if(a[1]==='remove'){if(!c.mcpServers[a[2]])process.exit(1); delete c.mcpServers[a[2]];} fs.writeFileSync(f,JSON.stringify(c,null,2)+'\\n'); process.exit(0);} `;
+    return nodeStub(join(location, name), `const fs=require('node:fs'); fs.appendFileSync(process.env.SK_FIXTURE_AGENT_LOG,JSON.stringify({name:${JSON.stringify(name)},args:process.argv.slice(2)})+'\\n'); ${mcp}console.log(${JSON.stringify(versions[name] ?? "1.0.0")});`);
   }
   function installMcporter(state, location = bin) {
     const version = state === "old" ? "0.7.0" : state === "ancient" ? "0.3.6" : "0.17.1";

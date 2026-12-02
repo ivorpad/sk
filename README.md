@@ -41,7 +41,7 @@ By hand: `npx skills add ivorpad/sk -g`, then move your skills into `~/.skills/<
 /sk use anthropics/skills@pdf    # straight from the registry
 /sk prune                        # remove what loaded skills left on disk (automatic with the plugin)
 /sk index                        # write INDEX.md and INDEX.json from the library's frontmatter
-/vau                             # Claude Code and OpenCode: pick /security:vault from the / menu (after sk sync, see below)
+/vau                             # Claude Code: /sk:security:vault (MCP); OpenCode: /security:vault (after sk sync, see below)
 $vau                             # Codex: pick $security:vault
 ```
 
@@ -82,24 +82,24 @@ Put `"menu": true` in sk's manifest (or a list such as `"menu": ["claude", "code
 
 | Agent | You type | What sync writes | What a pick does |
 |---|---|---|---|
-| Claude Code | `/security:vault` | `~/.claude/commands/security/vault/SKILL.md` with `disable-model-invocation: true` | Claude expands the command for this turn |
+| Claude Code | `/sk:security:vault (MCP)` | nothing: sk's MCP server, registered as `sk` in `.claude.json`, lists one prompt per skill | the prompt has Claude link the skill and load it with its Skill tool |
 | OpenCode | `/security:vault` | `~/.config/opencode/commands/security:vault.md` | the command tells the agent to read the skill's SKILL.md |
 | Codex | `$security:vault` | a plugin per group, `security@sk`, in `<codex home>/plugins/cache/sk/security/local` | Codex's own skill load |
 | Cursor | `/security-vault` | `~/.cursor/skills/sk-library/security-vault` with `disable-model-invocation: true` | Cursor's own skill load |
 
-Claude Code shows a command in a subfolder as `<folder>:<name>`, and Cursor, which imports flat Claude commands, does not import these nested ones (checked with `cursor-agent` 2026.12.02). Typing part of a name, `/vau`, finds `/security:vault`. Start a fresh session after the first sync.
+Claude Code gets no files because the Cursor app imports every file under `~/.claude/commands`, nested, linked or hidden, as a command of its own (checked in the app on 2026-12-02). So Claude's menu is one MCP server, `sk mcp`, which serves each skill as a prompt named `<group>:<name>` and costs nothing in context (`claude -p /context` reads 25.4k tokens with and without it). A hand-run `sk sync` registers it in each Claude profile through Claude's own `claude mcp add-json -s user sk …`, keeps it pointing at the installed sk, and takes it out with `"menu"`; a hook only reports, and without the `claude` command sync prints the command to run. A server named `sk` that isn't sk's stays, and sync says so. Typing part of a name, `/vau`, finds `/sk:security:vault`, and `/sk` lists the whole library under the real `/sk`. A skill Claude already has in its skills folder isn't listed again. Start a fresh session after the first sync.
 
 OpenCode gets a pointer instead of a copy because it runs `` !`command` `` and fills `$1`, `$ARGUMENTS` and `@file` in a command's text, and skills hold all of these as plain text. The command ends with `$ARGUMENTS`, so `/security:vault rotate the key` keeps your request. A skill whose folder path holds one of those characters gets no OpenCode command, and sync says so. On Windows a file name takes no `:`, so the command is `/security-vault`.
 
 Codex lists a plugin's skills as `$<plugin>:<name>`, so each group is its own plugin, and `[plugins."<group>@sk"]` with `enabled = true` goes at the end of `config.toml`. The file as it was is kept once as `config.toml.bak-sk-menu`, with the same mode, and a table is not added when the file already mentions that plugin anywhere, a comment included: sync says so and leaves it to you. A `config.toml` that is a link to a file stays a link. Each entry has `agents/openai.yaml` with `allow_implicit_invocation: false`, so Codex never offers it to the model, whatever `[skills] include_instructions` says. When a group has the name of a plugin your config already turns on from another marketplace (`browser@openai-bundled`), sync names its plugin `sk-browser` and leaves yours alone. A loose skill gets a plugin of its own name (`$plantuml:plantuml`).
 
-The commands folders of Claude Code and OpenCode are yours as well, so each file sync writes there carries a checksum of itself. Sync rewrites or removes only a file that still matches it. A command of yours with the same name stays and sync names the skill it left out, which you can still load with `/sk use <name>`. A `commands/<group>/SKILL.md` of yours makes that folder one command, which hides anything inside it, so sync writes nothing there. A loose skill whose name is a folder of subcommands goes to Claude's skills folder instead, so the subcommands stay listed. Built-in names receive an `sk-` prefix (`/sk-debug`).
+OpenCode's commands folder is yours as well, so each file sync writes there carries a checksum of itself, and sync rewrites or removes only a file that still matches it. A command of yours with the same name stays and sync names the skill it left out, which you can still load with `/sk use <name>`. The Claude command files earlier versions wrote carry the same checksum: sync removes them, hooks included, once that profile has sk's server, and leaves any you edited.
 
 A Codex or Cursor entry is the skill's text under a frontmatter sk writes (name, description, the flag), plus one line naming the folder the skill's other files are in. It is a copy, so an edited skill reaches the menus on the next `sk sync`. Claude Code's and Codex's `SessionStart` hooks from `init --hooks` run one, and so does sk's OpenCode plugin as OpenCode starts, so a skill added to the library or with `sk add` reaches every menu by the next session. Cursor has no such hook, so on a machine with only Cursor, run `sk sync` or start it with `sk cursor`.
 
 `.sk-menu.json` in each Codex and Cursor folder lists the entries sync wrote. It removes only the files it writes in them (`SKILL.md`, `agents/openai.yaml`), and a folder only once it is empty, so a file you put there stays. A library that reads as empty (a source not mounted) leaves the menus as they are. Take `"menu"` out of the manifest and the next `sk sync` you run by hand removes its entries and takes each table out of `config.toml` if it is still the two lines sync wrote. A hook never does either. The same hand-run sync removes the single `lib@sk` plugin and the flat `/vault` commands earlier versions wrote.
 
-`sk mcp` still serves the library as MCP prompts (`/lib:vault (MCP)`) for an agent you register it in yourself, but setup no longer registers it, since every agent above lists the library from files.
+A `lib` server from earlier versions lists every skill a second time; sync names it and the command that removes it.
 
 Typing `$vault` in full without the picker still works in Codex: the `UserPromptSubmit` hook hands the skill over (see `sk hook`), and the model gets it once.
 
@@ -216,7 +216,7 @@ sk writes only its own symlinks, in each agent's own skill folder, and keeps the
 - It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
 - A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
 - A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
-- With `"menu"`, Claude's and OpenCode's commands folders, Codex's `plugins/cache/sk` and Cursor's `skills/sk-library` (all under [the library in every agent's own menu](#the-library-in-every-agents-own-menu)), and one table per group in Codex's `config.toml`.
+- With `"menu"`, the `sk` entry of each Claude profile's `mcpServers` (through `claude mcp`), OpenCode's commands folder, Codex's `plugins/cache/sk` and Cursor's `skills/sk-library` (all under [the library in every agent's own menu](#the-library-in-every-agents-own-menu)), and one table per group in Codex's `config.toml`.
 - Dangling links that aren't sk's stay unless you run `sk sync --prune`, which prints where each pointed. `"keep": ["name"]` protects one even then.
 - A link of sk's that you repointed is yours from then on.
 

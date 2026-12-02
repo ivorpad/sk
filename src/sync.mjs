@@ -589,13 +589,14 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
     }
     original = readJson(manifestFile, {});
     const manifest = selection ? mergeSelections(original, selection.before, selection.after) : original;
-    menuManifest = manifest;
     const target = real(manifestFile) ?? manifestFile;
     workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state = readJson(stateFile, { links: [] });
     const lock = readJson(lockPath(target), {});
     const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
     sources = layers(manifest, lock, { dry, unattended, frozen, timeout });
+    // From here the menus have every source to read, even if the plan fails.
+    menuManifest = manifest;
     const known = new Map(sources.map(layer => [layer.name,skillsIn(layer.root)]));
     p = plan(manifest, state, lock, sources, { unattended, prune, known });
     const inherited = new Map(p.skills.map(s => [s.name,s.entry]));
