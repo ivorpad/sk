@@ -2,12 +2,12 @@
 // What counts as a skill in a library folder: loose, in a category, or inside a plugin bundle.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { skillsIn } from "../src/library.ts";
+import { buried, skillsIn } from "../src/library.ts";
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts");
 
@@ -54,4 +54,21 @@ test("a command that takes a skill name finds a bundle skill by its prefixed nam
   const run = sk("lint", "pack:mode", "--json");
   assert.equal(JSON.parse(run.stdout).results[0].dir, join(root, "engineering", "pack", "skills", "mode"));
   assert.equal(sk("lint", "mode").status, 2);
+});
+
+test("a Codex-only bundle is a bundle, and skills sk cannot reach are named, not loaded", () => {
+  const lib = mkdtempSync(join(tmpdir(), "sk-buried-"));
+  const skill = (dir: string, name: string) => {
+    mkdirSync(join(lib, dir), { recursive: true });
+    writeFileSync(join(lib, dir, "SKILL.md"), `---\nname: ${name}\ndescription: d\n---\n`);
+  };
+  mkdirSync(join(lib, "cpack", ".codex-plugin"), { recursive: true });
+  writeFileSync(join(lib, "cpack", ".codex-plugin", "plugin.json"), '{"name":"cpack"}');
+  skill("cpack/skills/cx", "cx");
+  skill("deep/a/b/three", "three");
+  skill("cat/real", "real");
+  skill("cat/real/examples/inner", "inner");
+  assert.deepEqual(skillsIn(lib).map((s) => [s.name, s.bundle ?? ""]).sort(), [["cx", "cpack"], ["real", ""]]);
+  assert.deepEqual(buried(lib), [join("deep", "a", "b", "three")]);
+  rmSync(lib, { recursive: true });
 });

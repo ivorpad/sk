@@ -3,7 +3,7 @@
 // or inside a plugin bundle that sits in a category.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 
 export const library = process.env.SKILLS_HOME || join(homedir(), ".skills");
 
@@ -103,8 +103,32 @@ export function skillsIn(library: string): LibrarySkill[] {
   });
 }
 
+// The files that make a folder a plugin bundle, for every agent sk knows.
+export const PLUGIN_MANIFESTS = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"];
+
+// SKILL.md files the walk above does not reach: deeper than <category>/<name>
+// and outside a bundle. Reported, not loaded, so a deeper layout is not
+// silently empty. Folders that are skills are not searched, so a skill's own
+// examples stay out.
+export function buried(library: string): string[] {
+  if (!existsSync(library)) return [];
+  const reached = new Set(skillsIn(library).map((s) => realpathSync(s.dir)));
+  const out: string[] = [];
+  const look = (dir: string, depth: number) => {
+    if (depth > 6 || out.length >= 50) return;
+    for (const sub of folders(dir)) {
+      const inner = join(dir, sub);
+      if (reached.has(realpathSync(inner))) continue;
+      if (existsSync(join(inner, "SKILL.md"))) out.push(relative(library, inner));
+      else look(inner, depth + 1);
+    }
+  };
+  look(library, 1);
+  return out;
+}
+
 function bundleAt(dir: string, fallback: string): string | undefined {
-  for (const marker of [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"]) {
+  for (const marker of PLUGIN_MANIFESTS) {
     const file=join(dir,marker);
     if (existsSync(file)) {
       if (marker==="plugin.json" && !existsSync(join(dir,"skills"))) continue;

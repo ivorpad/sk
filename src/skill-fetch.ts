@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PLUGIN_MANIFESTS } from "./library.ts";
 
 export type RepositorySkill = { name: string; path: string; description: string; group: string };
 export type SkillRepository = {
@@ -143,7 +144,7 @@ function listSkills(entries: TreeEntry[], metadata: Map<string, Buffer>, allPath
       if (typeof path === "string") put(posix.join(base, path), group);
     }
     else {
-      const manifest = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"]
+      const manifest = PLUGIN_MANIFESTS
         .map(file => json(posix.join(base, file))).find(Boolean);
       const declared = manifest?.skills;
       if (typeof declared === "string") under(posix.join(base, declared), group);
@@ -151,7 +152,7 @@ function listSkills(entries: TreeEntry[], metadata: Map<string, Buffer>, allPath
       else under(posix.join(base, "skills"), "General");
     }
   }
-  for (const file of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"]) {
+  for (const file of PLUGIN_MANIFESTS) {
     const manifest = json(file);
     if (typeof manifest?.skills === "string") under(manifest.skills, "General");
     else if (Array.isArray(manifest?.skills)) for (const path of manifest.skills) { if (typeof path === "string") put(path, "General"); }
