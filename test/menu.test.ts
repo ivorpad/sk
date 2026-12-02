@@ -557,6 +557,11 @@ test("a lib MCP server an older sk registered is named, and left for the user to
   assert.match(readFileSync(join(w.home, ".claude.json"), "utf8"), /7339/);
   // A hook says nothing about it.
   assert.equal(w.sk("sync", "--hook").stdout, "");
+  // Codex: sk's script as the command, in TOML.
+  mkdirSync(join(w.home, ".codex"), { recursive: true });
+  writeFileSync(join(w.home, ".codex", "config.toml"), '[mcp_servers.lib]\ncommand = "node"\nargs = ["/x/skills/sk/scripts/sk.js", "mcp"]\n');
+  w.write({ menu: ["codex"] });
+  assert.match(w.sk("sync").stdout, /config\.toml registers sk's MCP server as lib/);
 });
 
 test("Claude: a library skill already in Claude's skills folder gets no second command, and a linked group is named as a link", () => {
@@ -569,8 +574,13 @@ test("Claude: a library skill already in Claude's skills folder gets no second c
   w.write({ menu: ["claude"] });
   const run = w.sk("sync");
   assert.match(run.stdout, /Claude already has the skill \/vault in .*skills, so it gets no \/security:vault/);
+  // A skill of the user's that only shares the name is no reason to leave the library's out.
+  mkdirSync(join(w.home, ".claude", "skills", "plain"));
+  writeFileSync(join(w.home, ".claude", "skills", "plain", "SKILL.md"), "mine");
   assert.match(run.stdout, /commands\/cloud is a link of yours, so sync writes nothing through it/);
   assert.equal(existsSync(join(w.commands, "security")), false);
+  assert.equal(w.sk("sync").status, 0);
+  assert.ok(existsSync(join(w.commands, "notes", "plain", "SKILL.md")));
   // Another profile's config dir gets the command with that dir in front; a server that is not sk's is not named.
   const other = world();
   const dir = join(other.home, "work-profile");
@@ -578,6 +588,11 @@ test("Claude: a library skill already in Claude's skills folder gets no second c
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "stdio", command: "node", args: ["/x/sk.mjs", "mcp"] } } }));
   writeFileSync(join(other.home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, menu: true, agents: { claude: { work: dir } } }));
   assert.match(other.sk("sync").stdout, new RegExp(`with CLAUDE_CONFIG_DIR=${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} claude mcp remove lib -s user`));
+  // sk's global bin, and the service on another port, are sk's too.
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { command: "sk", args: ["mcp"] } } }));
+  assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://localhost:7400/mcp" } } }));
+  assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "stdio", command: "my-lib-server" } } }));
   assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server/);
 });

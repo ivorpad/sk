@@ -491,6 +491,15 @@ async function setupWork(command, args, onInstalled) {
   }
   try {
     if (command === "uninstall") return await uninstall(r, o);
+    // A receipt from before the menus came from files records the lib MCP
+    // server in a config's "after". Setup registers none now, and the user
+    // may have removed it as sync asks, so it is never written back.
+    for (const file of r.files ?? []) {
+      const lib = (file.patches ?? []).filter((patch) => patch.path.at(-1) === "lib");
+      if (!lib.length) continue;
+      for (const patch of lib) file.after = edit(file.after, patch.path, undefined);
+      file.patches = file.patches.filter((patch) => patch.path.at(-1) !== "lib");
+    }
     save(r);
     if (command === "update" && r.skillDir !== skillDir) {
       // A lib MCP server an older setup registered is left as it is: setup

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve } from "node:path";
 import { skillsIn } from "./library.ts";
-import { claudeCommandId, codexEntry, codexPluginOn, folder, menuLabel } from "./menu.ts";
+import { claudeCommandId, codexEntry, codexLabel, codexPluginOn, folder, menuLabel } from "./menu.ts";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.mjs";
 import { inputs } from "./classify.mjs";
@@ -175,7 +175,7 @@ function codex(event, inject) {
     }
     const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
     // $<group>:<name> of a category skill whose plugin Codex does not list: the menu name finds it.
-    const dir = own ?? inLibrary(name) ?? (name.includes(":") ? catalog().find((s) => menuLabel(s) === name)?.dir : undefined);
+    const dir = own ?? inLibrary(name) ?? (name.includes(":") ? catalog().find((s) => menuLabel(s) === name || codexLabel(homes.codex, s) === name)?.dir : undefined);
     if (!dir) continue;
     const held = Boolean(own) || codexHolds(dir, roots);
     records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });
@@ -219,7 +219,7 @@ function picked(name, via) {
     all.find((s) => menuLabel(s) === name) ??
     (via === "slash" ? all.find((s) => folder(menuLabel(s)) === name) : undefined) ??
     all.find((s) => [s.id, s.title, folder(s.id)].includes(name));
-  return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
+  return s ? [{ ...identify(s.dir), trigger: "user", via: via === "slash-label" ? "slash" : via }] : [];
 }
 
 function extraLoads(agent, event) {
@@ -235,7 +235,9 @@ function extraLoads(agent, event) {
     // commands, like the sk mcp --text response, start with the skill's name.
     const handedOver = agent === "opencode" && /^The user called the skill "([\w.:-]+)" from the sk library\./.exec(event.prompt ?? "");
     const names = [...(Array.isArray(event.skill_names) ? event.skill_names : []), match?.[1], handedOver?.[1]].filter(Boolean);
-    const loads = names.flatMap((n) => picked(n, "slash"));
+    // Cursor's names are folder names (security-vault); OpenCode's are too only on Windows.
+    const folders = agent === "cursor" || process.platform === "win32";
+    const loads = names.flatMap((n) => picked(n, folders ? "slash" : "slash-label"));
     if (agent === "cursor" && Array.isArray(event.attachments))
       for (const a of event.attachments)
         if (typeof a?.file_path === "string" && basename(a.file_path) === "SKILL.md")

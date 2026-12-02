@@ -82,8 +82,11 @@ function codexPlugin(s: Named, taken: Set<string>) {
 // Is <plugin>@sk turned on in Codex's config: its table there, not switched off?
 export function codexPluginOn(codexHome: string, plugin: string) {
   const text = read(join(codexHome, "config.toml")) ?? "";
+  // [features] plugins = false: Codex loads no plugin at all.
+  const features = /^[ \t]*\[[ \t]*features[ \t]*\][^\n]*\n([\s\S]*?)(?=^[ \t]*\[|$(?![\s\S]))/m.exec(text)?.[1] ?? "";
+  if (/^[ \t]*plugins[ \t]*=[ \t]*false/m.test(features) || /^[ \t]*features[ \t]*\.[ \t]*plugins[ \t]*=[ \t]*false/m.test(text)) return false;
   const id = escape(plugin + "@sk");
-  const at = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text);
+  const at = new RegExp(`^[ \\t]*\\[[ \\t]*(["']?)plugins\\1[ \\t]*\\.[ \\t]*(["'])${id}\\2[ \\t]*\\][ \\t]*$`, "m").exec(text);
   if (at) return !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0]);
   // Named in another spelling TOML allows ("pack@sk" = { enabled = true }): on unless its line says false.
   const line = text.split("\n").find((l) => new RegExp(`(?<![\\w.-])${id}`).test(l) && !/^\s*#/.test(l));
@@ -334,7 +337,10 @@ function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unatte
     }
   };
   // Only a server that is sk's: one running sk's mcp command, or sk's local service.
-  const ours = (server: unknown) => /sk(\.m?js)?["',\s\]]+mcp\b|127\.0\.0\.1:7339\/mcp/.test(JSON.stringify(server ?? ""));
+  const ours = (server: unknown) => {
+    const flat = (typeof server === "string" ? server : JSON.stringify(server ?? "")).replace(/\\?["'\[\],:{}=]/g, " ").replace(/\s+/g, " ");
+    return /(^|[\s/])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost)[\s:]+\d+\/mcp\b/.test(flat);
+  };
   const how = "which lists every library skill a second time as /lib:<name>; remove it";
   if (agent === "claude") {
     const own = real(homes.claude) === real(join(homedir(), ".claude"));

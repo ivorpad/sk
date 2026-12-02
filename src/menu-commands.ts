@@ -138,8 +138,9 @@ export function claudeCommands(home: string, skills: MenuSkill[], enabled: boole
         : `${join(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
       continue;
     }
-    // Installed in Claude's skills folder already (the manifest's "skills"): Claude lists it there.
-    if (group && personal.occupied.has(short.toLowerCase())) {
+    // This very skill installed in Claude's skills folder (the manifest's "skills"): Claude lists it there.
+    const installed = join(skillsRoot, personal.names.get(short.toLowerCase()) ?? short);
+    if (group && personal.occupied.has(short.toLowerCase()) && real(installed) === real(s.dir)) {
       notes.push(`Claude already has the skill /${short} in ${skillsRoot}, so it gets no /${label}`);
       continue;
     }

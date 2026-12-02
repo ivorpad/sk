@@ -17119,7 +17119,8 @@ function claudeCommands(home2, skills2, enabled, { dry, unattended }) {
       notes.push(linked ? `${join21(root, group)} is a link of yours, so sync writes nothing through it; load ${s.id} with /sk use ${s.id}` : `${join21(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
       continue;
     }
-    if (group && personal.occupied.has(short.toLowerCase())) {
+    const installed2 = join21(skillsRoot, personal.names.get(short.toLowerCase()) ?? short);
+    if (group && personal.occupied.has(short.toLowerCase()) && real(installed2) === real(s.dir)) {
       notes.push(`Claude already has the skill /${short} in ${skillsRoot}, so it gets no /${label}`);
       continue;
     }
@@ -17238,8 +17239,10 @@ function codexPlugin(s, taken) {
 }
 function codexPluginOn(codexHome, plugin) {
   const text2 = read2(join22(codexHome, "config.toml")) ?? "";
+  const features = /^[ \t]*\[[ \t]*features[ \t]*\][^\n]*\n([\s\S]*?)(?=^[ \t]*\[|$(?![\s\S]))/m.exec(text2)?.[1] ?? "";
+  if (/^[ \t]*plugins[ \t]*=[ \t]*false/m.test(features) || /^[ \t]*features[ \t]*\.[ \t]*plugins[ \t]*=[ \t]*false/m.test(text2)) return false;
   const id2 = escape(plugin + "@sk");
-  const at2 = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id2}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text2);
+  const at2 = new RegExp(`^[ \\t]*\\[[ \\t]*(["']?)plugins\\1[ \\t]*\\.[ \\t]*(["'])${id2}\\2[ \\t]*\\][ \\t]*$`, "m").exec(text2);
   if (at2) return !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text2.slice(at2.index + at2[0].length).split(/^[ \t]*\[/m)[0]);
   const line = text2.split("\n").find((l) => new RegExp(`(?<![\\w.-])${id2}`).test(l) && !/^\s*#/.test(l));
   return !!line && !/enabled[ \t]*=[ \t]*false/.test(line);
@@ -17438,7 +17441,10 @@ function libServer(agent, homes, { unattended }) {
       return void 0;
     }
   };
-  const ours = (server) => /sk(\.m?js)?["',\s\]]+mcp\b|127\.0\.0\.1:7339\/mcp/.test(JSON.stringify(server ?? ""));
+  const ours = (server) => {
+    const flat = (typeof server === "string" ? server : JSON.stringify(server ?? "")).replace(/\\?["'\[\],:{}=]/g, " ").replace(/\s+/g, " ");
+    return /(^|[\s/])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost)[\s:]+\d+\/mcp\b/.test(flat);
+  };
   const how = "which lists every library skill a second time as /lib:<name>; remove it";
   if (agent === "claude") {
     const own = real(homes.claude) === real(join22(homedir9(), ".claude"));
@@ -19056,7 +19062,7 @@ function codex(event, inject) {
       continue;
     }
     const own = roots.map((r2) => join27(r2, name)).find((d) => existsSync24(join27(d, "SKILL.md")));
-    const dir = own ?? inLibrary(name) ?? (name.includes(":") ? catalog().find((s) => menuLabel(s) === name)?.dir : void 0);
+    const dir = own ?? inLibrary(name) ?? (name.includes(":") ? catalog().find((s) => menuLabel(s) === name || codexLabel(homes.codex, s) === name)?.dir : void 0);
     if (!dir) continue;
     const held = Boolean(own) || codexHolds(dir, roots);
     records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });
@@ -19087,7 +19093,7 @@ function picked(name, via) {
   if (!named(name)) return [];
   const all = catalog();
   const s = all.find((s2) => menuLabel(s2) === name) ?? (via === "slash" ? all.find((s2) => folder(menuLabel(s2)) === name) : void 0) ?? all.find((s2) => [s2.id, s2.title, folder(s2.id)].includes(name));
-  return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
+  return s ? [{ ...identify(s.dir), trigger: "user", via: via === "slash-label" ? "slash" : via }] : [];
 }
 function extraLoads(agent, event) {
   if (agent === "opencode" && event.hook_event_name === "session.tool.success" && event.tool_name === "skill")
@@ -19097,7 +19103,8 @@ function extraLoads(agent, event) {
     const match = /^\s*\/(?:lib:)?([\w.:-]+)(?:\s|$)/.exec(event.prompt ?? "");
     const handedOver = agent === "opencode" && /^The user called the skill "([\w.:-]+)" from the sk library\./.exec(event.prompt ?? "");
     const names2 = [...Array.isArray(event.skill_names) ? event.skill_names : [], match?.[1], handedOver?.[1]].filter(Boolean);
-    const loads = names2.flatMap((n3) => picked(n3, "slash"));
+    const folders2 = agent === "cursor" || process.platform === "win32";
+    const loads = names2.flatMap((n3) => picked(n3, folders2 ? "slash" : "slash-label"));
     if (agent === "cursor" && Array.isArray(event.attachments)) {
       for (const a2 of event.attachments)
         if (typeof a2?.file_path === "string" && basename11(a2.file_path) === "SKILL.md")
@@ -23442,6 +23449,12 @@ async function setupWork(command3, args2, onInstalled) {
   }
   try {
     if (command3 === "uninstall") return await uninstall(r2, o);
+    for (const file2 of r2.files ?? []) {
+      const lib = (file2.patches ?? []).filter((patch) => patch.path.at(-1) === "lib");
+      if (!lib.length) continue;
+      for (const patch of lib) file2.after = edit2(file2.after, patch.path, void 0);
+      file2.patches = file2.patches.filter((patch) => patch.path.at(-1) !== "lib");
+    }
     save(r2);
     if (command3 === "update" && r2.skillDir !== skillDir) {
       for (const link2 of r2.links) if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === r2.skillDir) rmSync23(link2.path);

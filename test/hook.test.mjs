@@ -233,6 +233,16 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
   // Turned on in another spelling: Codex lists it, so no hand-over.
   writeFileSync(config, '[plugins]\n"pack@sk" = { enabled = true }\n');
   quiet(submit("$pack:mode go"));
+  // Switched off with the table name quoted, or every plugin switched off: handed over.
+  writeFileSync(config, '["plugins"."pack@sk"]\nenabled = false\n');
+  assert.match(submit("$pack:mode go").stdout, /<name>pack:mode<\/name>/);
+  writeFileSync(config, '[features]\nplugins = false\n\n[plugins."pack@sk"]\nenabled = true\n');
+  assert.match(submit("$pack:mode go").stdout, /<name>pack:mode<\/name>/);
+  // A group Codex knows as sk-browser, its plugin off: handed over by that name.
+  mkdirSync(join(w.lib, "browser", "browse"), { recursive: true });
+  writeFileSync(join(w.lib, "browser", "browse", "SKILL.md"), "---\nname: browse\ndescription: x\n---\n");
+  writeFileSync(config, '[plugins."browser@openai-bundled"]\nenabled = true\n\n[plugins."sk-browser@sk"]\nenabled = false\n');
+  assert.match(submit("$sk-browser:browse go").stdout, /<name>sk-browser:browse<\/name>/);
   writeFileSync(config, '[plugins."security@sk"]\nenabled = true\n\n[plugins."pack@sk"]\nenabled = true\n');
   const before = w.usage().length;
   quiet(submit("$security:vault and $pack:mode please"));
@@ -262,4 +272,15 @@ test("Cursor: a menu entry's name wins over another skill whose id is the same t
   // /security-threat-model is Cursor's entry for security/threat-model, and the id of security/security-threat-model.
   w.hook("cursor", { hook_event_name: "beforeSubmitPrompt", prompt: "/security-threat-model check this", cwd: w.lib });
   assert.deepEqual(w.usage().map((r) => r.path), ["security/threat-model"]);
+});
+
+test("OpenCode: a typed /name is the skill of that id, not a Cursor folder name", () => {
+  const w = world();
+  for (const name of ["threat-model", "security-threat-model"]) {
+    mkdirSync(join(w.lib, "security", name), { recursive: true });
+    writeFileSync(join(w.lib, "security", name, "SKILL.md"), `---\nname: ${name}\ndescription: x\n---\n`);
+  }
+  w.hook("opencode", { hook_event_name: "session.inbox.enqueued", prompt: "/security-threat-model check", cwd: w.lib });
+  w.hook("opencode", { hook_event_name: "session.inbox.enqueued", prompt: "/security:threat-model check", cwd: w.lib, session_id: "b" });
+  assert.deepEqual(w.usage().map((r) => r.path), process.platform === "win32" ? ["security/threat-model", "security/threat-model"] : ["security/security-threat-model", "security/threat-model"]);
 });
