@@ -203,13 +203,16 @@ export async function doctor(args) {
     return discover ? 0 : 1;
   }
   const receipt = join(stateDir(), "setup.json");
-  const since = existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")).installedAt : null;
+  const setupReceipt = existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")) : null;
+  const since = setupReceipt?.installedAt ?? null;
+  // The agents setup was given; an agent installed but left out has no menu to check.
+  const setUp = Array.isArray(setupReceipt?.names) ? setupReceipt.names : null;
   const all = catalog(),
     s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
   const { rows } = await readUsage(undefined, new Date(Date.now() - 86400000));
   const reports = await Promise.all(
-    detected().map(async ({ agent, bin, version }) => {
+    detected().filter(({ agent }) => !setUp || setUp.includes(agent)).map(async ({ agent, bin, version }) => {
       const events = rows.filter(
         (r) =>
           r.agent === agent &&
@@ -244,9 +247,13 @@ export async function doctor(args) {
       };
     }),
   );
+  // An empty library has nothing to check yet: say what to do, and nothing failed.
+  if (!s && since && !json) {
+    console.log("Setup is installed and the library is empty. Add a skill with sk add, or put a folder with a SKILL.md in the library and run sk sync, then use it in a fresh agent session.");
+    return 0;
+  }
   if (json) console.log(JSON.stringify(reports, null, 2));
   else {
-    if (!s && since) console.log("Setup is installed. Add a skill with sk add, then use it in a fresh agent session to check the picker and hooks.");
     for (const r of reports)
       console.log(
         r.agent +

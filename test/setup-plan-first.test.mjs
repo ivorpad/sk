@@ -188,8 +188,8 @@ test("doctor distinguishes a configured empty library from a missing agent", t =
   assert.equal(setup.stdout.split("Open /hooks").length - 1, 1);
   assert.match(setup.stdout, /sk find pdf/);
   const doctor = fixture.run(["doctor"]);
-  assert.equal(doctor.status, 1, doctor.output);
-  assert.match(doctor.stdout, /Setup is installed\./);
+  assert.equal(doctor.status, 0, doctor.output);
+  assert.match(doctor.stdout, /Setup is installed/);
   assert.match(doctor.stdout, /library is empty/);
   assert.doesNotMatch(doctor.stdout, /\/sk use <name>/);
 });

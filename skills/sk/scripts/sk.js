@@ -23863,12 +23863,14 @@ async function doctor(args2) {
     return discover2 ? 0 : 1;
   }
   const receipt2 = join39(stateDir(), "setup.json");
-  const since = existsSync37(receipt2) ? JSON.parse(readFileSync38(receipt2, "utf8")).installedAt : null;
+  const setupReceipt = existsSync37(receipt2) ? JSON.parse(readFileSync38(receipt2, "utf8")) : null;
+  const since = setupReceipt?.installedAt ?? null;
+  const setUp = Array.isArray(setupReceipt?.names) ? setupReceipt.names : null;
   const all = catalog(), s = name ? all.find((x) => [x.name, x.id, x.path].includes(name)) : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
   const { rows: rows3 } = await readUsage(void 0, new Date(Date.now() - 864e5));
   const reports = await Promise.all(
-    detected().map(async ({ agent, bin, version: version3 }) => {
+    detected().filter(({ agent }) => !setUp || setUp.includes(agent)).map(async ({ agent, bin, version: version3 }) => {
       const events2 = rows3.filter(
         (r2) => r2.agent === agent && (!since || Date.parse(r2.ts) >= Date.parse(since)) && Date.now() - Date.parse(r2.ts) < 864e5 && r2.session
       );
@@ -23892,9 +23894,12 @@ async function doctor(args2) {
       };
     })
   );
+  if (!s && since && !json) {
+    console.log("Setup is installed and the library is empty. Add a skill with sk add, or put a folder with a SKILL.md in the library and run sk sync, then use it in a fresh agent session.");
+    return 0;
+  }
   if (json) console.log(JSON.stringify(reports, null, 2));
   else {
-    if (!s && since) console.log("Setup is installed. Add a skill with sk add, then use it in a fresh agent session to check the picker and hooks.");
     for (const r2 of reports)
       console.log(
         r2.agent + " " + r2.version + (r2.tested ? " (tested)" : " (a version sk was not tested with)") + " \xB7 " + r2.menu.detail + " " + (r2.menu.ok ? "passed" : r2.menu.pending ? "waiting for a pick" : "failed") + " \xB7 hook " + (r2.hook.lastEvent ?? "waiting for a new session") + (r2.fallback && !r2.menu.pending ? " \xB7 " + r2.fallback : "")
