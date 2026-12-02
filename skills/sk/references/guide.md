@@ -54,7 +54,6 @@ When the user confirms one ("2", "yes", "the pdf one"), run **use** on it straig
 Any of these is a request to load a skill now:
 
 - `/sk use <name>` or `/sk <name>` (`$sk use <name>` in Codex): a skill in the local library, in whatever category it sits. `/sk use security/vault` names the path when two categories hold the same name.
-- `/sk use @lib:<name>`: the same, picked from Claude Code's `@` menu, which `sk mcp --resources` fills with the library. Pass the target as typed; `sk.mjs` drops the `@<server>:` (or `@plugin:<plugin>:<server>:`) prefix. Any attached resource from that server is only that pointer, not the skill.
 - `/sk use owner/repo@skill`: a registry skill.
 - `/sk use path/to/skill`: a skill folder on disk.
 - `/sk https://github.com/owner/repo/tree/main/skills/name`: a repo URL pointing at one skill. A repo with several skills fails with their names; ask which, then pass `--skill <name>`.
@@ -129,29 +128,23 @@ node <sk> index
 node <sk> index --check
 ```
 
-It reads every SKILL.md's frontmatter and writes `INDEX.md` (skills grouped by category, with descriptions) and `INDEX.json` (the format `sr` reads) at the library root. `--check` writes nothing and exits 1 when either is out of date. It refuses when two categories hold a folder of the same name, since `use <name>` would be ambiguous. `find` and `use` read the folders themselves, so a stale index never hides a skill.
+It reads every SKILL.md's frontmatter and writes `INDEX.md` (skills grouped by category, with descriptions) and `INDEX.json` (the same, for scripts) at the library root. `--check` writes nothing and exits 1 when either is out of date. It refuses when two categories hold a folder of the same name, since `use <name>` would be ambiguous. `find` and `use` read the folders themselves, so a stale index never hides a skill.
 
 ## The library in each agent's menu
 
-Not for you to run unasked. With `"menu": true` in the manifest, `sk sync` lists every library skill in each agent's own picker as `<group>:<name>`, the group being its bundle or category folder: `/sk:security:vault (MCP)` in Claude Code (sk's MCP server, which sync registers), `/security:vault` in OpenCode, `$security:vault` in Codex, `/security-vault` in Cursor. Steps 12 to 14 of https://raw.githubusercontent.com/ivorpad/sk/main/INSTALL.md set it up. `node <sk> mcp` still serves the library as MCP prompts (`/lib:vault (MCP)`), but nothing registers it any more, and registered beside the menus it lists every skill twice. With `--resources` it also fills the `@` menu, so `/sk use @lib:vau` autocompletes to `@lib:vault`.
+Not for you to run unasked. `sk setup` puts `"menu": true` in the manifest, and then `sk sync` lists every library skill in each agent's own picker as `<group>:<name>`, the group being its bundle or category folder: `/sk:security:vault (MCP)` in Claude Code (sk's MCP server, which sync registers), `/security:vault` in OpenCode, `$security:vault` in Codex, `/security-vault` in Cursor. `"menu": false` and a hand-run `sk sync` take the menus out again. An older install may also have registered `sk mcp` under the name `lib`, which lists every skill a second time as `/lib:<name>`; `sk sync` names that registration and the command that removes it.
 
 ## Hand-offs
 
 A loaded skill that says to call the Skill tool with another skill, or to use another skill by name, means **use** on that name. Skills that aren't installed are only reachable this way.
 
-When the user asks to load a skill in another Herdr pane, read `herdr-app --skill` and `hc --skill`. Use `hc ls` to find an existing terminal. To open Codex beside the calling pane, run `herdr-app do pane.split --direction right --pane <pane-id> --argv '["env","codex"]'`. The `env` prefix launches the executable directly. Read the screen with `hc read --lines 0 <terminal>` and resolve any startup prompt before sending the request.
+When the user asks to load a skill in another agent's session (another terminal or pane), use whatever tool the user has for sending text to it. Put the invocation at the start of the message and use the exact name from `sk find`. In Codex, send the skill name and the request together, for example `$sk use security:vault <request>`.
 
-Put the invocation at the start of the message. Use the exact name from `sk find`. In Codex, send the skill name and the request together.
-
-```sh
-env -u HC_TERMINAL_ID hc send <terminal> '$sk use pstack:poteto-mode <request>'
-```
-
-| Agent | Invocation in the destination pane |
+| Agent | Invocation in the other session |
 | --- | --- |
 | Claude Code | `/sk:<group>:<name> <request>` from the native menu (sk's MCP server), or `/sk use <name> <request>` |
 | Codex | `$<group>:<name> <request>` from the native picker, or `$sk use <name> <request>` |
 | Cursor | `/<group>-<name>` from the native menu, or `/sk use <name> <request>` |
 | OpenCode | `/<group>:<name> <request>` from the native menu |
 
-Use `hc wait <terminal>` for Claude or Codex, then read the result. For a terminal without agent status, read its screen. Confirm that the native skill was loaded or that the agent read the full text produced by `sk use`.
+Wait for the agent to finish, then read the result. Confirm that the native skill was loaded or that the agent read the full text produced by `sk use`.
