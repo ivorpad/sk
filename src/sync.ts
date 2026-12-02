@@ -72,6 +72,7 @@ import { Refusal } from "./source.ts";
 import { catalog, isGitLayer, layers, tilde, unique } from "./sources.ts";
 import { menus, wanted as menuWanted } from "./menu.ts";
 import { errorCode, messageOf, must, pushAll, readLinks, writeLinks, USER_SYNC_STATE, type Agent, type AgentSelection, type ExposePath, type Layer, type Lead, type LockFile, type Locked, type Manifest, type Materialize, type MenuPlans, type Plan, type PlanList, type PlanOptions, type PlanSkill, type QuietOptions, type Reach, type Removal, type Link, type Skip, type Clash, type RunOptions, type Selected, type Selection, type SelectionManifest, type StampKey, type StateLink, type SyncState } from "./sync-types.ts";
+import { piExtensions } from "./pi-extension.ts";
 import { tiers, isTier } from "./manifest-data.ts";
 const STAMP: StampKey[] = ["source", "path", "version", "dirty", "digest"];
 
@@ -680,9 +681,8 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
     }
     for (const section of scopes) for (const key of ["skills","removals","links","skips","reach","stamps","clashes","copies","stale","refused","hidden"] satisfies PlanList[])
       pushAll(p, section, key);
-    p.notes = expose(p.manifest, sources, { dry });
-    p.notes.push(...applyWorkflowMenus(plans, dry));
-    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }));
+    p.notes = [...expose(p.manifest, sources, { dry }), ...applyWorkflowMenus(plans, dry)];
+    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }), ...piExtensions(agents(p.manifest.agents), p, !!dry));
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {

@@ -8,6 +8,7 @@ import type { HookEvent, SkillRecord } from "./telemetry.ts";
 import { inputs } from "./classify.ts";
 import { catalog, libraries } from "./sources.ts";
 import { stamp } from "./stamp.ts";
+import { dispatch } from "./dispatch.ts";
 
 function real(path: string) {
   try {
@@ -275,7 +276,15 @@ export function hook(agent: string, line?: HookEvent | string) {
     name = named(event.hook_event_name) ?? "unknown";
     const inject: string[] = [];
     const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
-    if (inject.length) process.stdout.write(inject.join("\n\n") + "\n");
+    // A prompt that is exactly a typed command runs it now, once, and the model gets the result.
+    const prompting = agent === "cursor" ? event.hook_event_name === "beforeSubmitPrompt"
+      : agent !== "opencode" && event.hook_event_name === "UserPromptSubmit";
+    const ran = prompting ? dispatch(event.prompt, agent === "codex" ? "$" : "/", event.cwd ?? event.workspace_roots?.[0] ?? process.cwd()) : undefined;
+    if (ran !== undefined) {
+      // The skill already ran, so its body is not injected: the model would only run it again.
+      process.stdout.write(JSON.stringify(agent === "cursor" ? { continue: true, additional_context: ran }
+        : { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: ran } }) + "\n");
+    } else if (inject.length) process.stdout.write(inject.join("\n\n") + "\n");
     record(agent, event, [...loads, ...extraLoads(agent, event)]);
   } catch (e) {
     try {
