@@ -142,12 +142,9 @@ function prepareFiles(targets, manifest, desired) {
     .filter(([key, value]) => !same(manifest[key], value))
     .map(([key, value]) => ({ path: [key], value })));
   for (const target of targets) {
-    const { agent, dir } = target, owner = profileKey(target), configs = configFiles(target);
-    if (configs[agent]) json(configs[agent], [{
-      path: agent === "claude" ? ["mcpServers", "lib"]
-        : object(read(configs[agent]), configs[agent]).mcp?.servers ? ["mcp", "servers", "lib"] : ["mcp", "lib"],
-      value: mcpRegistration(agent),
-    }], [owner]);
+    // Each agent lists the library from the files sync writes ("menu"), so
+    // setup registers no MCP server for it.
+    const { agent, dir } = target, owner = profileKey(target);
     if (agent !== "codex") continue;
     const file = physical(join(dir, "AGENTS.md")), before = read(file);
     const existing = files.find((item) => item.file === file);

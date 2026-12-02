@@ -206,24 +206,26 @@ test("Codex: a $name for a library skill Codex does not hold is handed to the mo
   assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["commit"]);
 });
 
-test("Codex: a pick from the lib plugin is one Codex loads itself, so the hook writes it down and prints nothing", () => {
+test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the hook writes it down and prints nothing", () => {
   const w = world();
   mkdirSync(join(w.lib, "eng", "pack", ".claude-plugin"), { recursive: true });
   writeFileSync(join(w.lib, "eng", "pack", ".claude-plugin", "plugin.json"), "{}");
   mkdirSync(join(w.lib, "eng", "pack", "skills", "mode"), { recursive: true });
   writeFileSync(join(w.lib, "eng", "pack", "skills", "mode", "SKILL.md"), '---\nname: "pack:mode"\ndescription: x\n---\n# Mode\n');
   const submit = (prompt) => w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t9", prompt_id: undefined, prompt });
-  // Without the plugin on disk, $lib:vault is no skill: nothing is printed or logged.
-  quiet(submit("$lib:vault please"));
+  // Without the plugin on disk, $security:vault is no skill: nothing is printed or logged.
+  quiet(submit("$security:vault please"));
   assert.deepEqual(w.usage(), []);
-  for (const name of ["v/vault", "p/pack-mode"]) {
-    mkdirSync(join(w.home, ".codex", "plugins", "cache", "sk", "lib", "local", "skills", name), { recursive: true });
-    writeFileSync(join(w.home, ".codex", "plugins", "cache", "sk", "lib", "local", "skills", name, "SKILL.md"), "x");
+  // The entries as sync writes them: each names the skill it stands for.
+  for (const [plugin, name, label] of [["security", "vault", "security:vault"], ["pack", "mode", "pack:mode"]]) {
+    const dir = join(w.home, ".codex", "plugins", "cache", "sk", plugin, "local", "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: "${name}"\ndescription: "x"\n---\n\nThis is "${label}" from the sk skill library, loaded because the user called it.\n`);
   }
-  quiet(submit("$lib:vault and $lib:pack:mode please"));
+  quiet(submit("$security:vault and $pack:mode please"));
   assert.deepEqual(
     w.usage().map((r) => [r.skill, r.path, r.via, r.trigger]),
-    [["vault", "security/vault", "lib", "user"], ["mode", "eng/pack/skills/mode", "lib", "user"]],
+    [["vault", "security/vault", "dollar", "user"], ["mode", "eng/pack/skills/mode", "dollar", "user"]],
   );
   // The bare name still reaches the model through the hook.
   assert.match(submit("$vault now").stdout, /^<skill>\n<name>vault<\/name>/);

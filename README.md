@@ -41,8 +41,8 @@ By hand: `npx skills add ivorpad/sk -g`, then move your skills into `~/.skills/<
 /sk use anthropics/skills@pdf    # straight from the registry
 /sk prune                        # remove what loaded skills left on disk (automatic with the plugin)
 /sk index                        # write INDEX.md and INDEX.json from the library's frontmatter
-/vau                             # Claude Code: pick /lib:vault (MCP) from the / menu (needs the MCP server below)
-$vault                           # Codex: pick the native library skill (needs the Codex setup below)
+/vau                             # Claude Code and OpenCode: pick /security:vault from the / menu (after sk sync, see below)
+$vau                             # Codex: pick $security:vault
 ```
 
 To save a CLI command or a sequence of MCP tools under your own name, run `sk codemode add <name>` in the project. [Use Code Mode](docs/codemode.md)
@@ -61,7 +61,7 @@ Under the hood the agent runs `scripts/sk.mjs`, a Node script, so the same comma
 | `link <target>` | Claude Code only: the library folder, or the registry skill fetched with `skills add --copy`, copied into `~/.claude/skills/<session>-<name>` (the first 8 characters of the session id) without `disable-model-invocation`, so sessions loading the same skill don't share a folder. Refuses to replace a skill it didn't make |
 | `unlink <name>` | deletes the copy's `SKILL.md`, so it leaves the listing. Its other files stay at the paths the Skill tool gave it until the session ends |
 | `prune [--hours N] [--dry-run]` | deletes `sk-*` and `skills-use-*` temp folders older than N hours (default 1), and `link` copies whose Claude Code session (`CLAUDE_PID`) has ended. The plugin's hooks run it with `--hook` |
-| `mcp [--resources]` | an MCP server on stdio listing each library skill as a prompt, for `/` autocomplete in Claude Code. `--resources` lists them for the `@` menu too, and `use` and `link` drop the `@lib:` prefix that inserts |
+| `mcp [--resources]` | an MCP server on stdio listing each library skill as a prompt (`/lib:<name>`), for an agent you register it in yourself; the menus below need no server. `--resources` lists them for the `@` menu too, and `use` and `link` drop the `@lib:` prefix that inserts |
 | `index [--check]` | writes `INDEX.md` (by category, with descriptions) and `INDEX.json` at the library root from each SKILL.md's frontmatter; `--check` exits 1 when they're stale |
 | `use <url> --skill <name>` | `npx skills use <url> --skill <name>` |
 | any `use` with `--out` | the same, saved whole to a temp file whose path it prints |
@@ -76,55 +76,30 @@ You can run it yourself too: `node <sk folder>/scripts/sk.mjs find pdf`, where t
 
 Jev receives your query, explicit context and up to 128 candidate names and short descriptions. A second request scores up to eight candidates with their longer descriptions and available 28-day counts of loads, active days and tool outcomes. A poor match can return an empty list. Missing credentials or a failed provider request produce a warning and keyword results. Skill bodies, transcripts and filesystem paths stay on your machine.
 
-### Autocomplete in Claude Code
+### The library in every agent's own menu
 
-Claude Code has no argument completion for skills: after `/sk use ` it shows the `argument-hint` and nothing else. It does list MCP prompts in the `/` menu, and it matches what you type anywhere in the name. So `sk mcp` serves each library skill as a prompt, and typing `/vau` offers `/lib:vault (MCP)` with the skill's description. Pick it and the agent loads the skill the way `/sk use vault` does.
+Put `"menu": true` in sk's manifest (or a list such as `"menu": ["claude", "codex"]`) and `sk sync` lists every library skill in each agent's own picker, once, under one name: `<group>:<name>`. The group is the bundle a skill came in (`pstack:poteto-mode`) or the category folder it sits in (`security:vault`). A loose skill at the library's top keeps its bare name. Nothing is in the model's context until you pick a skill.
 
-```
-claude mcp add -s user lib -- node /absolute/path/to/skills/sk/scripts/sk.mjs mcp
-```
-
-Your agent can do this for you. The install prompt above has the step, and it asks before it edits your Claude Code config.
-
-Don't name the server `sk`. Every entry carries the server name, so typing `/sk` would list the whole library under the real `/sk`. A plugin install keeps a copy in `plugins/cache/sk/sk/<version>/` that moves on every update, so don't point at it. Point at the plugin's marketplace checkout, `plugins/marketplaces/sk/skills/sk/scripts/sk.mjs` inside your config folder (`~/.claude`, or `$CLAUDE_CONFIG_DIR` when set). It has no version in its path, and `/plugin marketplace update sk` updates it in place. An `npx skills add` copy or your own checkout works too.
-
-Open a new Claude Code session after adding it. `claude mcp add` writes to `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set and `~/.claude.json` when it isn't, so for a second profile put `CLAUDE_CONFIG_DIR=<its folder>` in front. Until a session has the server, `/vau` answers `Unknown command`.
-
-Text typed after the name is dropped. Claude Code only passes it to arguments a prompt declares, and these declare none, so `/vault fix this pdf` loses `fix this pdf`. Say what you want in the next message.
-
-The server reads the library folders, not `INDEX.json`, and checks them every 5 seconds, so a skill added mid-session shows up without a restart. It leaves out the library's own copy of `sk`, since `/sk` is already there, and tells two skills with the same folder name apart by category (`security-vault`). That the `/` menu matches a bare `vau` against `lib:vault` is what Claude Code 2.1.301 does, not something it documents.
-
-`mcp --resources` also lists the library in the `@` menu, where `/sk use @lib:vau` offers `@lib:vault`. You have to type the `lib:`. Claude Code ranks files by their position in the file list (the best file scores 0) and resources by a separate fuzzy score with 0.15 added, so with a bare `@vault` the files that fuzzy-match sort above the skills and Tab picks the first of them. File matching needs every typed character in the path, and paths have no `:`, so `@lib:vau` returns the library only. It's off by default. While a server that lists resources is connected, Claude Code adds three resource tools to every session (`ListMcpResourcesTool`, `ReadMcpResourceTool`, `ReadMcpResourceDirTool`), and the skill names start turning up in plain `@` searches too.
-
-### The same menu in Codex, OpenCode and Cursor
-
-Each agent's picker reads something different, so each gets the library by the door it has. None of them costs anything in the model's context until you call a skill.
-
-| Agent | You type | What fills the picker | What a pick puts in front of the model |
+| Agent | You type | What sync writes | What a pick does |
 |---|---|---|---|
-| Claude Code | `/vault` | user-level commands written by `sk sync` | Claude expands the selected command for this turn |
-| OpenCode | `/vau` | the same server's prompts, from its `/mcp/text` endpoint (`sk mcp --text` over stdio) | the SKILL.md in full and the skill's folder, as the message |
-| Codex | `$vau` | a plugin named `lib` that `sk sync` writes | Codex's own skill load: `$lib:vault` |
-| Cursor | `/vau` | a folder of entries that `sk sync` writes | Cursor's own skill load: `/vault` |
+| Claude Code | `/security:vault` | `~/.claude/commands/security/vault/SKILL.md` with `disable-model-invocation: true` | Claude expands the command for this turn |
+| OpenCode | `/security:vault` | `~/.config/opencode/commands/security:vault.md` | the command tells the agent to read the skill's SKILL.md |
+| Codex | `$security:vault` | a plugin per group, `security@sk`, in `<codex home>/plugins/cache/sk/security/local` | Codex's own skill load |
+| Cursor | `/security-vault` | `~/.cursor/skills/sk-library/security-vault` with `disable-model-invocation: true` | Cursor's own skill load |
 
-OpenCode lists MCP prompts in its `/` menu as `/lib:<name>`, with a `:` in a name turned into `_` (`/lib:pstack_poteto-mode`). Add the server to `opencode.json`:
+Claude Code shows a command in a subfolder as `<folder>:<name>`, and Cursor, which imports flat Claude commands, does not import these nested ones (checked with `cursor-agent` 2026.12.02). Typing part of a name, `/vau`, finds `/security:vault`. Start a fresh session after the first sync.
 
-```json
-"mcp": { "lib": { "type": "remote", "url": "http://127.0.0.1:7339/mcp/text", "enabled": true } }
-```
+OpenCode gets a pointer instead of a copy because it runs `` !`command` `` and fills `$1`, `$ARGUMENTS` and `@file` in a command's text, and skills hold all of these as plain text. The command ends with `$ARGUMENTS`, so `/security:vault rotate the key` keeps your request. A skill whose folder path holds one of those characters gets no OpenCode command, and sync says so. On Windows a file name takes no `:`, so the command is `/security-vault`.
 
-or, with no shared server running, `{ "type": "local", "command": ["sk", "mcp", "--text"], "enabled": true }`. Text typed after the command is dropped, as in Claude Code, so the request goes in the next message.
+Codex lists a plugin's skills as `$<plugin>:<name>`, so each group is its own plugin, and `[plugins."<group>@sk"]` with `enabled = true` goes at the end of `config.toml`. The file as it was is kept once as `config.toml.bak-sk-menu`, with the same mode, and a table is not added when the file already mentions that plugin anywhere, a comment included: sync says so and leaves it to you. A `config.toml` that is a link to a file stays a link. Each entry has `agents/openai.yaml` with `allow_implicit_invocation: false`, so Codex never offers it to the model, whatever `[skills] include_instructions` says. When a group has the name of a plugin your config already turns on from another marketplace (`browser@openai-bundled`), sync names its plugin `sk-browser` and leaves yours alone. A loose skill gets a plugin of its own name (`$plantuml:plantuml`).
 
-In Claude Code, `"menu": true` and `sk sync` make short commands such as `/outline` available from any directory. Start a fresh session with plain `claude`. Generated aliases use `~/.claude/commands/<name>/SKILL.md` with `disable-model-invocation: true`. Cursor skips that command layout and shows its own skill row once. If the name already groups personal subcommands, sk puts the alias in Claude’s skills folder to keep those subcommands accessible. Claude loads the instructions when you select the command. The MCP spelling remains available. Existing personal commands keep their names. Built-in names receive an `sk-` prefix, as does `/sk-skill` because Claude treats a file named `SKILL.md` as a directory-level instruction.
+The commands folders of Claude Code and OpenCode are yours as well, so each file sync writes there carries a checksum of itself. Sync rewrites or removes only a file that still matches it. A command of yours with the same name stays and sync names the skill it left out, which you can still load with `/sk use <name>`. A `commands/<group>/SKILL.md` of yours makes that folder one command, which hides anything inside it, so sync writes nothing there. A loose skill whose name is a folder of subcommands goes to Claude's skills folder instead, so the subcommands stay listed. Built-in names receive an `sk-` prefix (`/sk-debug`).
 
-Codex and Cursor list only what is on disk. Put `"menu": true` in sk's manifest (or `"menu": ["codex"]`) and `sk sync` writes one small entry per library skill where that agent alone looks:
+A Codex or Cursor entry is the skill's text under a frontmatter sk writes (name, description, the flag), plus one line naming the folder the skill's other files are in. It is a copy, so an edited skill reaches the menus on the next `sk sync`. Claude Code's and Codex's `SessionStart` hooks from `init --hooks` run one. Cursor and OpenCode have no such hook, so on a machine with only those, run `sk sync` or start the agent with `sk cursor`.
 
-- Codex: `<codex home>/plugins/cache/sk/lib/local`, and `[plugins."lib@sk"]` with `enabled = true` at the end of `config.toml`. The file as it was is kept once as `config.toml.bak-sk-menu`, with the same mode, and the table is not added when the file already mentions `lib@sk` anywhere, a comment included: sync says so and leaves it to you. A `config.toml` that is a link to a file stays a link. Each entry has `agents/openai.yaml` with `allow_implicit_invocation: false`, so Codex never offers it to the model, whatever `[skills] include_instructions` says.
-- Cursor: `~/.cursor/skills/sk-library/<name>`, each with `disable-model-invocation: true`. A `:` in a name becomes `-` (`/pstack-poteto-mode`).
+`.sk-menu.json` in each Codex and Cursor folder lists the entries sync wrote. It removes only the files it writes in them (`SKILL.md`, `agents/openai.yaml`), and a folder only once it is empty, so a file you put there stays. A library that reads as empty (a source not mounted) leaves the menus as they are. Take `"menu"` out of the manifest and the next `sk sync` you run by hand removes its entries and takes each table out of `config.toml` if it is still the two lines sync wrote. A hook never does either. The same hand-run sync removes the single `lib@sk` plugin and the flat `/vault` commands earlier versions wrote.
 
-An entry is the skill's text under a frontmatter sk writes (name, description, the flag), plus one line naming the folder the skill's other files are in. It is a copy, so an edited skill reaches these two menus on the next `sk sync`. Claude Code's and Codex's `SessionStart` hooks from `init --hooks` run one. Cursor and OpenCode have no such hook, so on a machine with only those, run `sk sync` or start the agent with `sk cursor`.
-
-`.sk-menu.json` in each folder lists the entries sync wrote. It removes only the files it writes in them (`SKILL.md`, `agents/openai.yaml`), and a folder only once it is empty, so a file you put there stays. A library that reads as empty (a source not mounted) leaves the menu as it is. Take `"menu"` out of the manifest and the next `sk sync` you run by hand removes its entries and takes the table out of `config.toml` if it is still the two lines sync wrote. A hook never does either.
+`sk mcp` still serves the library as MCP prompts (`/lib:vault (MCP)`) for an agent you register it in yourself, but setup no longer registers it, since every agent above lists the library from files.
 
 Typing `$vault` in full without the picker still works in Codex: the `UserPromptSubmit` hook hands the skill over (see `sk hook`), and the model gets it once.
 
@@ -241,7 +216,7 @@ sk writes only its own symlinks, in each agent's own skill folder, and keeps the
 - It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
 - A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
 - A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
-- With `"menu"`, Claude’s commands folder, the two folders named under [the same menu in Codex, OpenCode and Cursor](#the-same-menu-in-codex-opencode-and-cursor), and one table in Codex's `config.toml`.
+- With `"menu"`, Claude's and OpenCode's commands folders, Codex's `plugins/cache/sk` and Cursor's `skills/sk-library` (all under [the library in every agent's own menu](#the-library-in-every-agents-own-menu)), and one table per group in Codex's `config.toml`.
 - Dangling links that aren't sk's stay unless you run `sk sync --prune`, which prints where each pointed. `"keep": ["name"]` protects one even then.
 - A link of sk's that you repointed is yours from then on.
 

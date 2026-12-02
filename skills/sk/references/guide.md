@@ -131,9 +131,9 @@ node <sk> index --check
 
 It reads every SKILL.md's frontmatter and writes `INDEX.md` (skills grouped by category, with descriptions) and `INDEX.json` (the format `sr` reads) at the library root. `--check` writes nothing and exits 1 when either is out of date. It refuses when two categories hold a folder of the same name, since `use <name>` would be ambiguous. `find` and `use` read the folders themselves, so a stale index never hides a skill.
 
-## Register the MCP server
+## The library in each agent's menu
 
-Not for you to run. `node <sk> mcp` is an MCP server Claude Code starts once the user registers it as `lib`. If they ask you to register it, follow steps 12 to 15 of https://raw.githubusercontent.com/ivorpad/sk/main/INSTALL.md, which pick a path that survives plugin updates. It lists each library skill as a prompt, so typing `/vau` in the `/` menu offers `/lib:vault (MCP)`, and picking one sends you a message to call this skill with `use vault`. With `--resources` it also fills the `@` menu, so `/sk use @lib:vau` autocompletes to `@lib:vault`.
+Not for you to run unasked. With `"menu": true` in the manifest, `sk sync` lists every library skill in each agent's own picker as `<group>:<name>`, the group being its bundle or category folder: `/security:vault` in Claude Code and OpenCode, `$security:vault` in Codex, `/security-vault` in Cursor. Steps 12 to 14 of https://raw.githubusercontent.com/ivorpad/sk/main/INSTALL.md set it up. `node <sk> mcp` still serves the library as MCP prompts (`/lib:vault (MCP)`), but nothing registers it any more, and registered beside the menus it lists every skill twice. With `--resources` it also fills the `@` menu, so `/sk use @lib:vau` autocompletes to `@lib:vault`.
 
 ## Hand-offs
 
@@ -149,9 +149,9 @@ env -u HC_TERMINAL_ID hc send <terminal> '$sk use pstack:poteto-mode <request>'
 
 | Agent | Invocation in the destination pane |
 | --- | --- |
-| Claude Code | `/sk use <name> <request>`, or the registered MCP prompt `/mcp__lib__<name>` |
-| Codex | `$lib:<name>` from the native picker, or `$sk use <name> <request>` |
-| Cursor | The generated `/<name>` entry with colons converted to hyphens, or `/sk use <name> <request>` |
-| OpenCode | `/lib:<name>` with colons in the skill name converted to underscores. Send the request in the next message. |
+| Claude Code | `/<group>:<name> <request>` from the native menu, or `/sk use <name> <request>` |
+| Codex | `$<group>:<name> <request>` from the native picker, or `$sk use <name> <request>` |
+| Cursor | `/<group>-<name>` from the native menu, or `/sk use <name> <request>` |
+| OpenCode | `/<group>:<name> <request>` from the native menu |
 
 Use `hc wait <terminal>` for Claude or Codex, then read the result. For a terminal without agent status, read its screen. Confirm that the native skill was loaded or that the agent read the full text produced by `sk use`.

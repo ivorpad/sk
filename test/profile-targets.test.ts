@@ -55,7 +55,7 @@ test("sync and hook lifecycle use every selected physical profile", t => {
     assert.equal(readFileSync(join(dir, "settings.json"), "utf8"), firstHooks[[work, personal].indexOf(dir)]);
   }
   assert.ok(existsSync(join(alt, "skills", "ask", "SKILL.md")));
-  assert.ok(existsSync(join(alt, "plugins", "cache", "sk", "lib", "local", "skills", "s", "sample", "SKILL.md")));
+  assert.ok(existsSync(join(alt, "plugins", "cache", "sk", "sample", "local", "skills", "sample", "SKILL.md")));
   assert.equal(existsSync(join(f.home, ".claude")), false);
   assert.equal(existsSync(join(f.home, ".codex")), false);
   assert.equal(readdirSync(join(f.dir, "state", "hook-installs")).length, 3);

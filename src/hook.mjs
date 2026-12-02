@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve } from "node:path";
 import { skillsIn } from "./library.ts";
-import { claudeCommandId, codexEntry, folder } from "./menu.ts";
+import { claudeCommandId, codexEntry, folder, menuLabel } from "./menu.ts";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.mjs";
 import { inputs } from "./classify.mjs";
@@ -158,25 +158,23 @@ function codex(event, inject) {
   // Pasted shell text with a $variable that is also a skill's name counts too:
   // the prompt is all Codex shows a hook, so it cannot be told apart from a pick.
   const prompt = typeof event.prompt === "string" ? event.prompt : "";
-  // A bundle skill carries its prefix ($pstack:poteto-mode), and a pick from
-  // the lib plugin carries that one's too ($lib:vault, $lib:pstack:poteto-mode).
+  // A pick from sync's plugins carries its group ($security:vault,
+  // $pstack:poteto-mode); one from the lib plugin of earlier versions carries
+  // that one's too ($lib:vault, $lib:pstack:poteto-mode).
   const names = new Set(
     [...prompt.matchAll(/(?:^|[\s"'(\[])\$([a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*){0,2})/g)].map((m) => m[1]),
   );
   const roots = [join(homes.codex, "skills"), join(homes.shared, "skills")];
   const records = [];
   for (const name of names) {
-    const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
-    const dir = own ?? inLibrary(name);
-    // $lib:<name>, when sync wrote that entry of the plugin: Codex holds it.
-    const picked =
-      !dir && name.startsWith("lib:") && existsSync(codexEntry(homes.codex, name.slice(4)))
-        ? catalog().find((s) => s.id === name.slice(4))?.dir
-        : undefined;
-    if (picked) {
-      records.push({ ...identify(picked), trigger: "user", via: "lib" });
+    // $<group>:<name>, when sync wrote that entry: Codex holds it.
+    const listed = fromCodexMenu(homes.codex, name);
+    if (listed) {
+      records.push({ ...identify(listed.dir), trigger: "user", via: "dollar" });
       continue;
     }
+    const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
+    const dir = own ?? inLibrary(name);
     if (!dir) continue;
     const held = Boolean(own) || codexHolds(dir, roots);
     records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });
@@ -185,9 +183,23 @@ function codex(event, inject) {
   return records;
 }
 
+// The library skill behind $<plugin>:<name>: the entry sync wrote there names it.
+function fromCodexMenu(codexHome, name) {
+  const parts = name.split(":");
+  if (parts.length !== 2 || !parts.every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== "." && p !== "..")) return;
+  let text = "";
+  try {
+    text = readFileSync(join(codexHome, "plugins", "cache", "sk", parts[0], "local", "skills", parts[1], "SKILL.md"), "utf8");
+  } catch {
+    return;
+  }
+  const label = /\n\nThis is "([^"]+)" from the sk skill library/.exec(text)?.[1];
+  return label ? catalog().find((s) => menuLabel(s) === label) : undefined;
+}
+
 function picked(name, via) {
   if (!named(name)) return [];
-  const s = catalog().find((s) => [s.id, s.title, folder(s.id)].includes(name));
+  const s = catalog().find((s) => [s.id, s.title, folder(s.id), menuLabel(s), folder(menuLabel(s))].includes(name));
   return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
 }
 
@@ -200,8 +212,8 @@ function extraLoads(agent, event) {
     (agent === "opencode" && event.hook_event_name === "session.inbox.enqueued")
   ) {
     const match = /^\s*\/(?:lib:)?([\w.:-]+)(?:\s|$)/.exec(event.prompt ?? "");
-    // OpenCode expands an MCP command before enqueuing it. The sk mcp
-    // --text response starts with the library entry's catalog id.
+    // OpenCode expands a command before enqueuing it. Sync's library
+    // commands, like the sk mcp --text response, start with the skill's name.
     const handedOver = agent === "opencode" && /^The user called the skill "([\w.:-]+)" from the sk library\./.exec(event.prompt ?? "");
     const names = [...(Array.isArray(event.skill_names) ? event.skill_names : []), match?.[1], handedOver?.[1]].filter(Boolean);
     const loads = names.flatMap((n) => picked(n, "slash"));
@@ -222,8 +234,8 @@ function fromFiles(agent, paths, trigger) {
   const homes = agentHomes();
   return catalog().flatMap((s) => {
     const entries = [s.file];
-    if (agent === "codex") entries.push(codexEntry(homes.codex, s.id));
-    if (agent === "cursor") entries.push(join(homes.cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
+    if (agent === "codex") entries.push(codexEntry(homes.codex, s));
+    if (agent === "cursor") entries.push(join(homes.cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
     return entries.some((p) => files.includes(real(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];
   });
 }

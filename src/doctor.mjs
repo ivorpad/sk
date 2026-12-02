@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.mjs";
 import { stateDir, agentHomes } from "./paths.ts";
 import { catalog } from "./sources.mjs";
-import { claudeCommandId, claudeCommandName, folder } from "./menu.ts";
+import { claudeCommandId, codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.mjs";
 import { discoveryReport } from "./mcp-inventory.ts";
 
@@ -114,10 +114,9 @@ async function menu(agent, bin, s, rows) {
         }
       })
       .find((x) => x.subtype === "init");
-    const name = claudeCommandName(s.id);
-    const short = init?.slash_commands?.includes(name) && claudeCommandId(agentHomes().claude, name) === s.id;
-    const mcp = init?.slash_commands?.includes("mcp__lib__" + s.id) ?? false;
-    return { ok: !!short || mcp, detail: short ? "Claude session command /" + name : "Claude session command list" };
+    const name = menuLabel(s);
+    const listed = init?.slash_commands?.includes(name) && claudeCommandId(agentHomes().claude, name) === s.id;
+    return { ok: !!listed, detail: listed ? "Claude session command /" + name : "Claude session command list" };
   }
   if (agent === "codex") {
     const result = await native(bin, ["app-server", "--stdio"], (send, msg) => {
@@ -151,30 +150,30 @@ async function menu(agent, bin, s, rows) {
           }
         })
         .find((m) => m.id === 2)?.result?.data ?? [];
+    const name = codexLabel(agentHomes().codex, s);
     return {
-      ok: lists.some((l) =>
-        l.skills?.some((k) => [s.id, "lib:" + s.id].includes(k.name) && k.path?.includes("/plugins/cache/sk/lib/")),
-      ),
-      detail: "Codex skills/list",
+      ok: lists.some((l) => l.skills?.some((k) => [name, name.split(":")[1]].includes(k.name) && k.path?.includes("/plugins/cache/sk/" + name.split(":")[0] + "/"))),
+      detail: "Codex skills/list $" + name,
     };
   }
   if (agent === "opencode") {
-    const list = await openCodeCommands(bin, "lib:" + s.id.replaceAll(":", "_"));
+    const name = process.platform === "win32" ? folder(menuLabel(s)) : menuLabel(s);
+    const list = await openCodeCommands(bin, name);
     let found = false;
     try {
       const result = JSON.parse(list);
       const commands = Array.isArray(result) ? result : result.data;
-      found = commands?.some((x) => x.name === "lib:" + s.id.replaceAll(":", "_")) ?? false;
+      found = (commands?.some((x) => x.name === name) ?? false) && openCodeCommandId(agentHomes().opencode, name) === s.id;
     } catch {}
-    return { ok: found, detail: "OpenCode command.list" };
+    return { ok: found, detail: "OpenCode command.list /" + name };
   }
-  const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(s.id), "SKILL.md"));
+  const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
   const observed = rows.some((r) => r.event === "skill" && r.skill === s.name && r.via === "slash");
   return {
     ok: installed && observed,
     detail: observed
       ? "Cursor slash invocation and installed picker entry"
-      : "open Cursor and select /" + folder(s.id) + " to verify its picker",
+      : "open Cursor and select /" + folder(menuLabel(s)) + " to verify its picker",
   };
 }
 export async function doctor(args) {

@@ -224,7 +224,8 @@ for (const mode of ["together", "retry"]) test(`profiles installed ${mode} retai
     run(fixture, ["setup", "--agent", "claude@work"]);
   }
   run(fixture, ["uninstall", "--profile", "default"]);
-  assert.ok(JSON.parse(readFileSync(workConfig, "utf8")).mcpServers.lib);
+  // Setup registers no MCP server: each agent lists the library from the files sync writes.
+  assert.equal(JSON.parse(readFileSync(workConfig, "utf8")).mcpServers?.lib, undefined);
   assert.ok(existsSync(join(fixture.home, ".claude-work/skills/sk/SKILL.md")));
   assert.ok(JSON.parse(readFileSync(join(fixture.home, ".claude-work/settings.json"), "utf8")).hooks.SessionStart.length);
   run(fixture, ["uninstall", "--profile", "work"]);
@@ -264,7 +265,7 @@ test("shared Codex config retains the original snapshot until the final profile 
   writeSkill(fixture.home, ".skills/pdf", "pdf", "CODEX_SHARED_SKILL");
   run(fixture, ["setup", "--agent", "codex@default,codex@work", "--empty"]);
   run(fixture, ["uninstall", "--profile", "default"]);
-  assert.match(readFileSync(join(fixture.home, ".codex-work/config.toml"), "utf8"), /lib@sk/);
+  assert.match(readFileSync(join(fixture.home, ".codex-work/config.toml"), "utf8"), /\[plugins\."pdf@sk"\]/);
   run(fixture, ["uninstall"]);
   assert.equal(readFileSync(join(fixture.home, ".codex/config.toml"), "utf8"), original);
 });
