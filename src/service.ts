@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { cliPath, nodePath } from "./distribution.ts";
 import { manifestPath, stateDir } from "./paths.ts";
 import { library } from "./library.ts";
-import { put } from "./setup.mjs";
+import { put } from "./setup.ts";
 
 const xml = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const unit = (s) =>

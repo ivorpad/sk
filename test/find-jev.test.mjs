@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { jevRank, choice } from "../src/find.mjs";
+import { jevRank, choice } from "../src/find.ts";
 
 const candidates = ["one", "two"].map(name=>({name,description:"Public description",path:"private/"+name}));
 const answer = (probabilities,choice) => ({type:"choice",confidence:probabilities[choice],choice,probabilities});

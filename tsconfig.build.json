@@ -8,5 +8,5 @@
     "sourceMap": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/**/*.ts", "src/**/*.mjs"]
+  "include": ["src/**/*.ts"]
 }

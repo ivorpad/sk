@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { library, skillsIn } from "./library.ts";
 import { manifestPath } from "./paths.ts";
-import { libraries } from "./sources.mjs";
+import { libraries } from "./sources.ts";
 
 // Frontmatter the Agent Skills spec defines. Anything else belongs to one
 // harness, and sync's adapters write it from `metadata` (adapt.mjs).

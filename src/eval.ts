@@ -26,7 +26,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { skillsIn } from "./library.ts";
-import { libraries } from "./sources.mjs";
+import { libraries } from "./sources.ts";
 
 // How each agent is started for one prompt, and how its transcript reads.
 const RUNNERS = {

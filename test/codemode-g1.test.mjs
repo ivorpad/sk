@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { adaptation, materialize } from "../src/adapt.mjs";
+import { adaptation, materialize } from "../src/adapt.ts";
 import { executeComposition } from "../src/composition.ts";
 
 function directory(t) {

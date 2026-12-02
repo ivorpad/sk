@@ -44,19 +44,19 @@ import { stripVTControlCharacters } from "node:util";
 import { helpPage, helpRequest } from "./cli-help.ts";
 import { cliPath, skCommand, version } from "./distribution.ts";
 import { library } from "./library.ts";
-import { catalog } from "./sources.mjs";
-import { Refusal } from "./source.mjs";
-import { skill } from "./skill.mjs";
+import { catalog } from "./sources.ts";
+import { Refusal } from "./source.ts";
+import { skill } from "./skill.ts";
 import { gitAvailable, openSkillRepository, parseRepositoryTarget } from "./skill-fetch.ts";
-import { mcp } from "./mcp.mjs";
-import { sync } from "./sync.mjs";
-import { evaluate } from "./eval.mjs";
-import { installHooks } from "./hook-install.mjs";
-import { hook, openCodeStream } from "./hook.mjs";
-import { index } from "./index.mjs";
-import { AGENTS, launch } from "./launch.mjs";
-import { lint } from "./lint.mjs";
-import { add, init, outdated, remove } from "./manifest.mjs";
+import { mcp } from "./mcp.ts";
+import { sync } from "./sync.ts";
+import { evaluate } from "./eval.ts";
+import { installHooks } from "./hook-install.ts";
+import { hook, openCodeStream } from "./hook.ts";
+import { index } from "./index.ts";
+import { AGENTS, launch } from "./launch.ts";
+import { lint } from "./lint.ts";
+import { add, init, outdated, remove } from "./manifest.ts";
 import { agentHomes } from "./paths.ts";
 
 // sk <agent> [args...] starts that agent, and its arguments are the agent's, not sk's.
@@ -469,7 +469,7 @@ switch (helpTopic === undefined ? command : "help") {
   }
   case "find": {
     try {
-      const {search} = await import("./find.mjs");
+      const {search} = await import("./find.ts");
       const {registry,words} = await search(rest);
       if (registry) {
         console.log("\nRegistry (skills.sh):");
@@ -520,7 +520,7 @@ switch (helpTopic === undefined ? command : "help") {
     break;
   }
   case "stats": {
-    const { stats } = await import("./stats.mjs");
+    const { stats } = await import("./stats.ts");
     process.exitCode = await stats(rest);
     break;
   }
@@ -543,11 +543,11 @@ switch (helpTopic === undefined ? command : "help") {
   case "telemetry": {
     try {
       if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true));
-      if (command === "doctor") process.exitCode = await (await import("./doctor.mjs")).doctor(rest);
+      if (command === "doctor") process.exitCode = await (await import("./doctor.ts")).doctor(rest);
       else if (command === "telemetry") process.exitCode = await (await import("./ship.ts")).telemetry(rest);
-      else if (command === "service") process.exitCode = await (await import("./service.mjs")).service(rest);
+      else if (command === "service") process.exitCode = await (await import("./service.ts")).service(rest);
       else {
-        const { setup } = await import("./setup.mjs");
+        const { setup } = await import("./setup.ts");
         process.exitCode = await setup(command, rest, async () => {
           const { codePolicies } = await import("./manifest-layers.ts");
           const { npmEntry } = await import("./npm-server.ts");

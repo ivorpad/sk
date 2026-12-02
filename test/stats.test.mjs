@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readUsage, skillStats, formatStats } from "../src/stats.mjs";
+import { readUsage, skillStats, formatStats } from "../src/stats.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/stats-live.jsonl", import.meta.url));
 const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));

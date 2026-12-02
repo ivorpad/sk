@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { planAdoptions, moveSkill, restoreAdoptions } from "../src/setup-adoption.mjs";
+import { planAdoptions, moveSkill, restoreAdoptions } from "../src/setup-adoption.ts";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "sk-adoption-planner-"));

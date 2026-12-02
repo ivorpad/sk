@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { manifestSources } from "./manifest-data.ts";
 import { library, skillsIn } from "./library.ts";
 import { manifestPath } from "./paths.ts";
-import { checkoutPath, prepare, Refusal } from "./source.mjs";
+import { checkoutPath, prepare, Refusal } from "./source.ts";
 
 export const tilde = (path) => path.replace(/^~(?=$|[\\/])/, homedir());
 

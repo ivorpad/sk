@@ -1,10 +1,10 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { contractPointer } from "./skill-frontmatter.mjs";
+import { contractPointer } from "./skill-frontmatter.ts";
 import type { LibrarySkill } from "./library.ts";
 import { compositions, type Composition } from "./composition.ts";
 import { readRequirements } from "./task-requirements.ts";
-import { catalog } from "./sources.mjs";
+import { catalog } from "./sources.ts";
 
 const pointer = "references/sk.json";
 

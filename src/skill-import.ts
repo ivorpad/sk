@@ -5,11 +5,11 @@ import { stripVTControlCharacters } from "node:util";
 import { library } from "./library.ts";
 import { manifestSources } from "./manifest-data.ts";
 import { dataDir, manifestPath, physicalPath } from "./paths.ts";
-import { checkoutPath } from "./source.mjs";
-import { now } from "./sync.mjs";
-import { catalog, layers, tilde } from "./sources.mjs";
-import { searchMultiselect } from "./vendor/skills-ui.mjs";
-import { runSearchPrompt, searchSkills } from "./vendor/skills-find.mjs";
+import { checkoutPath } from "./source.ts";
+import { now } from "./sync.ts";
+import { catalog, layers, tilde } from "./sources.ts";
+import { searchMultiselect } from "./vendor/skills-ui.ts";
+import { runSearchPrompt, searchSkills } from "./vendor/skills-find.ts";
 import { shellArg } from "./task-picker.ts";
 import { openSkillRepository, repositoryHead } from "./skill-fetch.ts";
 

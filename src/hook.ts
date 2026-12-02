@@ -3,10 +3,10 @@ import { basename, dirname, join, relative, sep, resolve } from "node:path";
 import { skillsIn } from "./library.ts";
 import { claudeCommandId, codexEntry, codexLabel, codexPluginOn, folder, menuLabel } from "./menu.ts";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
-import { record } from "./telemetry.mjs";
-import { inputs } from "./classify.mjs";
-import { catalog, libraries } from "./sources.mjs";
-import { stamp } from "./stamp.mjs";
+import { record } from "./telemetry.ts";
+import { inputs } from "./classify.ts";
+import { catalog, libraries } from "./sources.ts";
+import { stamp } from "./stamp.ts";
 
 function real(path) {
   try {

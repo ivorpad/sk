@@ -1,8 +1,8 @@
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import * as prompts from "@clack/prompts";
-import { searchMultiselect, pc } from "./vendor/skills-ui.mjs";
-import { runSearchPrompt } from "./vendor/skills-find.mjs";
+import { searchMultiselect, pc } from "./vendor/skills-ui.ts";
+import { runSearchPrompt } from "./vendor/skills-find.ts";
 
 export type Choice = { value: string; label?: string; title?: string };
 export type SearchRow = { name: string; source: string; installs?: number };

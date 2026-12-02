@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { folders } from "./library.ts";
 import { menuLabel } from "./menu-files.ts";
 import { agentHomes } from "./paths.ts";
-import { catalog, libraries } from "./sources.mjs";
+import { catalog, libraries } from "./sources.ts";
 
 // A minimal MCP server (JSON-RPC 2.0) that lists each library skill as a prompt
 // named <group>:<name>, the name it has in every agent's menu. Claude Code

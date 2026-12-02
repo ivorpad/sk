@@ -154,7 +154,7 @@ test("with a Phoenix sink, hooks send each event to project sk and keep no usage
 
   // stats and doctor read the same rows back from Phoenix.
   Object.assign(process.env, { SK_MANIFEST: config, SK_STATE: state, PATH: env.PATH });
-  const { readUsage } = await import("../src/stats.mjs");
+  const { readUsage } = await import("../src/stats.ts");
   const { rows } = await readUsage();
   assert.deepEqual(
     rows.map((r) => r.event),
@@ -245,7 +245,7 @@ test("a turn opened by an older build, without summary counters, still closes", 
 });
 
 test("records from a hook that fails part way are not sent, so the next hook cannot send them twice", async () => {
-  const { record } = await import("../src/telemetry.mjs");
+  const { record } = await import("../src/telemetry.ts");
   const before = received.length;
   const load = {
     get skill(): string {

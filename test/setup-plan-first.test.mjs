@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
-import { cli, createSetupHome, snapshotTree, writeFile, writeSkill } from "./fixtures/setup-home.mjs";
+import { cli, createSetupHome, snapshotTree, writeFile, writeSkill } from "./fixtures/setup-home.ts";
 
 function success(result) {
   assert.equal(result.status, 0, result.output);

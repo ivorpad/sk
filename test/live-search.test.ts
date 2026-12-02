@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { runSearchPrompt } from "../src/vendor/skills-find.mjs";
+import { runSearchPrompt } from "../src/vendor/skills-find.ts";
 
 test(
   "live search selects a visible result for the current query and stays closed after Esc",

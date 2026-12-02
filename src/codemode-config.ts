@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { configurationInventory, discoveryReport } from "./mcp-inventory.ts";
 import { mcporterState } from "./profiles.ts";
-import { appliedRegistrations, appliedServers, archivedSources } from "./codemode-apply.mjs";
+import { appliedRegistrations, appliedServers, archivedSources } from "./codemode-apply.ts";
 
 export { configurationInventory, discoveryReport, appliedServers, archivedSources };
-export { applyMode } from "./codemode-apply.mjs";
+export { applyMode } from "./codemode-apply.ts";
 
 export function porterPath() {
   const state = mcporterState();

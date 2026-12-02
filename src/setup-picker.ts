@@ -2,7 +2,7 @@ import * as prompts from "@clack/prompts";
 import { stripVTControlCharacters } from "node:util";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { searchMultiselect, pc } from "./vendor/skills-ui.mjs";
+import { searchMultiselect, pc } from "./vendor/skills-ui.ts";
 import { shellArg } from "./task-picker.ts";
 
 export class SetupCancelled extends Error {}

@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { manifestPath } from "./paths.ts";
 import { library } from "./library.ts";
-import { catalog } from "./sources.mjs";
-import { readUsage, skillStats } from "./stats.mjs";
+import { catalog } from "./sources.ts";
+import { readUsage, skillStats } from "./stats.ts";
 
 const MAX_CANDIDATES = 128;
 function lexical(skills, terms) {

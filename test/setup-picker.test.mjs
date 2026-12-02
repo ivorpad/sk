@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
-import { setupCommand, adoptionResolutionCommands } from "../src/setup-picker.mjs";
+import { setupCommand, adoptionResolutionCommands } from "../src/setup-picker.ts";
 
 const cwd = fileURLToPath(new URL("../",import.meta.url));
-const module = fileURLToPath(new URL("../src/setup-picker.mjs",import.meta.url));
+const module = fileURLToPath(new URL("../src/setup-picker.ts",import.meta.url));
 const terminal = "data:text/javascript," + encodeURIComponent(`
   Object.assign(process.stdin, { isTTY:true, setRawMode(raw) {this.isRaw=raw;return this;} });
   Object.assign(process.stdout, {isTTY:true,columns:120,rows:40});

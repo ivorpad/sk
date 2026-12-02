@@ -15,8 +15,8 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { basename, join } from "node:path";
-import { canonical, classify, inputs, inventory, key, verdict } from "./classify.mjs";
-import { reconcile } from "./transcript.mjs";
+import { canonical, classify, inputs, inventory, key, verdict } from "./classify.ts";
+import { reconcile } from "./transcript.ts";
 import { stateDir } from "./paths.ts";
 import { dispatch, place, sink } from "./ship.ts";
 

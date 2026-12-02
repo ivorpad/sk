@@ -15,4 +15,4 @@ if (process.send && process.argv[2] === "--sk-task-worker") {
       process.exitCode = 2;
     } finally { process.disconnect(); }
   });
-} else await import("./cli.mjs");
+} else await import("./cli.ts");

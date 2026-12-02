@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { renameSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { createSetupHome, fixtureCredentials, snapshotTree, writeFile } from "./fixtures/setup-home.mjs";
+import { createSetupHome, fixtureCredentials, snapshotTree, writeFile } from "./fixtures/setup-home.ts";
 
 function report(fixture, command = "discover") {
   const result = fixture.run(["doctor", command, "--json"]);

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadSetupReceipt, removeSetupReceipt, saveSetupReceipt } from "../src/setup-receipt.mjs";
+import { loadSetupReceipt, removeSetupReceipt, saveSetupReceipt } from "../src/setup-receipt.ts";
 
 const marker = "SETUP_RECEIPT_FIXTURE_CREDENTIAL";
 const cli = fileURLToPath(new URL("../dist/sk.js", import.meta.url));

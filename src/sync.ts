@@ -59,17 +59,17 @@ import {
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { adaptation, materialize } from "./adapt.mjs";
-import { stamp } from "./stamp.mjs";
+import { adaptation, materialize } from "./adapt.ts";
+import { stamp } from "./stamp.ts";
 import { library, skillsIn } from "./library.ts";
 import { agentHomes, agentTargets, selectedAgentNames, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
-import { selections } from "./bundles.mjs";
+import { selections } from "./bundles.ts";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
-import { refresh } from "./skill.mjs";
-import { Refusal } from "./source.mjs";
-import { catalog, layers, tilde, unique } from "./sources.mjs";
+import { refresh } from "./skill.ts";
+import { Refusal } from "./source.ts";
+import { catalog, layers, tilde, unique } from "./sources.ts";
 import { menus, wanted as menuWanted } from "./menu.ts";
 
 import { tiers, isTier } from "./manifest-data.ts";

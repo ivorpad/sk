@@ -14,9 +14,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { stateDir } from "./paths.ts";
-import { appendUsage } from "./telemetry.mjs";
+import { appendUsage } from "./telemetry.ts";
 import { validMcpName as valid, type CodePolicy } from "./manifest-layers.ts";
-import { porter, porterPath } from "./codemode-config.mjs";
+import { porter, porterPath } from "./codemode-config.ts";
 
 import { checkLargeToolOutput, checkToolOutput } from "./mcp-output.ts";
 import { registrationHeaders, type ServerEntry } from "./mcp-client.ts";

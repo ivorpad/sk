@@ -1,15 +1,15 @@
 // sk init, add and remove: the manifest and the agents' hooks, without editing JSON by hand.
 import { existsSync, readFileSync } from "node:fs";
-import { bundleNames } from "./bundles.mjs";
-import { catalog } from "./sources.mjs";
+import { bundleNames } from "./bundles.ts";
+import { catalog } from "./sources.ts";
 import { manifestPath } from "./paths.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
-import { installHooks } from "./hook-install.mjs";
-import { installRecord } from "./telemetry.mjs";
-import { now } from "./sync.mjs";
-import { requireRepositoryGit } from "./source.mjs";
-import { importSkill, needsImport } from "./skill-import.mjs";
-export { outdated } from "./skill-import.mjs";
+import { installHooks } from "./hook-install.ts";
+import { installRecord } from "./telemetry.ts";
+import { now } from "./sync.ts";
+import { requireRepositoryGit } from "./source.ts";
+import { importSkill, needsImport } from "./skill-import.ts";
+export { outdated } from "./skill-import.ts";
 
 import { tiers, isTier } from "./manifest-data.ts";
 

@@ -17,7 +17,7 @@ import {
   type Composition,
   type Step,
 } from "./composition.ts";
-import { taskRegistrations, taskServers, taskSources, hasPorter } from "./codemode-config.mjs";
+import { taskRegistrations, taskServers, taskSources, hasPorter } from "./codemode-config.ts";
 import {
   codePolicies,
   layerFiles,

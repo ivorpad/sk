@@ -1,4 +1,4 @@
-import { libraries } from "./sources.mjs";
+import { libraries } from "./sources.ts";
 import { skillsIn } from "./library.ts";
 
 // Library plugins already namespace their public skill names (matt:pr).

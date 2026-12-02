@@ -19,19 +19,19 @@ import { cliPath, skillHome } from "./distribution.ts";
 import { parse, modify, applyEdits } from "jsonc-parser";
 import { agentHomes, agentTargets, stateDir, manifestPath } from "./paths.ts";
 import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
-import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.mjs";
+import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.ts";
 import { subcommandRows } from "./cli-help.ts";
-import { SetupCancelled, noAgentMessage, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.mjs";
-import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt } from "./setup-receipt.mjs";
-import { checkoutPath, requireReachable, requireRepositoryGit } from "./source.mjs";
+import { SetupCancelled, noAgentMessage, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.ts";
+import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt } from "./setup-receipt.ts";
+import { checkoutPath, requireReachable, requireRepositoryGit } from "./source.ts";
 import { withManifestLock } from "./manifest-file.ts";
 import { manifestSources } from "./manifest-data.ts";
 import { library } from "./library.ts";
-import { installHooks, hookReceipt } from "./hook-install.mjs";
-import { sync, lockPath } from "./sync.mjs";
+import { installHooks, hookReceipt } from "./hook-install.ts";
+import { sync, lockPath } from "./sync.ts";
 import { menus } from "./menu.ts";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
-import { catalog, tilde } from "./sources.mjs";
+import { catalog, tilde } from "./sources.ts";
 
 const cli = cliPath;
 const skillDir = skillHome;
@@ -377,7 +377,7 @@ async function uninstall(r, o) {
     for (const line of menus({ ...r.originalManifest, menu: false }, catalog(), { dry: true, unattended: false, sourceRoot: library, targets: removed })) console.log(line);
     return 0;
   }
-  if (!remaining.length && existsSync(join(stateDir(), "service.json"))) await (await import("./service.mjs")).service(["remove"]);
+  if (!remaining.length && existsSync(join(stateDir(), "service.json"))) await (await import("./service.ts")).service(["remove"]);
   if (installHooks(true, hooks) !== 0) throw Error("Could not restore hooks");
   const removedCodex = r.codexes.filter(config => config.profiles.every(owner => keys.has(owner)));
   const exactCodex = new Set(removedCodex.filter((config) => Object.hasOwn(config, "installed") && read(config.file) === config.installed).map((config) => config.file));

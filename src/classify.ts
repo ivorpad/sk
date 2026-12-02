@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
-import { shippedPaths } from "./stamp.mjs";
+import { shippedPaths } from "./stamp.ts";
 
 export const key = (word) => createHash("sha256").update(word).digest("hex");
 export function canonical(path) {

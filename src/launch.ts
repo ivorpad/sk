@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { manifestPath, stateDir } from "./paths.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import { hasWorkflowMenuReceipt } from "./workflow-menus.ts";
-import { lockPath, quietly } from "./sync.mjs";
+import { lockPath, quietly } from "./sync.ts";
 import { findAgentBinary } from "./profiles.ts";
 
 export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };

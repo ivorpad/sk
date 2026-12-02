@@ -4,11 +4,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
-import { detected, tested } from "./setup.mjs";
+import { detected, tested } from "./setup.ts";
 import { stateDir, agentHomes } from "./paths.ts";
-import { catalog } from "./sources.mjs";
+import { catalog } from "./sources.ts";
 import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
-import { readUsage } from "./stats.mjs";
+import { readUsage } from "./stats.ts";
 import { discoveryReport } from "./mcp-inventory.ts";
 
 async function native(bin, args, conversation, env = process.env) {

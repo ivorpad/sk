@@ -1,8 +1,8 @@
 {
-  "src/cli.mjs": 576,
+  "src/cli.ts": 576,
   "src/codemode-author.ts": 862,
-  "src/setup.mjs": 588,
-  "src/sync.mjs": 743,
+  "src/setup.ts": 588,
+  "src/sync.ts": 743,
   "test/menu.test.ts": 714,
   "test/sync.test.mjs": 501
 }

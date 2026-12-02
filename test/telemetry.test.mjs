@@ -66,7 +66,7 @@ for (const [k, v] of Object.entries({
 after(() => rmSync(root, { recursive: true, force: true }));
 
 test("seven script formats and six execution routes through all four hook adapters", async () => {
-  const { hook } = await import("../src/hook.mjs");
+  const { hook } = await import("../src/hook.ts");
   // Subprocess isolation from the other test files lets this fixture use a
   // single library while changing which script it ships.
   const loadDir = join(home, ".claude", "skills");
@@ -164,7 +164,7 @@ test("four hook installations survive a second run and restore exact bytes, incl
 });
 
 test("Codex takes a missing failure and real exit status from its own completed call", async () => {
-  const { hook } = await import("../src/hook.mjs");
+  const { hook } = await import("../src/hook.ts");
   const session = "codex-exit",
     transcript = join(root, "transcript");
   const rows = [
@@ -201,7 +201,7 @@ test("Codex takes a missing failure and real exit status from its own completed 
 });
 
 test("a read, a copy operation and a reference printed by the shell do not mean the shipped program ran", async () => {
-  const { inputs, inventory, classify, verdict } = await import("../src/classify.mjs");
+  const { inputs, inventory, classify, verdict } = await import("../src/classify.ts");
   const file = join(skill, "scripts", "with space");
   writeFileSync(file, "x");
   const files = inventory(skill);
@@ -220,7 +220,7 @@ test("a read, a copy operation and a reference printed by the shell do not mean 
 });
 
 test("a late tool completion after Stop supplies the verdict once", async () => {
-  const { record } = await import("../src/telemetry.mjs");
+  const { record } = await import("../src/telemetry.ts");
   const sid = "out-of-order";
   const emit = (name, extra = {}, loads = []) =>
     record("claude", { session_id: sid, prompt_id: "p", model: "example[1m]", hook_event_name: name, ...extra }, loads);
@@ -284,7 +284,7 @@ test("uninstall after a settings edit and a launcher relocation keeps unrelated 
   assert.equal(existsSync(cursor), false);
 });
 test("native patch paths and ordinary data-file operands", async () => {
-  const { inputs, classify, verdict, inventory } = await import("../src/classify.mjs");
+  const { inputs, classify, verdict, inventory } = await import("../src/classify.ts");
   const file = join(root, "notes");
   writeFileSync(file, canary);
   for (const tool of ["apply_patch", "patch"])
@@ -304,7 +304,7 @@ test("native patch paths and ordinary data-file operands", async () => {
 });
 
 test("a resumed Claude session continues its token totals instead of counting the transcript again", async () => {
-  const { record } = await import("../src/telemetry.mjs");
+  const { record } = await import("../src/telemetry.ts");
   const sid = "resumed-session";
   const transcript = join(root, "resumed.jsonl");
   const message = (id, input, output) =>
@@ -328,7 +328,7 @@ test("a resumed Claude session continues its token totals instead of counting th
 });
 
 test("a hook that fails part way writes nothing to the local log", async () => {
-  const { record } = await import("../src/telemetry.mjs");
+  const { record } = await import("../src/telemetry.ts");
   const load = {
     get skill() {
       throw new Error("boom");
