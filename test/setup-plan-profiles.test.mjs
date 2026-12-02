@@ -343,3 +343,12 @@ test("setup ends with a selected usable MCP source hint after the restart tip", 
     assert.ok(!lines.at(-1).includes("c-work"));
   }
 });
+
+test("setup with a repository this machine cannot read stops before writing anything", t => {
+  const fixture = createSetupHome(t, { agents: ["claude"] });
+  symlinkSync(process.platform === "win32" ? "git" : "/usr/bin/git", join(fixture.bin, "git"));
+  const before = snapshotTree(fixture.home);
+  const result = run(fixture, ["setup", "repo", join(fixture.home, "no-such-repo")], 2);
+  assert.match(result, /could not read .*no-such-repo: .*Nothing was changed\./);
+  assert.deepEqual(snapshotTree(fixture.home), before);
+});

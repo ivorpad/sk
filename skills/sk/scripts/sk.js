@@ -12800,6 +12800,12 @@ function requireRepositoryGit() {
   if (!git(void 0, ["--version"], 5e3).ok)
     throw new Refusal("git is required for a repository library");
 }
+function requireReachable(repo, ref) {
+  const found = git(void 0, ["ls-remote", "--exit-code", repo, ref || "HEAD"], 3e4);
+  if (found.ok) return;
+  const why = !found.why || /exited 2$/.test(found.why) ? `it has no ${ref ? "branch or tag " + ref : "default branch"}` : /Username|terminal prompts|Permission denied|publickey|Authentication|not found|does not exist/i.test(found.why) ? "it does not exist, or it is private and this machine has no Git credentials for it (an SSH key, or a credential helper for HTTPS)" : found.why;
+  throw new Refusal(`could not read ${repo}: ${why}. Nothing was changed.`);
+}
 function canonical3(repo) {
   return String(repo).trim().replace(/^[^@/\s]+@([^:/]+):/, "https://$1/").replace(/^[a-z+]+:\/\/(?:[^/@\s]+@)?/i, "https://").replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase();
 }
@@ -23451,11 +23457,12 @@ async function setupWork(command3, args2, onInstalled) {
     if (o.repo) requireRepositoryGit();
     if (o.dir && !statSync24(resolve25(o.dir)).isDirectory()) throw Error("Source is not a directory");
     const savedSource = manifest.source || manifest.sources?.length ? manifestSources(manifest, library)[0] : null;
-    if (r2 && (o.dir || o.repo) && !savedSource) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+    if (r2 && (o.dir || o.repo) && !savedSource) throw Error("This manifest uses a different library source. Use sk init to edit it, or sk uninstall and then sk setup with the new one.");
     if ((o.dir || o.repo) && savedSource) {
       const equal = o.dir ? savedSource.dir && physical4(tilde(savedSource.dir)) === physical4(o.dir) : savedSource.repo === o.repo && (savedSource.ref ?? null) === (o.ref ?? null);
-      if (!equal) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+      if (!equal) throw Error("This manifest uses a different library source. Use sk init to edit it, or sk uninstall and then sk setup with the new one.");
     }
+    if (o.repo && !savedSource && !dry) requireReachable(o.repo, o.ref);
     const effectiveChoice = savedSource ? savedSource.dir ? { dir: tilde(savedSource.dir) } : { repo: savedSource.repo, ...savedSource.ref && { ref: savedSource.ref } } : r2?.choice;
     targets = r2 && !o.agent ? r2.targets : selectedTargets(o, manifest, agents2);
     assertWritableProfiles(targets, [manifestPath(), stateDir(), library]);
@@ -23545,7 +23552,7 @@ async function setupWork(command3, args2, onInstalled) {
       mkdirSync27(dirname25(link2.path), { recursive: true });
       symlinkSync4(skillDir, link2.path, process.platform === "win32" ? "junction" : "dir");
     }
-    if (installHooks(false, r2.targets) !== 0 || sync([]) !== 0) throw Error("Setup incomplete. Fix the reported problem and rerun sk setup.");
+    if (installHooks(false, r2.targets) !== 0 || sync([]) !== 0) throw Error("Setup incomplete. Fix the reported problem and rerun sk setup, or run sk uninstall to undo what setup did.");
     const currentLinks = JSON.parse(read8(join38(stateDir(), "sync.json")) ?? '{"links":[]}').links;
     r2.addedLinks = currentLinks.filter((link2) => !r2.previousLinks.some((old) => same3(old, link2)));
     r2.syncLock.after = read8(r2.syncLock.file);

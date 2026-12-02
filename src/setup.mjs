@@ -22,7 +22,7 @@ import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.mjs
 import { subcommandRows } from "./cli-help.ts";
 import { SetupCancelled, noAgentMessage, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.mjs";
 import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt } from "./setup-receipt.mjs";
-import { requireRepositoryGit } from "./source.mjs";
+import { requireReachable, requireRepositoryGit } from "./source.mjs";
 import { withManifestLock } from "./manifest-file.ts";
 import { manifestSources } from "./manifest-data.ts";
 import { library } from "./library.ts";
@@ -443,12 +443,14 @@ async function setupWork(command, args, onInstalled) {
     if (o.repo) requireRepositoryGit();
     if (o.dir && !statSync(resolve(o.dir)).isDirectory()) throw Error("Source is not a directory");
     const savedSource = manifest.source || manifest.sources?.length ? manifestSources(manifest, library)[0] : null;
-    if (r && (o.dir || o.repo) && !savedSource) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+    if (r && (o.dir || o.repo) && !savedSource) throw Error("This manifest uses a different library source. Use sk init to edit it, or sk uninstall and then sk setup with the new one.");
     if ((o.dir || o.repo) && savedSource) {
       const equal = o.dir ? savedSource.dir && physical(tilde(savedSource.dir)) === physical(o.dir)
         : savedSource.repo === o.repo && (savedSource.ref ?? null) === (o.ref ?? null);
-      if (!equal) throw Error("This manifest uses a different library source. Use sk init to edit it.");
+      if (!equal) throw Error("This manifest uses a different library source. Use sk init to edit it, or sk uninstall and then sk setup with the new one.");
     }
+    // A new repository is read once before anything is written for it.
+    if (o.repo && !savedSource && !dry) requireReachable(o.repo, o.ref);
     const effectiveChoice = savedSource ? savedSource.dir ? { dir: tilde(savedSource.dir) } : { repo: savedSource.repo, ...(savedSource.ref && { ref: savedSource.ref }) } : r?.choice;
     targets = r && !o.agent ? r.targets : selectedTargets(o, manifest, agents);
     assertWritableProfiles(targets, [manifestPath(), stateDir(), library]);
@@ -519,7 +521,7 @@ async function setupWork(command, args, onInstalled) {
       mkdirSync(dirname(link.path), { recursive: true });
       symlinkSync(skillDir, link.path, process.platform === "win32" ? "junction" : "dir");
     }
-    if (installHooks(false, r.targets) !== 0 || sync([]) !== 0) throw Error("Setup incomplete. Fix the reported problem and rerun sk setup.");
+    if (installHooks(false, r.targets) !== 0 || sync([]) !== 0) throw Error("Setup incomplete. Fix the reported problem and rerun sk setup, or run sk uninstall to undo what setup did.");
     const currentLinks = JSON.parse(read(join(stateDir(), "sync.json")) ?? '{"links":[]}').links;
     r.addedLinks = currentLinks.filter((link) => !r.previousLinks.some((old) => same(old, link)));
     r.syncLock.after = read(r.syncLock.file);

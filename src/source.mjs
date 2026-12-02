@@ -26,6 +26,17 @@ export function requireRepositoryGit() {
     throw new Refusal("git is required for a repository library");
 }
 
+// Can this machine read the repository, before setup writes anything for it?
+export function requireReachable(repo, ref) {
+  const found = git(undefined, ["ls-remote", "--exit-code", repo, ref || "HEAD"], 30_000);
+  if (found.ok) return;
+  const why = !found.why || /exited 2$/.test(found.why) ? `it has no ${ref ? "branch or tag " + ref : "default branch"}`
+    : /Username|terminal prompts|Permission denied|publickey|Authentication|not found|does not exist/i.test(found.why)
+      ? "it does not exist, or it is private and this machine has no Git credentials for it (an SSH key, or a credential helper for HTTPS)"
+      : found.why;
+  throw new Refusal(`could not read ${repo}: ${why}. Nothing was changed.`);
+}
+
 // https://github.com/You/Skills.git, git@github.com:you/skills, ssh://git@github.com/you/skills,
 // a user name or token before the host and a trailing slash are all one repository.
 function canonical(repo) {
