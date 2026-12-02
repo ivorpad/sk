@@ -1,4 +1,4 @@
-// sk eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]
+// sk eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json] [-- <agent flags>]
 //
 // Runs the cases in <skill>/evals/cases.json:
 //   { "cases": [
@@ -52,6 +52,8 @@ const RUNNERS = {
           if (part.type === "tool_use" && part.name !== "Skill") seen.did.push(`${part.name} ${part.input?.command ?? part.input?.file_path ?? part.input?.pattern ?? ""}`.trim());
         }
         if (event.type === "result" && typeof event.result === "string") seen.final = event.result;
+        // A call the agent's permission mode refused: not the skill's doing.
+        if (event.type === "result" && Array.isArray(event.permission_denials)) seen.denied = event.permission_denials.map((d) => `${d.tool_name} ${d.tool_input?.command ?? d.tool_input?.file_path ?? ""}`.trim());
       }
       return seen;
     },
@@ -96,7 +98,7 @@ function golden(dir, c) {
   return wrong.length > 0 ? { state: "fail", why: wrong.join("; ") } : { state: "pass" };
 }
 
-function trajectory(dir, c, { agent, replay, record }) {
+function trajectory(dir, c, { agent, replay, record, extra }) {
   const runner = RUNNERS[agent];
   const name = basename(dir);
   let text;
@@ -105,7 +107,7 @@ function trajectory(dir, c, { agent, replay, record }) {
     if (!existsSync(file)) return { state: "unknown", why: `no transcript at ${file}` };
     text = readFileSync(file, "utf8");
   } else {
-    const [program, ...args] = runner.argv(c.prompt ?? "", name);
+    const [program, ...args] = [...runner.argv(c.prompt ?? "", name), ...extra];
     const run = spawnSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: (c.timeout ?? 300) * 1000, maxBuffer: 256 * 1024 * 1024 });
     if (run.error) return { state: "unknown", why: `could not run ${program}: ${run.error.code}` };
     text = run.stdout;
@@ -129,12 +131,17 @@ function trajectory(dir, c, { agent, replay, record }) {
     if (hit) wrong.push(`it ran ${JSON.stringify(hit.slice(0, 80))}, which matches ${pattern}`);
   }
   if ("final" in want && !new RegExp(want.final, "m").test(seen.final)) wrong.push(`final answer ${JSON.stringify(seen.final.slice(0, 80))} does not match ${want.final}`);
+  if (wrong.length > 0 && seen.denied?.length)
+    return { state: "unknown", why: `${wrong.join("; ")}, but ${agent} refused ${seen.denied.length} call(s) (${seen.denied.slice(0, 2).join("; ")}): give it permission flags after --, for example sk eval ${name} -- --permission-mode acceptEdits` };
   if (wrong.length > 0) return { state: "fail", why: wrong.join("; ") };
   return unsure.length > 0 && Object.keys(want).length === 1 ? { state: "unknown", why: unsure.join("; ") } : { state: "pass", ...(unsure.length > 0 && { why: unsure.join("; ") }) };
 }
 
 export function evaluate(args) {
   args = [...args];
+  // Everything after -- goes to the agent as it is: its permission mode or sandbox.
+  const dash = args.indexOf("--");
+  const extra = dash === -1 ? [] : args.splice(dash).slice(1);
   const take = (flag) => {
     const i = args.indexOf(flag);
     if (i === -1) return undefined;
@@ -146,7 +153,7 @@ export function evaluate(args) {
   const json = args.includes("--json");
   const targets = args.filter((a) => !a.startsWith("--"));
   if (targets.length !== 1 || !(agent in RUNNERS) || replay === null || record === null || args.some((a) => a.startsWith("--") && a !== "--json")) {
-    process.stderr.write(`sk: usage: eval <skill folder or name> [--agent ${Object.keys(RUNNERS).join("|")}] [--replay <folder>] [--record <folder>] [--json]\n`);
+    process.stderr.write(`sk: usage: eval <skill folder or name> [--agent ${Object.keys(RUNNERS).join("|")}] [--replay <folder>] [--record <folder>] [--json] [-- <agent flags>]\n`);
     return 2;
   }
   const dir = existsSync(join(resolve(targets[0]), "SKILL.md"))
@@ -189,7 +196,7 @@ export function evaluate(args) {
       c.type === "golden"
         ? golden(dir, c)
         : c.type === "trajectory"
-          ? trajectory(dir, c, { agent, replay: replay && resolve(replay), record: record && resolve(record) })
+          ? trajectory(dir, c, { agent, replay: replay && resolve(replay), record: record && resolve(record), extra })
           : c.type === "judged"
             ? { state: "pending", why: "for the author to judge" }
             : { state: "unknown", why: `type ${JSON.stringify(c.type)} is not golden, trajectory or judged` };

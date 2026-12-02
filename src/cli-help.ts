@@ -57,7 +57,7 @@ Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for f
   "telemetry login": ["Store the export credential", "[keychain service]"],
   "telemetry send": ["Send usage spans supplied by the hook"],
   lint: ["Check skills against the authoring rules", "[folder|name]...", "Use --all to check the library, --strict for stricter checks or --json for a report."],
-  eval: ["Run a skill's evaluation cases", "<skill>", "Choose an agent with --agent, a recording with --replay or an output folder with --record."],
+  eval: ["Run a skill's evaluation cases", "<skill>", "Choose an agent with --agent, a recording with --replay or an output folder with --record. Flags after -- go to the agent, such as -- --permission-mode acceptEdits."],
   mcp: ["Serve the library over stdio", "", "Use --resources to expose resources or --text for prompts with the full skill text."],
   hook: ["Handle a native agent hook event on stdin", "<claude|codex|cursor|opencode>"],
   link: ["Load a skill through Claude Code's native Skill tool", "<skill>"],

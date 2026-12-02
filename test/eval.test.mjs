@@ -150,3 +150,21 @@ test("a case that is not well formed stops the run, and a script that never fini
   assert.equal(run.status, 1);
   assert.match(run.stdout, /fail\s+golden\s+hangs: sleep did not finish in 1 s/);
 });
+
+test("a call the agent's permissions refused makes a trajectory case unknown, and flags after -- reach the agent", () => {
+  const w = world([TRAJECTORY]);
+  const refused = CLAUDE_GOOD.replace("references/probe.txt", "references/other.txt")
+    .replace('{"type":"result","result"', '{"type":"result","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"cat references/probe.txt"}}],"result"');
+  writeFileSync(join(w.replay, "uses-probe.claude.jsonl"), refused);
+  const out = JSON.parse(w.sk(w.dir, "--replay", w.replay, "--json").stdout);
+  assert.equal(out.results[0].state, "unknown");
+  assert.match(out.results[0].why, /refused 1 call\(s\) \(Bash cat references\/probe\.txt\).*-- --permission-mode acceptEdits/);
+  // A live run: a stand-in claude that keeps its arguments and prints the good transcript.
+  const bin = join(w.root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(w.replay, "good.jsonl"), CLAUDE_GOOD);
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(w.root, "argv")}"\ncat "${join(w.replay, "good.jsonl")}"\n`, { mode: 0o755 });
+  const live = spawnSync(process.execPath, [SK, "eval", w.dir, "--", "--permission-mode", "acceptEdits"], { encoding: "utf8", env: { ...w.env, PATH: bin + delimiter + w.env.PATH } });
+  assert.equal(live.status, 0, live.stdout + live.stderr);
+  assert.match(readFileSync(join(w.root, "argv"), "utf8"), /--verbose\n--permission-mode\nacceptEdits\n$/);
+});

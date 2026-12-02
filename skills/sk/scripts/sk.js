@@ -16205,7 +16205,7 @@ Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for f
       "telemetry login": ["Store the export credential", "[keychain service]"],
       "telemetry send": ["Send usage spans supplied by the hook"],
       lint: ["Check skills against the authoring rules", "[folder|name]...", "Use --all to check the library, --strict for stricter checks or --json for a report."],
-      eval: ["Run a skill's evaluation cases", "<skill>", "Choose an agent with --agent, a recording with --replay or an output folder with --record."],
+      eval: ["Run a skill's evaluation cases", "<skill>", "Choose an agent with --agent, a recording with --replay or an output folder with --record. Flags after -- go to the agent, such as -- --permission-mode acceptEdits."],
       mcp: ["Serve the library over stdio", "", "Use --resources to expose resources or --text for prompts with the full skill text."],
       hook: ["Handle a native agent hook event on stdin", "<claude|codex|cursor|opencode>"],
       link: ["Load a skill through Claude Code's native Skill tool", "<skill>"],
@@ -18520,7 +18520,7 @@ function golden(dir, c3) {
   if ("matches" in want && !new RegExp(want.matches, "m").test(run3.stdout)) wrong.push(`stdout does not match ${want.matches}`);
   return wrong.length > 0 ? { state: "fail", why: wrong.join("; ") } : { state: "pass" };
 }
-function trajectory(dir, c3, { agent, replay, record: record2 }) {
+function trajectory(dir, c3, { agent, replay, record: record2, extra }) {
   const runner2 = RUNNERS[agent];
   const name = basename9(dir);
   let text2;
@@ -18529,7 +18529,7 @@ function trajectory(dir, c3, { agent, replay, record: record2 }) {
     if (!existsSync22(file2)) return { state: "unknown", why: `no transcript at ${file2}` };
     text2 = readFileSync22(file2, "utf8");
   } else {
-    const [program, ...args2] = runner2.argv(c3.prompt ?? "", name);
+    const [program, ...args2] = [...runner2.argv(c3.prompt ?? "", name), ...extra];
     const run3 = spawnSync14(program, args2, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: (c3.timeout ?? 300) * 1e3, maxBuffer: 256 * 1024 * 1024 });
     if (run3.error) return { state: "unknown", why: `could not run ${program}: ${run3.error.code}` };
     text2 = run3.stdout;
@@ -18552,11 +18552,15 @@ function trajectory(dir, c3, { agent, replay, record: record2 }) {
     if (hit) wrong.push(`it ran ${JSON.stringify(hit.slice(0, 80))}, which matches ${pattern}`);
   }
   if ("final" in want && !new RegExp(want.final, "m").test(seen.final)) wrong.push(`final answer ${JSON.stringify(seen.final.slice(0, 80))} does not match ${want.final}`);
+  if (wrong.length > 0 && seen.denied?.length)
+    return { state: "unknown", why: `${wrong.join("; ")}, but ${agent} refused ${seen.denied.length} call(s) (${seen.denied.slice(0, 2).join("; ")}): give it permission flags after --, for example sk eval ${name} -- --permission-mode acceptEdits` };
   if (wrong.length > 0) return { state: "fail", why: wrong.join("; ") };
   return unsure.length > 0 && Object.keys(want).length === 1 ? { state: "unknown", why: unsure.join("; ") } : { state: "pass", ...unsure.length > 0 && { why: unsure.join("; ") } };
 }
 function evaluate(args2) {
   args2 = [...args2];
+  const dash = args2.indexOf("--");
+  const extra = dash === -1 ? [] : args2.splice(dash).slice(1);
   const take2 = (flag) => {
     const i2 = args2.indexOf(flag);
     if (i2 === -1) return void 0;
@@ -18568,7 +18572,7 @@ function evaluate(args2) {
   const json = args2.includes("--json");
   const targets = args2.filter((a2) => !a2.startsWith("--"));
   if (targets.length !== 1 || !(agent in RUNNERS) || replay === null || record2 === null || args2.some((a2) => a2.startsWith("--") && a2 !== "--json")) {
-    process.stderr.write(`sk: usage: eval <skill folder or name> [--agent ${Object.keys(RUNNERS).join("|")}] [--replay <folder>] [--record <folder>] [--json]
+    process.stderr.write(`sk: usage: eval <skill folder or name> [--agent ${Object.keys(RUNNERS).join("|")}] [--replay <folder>] [--record <folder>] [--json] [-- <agent flags>]
 `);
     return 2;
   }
@@ -18609,7 +18613,7 @@ function evaluate(args2) {
     return 2;
   }
   const results = cases.map((c3) => {
-    const outcome = c3.type === "golden" ? golden(dir, c3) : c3.type === "trajectory" ? trajectory(dir, c3, { agent, replay: replay && resolve15(replay), record: record2 && resolve15(record2) }) : c3.type === "judged" ? { state: "pending", why: "for the author to judge" } : { state: "unknown", why: `type ${JSON.stringify(c3.type)} is not golden, trajectory or judged` };
+    const outcome = c3.type === "golden" ? golden(dir, c3) : c3.type === "trajectory" ? trajectory(dir, c3, { agent, replay: replay && resolve15(replay), record: record2 && resolve15(record2), extra }) : c3.type === "judged" ? { state: "pending", why: "for the author to judge" } : { state: "unknown", why: `type ${JSON.stringify(c3.type)} is not golden, trajectory or judged` };
     return { id: String(c3.id), type: c3.type, ...outcome };
   });
   const count3 = (state2) => results.filter((r2) => r2.state === state2).length;
@@ -18647,6 +18651,7 @@ var init_eval = __esm({
               if (part.type === "tool_use" && part.name !== "Skill") seen.did.push(`${part.name} ${part.input?.command ?? part.input?.file_path ?? part.input?.pattern ?? ""}`.trim());
             }
             if (event.type === "result" && typeof event.result === "string") seen.final = event.result;
+            if (event.type === "result" && Array.isArray(event.permission_denials)) seen.denied = event.permission_denials.map((d) => `${d.tool_name} ${d.tool_input?.command ?? d.tool_input?.file_path ?? ""}`.trim());
           }
           return seen;
         }
