@@ -38,7 +38,7 @@ function usable(registrations: Registration[]) {
 
 export function taskSources({ aliases = true } = {}) {
   const { registrations } = configurationInventory({ project: true });
-  return [...new Set(["claude", "codex", "mcporter", "cursor", "opencode", ...registrations.map(row => row.source), ...(aliases ? registrations.filter(row => !row.profile.endsWith("@project")).map(row => row.profile) : []), ...archivedSources({ aliases })])];
+  return [...new Set(["claude", "codex", "mcporter", "cursor", "opencode", "pi", ...registrations.map(row => row.source), ...(aliases ? registrations.filter(row => !row.profile.endsWith("@project")).map(row => row.profile) : []), ...archivedSources({ aliases })])];
 }
 
 export function taskRegistrations(source: string): Map<string, Registration | AppliedRow> {

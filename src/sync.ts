@@ -86,7 +86,7 @@ export function agents(only?: AgentSelection): Agent[] {
   // The folder itself, not a link to it: a second profile whose skills folder
   // links to the first one's must find the links sync recorded under the first.
   const at = (name: keyof typeof homes) => canonicalFolder(join(homes[name], "skills"));
-  const reads = { claude: [], codex: [at("shared")], opencode: [at("claude"), at("shared")], cursor: [at("shared"), at("claude"), at("codex")], copilot: [at("shared")] };
+  const reads = { claude: [], codex: [at("shared")], opencode: [at("claude"), at("shared")], cursor: [at("shared"), at("claude"), at("codex")], copilot: [at("shared")], pi: [at("shared")] };
   return agentTargets(only).map(target => ({ name: target.agent, id: target.id, home: target.dir,
     write: canonicalFolder(join(target.dir, "skills")), reads: reads[target.agent] }));
 }
@@ -626,7 +626,7 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
           }
         }
       }
-      const homes: Record<Agent["name"], string> = {claude:".claude",codex:".agents",opencode:".opencode",cursor:".cursor",copilot:".github"};
+      const homes: Record<Agent["name"], string> = {claude:".claude",codex:".agents",opencode:".opencode",cursor:".cursor",copilot:".github",pi:".pi"};
       const scopedAgents = agents().map(a => {
         const write=join(root,homes[a.name],"skills");
         // A project configuration cannot install a link through a parent symlink outside its tree.

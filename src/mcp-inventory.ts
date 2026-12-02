@@ -10,7 +10,7 @@ import { agentHomes, manifestPath } from "./paths.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import type { ServerEntry } from "./mcp-client.ts";
 
-export type RegistrationKind = "claude" | "codex" | "cursor" | "opencode" | "mcporter";
+export type RegistrationKind = "claude" | "codex" | "cursor" | "opencode" | "pi" | "mcporter";
 export type Registration = {
   name: string;
   source: string;
@@ -60,10 +60,27 @@ function stamp(file: string) {
   try { const stat = statSync(file); return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`; }
   catch { return "missing"; }
 }
+// Pi loads a project's .pi files only for a project it trusts: the closest saved
+// decision for the folder or a parent in trust.json, else defaultProjectTrust "always".
+export function piTrusts(home: string, project: string) {
+  const json = (file: string) => {
+    try { const value: unknown = JSON.parse(readFileSync(file, "utf8")); return object(value) ? value : undefined; } catch { return undefined; }
+  };
+  const saved = new Map<string, boolean>();
+  for (const [path, value] of Object.entries(json(join(home, "trust.json")) ?? {}))
+    if (typeof value === "boolean") saved.set(physical(path), value);
+  for (let at = physical(project); ; at = dirname(at)) {
+    const decision = saved.get(at);
+    if (decision !== undefined) return decision;
+    if (dirname(at) === at) break;
+  }
+  return json(join(home, "settings.json"))?.defaultProjectTrust === "always";
+}
+
 export function configurationInventory(options: InventoryOptions = {}) {
   const key = JSON.stringify([options.project ?? false, options.versions ?? false, options.nativeOnly ?? false, process.cwd(), homedir(), process.env.PATH,
     process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME, process.env.OPENCODE_CONFIG_DIR, process.env.OPENCODE_CONFIG,
-    process.env.XDG_CONFIG_HOME, process.env.MCPORTER_CONFIG, process.env.SK_MANIFEST]);
+    process.env.XDG_CONFIG_HOME, process.env.MCPORTER_CONFIG, process.env.SK_MANIFEST, process.env.PI_CODING_AGENT_DIR]);
   const cached = inventories.get(key);
   if (cached && [...cached.watched].every(([file, value]) => stamp(file) === value)) return cached.value;
   const watched = new Map<string, string>();
@@ -142,7 +159,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
       path.push("servers");
     }
     const native = object(table) ? table : {};
-    if (!options.nativeOnly && config && mcporter.canImport && mcporter.path && Object.keys(native).length) {
+    if (!options.nativeOnly && kind !== "pi" && config && mcporter.canImport && mcporter.path && Object.keys(native).length) {
       const args = kind === "mcporter"
         ? ["--config", file, "config", "list", "--source", "local", "--json"]
         : ["config", "import", kind === "claude" ? "claude-code" : kind, "--path", file, "--json"];
@@ -180,6 +197,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
       const label = agent.agent + "@" + profile.id;
       if (agent.agent === "codex") fileTable(join(profile.dir, "config.toml"), "codex", source, label);
       if (agent.agent === "cursor") fileTable(join(profile.dir, "mcp.json"), "cursor", source, label);
+      if (agent.agent === "pi") fileTable(join(profile.dir, "mcp.json"), "pi", source, label);
       if (agent.agent === "opencode") {
         for (const name of ["opencode.json", "opencode.jsonc"]) fileTable(join(profile.dir, name), "opencode", source, label);
         if (active && process.env.OPENCODE_CONFIG) fileTable(resolve(process.env.OPENCODE_CONFIG), "opencode", source, label);
@@ -245,6 +263,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
       fileTable(join(project, ".cursor", "mcp.json"), "cursor", "cursor", "cursor@project", "project", project);
       fileTable(join(project, ".codex", "config.toml"), "codex", "codex", "codex@project", "project", project);
       for (const name of ["opencode.json", "opencode.jsonc"]) fileTable(join(project, name), "opencode", "opencode", "opencode@project", "project", project);
+      if (piTrusts(homes.pi, project)) fileTable(join(project, ".pi", "mcp.json"), "pi", "pi", "pi@project", "project", project);
     }
   }
   return { agents, registrations, warnings, mcporter };

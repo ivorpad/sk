@@ -118,6 +118,8 @@ const SPELLINGS: Record<string, Spellings | undefined> = {
   cursor: { explicit: noModel, paths: (value: string) => field("paths", JSON.stringify(value)) },
   opencode: { explicit: noModel },
   copilot: { explicit: noModel },
+  // Pi follows the Agent Skills field and still offers the skill as /skill:<name>.
+  pi: { explicit: noModel },
 };
 
 // What `agent` needs changed in the skill at `dir`, or undefined when the base serves as it is.

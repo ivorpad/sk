@@ -30,7 +30,7 @@ export type McporterState = {
 };
 
 const programs: Record<AgentName, string[]> = {
-  claude: ["claude"], codex: ["codex"], cursor: ["cursor-agent", "cursor"], opencode: ["opencode"], copilot: ["copilot"],
+  claude: ["claude"], codex: ["codex"], cursor: ["cursor-agent", "cursor"], opencode: ["opencode"], copilot: ["copilot"], pi: ["pi"],
 };
 const home = () => homedir();
 const windows = process.platform === "win32";
@@ -54,6 +54,7 @@ function agentProfileHome(agent: AgentName): string {
 
 function defaultHome(agent: AgentName) {
   if (agent === "opencode") return join(process.env.XDG_CONFIG_HOME || (windows ? process.env.APPDATA || join(home(), "AppData", "Roaming") : join(home(), ".config")), "opencode");
+  if (agent === "pi") return join(home(), ".pi", "agent");
   return join(home(), "." + agent);
 }
 
@@ -155,6 +156,7 @@ function installedBinary(agent: AgentName, probe: boolean, launch: unknown, npmP
     cursor: systemLocations() && process.platform === "darwin" ? ["/Applications/Cursor.app/Contents/Resources/app/bin/cursor"] : windows && process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd")] : [],
     opencode: [join(h, ".opencode", "bin", windows ? "opencode.exe" : "opencode")],
     copilot: [],
+    pi: [],
   };
   const names = typeof launch === "string" && launch ? [launch] : programs[agent];
   const choices = typeof launch === "string" && /[/\\]/.test(launch)
@@ -175,6 +177,7 @@ function profileMarker(agent: AgentName, dir: string, id: string) {
   if (agent === "codex") return ["config.toml", "auth.json"].some(name => existsSync(join(dir, name)));
   if (agent === "cursor") return ["cli-config.json", "mcp.json"].some(name => existsSync(join(dir, name)));
   if (agent === "copilot") return ["config.json", "settings.json", "session-state"].some(name => existsSync(join(dir, name)));
+  if (agent === "pi") return ["settings.json", "auth.json", "mcp.json", "trust.json"].some(name => existsSync(join(dir, name)));
   return ["opencode.json", "opencode.jsonc"].some(name => existsSync(join(dir, name)));
 }
 
@@ -186,7 +189,7 @@ export function discoverProfiles(agent: AgentName, installed = false, now = Date
   const base = defaultHome(agent);
   const active = agentProfileHome(agent);
   const prefix = agent === "opencode" ? "opencode" : "." + agent;
-  const siblings = agent === "cursor" ? [] : namesIn(dirname(base)).filter(name => name.startsWith(prefix + "-") || name.startsWith(prefix + "_")).map(name => join(dirname(base), name));
+  const siblings = agent === "cursor" || agent === "pi" ? [] : namesIn(dirname(base)).filter(name => name.startsWith(prefix + "-") || name.startsWith(prefix + "_")).map(name => join(dirname(base), name));
   const isLink = (path: string) => {
     try { return Number(lstatSync(path).isSymbolicLink()); } catch { return 1; }
   };

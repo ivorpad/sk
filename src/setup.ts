@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute } from "node:path";
 import { cliPath, skillHome } from "./distribution.ts";
 import { parse, modify, applyEdits, type ParseError } from "jsonc-parser";
-import { agentHomes, agentTargets, stateDir, manifestPath } from "./paths.ts";
+import { agentHomes, agentTargets, stateDir, manifestPath, type AgentName } from "./paths.ts";
 import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
 import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.ts";
 import { subcommandRows } from "./cli-help.ts";
@@ -27,7 +27,7 @@ import { checkoutPath, requireReachable, requireRepositoryGit } from "./source.t
 import { withManifestLock } from "./manifest-file.ts";
 import { manifestSources } from "./manifest-data.ts";
 import { library } from "./library.ts";
-import { installHooks, hookReceipt, hookInstalled } from "./hook-install.ts";
+import { installHooks, hookReceipt, hookInstalled, hasHooks } from "./hook-install.ts";
 import { sync, lockPath } from "./sync.ts";
 import { menus } from "./menu.ts";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
@@ -59,7 +59,7 @@ export function put(file: string, data: string | null) {
   }
 }
 const save = (r: SetupReceipt) => saveSetupReceipt(receipt(), r);
-export const tested = {
+export const tested: Partial<Record<AgentName, string>> = {
   claude: "2.1.334",
   codex: "0.173.0",
   cursor: "2026.12.02-5c6ebdc",
@@ -260,8 +260,8 @@ function selectedTargets(o: SetupOptions, manifest: SetupManifest, discovered: A
       return match;
     });
   } else if (manifest.agents) selected = agentTargets(manifest.agents);
-  // The profile an environment variable points at (CLAUDE_CONFIG_DIR, CODEX_HOME) is the one this shell uses.
-  else selected = all.filter((profile) => profile.installed && !profile.readOnly && (profile.ticked || resolve(profile.dir) === resolve(agentHomes()[profile.agent] ?? ".")));
+  // The profile an environment variable points at (CLAUDE_CONFIG_DIR, CODEX_HOME) is the one this shell uses. Pi is set up only when the manifest names it.
+  else selected = all.filter((profile) => profile.installed && !profile.readOnly && profile.agent !== "pi" && (profile.ticked || resolve(profile.dir) === resolve(agentHomes()[profile.agent] ?? ".")));
   if (!selected.length) throw Error(noAgentMessage(discovered));
   return agentTargets(selected);
 }
@@ -319,7 +319,7 @@ function addPlan(r: SetupReceipt, targets: AgentTarget[], manifest: SetupManifes
     if (previous) previous.owners = [...new Set([...previous.owners, profileKey(target)])];
   }
   r.links.push(...ownedLinks(newTargets).filter((link) => !r.links.some((old) => join(physical(dirname(old.path)), "sk") === join(physical(dirname(link.path)), "sk"))));
-  r.hooks.push(...newTargets.filter((target) => !hookInstalled(target.agent, target.dir)));
+  r.hooks.push(...newTargets.filter((target) => hasHooks(target.agent) && !hookInstalled(target.agent, target.dir)));
   for (const target of newTargets.filter((target) => target.agent === "codex")) {
     const file = physical(join(target.dir, "config.toml"));
     const config = r.codexes.find(config => config.file === file);
@@ -367,7 +367,7 @@ async function uninstall(r: SetupReceipt | null, o: SetupOptions) {
   const keys = new Set(removed.map(profileKey)), remaining = r.targets.filter((target) => !keys.has(profileKey(target)));
   const files = r.files.filter((file) => file.owners.length ? file.owners.some((owner) => keys.has(owner)) && !file.owners.some((owner) => !keys.has(owner)) : !remaining.length);
   if (files.length) console.log((o["dry-run"] ? "Would restore " : "Restore ") + files.map((file) => file.file).join(", "));
-  const hookId = (target: AgentTarget) => hookReceipt(target.agent, target.dir);
+  const hookId = (target: AgentTarget) => (hasHooks(target.agent) ? hookReceipt(target.agent, target.dir) : undefined);
   const hooks = r.hooks.filter((target) => keys.has(profileKey(target)) && !remaining.some(other => hookId(other) === hookId(target)));
   if (o["dry-run"]) {
     // The rest of what the real run does, in the order it does it.

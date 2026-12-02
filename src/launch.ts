@@ -19,7 +19,7 @@ import { lockPath, quietly } from "./sync.ts";
 import { findAgentBinary } from "./profiles.ts";
 import type { AgentName } from "./paths.ts";
 
-export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent", copilot: "copilot" };
+export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent", copilot: "copilot", pi: "pi" };
 const FRESH = 600_000;
 const isAgent = (agent: string): agent is AgentName => Object.hasOwn(AGENTS, agent);
 

@@ -125,8 +125,9 @@ function workflowScopes(manifest: string, selection?: AgentSelection, personalOn
     const homes: Homes = root
       ? { claude: join(root, ".claude"), codex: join(root, ".agents"), cursor: join(root, ".cursor"), opencode: join(root, ".opencode"), copilot: join(root, ".github") }
       : agentHomes();
-    if (!root && explicit) return agentTargets(selection).map(target => ({ key, root, h: agentHomes(target), clients: [target.agent],
-      receipt: join(stateDir(), "workflow-menus", hash(JSON.stringify([key, target.agent, target.dir])) + ".json") }));
+    // Pi gets its commands from the sk-dispatch extension, not from picker files.
+    if (!root && explicit) return agentTargets(selection).flatMap(target => target.agent === "pi" ? [] : [{ key, root, h: agentHomes(target) as Homes, clients: [target.agent],
+      receipt: join(stateDir(), "workflow-menus", hash(JSON.stringify([key, target.agent, target.dir])) + ".json") }]);
     const receipt = join(stateDir(), "workflow-menus", hash(JSON.stringify([key, ...clients.map((c) => homes[c])])) + ".json");
     return [{ key, root, h: homes, clients: [...clients], receipt }];
   });

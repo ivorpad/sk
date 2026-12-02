@@ -86,7 +86,7 @@ function configJSON(text: string | null, file: string) {
   if (!object(config) || (config.hooks !== undefined && !object(config.hooks))) throw Error(file + " needs a hooks object");
   return config;
 }
-function rewrite(agent: AgentName, before: string | null, argv: string[], file: string, remove = false, original: string | null = null) {
+function rewrite(agent: HookAgent, before: string | null, argv: string[], file: string, remove = false, original: string | null = null) {
   if (agent === "opencode")
     return (
       generated + "const argv = " + JSON.stringify(argv) + ";\n" +
@@ -188,24 +188,27 @@ function rewrite(agent: AgentName, before: string | null, argv: string[], file: 
 
 // Copilot CLI reads every hooks/*.json, so sk's hooks there are a file of their own.
 const hookFiles = {claude:"settings.json", codex:"hooks.json", cursor:"hooks.json", opencode:"plugins/sk-telemetry.js", copilot:"hooks/sk.json"};
+export type HookAgent = keyof typeof hookFiles;
 function physical(file: string): string {
   try { return realpathSync(file); } catch {
     const parent = dirname(file);
     return parent === file ? file : join(physical(parent), basename(file));
   }
 }
+// Agents with a hooks file. Pi has none: sync gives it the sk-dispatch extension instead.
+export const hasHooks = (agent: AgentName): agent is HookAgent => Object.hasOwn(hookFiles, agent);
 // The key of a hooks file's record in state.json's hooks section.
-export function hookReceipt(agent: AgentName, dir = agentHomes()[agent]) {
+export function hookReceipt(agent: HookAgent, dir = agentHomes()[agent]) {
   return hash(physical(join(dir, hookFiles[agent])));
 }
-export const hookInstalled = (agent: AgentName, dir: string) => readStateEntry("hooks", hookReceipt(agent, dir)) !== undefined;
+export const hookInstalled = (agent: AgentName, dir: string) => hasHooks(agent) && readStateEntry("hooks", hookReceipt(agent, dir)) !== undefined;
 const savedHooks = (): Record<string, Receipt> => {
   const all = readState("hooks");
   return all && typeof all === "object" ? (all as Record<string, Receipt>) : {};
 };
 
 export function installHooks(remove = false, only?: AgentSelection) {
-  const targets = agentTargets(only ?? JSON.parse(read(manifestPath()) ?? "{}").agents);
+  const targets = agentTargets(only ?? JSON.parse(read(manifestPath()) ?? "{}").agents).flatMap(({ agent, ...rest }) => (hasHooks(agent) ? [{ ...rest, agent }] : []));
   const argv = executable();
   const plans: {
     file: string;
