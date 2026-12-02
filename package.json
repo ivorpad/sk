@@ -27,7 +27,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "node scripts/build.ts",
+    "build:cli": "node scripts/build.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.{mjs,ts}\""
   },

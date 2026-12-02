@@ -17,6 +17,6 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm run typecheck
-      - run: npm run build
+      - run: npm run build:cli
       - run: git diff --exit-code -- skills/sk/scripts
       - run: npm test
