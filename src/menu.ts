@@ -33,13 +33,14 @@
 // folder only once it is empty.
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { version } from "./distribution.ts";
 import { claudeCommands, openCodeCommands } from "./menu-commands.ts";
-import { entry, fold, folder, menuLabel, menuName, read, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { entry, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { agentHomes, agentTargets, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
-export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeCommandId } from "./menu-commands.ts";
+export { claudeCommandId, claudeCommandName, claudeLabel, hasClaudeSubcommands, openCodeCommandId } from "./menu-commands.ts";
 export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
 
 type MenuManifest = { menu?: unknown; agents?: AgentSelection };
@@ -77,6 +78,12 @@ function codexPlugin(s: Named, taken: Set<string>) {
   const { group, name } = menuName(s);
   const plugin = group || name;
   return taken.has(plugin) ? "sk-" + plugin : plugin;
+}
+// Is <plugin>@sk turned on in Codex's config: its table there, not switched off?
+export function codexPluginOn(codexHome: string, plugin: string) {
+  const text = read(join(codexHome, "config.toml")) ?? "";
+  const at = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${escape(plugin + "@sk")}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text);
+  return !!at && !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0]);
 }
 // Where sync puts Codex's entry for a library skill, for the hook to look.
 export function codexEntry(codexHome: string, s: Named) {
@@ -120,7 +127,7 @@ function codexMenu(homes: ReturnType<typeof agentHomes>, plugin: string): FileMe
       named: new RegExp(`(?<![\\w.-])${id}`),
       header: new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id}\\1[ \\t]*\\][ \\t]*$`, "m"),
       // The table as sync wrote it and nothing added to it, with or without the comment above it.
-      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|$))`),
+      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|#|$))`),
     },
     limit: (names) =>
       names.length * 2 + 1 > CODEX_FOLDERS ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and ${plugin} needs more: some of its skills will be missing from the $ picker` : undefined,
@@ -308,6 +315,35 @@ function codexMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], e
   return said;
 }
 
+// A lib MCP server an older sk registered lists every library skill a second
+// time beside the menus. Sync names it in a run someone watches; removing it
+// is the user's call, since the registration is in their own config.
+function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unattended }: MenuOptions) {
+  if (unattended) return [];
+  const json = (file: string) => {
+    try {
+      return JSON.parse(read(file) ?? "null");
+    } catch {
+      return undefined;
+    }
+  };
+  const how = 'which lists every library skill a second time as /lib:<name>; remove it';
+  if (agent === "claude") {
+    const file = join(real(homes.claude) === real(join(homedir(), ".claude")) ? homedir() : homes.claude, ".claude.json");
+    return json(file)?.mcpServers?.lib ? [`${file} registers an MCP server named lib, ${how} with claude mcp remove lib -s user`] : [];
+  }
+  if (agent === "opencode") {
+    const file = ["opencode.jsonc", "opencode.json"].map((n) => join(homes.opencode, n)).find(existsSync);
+    const config = file && json(file);
+    return config?.mcp?.lib || config?.mcp?.servers?.lib ? [`${file} registers an MCP server named lib, ${how} from "mcp"`] : [];
+  }
+  if (agent === "codex") {
+    const file = join(homes.codex, "config.toml");
+    return /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(["']?)lib\1[ \t]*\]/m.test(read(file) ?? "") ? [`${file} registers an MCP server named lib, ${how} from [mcp_servers]`] : [];
+  }
+  return [];
+}
+
 // Called by sync once the sources are in place. `skills` is the catalog.
 export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unattended, sourceRoot, targets }: MenuOptions) {
   const { agents } = wanted(manifest);
@@ -317,9 +353,10 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     const agent = profile.agent;
     const homes = agentHomes(profile);
     const on = agents.includes(agent);
-    if (agent === "claude") return claudeCommands(homes.claude, skills, on, options);
-    if (agent === "opencode") return openCodeCommands(homes.opencode, skills, on, options);
-    if (agent === "codex") return codexMenus(homes, skills, on, options);
+    const extra = on ? libServer(agent, homes, options) : [];
+    if (agent === "claude") return [...claudeCommands(homes.claude, skills, on, options), ...extra];
+    if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
+    if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     return on ? build(agent, cursorMenu(homes), skills, options) : clear(agent, cursorMenu(homes), options);
   });
 }

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve } from "node:path";
 import { skillsIn } from "./library.ts";
-import { claudeCommandId, codexEntry, folder, menuLabel } from "./menu.ts";
+import { claudeCommandId, codexEntry, codexPluginOn, folder, menuLabel } from "./menu.ts";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.mjs";
 import { inputs } from "./classify.mjs";
@@ -167,10 +167,10 @@ function codex(event, inject) {
   const roots = [join(homes.codex, "skills"), join(homes.shared, "skills")];
   const records = [];
   for (const name of names) {
-    // $<group>:<name>, when sync wrote that entry: Codex holds it.
+    // $<group>:<name>, when sync wrote that entry and its plugin is on: Codex holds it.
     const listed = fromCodexMenu(homes.codex, name);
     if (listed) {
-      records.push({ ...identify(listed.dir), trigger: "user", via: "dollar" });
+      records.push({ ...identify(listed.skill.dir), trigger: "user", via: listed.legacy ? "lib" : "dollar" });
       continue;
     }
     const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
@@ -183,23 +183,40 @@ function codex(event, inject) {
   return records;
 }
 
-// The library skill behind $<plugin>:<name>: the entry sync wrote there names it.
+// The library skill behind $<plugin>:<name>, when Codex lists it: the entry
+// sync wrote there names it, and the plugin's table in config.toml is on. An
+// entry whose plugin is off or missing is no pick, so the hook hands the skill
+// over instead. $lib:<id> is the single plugin of earlier versions, in
+// skills/<first character>/<name>, until a hand-run sync removes it.
 function fromCodexMenu(codexHome, name) {
-  const parts = name.split(":");
-  if (parts.length !== 2 || !parts.every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== "." && p !== "..")) return;
-  let text = "";
-  try {
-    text = readFileSync(join(codexHome, "plugins", "cache", "sk", parts[0], "local", "skills", parts[1], "SKILL.md"), "utf8");
-  } catch {
-    return;
+  const at = name.indexOf(":");
+  if (at < 1) return;
+  const [plugin, rest] = [name.slice(0, at), name.slice(at + 1)];
+  const legacy = plugin === "lib";
+  const entry = legacy ? folder(rest) : rest;
+  if (![plugin, entry].every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== "." && p !== "..")) return;
+  if (!codexPluginOn(codexHome, plugin)) return;
+  const shard = /^[a-z0-9]/i.test(entry) ? entry[0].toLowerCase() : "_";
+  const file = join(codexHome, "plugins", "cache", "sk", plugin, "local", "skills", ...(legacy ? [shard, entry] : [entry]), "SKILL.md");
+  if (!existsSync(file)) return;
+  if (legacy) {
+    const skill = catalog().find((s) => s.id === rest);
+    return skill && { skill, legacy };
   }
-  const label = /\n\nThis is "([^"]+)" from the sk skill library/.exec(text)?.[1];
-  return label ? catalog().find((s) => menuLabel(s) === label) : undefined;
+  const label = /\n\nThis is "([^"]+)" from the sk skill library/.exec(readFileSync(file, "utf8"))?.[1];
+  const skill = label && catalog().find((s) => menuLabel(s) === label);
+  return skill && { skill, legacy };
 }
 
+// A name typed in a picker: a menu entry's name first (security:vault, or
+// Cursor's security-vault), then the skill's own id or title.
 function picked(name, via) {
   if (!named(name)) return [];
-  const s = catalog().find((s) => [s.id, s.title, folder(s.id), menuLabel(s), folder(menuLabel(s))].includes(name));
+  const all = catalog();
+  const s =
+    all.find((s) => menuLabel(s) === name) ??
+    all.find((s) => folder(menuLabel(s)) === name) ??
+    all.find((s) => [s.id, s.title, folder(s.id)].includes(name));
   return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
 }
 

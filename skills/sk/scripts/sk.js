@@ -17059,6 +17059,11 @@ function scan(root, depth) {
       const key2 = prefix + (flat ? item.name.slice(0, -3) : item.name).toLowerCase();
       const file2 = flat ? path : join21(path, "SKILL.md");
       const text2 = (flat ? item.isFile() : item.isDirectory() && isFile(file2)) ? read2(file2) : void 0;
+      if (item.isSymbolicLink() && statSync17(path, { throwIfNoEntry: false })?.isDirectory()) {
+        occupied.add(key2);
+        whole.add(key2);
+        continue;
+      }
       if (item.isDirectory()) names2.set(key2, item.name);
       if (text2 && ownedCommand(text2)) owned3.set(file2, text2);
       else if (!item.isDirectory() || lstatSync3(file2, { throwIfNoEntry: false })) {
@@ -17085,6 +17090,10 @@ function prune(owned3, keep, roots, dry) {
   }
   return removed;
 }
+function claudeLabel(s) {
+  const { group, name } = menuName(s);
+  return group ? `${group}:${name}` : claudeCommandName(name);
+}
 function claudeCommands(home2, skills2, enabled, { dry, unattended }) {
   if (!enabled && unattended || enabled && !skills2.length) return [];
   const root = join21(home2, "commands");
@@ -17109,7 +17118,7 @@ function claudeCommands(home2, skills2, enabled, { dry, unattended }) {
       notes.push(`${join21(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
       continue;
     }
-    if (commands.occupied.has(key2) || !group && personal.occupied.has(key2)) {
+    if (commands.occupied.has(key2) || !group && personal.occupied.has(key2) || group && hasClaudeSubcommands(join21(root, group, name))) {
       notes.push(`Kept existing Claude command /${label}; load ${s.id} with /sk use ${s.id}`);
       continue;
     }
@@ -17211,6 +17220,7 @@ var init_menu_commands = __esm({
 // src/menu.ts
 import { spawnSync as spawnSync13 } from "node:child_process";
 import { chmodSync as chmodSync5, copyFileSync as copyFileSync2, existsSync as existsSync18, mkdirSync as mkdirSync15, readdirSync as readdirSync8, readFileSync as readFileSync19, rmSync as rmSync12, writeFileSync as writeFileSync11 } from "node:fs";
+import { homedir as homedir9 } from "node:os";
 import { dirname as dirname14, join as join22, sep as sep5 } from "node:path";
 function codexPluginsOf(config) {
   const tables = (read2(config) ?? "").matchAll(/^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])([^"'@]+)@([^"']+)\1[ \t]*\]/gm);
@@ -17220,6 +17230,11 @@ function codexPlugin(s, taken) {
   const { group, name } = menuName(s);
   const plugin = group || name;
   return taken.has(plugin) ? "sk-" + plugin : plugin;
+}
+function codexPluginOn(codexHome, plugin) {
+  const text2 = read2(join22(codexHome, "config.toml")) ?? "";
+  const at2 = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${escape(plugin + "@sk")}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text2);
+  return !!at2 && !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text2.slice(at2.index + at2[0].length).split(/^[ \t]*\[/m)[0]);
 }
 function codexEntry(codexHome, s) {
   const plugin = codexPlugin(s, codexPluginsOf(join22(codexHome, "config.toml")));
@@ -17263,7 +17278,7 @@ enabled = true
       named: new RegExp(`(?<![\\w.-])${id2}`),
       header: new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id2}\\1[ \\t]*\\][ \\t]*$`, "m"),
       // The table as sync wrote it and nothing added to it, with or without the comment above it.
-      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id2}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|$))`)
+      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id2}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|#|$))`)
     },
     limit: (names2) => names2.length * 2 + 1 > CODEX_FOLDERS ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and ${plugin} needs more: some of its skills will be missing from the $ picker` : void 0
   };
@@ -17405,6 +17420,31 @@ function codexMenus(homes, skills2, enabled, options2) {
   if (groups2.has("lib")) said.push(`a group named lib would take the name of the plugin earlier versions of sync wrote, so ${groups2.get("lib").length} skills are left out of Codex's menu`);
   return said;
 }
+function libServer(agent, homes, { unattended }) {
+  if (unattended) return [];
+  const json = (file2) => {
+    try {
+      return JSON.parse(read2(file2) ?? "null");
+    } catch {
+      return void 0;
+    }
+  };
+  const how = "which lists every library skill a second time as /lib:<name>; remove it";
+  if (agent === "claude") {
+    const file2 = join22(real(homes.claude) === real(join22(homedir9(), ".claude")) ? homedir9() : homes.claude, ".claude.json");
+    return json(file2)?.mcpServers?.lib ? [`${file2} registers an MCP server named lib, ${how} with claude mcp remove lib -s user`] : [];
+  }
+  if (agent === "opencode") {
+    const file2 = ["opencode.jsonc", "opencode.json"].map((n3) => join22(homes.opencode, n3)).find(existsSync18);
+    const config = file2 && json(file2);
+    return config?.mcp?.lib || config?.mcp?.servers?.lib ? [`${file2} registers an MCP server named lib, ${how} from "mcp"`] : [];
+  }
+  if (agent === "codex") {
+    const file2 = join22(homes.codex, "config.toml");
+    return /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(["']?)lib\1[ \t]*\]/m.test(read2(file2) ?? "") ? [`${file2} registers an MCP server named lib, ${how} from [mcp_servers]`] : [];
+  }
+  return [];
+}
 function menus(manifest, skills2, { dry, unattended, sourceRoot, targets }) {
   const { agents: agents2 } = wanted(manifest);
   const selected2 = targets ?? (manifest.agents && !Array.isArray(manifest.agents) ? manifest.agents : void 0);
@@ -17413,9 +17453,10 @@ function menus(manifest, skills2, { dry, unattended, sourceRoot, targets }) {
     const agent = profile.agent;
     const homes = agentHomes(profile);
     const on = agents2.includes(agent);
-    if (agent === "claude") return claudeCommands(homes.claude, skills2, on, options2);
-    if (agent === "opencode") return openCodeCommands(homes.opencode, skills2, on, options2);
-    if (agent === "codex") return codexMenus(homes, skills2, on, options2);
+    const extra = on ? libServer(agent, homes, options2) : [];
+    if (agent === "claude") return [...claudeCommands(homes.claude, skills2, on, options2), ...extra];
+    if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills2, on, options2), ...extra];
+    if (agent === "codex") return [...codexMenus(homes, skills2, on, options2), ...extra];
     return on ? build(agent, cursorMenu(homes), skills2, options2) : clear2(agent, cursorMenu(homes), options2);
   });
 }
@@ -17464,7 +17505,7 @@ import {
   symlinkSync as symlinkSync2,
   writeFileSync as writeFileSync12
 } from "node:fs";
-import { homedir as homedir9 } from "node:os";
+import { homedir as homedir10 } from "node:os";
 import { dirname as dirname15, isAbsolute as isAbsolute6, join as join23, relative as relative7, resolve as resolve13 } from "node:path";
 function signed2(body, yaml = false) {
   return body + (yaml ? "# sk-workflow " + hash2(body) : "<!-- sk-workflow " + hash2(body) + " -->") + "\n";
@@ -17631,7 +17672,7 @@ function planWorkflowMenus(manifest, selection = configuredAgents(manifest) ?? c
       const tracked = before.includes(name) || !!cleanup?.names?.includes(name);
       const paths = files2(h2, name).filter((path) => scopeClients.includes(path.client));
       const primary = paths.find(({ client }) => allowed2.includes(client))?.file;
-      const cursorReadsCodex = allowed2.includes("codex") && scopeClients.includes("codex") && (root !== void 0 || resolve13(h2.codex) === join23(homedir9(), ".codex"));
+      const cursorReadsCodex = allowed2.includes("codex") && scopeClients.includes("codex") && (root !== void 0 || resolve13(h2.codex) === join23(homedir10(), ".codex"));
       const { legacy, alternate } = claudePaths(h2.claude, name);
       const knownPaths = [...paths, ...scopeClients.includes("claude") ? [legacy, alternate].map((file2) => ({ client: "claude", file: file2 })) : []];
       for (const { client, file: file2 } of knownPaths) {
@@ -18997,7 +19038,7 @@ function codex(event, inject) {
   for (const name of names2) {
     const listed = fromCodexMenu(homes.codex, name);
     if (listed) {
-      records.push({ ...identify(listed.dir), trigger: "user", via: "dollar" });
+      records.push({ ...identify(listed.skill.dir), trigger: "user", via: listed.legacy ? "lib" : "dollar" });
       continue;
     }
     const own = roots.map((r2) => join27(r2, name)).find((d) => existsSync24(join27(d, "SKILL.md")));
@@ -19010,20 +19051,28 @@ function codex(event, inject) {
   return records;
 }
 function fromCodexMenu(codexHome, name) {
-  const parts = name.split(":");
-  if (parts.length !== 2 || !parts.every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== "." && p !== "..")) return;
-  let text2 = "";
-  try {
-    text2 = readFileSync24(join27(codexHome, "plugins", "cache", "sk", parts[0], "local", "skills", parts[1], "SKILL.md"), "utf8");
-  } catch {
-    return;
+  const at2 = name.indexOf(":");
+  if (at2 < 1) return;
+  const [plugin, rest2] = [name.slice(0, at2), name.slice(at2 + 1)];
+  const legacy = plugin === "lib";
+  const entry4 = legacy ? folder(rest2) : rest2;
+  if (![plugin, entry4].every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== "." && p !== "..")) return;
+  if (!codexPluginOn(codexHome, plugin)) return;
+  const shard = /^[a-z0-9]/i.test(entry4) ? entry4[0].toLowerCase() : "_";
+  const file2 = join27(codexHome, "plugins", "cache", "sk", plugin, "local", "skills", ...legacy ? [shard, entry4] : [entry4], "SKILL.md");
+  if (!existsSync24(file2)) return;
+  if (legacy) {
+    const skill3 = catalog().find((s) => s.id === rest2);
+    return skill3 && { skill: skill3, legacy };
   }
-  const label = /\n\nThis is "([^"]+)" from the sk skill library/.exec(text2)?.[1];
-  return label ? catalog().find((s) => menuLabel(s) === label) : void 0;
+  const label = /\n\nThis is "([^"]+)" from the sk skill library/.exec(readFileSync24(file2, "utf8"))?.[1];
+  const skill2 = label && catalog().find((s) => menuLabel(s) === label);
+  return skill2 && { skill: skill2, legacy };
 }
 function picked(name, via) {
   if (!named(name)) return [];
-  const s = catalog().find((s2) => [s2.id, s2.title, folder(s2.id), menuLabel(s2), folder(menuLabel(s2))].includes(name));
+  const all = catalog();
+  const s = all.find((s2) => menuLabel(s2) === name) ?? all.find((s2) => folder(menuLabel(s2)) === name) ?? all.find((s2) => [s2.id, s2.title, folder(s2.id)].includes(name));
   return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
 }
 function extraLoads(agent, event) {
@@ -22330,7 +22379,7 @@ var init_codemode = __esm({
 // src/setup-adoption.mjs
 import { createHash as createHash16, randomUUID as randomUUID8 } from "node:crypto";
 import { cpSync as cpSync3, existsSync as existsSync33, lstatSync as lstatSync9, mkdirSync as mkdirSync25, readFileSync as readFileSync34, readdirSync as readdirSync14, readlinkSync as readlinkSync5, realpathSync as realpathSync19, renameSync as renameSync14, rmSync as rmSync20, rmdirSync as rmdirSync5, statSync as statSync23 } from "node:fs";
-import { homedir as homedir10 } from "node:os";
+import { homedir as homedir11 } from "node:os";
 import { dirname as dirname23, isAbsolute as isAbsolute9, join as join34, relative as relative13, resolve as resolve23 } from "node:path";
 function treeDigest(dir) {
   const hash4 = createHash16("sha256");
@@ -22347,7 +22396,7 @@ function treeDigest(dir) {
 }
 function planAdoptions(targets, library2, options2 = {}) {
   const resolutions = options2.resolve instanceof Map ? options2.resolve : new Map(Object.entries(options2.resolve ?? {}));
-  const sources2 = [...targets, { agent: "shared", id: "default", dir: options2.sharedDir ?? join34(homedir10(), ".agents") }];
+  const sources2 = [...targets, { agent: "shared", id: "default", dir: options2.sharedDir ?? join34(homedir11(), ".agents") }];
   const roots = /* @__PURE__ */ new Map();
   for (const target2 of sources2) {
     const folder2 = join34(target2.dir, "skills");
@@ -22835,7 +22884,7 @@ __export(service_exports, {
 });
 import { spawnSync as spawnSync16 } from "node:child_process";
 import { existsSync as existsSync35, readFileSync as readFileSync36, rmSync as rmSync22 } from "node:fs";
-import { homedir as homedir11 } from "node:os";
+import { homedir as homedir12 } from "node:os";
 import { join as join36 } from "node:path";
 function serviceUnit(platform, port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Port must be 1 through 65535");
@@ -22851,12 +22900,12 @@ function serviceUnit(platform, port) {
     throw Error("Unsupported newline in service path");
   if (platform === "darwin")
     return {
-      file: join36(homedir11(), "Library", "LaunchAgents", "dev.sk.library.plist"),
+      file: join36(homedir12(), "Library", "LaunchAgents", "dev.sk.library.plist"),
       text: '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>dev.sk.library</string>\n<key>ProgramArguments</key><array>' + argv3.map((v) => "<string>" + xml(v) + "</string>").join("") + "</array>\n<key>EnvironmentVariables</key><dict>" + Object.entries(env4).map(([k, v]) => "<key>" + k + "</key><string>" + xml(v) + "</string>").join("") + "</dict>\n<key>KeepAlive</key><true/>\n</dict></plist>\n"
     };
   if (platform === "linux")
     return {
-      file: join36(process.env.XDG_CONFIG_HOME ?? join36(homedir11(), ".config"), "systemd", "user", "sk-library.service"),
+      file: join36(process.env.XDG_CONFIG_HOME ?? join36(homedir12(), ".config"), "systemd", "user", "sk-library.service"),
       text: "[Unit]\nDescription=sk library MCP server\n[Service]\nExecStart=" + argv3.map(unit).join(" ") + "\n" + Object.entries(env4).map(([k, v]) => "Environment=" + unit(k + "=" + v)).join("\n") + "\nRestart=on-failure\n[Install]\nWantedBy=default.target\n"
     };
   throw Error("Shared HTTP service installation requires launchd or systemd");
@@ -22939,7 +22988,7 @@ import {
   symlinkSync as symlinkSync4,
   writeFileSync as writeFileSync22
 } from "node:fs";
-import { homedir as homedir12 } from "node:os";
+import { homedir as homedir13 } from "node:os";
 import { dirname as dirname25, join as join37, resolve as resolve25, relative as relative15, isAbsolute as isAbsolute11 } from "node:path";
 function put3(file2, data) {
   if (data === null) {
@@ -22972,7 +23021,7 @@ function object3(text2, file2) {
 function configFiles(target2) {
   const homes = agentHomes(target2);
   return {
-    claude: join37(physical4(homes.claude) === physical4(join37(homedir12(), ".claude")) ? homedir12() : homes.claude, ".claude.json"),
+    claude: join37(physical4(homes.claude) === physical4(join37(homedir13(), ".claude")) ? homedir13() : homes.claude, ".claude.json"),
     opencode: (!target2 || resolve25(target2.dir) === resolve25(agentHomes().opencode)) && process.env.OPENCODE_CONFIG || ["opencode.jsonc", "opencode.json"].map((n3) => join37(homes.opencode, n3)).find(existsSync36) || join37(homes.opencode, "opencode.json")
   };
 }
@@ -23381,15 +23430,6 @@ async function setupWork(command3, args2, onInstalled) {
     if (command3 === "uninstall") return await uninstall(r2, o);
     save(r2);
     if (command3 === "update" && r2.skillDir !== skillDir) {
-      for (const file2 of r2.files.filter((file3) => file3.patches)) for (const patch of file2.patches) {
-        if (patch.path.at(-1) !== "lib") continue;
-        const current2 = read8(file2.file);
-        if (!same3(get(object3(current2, file2.file), patch.path), patch.value)) throw Error("Registration changed: " + file2.file);
-        const agent = patch.path[0] === "mcp" ? "opencode" : "claude";
-        patch.value = mcpRegistration(agent);
-        file2.after = edit2(file2.after, patch.path, patch.value);
-        put3(file2.file, edit2(current2, patch.path, patch.value));
-      }
       for (const link2 of r2.links) if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === r2.skillDir) rmSync23(link2.path);
       r2.skillDir = skillDir;
       save(r2);
@@ -23585,7 +23625,7 @@ async function menu(agent, bin, s, rows3) {
         return {};
       }
     }).find((x) => x.subtype === "init");
-    const name = menuLabel(s);
+    const name = claudeLabel(s);
     const listed = init2?.slash_commands?.includes(name) && claudeCommandId(agentHomes().claude, name) === s.id;
     return { ok: !!listed, detail: listed ? "Claude session command /" + name : "Claude session command list" };
   }
@@ -23731,7 +23771,7 @@ import {
   renameSync as renameSync17,
   writeFileSync as writeFileSync23
 } from "node:fs";
-import { homedir as homedir13, tmpdir as tmpdir4 } from "node:os";
+import { homedir as homedir14, tmpdir as tmpdir4 } from "node:os";
 import { join as join39, relative as relative16, resolve as resolve26, sep as sep9 } from "node:path";
 import { stripVTControlCharacters as stripVTControlCharacters6 } from "node:util";
 function fail3(message, status = 2) {
@@ -23815,7 +23855,7 @@ function save2(text2) {
 async function use(target2, extra) {
   target2 = alias(target2);
   if (!target2) fail3("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const dir = resolve26(target2.replace(/^~(?=$|[\/\\])/, homedir13()));
+  const dir = resolve26(target2.replace(/^~(?=$|[\/\\])/, homedir14()));
   const fromLibrary = named2(target2);
   if (fromLibrary && /^[\w.-]+\/[\w.-]+$/.test(target2) && !target2.startsWith(".")) {
     console.error(`Using the library skill ${target2}. For the repository, use https://github.com/${target2}.`);

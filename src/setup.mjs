@@ -95,6 +95,7 @@ export function configFiles(target) {
   };
 }
 
+// What setup registered as the lib server before the menus came from files.
 export function mcpRegistration(agent) {
   const env = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
   return agent === "claude"
@@ -492,15 +493,8 @@ async function setupWork(command, args, onInstalled) {
     if (command === "uninstall") return await uninstall(r, o);
     save(r);
     if (command === "update" && r.skillDir !== skillDir) {
-      for (const file of r.files.filter((file) => file.patches)) for (const patch of file.patches) {
-        if (patch.path.at(-1) !== "lib") continue;
-        const current = read(file.file);
-        if (!same(get(object(current, file.file), patch.path), patch.value)) throw Error("Registration changed: " + file.file);
-        const agent = patch.path[0] === "mcp" ? "opencode" : "claude";
-        patch.value = mcpRegistration(agent);
-        file.after = edit(file.after, patch.path, patch.value);
-        put(file.file, edit(current, patch.path, patch.value));
-      }
+      // A lib MCP server an older setup registered is left as it is: setup
+      // registers none now, and sync names it so the user can remove it.
       for (const link of r.links) if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === r.skillDir) rmSync(link.path);
       r.skillDir = skillDir;
       save(r);

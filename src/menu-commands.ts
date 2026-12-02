@@ -7,6 +7,8 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } fr
 import { dirname, join, relative, sep } from "node:path";
 import { entry, fold, folder, menuLabel, menuName, quote, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 
+type Named = Parameters<typeof menuName>[0];
+
 // Claude treats a commands directory containing SKILL.md as a single command.
 // Keep that filename and the native commands from the tested Claude release free.
 const claudeReserved = new Set(
@@ -62,6 +64,12 @@ function scan(root: string, depth: number) {
       const key = prefix + (flat ? item.name.slice(0, -3) : item.name).toLowerCase();
       const file = flat ? path : join(path, "SKILL.md");
       const text = (flat ? item.isFile() : item.isDirectory() && isFile(file)) ? read(file) : undefined;
+      // A link to a folder is the user's: nothing is written through it.
+      if (item.isSymbolicLink() && statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+        occupied.add(key);
+        whole.add(key);
+        continue;
+      }
       if (item.isDirectory()) names.set(key, item.name);
       if (text && ownedCommand(text)) owned.set(file, text);
       else if (!item.isDirectory() || lstatSync(file, { throwIfNoEntry: false })) {
@@ -92,6 +100,14 @@ function prune(owned: Map<string, string>, keep: Set<string>, roots: string[], d
   return removed;
 }
 
+// What Claude's / menu shows for a library skill, as sync writes it. A group
+// may share its name with a Claude plugin (pstack): Claude lists both, and a
+// bundle's own plugin is where such a group usually comes from.
+export function claudeLabel(s: Named) {
+  const { group, name } = menuName(s);
+  return group ? `${group}:${name}` : claudeCommandName(name);
+}
+
 // Claude Code: <home>/commands/<group>/<name>/SKILL.md, which its / menu lists
 // as /<group>:<name>. A loose skill is <home>/commands/<name>/SKILL.md. Cursor
 // imports flat Claude commands, not this directory form, so it shows none.
@@ -119,7 +135,8 @@ export function claudeCommands(home: string, skills: MenuSkill[], enabled: boole
       notes.push(`${join(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
       continue;
     }
-    if (commands.occupied.has(key) || (!group && personal.occupied.has(key))) {
+    // Subcommands of the user's in the folder this command would take: a SKILL.md there hides them.
+    if (commands.occupied.has(key) || (!group && personal.occupied.has(key)) || (group && hasClaudeSubcommands(join(root, group, name)))) {
       notes.push(`Kept existing Claude command /${label}; load ${s.id} with /sk use ${s.id}`);
       continue;
     }

@@ -2,7 +2,7 @@
 // "menu": the whole library in every agent's own picker, as <group>:<name> entries the model is never shown.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -501,4 +501,58 @@ test("a Claude commands folder that is a link to another profile's is read and w
   assert.equal(existsSync(join(shared, "vault")), false);
   assert.equal(readFileSync(join(shared, "mine.md"), "utf8"), "my command");
   assert.equal(lstatSync(w.commands).isSymbolicLink(), true);
+});
+
+test("Codex: every group's table comes out of config.toml when the menu goes, and a renamed group's table with it", () => {
+  const w = world();
+  const config = join(w.home, ".codex", "config.toml");
+  mkdirSync(dirname(config), { recursive: true });
+  writeFileSync(config, 'model = "x"\n');
+  w.write({ menu: ["codex"] });
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(readFileSync(config, "utf8").match(/@sk"\]/g)?.length, 4);
+  // cloud becomes clouds: the cloud plugin and its table go, clouds comes in.
+  renameSync(join(w.lib, "cloud"), join(w.lib, "clouds"));
+  const moved = w.sk("sync");
+  assert.match(moved.stdout, /did take \[plugins\."cloud@sk"\] out of/);
+  assert.doesNotMatch(readFileSync(config, "utf8"), /"cloud@sk"/);
+  assert.match(readFileSync(config, "utf8"), /"clouds@sk"/);
+  w.write({});
+  const off = w.sk("sync");
+  assert.doesNotMatch(off.stdout, /is not as sync wrote it/);
+  assert.equal(readFileSync(config, "utf8"), 'model = "x"\n');
+});
+
+test("Claude: nothing is written through a group folder that is a link, or beside the user's subcommands", () => {
+  const w = world();
+  const elsewhere = join(w.root, "elsewhere");
+  mkdirSync(elsewhere);
+  mkdirSync(w.commands, { recursive: true });
+  symlinkSync(elsewhere, join(w.commands, "security"));
+  mkdirSync(join(w.commands, "cloud", "deploy"), { recursive: true });
+  writeFileSync(join(w.commands, "cloud", "deploy", "rotate.md"), "my subcommand");
+  w.write({ menu: ["claude"] });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /security\/SKILL\.md is a command of yours|Kept existing Claude command \/security:vault/);
+  assert.match(run.stdout, /Kept existing Claude command \/cloud:deploy; load deploy with \/sk use deploy/);
+  assert.deepEqual(readdirSync(elsewhere), []);
+  assert.deepEqual(readdirSync(join(w.commands, "cloud", "deploy")), ["rotate.md"]);
+  assert.ok(existsSync(join(w.commands, "cloud", "odd", "SKILL.md")));
+  // A second run is as quiet as the first left it.
+  assert.doesNotMatch(w.sk("sync").stdout, /written/);
+});
+
+test("a lib MCP server an older sk registered is named, and left for the user to remove", () => {
+  const w = world();
+  writeFileSync(join(w.home, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://127.0.0.1:7339/mcp" } } }));
+  mkdirSync(join(w.home, ".config", "opencode"), { recursive: true });
+  writeFileSync(join(w.home, ".config", "opencode", "opencode.json"), JSON.stringify({ mcp: { lib: { type: "remote", url: "http://127.0.0.1:7339/mcp/text" } } }));
+  w.write({ menu: ["claude", "opencode"] });
+  const run = w.sk("sync");
+  assert.match(run.stdout, /\.claude\.json registers an MCP server named lib, which lists every library skill a second time as \/lib:<name>; remove it with claude mcp remove lib -s user/);
+  assert.match(run.stdout, /opencode\.json registers an MCP server named lib/);
+  assert.match(readFileSync(join(w.home, ".claude.json"), "utf8"), /7339/);
+  // A hook says nothing about it.
+  assert.equal(w.sk("sync", "--hook").stdout, "");
 });

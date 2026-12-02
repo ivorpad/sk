@@ -212,7 +212,9 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
   writeFileSync(join(w.lib, "eng", "pack", ".claude-plugin", "plugin.json"), "{}");
   mkdirSync(join(w.lib, "eng", "pack", "skills", "mode"), { recursive: true });
   writeFileSync(join(w.lib, "eng", "pack", "skills", "mode", "SKILL.md"), '---\nname: "pack:mode"\ndescription: x\n---\n# Mode\n');
-  const submit = (prompt) => w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t9", prompt_id: undefined, prompt });
+  let turn = 0;
+  // Each prompt is its own turn: the log keeps one row per skill and turn.
+  const submit = (prompt) => w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t9-" + turn++, prompt_id: undefined, prompt });
   // Without the plugin on disk, $security:vault is no skill: nothing is printed or logged.
   quiet(submit("$security:vault please"));
   assert.deepEqual(w.usage(), []);
@@ -222,11 +224,38 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "SKILL.md"), `---\nname: "${name}"\ndescription: "x"\n---\n\nThis is "${label}" from the sk skill library, loaded because the user called it.\n`);
   }
+  // On disk but not turned on in config.toml (a hook-run sync adds no table): Codex lists nothing, so the hook hands it over.
+  assert.match(submit("$pack:mode go").stdout, /<name>pack:mode<\/name>/);
+  const config = join(w.home, ".codex", "config.toml");
+  writeFileSync(config, '[plugins."security@sk"]\nenabled = true\n\n[plugins."pack@sk"]\nenabled = false\n');
+  assert.match(submit("$pack:mode go").stdout, /<name>pack:mode<\/name>/);
+  writeFileSync(config, '[plugins."security@sk"]\nenabled = true\n\n[plugins."pack@sk"]\nenabled = true\n');
+  const before = w.usage().length;
   quiet(submit("$security:vault and $pack:mode please"));
   assert.deepEqual(
-    w.usage().map((r) => [r.skill, r.path, r.via, r.trigger]),
+    w.usage().slice(before).map((r) => [r.skill, r.path, r.via, r.trigger]),
     [["vault", "security/vault", "dollar", "user"], ["mode", "eng/pack/skills/mode", "dollar", "user"]],
   );
+  // The lib plugin of earlier versions, while it is still there and on.
+  for (const name of ["v/vault", "p/pack-mode"]) {
+    mkdirSync(join(w.home, ".codex", "plugins", "cache", "sk", "lib", "local", "skills", name), { recursive: true });
+    writeFileSync(join(w.home, ".codex", "plugins", "cache", "sk", "lib", "local", "skills", name, "SKILL.md"), "x");
+  }
+  writeFileSync(config, '[plugins."lib@sk"]\nenabled = true\n');
+  const old = w.usage().length;
+  quiet(submit("$lib:vault and $lib:pack:mode please"));
+  assert.deepEqual(w.usage().slice(old).map((r) => [r.skill, r.via]), [["vault", "lib"], ["mode", "lib"]]);
   // The bare name still reaches the model through the hook.
   assert.match(submit("$vault now").stdout, /^<skill>\n<name>vault<\/name>/);
+});
+
+test("Cursor: a menu entry's name wins over another skill whose id is the same text", () => {
+  const w = world();
+  for (const name of ["threat-model", "security-threat-model"]) {
+    mkdirSync(join(w.lib, "security", name), { recursive: true });
+    writeFileSync(join(w.lib, "security", name, "SKILL.md"), `---\nname: ${name}\ndescription: x\n---\n`);
+  }
+  // /security-threat-model is Cursor's entry for security/threat-model, and the id of security/security-threat-model.
+  w.hook("cursor", { hook_event_name: "beforeSubmitPrompt", prompt: "/security-threat-model check this", cwd: w.lib });
+  assert.deepEqual(w.usage().map((r) => r.path), ["security/threat-model"]);
 });

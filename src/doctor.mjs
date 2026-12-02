@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.mjs";
 import { stateDir, agentHomes } from "./paths.ts";
 import { catalog } from "./sources.mjs";
-import { claudeCommandId, codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
+import { claudeCommandId, claudeLabel, codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.mjs";
 import { discoveryReport } from "./mcp-inventory.ts";
 
@@ -114,7 +114,7 @@ async function menu(agent, bin, s, rows) {
         }
       })
       .find((x) => x.subtype === "init");
-    const name = menuLabel(s);
+    const name = claudeLabel(s);
     const listed = init?.slash_commands?.includes(name) && claudeCommandId(agentHomes().claude, name) === s.id;
     return { ok: !!listed, detail: listed ? "Claude session command /" + name : "Claude session command list" };
   }
