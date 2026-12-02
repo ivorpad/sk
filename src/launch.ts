@@ -1,4 +1,4 @@
-// sk claude | codex | opencode | cursor [args...]: bring the skills up to date,
+// sk claude | codex | opencode | cursor | copilot [args...]: bring the skills up to date,
 // then start the agent with the arguments passed through untouched.
 //
 // Starting must never wait on skills: the sync here is the unattended one (five
@@ -19,7 +19,7 @@ import { lockPath, quietly } from "./sync.ts";
 import { findAgentBinary } from "./profiles.ts";
 import type { AgentName } from "./paths.ts";
 
-export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
+export const AGENTS = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent", copilot: "copilot" };
 const FRESH = 600_000;
 const isAgent = (agent: string): agent is AgentName => Object.hasOwn(AGENTS, agent);
 

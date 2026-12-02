@@ -30,7 +30,7 @@ export type McporterState = {
 };
 
 const programs: Record<AgentName, string[]> = {
-  claude: ["claude"], codex: ["codex"], cursor: ["cursor-agent", "cursor"], opencode: ["opencode"],
+  claude: ["claude"], codex: ["codex"], cursor: ["cursor-agent", "cursor"], opencode: ["opencode"], copilot: ["copilot"],
 };
 const home = () => homedir();
 const windows = process.platform === "win32";
@@ -108,7 +108,7 @@ function version(path: string) {
   try {
     const result = spawnSync(path, ["--version"], { encoding: "utf8", timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true, cwd: probe,
       env: { ...process.env, HOME: probe, USERPROFILE: probe, XDG_CONFIG_HOME: config, XDG_DATA_HOME: data, XDG_STATE_HOME: state, XDG_CACHE_HOME: cache,
-        CLAUDE_CONFIG_DIR: join(probe, ".claude"), CODEX_HOME: join(probe, ".codex"), OPENCODE_CONFIG_DIR: join(config, "opencode"), OPENCODE_CONFIG: join(config, "opencode.json"), CURSOR_CONFIG_DIR: join(probe, ".cursor"),
+        CLAUDE_CONFIG_DIR: join(probe, ".claude"), CODEX_HOME: join(probe, ".codex"), OPENCODE_CONFIG_DIR: join(config, "opencode"), OPENCODE_CONFIG: join(config, "opencode.json"), CURSOR_CONFIG_DIR: join(probe, ".cursor"), COPILOT_HOME: join(probe, ".copilot"), COPILOT_CACHE_HOME: cache, COPILOT_AUTO_UPDATE: "false",
         APPDATA: config, LOCALAPPDATA: data, TMPDIR: temporary, TMP: temporary, TEMP: temporary, npm_config_cache: cache, npm_config_logs_max: "0", npm_config_update_notifier: "false" } });
     const output = result.stdout || "";
     const parsed = output.match(/(?:^|\s)v?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1] ?? null;
@@ -154,6 +154,7 @@ function installedBinary(agent: AgentName, probe: boolean, launch: unknown, npmP
     codex: [],
     cursor: systemLocations() && process.platform === "darwin" ? ["/Applications/Cursor.app/Contents/Resources/app/bin/cursor"] : windows && process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd")] : [],
     opencode: [join(h, ".opencode", "bin", windows ? "opencode.exe" : "opencode")],
+    copilot: [],
   };
   const names = typeof launch === "string" && launch ? [launch] : programs[agent];
   const choices = typeof launch === "string" && /[/\\]/.test(launch)
@@ -173,6 +174,7 @@ function profileMarker(agent: AgentName, dir: string, id: string) {
   if (agent === "claude") return existsSync(id === "default" ? join(home(), ".claude.json") : join(dir, ".claude.json"));
   if (agent === "codex") return ["config.toml", "auth.json"].some(name => existsSync(join(dir, name)));
   if (agent === "cursor") return ["cli-config.json", "mcp.json"].some(name => existsSync(join(dir, name)));
+  if (agent === "copilot") return ["config.json", "settings.json", "session-state"].some(name => existsSync(join(dir, name)));
   return ["opencode.json", "opencode.jsonc"].some(name => existsSync(join(dir, name)));
 }
 
@@ -263,6 +265,6 @@ export function windowsProfilesInWsl(): { dir: string; readOnly: true; reason: s
   if (process.platform !== "linux" || !/microsoft/i.test(release()) && !process.env.WSL_DISTRO_NAME) return [];
   return namesIn("/mnt/c/Users").filter(name => !["Public", "Default", "Default User", "All Users"].includes(name)).flatMap(name => {
     const dir = join("/mnt/c/Users", name);
-    return directory(dir) && [".claude", ".codex", ".cursor", ".config/opencode", "AppData/Roaming/opencode", "AppData/Local/opencode"].some(folder => directory(join(dir, folder))) ? [{ dir, readOnly: true as const, reason: "Windows agents, set up from Windows" }] : [];
+    return directory(dir) && [".claude", ".codex", ".cursor", ".copilot", ".config/opencode", "AppData/Roaming/opencode", "AppData/Local/opencode"].some(folder => directory(join(dir, folder))) ? [{ dir, readOnly: true as const, reason: "Windows agents, set up from Windows" }] : [];
   });
 }

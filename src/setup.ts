@@ -63,7 +63,7 @@ export const tested = {
   claude: "2.1.334",
   codex: "0.173.0",
   cursor: "2026.12.02-5c6ebdc",
-  opencode: "2.4.3",
+  opencode: "2.4.3", copilot: "1.0.119",
 };
 export function detected(versions = true) {
   return discoverAgents({ versions }).flatMap(({ agent, bin }) => bin

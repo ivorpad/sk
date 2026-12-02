@@ -13,6 +13,8 @@ const events = {
   ],
   codex: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostModelRequest", "Stop", "SessionEnd"],
   cursor: ["sessionStart", "beforeSubmitPrompt", "postToolUse", "postToolUseFailure", "afterAgentResponse", "stop", "sessionEnd"],
+  // Copilot CLI only runs sync: `sk hook` does not read its events.
+  copilot: [],
 };
 
 export function desiredHooks(agent: keyof typeof events): HookSpec[] {

@@ -1,0 +1,87 @@
+// Copilot CLI: the library in its / menu, and the one hook that keeps it current.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "sk.js");
+
+function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-copilot-")));
+  const home = join(root, "home");
+  const lib = join(root, "library");
+  const add = (path: string, text: string) => {
+    mkdirSync(join(lib, path), { recursive: true });
+    writeFileSync(join(lib, path, "SKILL.md"), text);
+  };
+  add("security/vault", "---\nname: vault\ndescription: Read secrets. Use when asked.\n---\n\n# Vault\n");
+  add("cloud/deploy", "---\nname: deploy\ndescription: Ship it.\ndisable-model-invocation: false\n---\n# Deploy\n");
+  mkdirSync(join(home, ".sk"), { recursive: true });
+  mkdirSync(join(home, ".copilot"), { recursive: true });
+  return {
+    home,
+    lib,
+    menu: join(home, ".copilot", "skills", "sk-library"),
+    write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".sk", "config.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
+    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib } }),
+  };
+}
+
+test("Copilot CLI: each library skill is a <group>:<name> entry in its / menu that the model is not offered, and goes with the menu", () => {
+  const w = world();
+  w.write({ agents: ["copilot"], menu: true });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /did bring copilot's library menu up to date: 2 written, 0 removed, 2 skills/);
+  assert.deepEqual(readdirSync(w.menu).filter((n) => !n.startsWith(".")).sort(), ["cloud-deploy", "security-vault"]);
+  // Copilot takes ":" in a name, so the entry keeps the one name every menu uses.
+  const vault = readFileSync(join(w.menu, "security-vault", "SKILL.md"), "utf8");
+  assert.match(vault, /^---\nname: "security:vault"\ndescription: "Read secrets\. Use when asked\."\ndisable-model-invocation: true\n---\n/);
+  assert.match(vault, new RegExp(`Its other files are in ${join(w.lib, "security", "vault").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  // The skill's own flag cannot undo sync's.
+  const deploy = readFileSync(join(w.menu, "cloud-deploy", "SKILL.md"), "utf8");
+  assert.equal(deploy.match(/disable-model-invocation/g)?.length, 1);
+  // Nothing in ~/.agents/skills, which Codex, OpenCode and Cursor read too.
+  assert.equal(existsSync(join(w.home, ".agents")), false);
+  assert.doesNotMatch(w.sk("sync").stdout, /written/);
+
+  w.write({ agents: ["copilot"] });
+  assert.match(w.sk("sync").stdout, /did remove copilot's library menu at .*sk-library/);
+  assert.equal(existsSync(w.menu), false);
+});
+
+test("Copilot CLI: a manifest skill is linked into its skills folder", () => {
+  const w = world();
+  w.write({ agents: ["copilot"], skills: { vault: { tier: "core" } } });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(realpathSync(join(w.home, ".copilot", "skills", "vault")), join(w.lib, "security", "vault"));
+  assert.match(run.stdout, /Reachable: copilot 1\. Every agent gets the same skills/);
+});
+
+test("Copilot CLI: init --hooks writes sk's own hooks/sk.json, which runs sync in the background, and uninstall --hooks takes it away", () => {
+  const w = world();
+  w.write({ agents: ["copilot"] });
+  const file = join(w.home, ".copilot", "hooks", "sk.json");
+  const theirs = join(w.home, ".copilot", "hooks", "theirs.json");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(theirs, '{"version":1,"hooks":{}}');
+  const run = w.sk("init", "--hooks");
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const config = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(config.version, 1);
+  assert.deepEqual(Object.keys(config.hooks), ["SessionStart"]);
+  const [hook] = config.hooks.SessionStart;
+  assert.equal(hook.type, "command");
+  assert.match(hook.bash, /^\{ \S+ \S+sk\.js sync --hook <\/dev\/null >\/dev\/null 2>&1 & \}$/);
+  assert.match(hook.powershell, /^Start-Process -WindowStyle Hidden -FilePath '[^']+' -ArgumentList '"[^"]+sk\.js" sync --hook'$/);
+  assert.match(w.sk("init", "--hooks").stdout, /sk's hooks are already in .*hooks\/sk\.json/);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).hooks.SessionStart.length, 1);
+
+  assert.equal(w.sk("uninstall", "--hooks").status, 0);
+  assert.equal(existsSync(file), false);
+  assert.equal(readFileSync(theirs, "utf8"), '{"version":1,"hooks":{}}');
+});

@@ -24,6 +24,10 @@
 //   of plugin (a plugin.json at the root) at 8,000 bytes.
 // - Cursor: <cursor home>/skills/sk-library/<group>-<name>, each with
 //   disable-model-invocation: true. Cursor's names take no ":".
+// - Copilot CLI: <copilot home>/skills/sk-library/<group>-<name>, named
+//   <group>:<name>, each with disable-model-invocation: true, which keeps it in
+//   the / menu and out of the model's skill list (checked in 1.0.119).
+//   Copilot reads ~/.agents/skills too, and no other agent reads this.
 //
 // The Claude and OpenCode commands are in menu-commands.ts. An entry here is
 // the skill's text under a frontmatter sync writes (menu-files.ts), so a
@@ -158,7 +162,19 @@ const cursorMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   entry: (s) => ({ "SKILL.md": entry(s, { name: folder(menuLabel(s)), "disable-model-invocation": "true" }) }),
 });
 
-export const menuAgents = () => ["codex", "cursor", "claude", "opencode"];
+// Copilot CLI takes ":" in a skill's name, so its entry keeps the menu's one name.
+const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
+  root: join(homes.copilot, "skills", "sk-library"),
+  key: (s) => folder(menuLabel(s)),
+  place: (name) => name,
+  extra: () => ({}),
+  files: ["SKILL.md"],
+  own: [],
+  top: join(homes.copilot, "skills", "sk-library"),
+  entry: (s) => ({ "SKILL.md": entry(s, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
+});
+
+export const menuAgents = () => ["codex", "cursor", "claude", "opencode", "copilot"];
 
 // What "menu" asks for, checked before anything is written.
 export function wanted(manifest: MenuManifest) {
@@ -445,6 +461,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
-    return on ? build(agent, cursorMenu(homes), skills, options) : clear(agent, cursorMenu(homes), options);
+    const files = agent === "copilot" ? copilotMenu(homes) : cursorMenu(homes);
+    return on ? build(agent, files, skills, options) : clear(agent, files, options);
   });
 }

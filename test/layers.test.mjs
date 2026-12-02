@@ -47,12 +47,12 @@ function world() {
     write: (manifest) => writeFileSync(w.manifest, JSON.stringify({ version: 1, ...manifest })),
     read: () => JSON.parse(readFileSync(w.manifest, "utf8")),
     lock: () => JSON.parse(readFileSync(w.manifest.replace(".json", ".lock.json"), "utf8")),
-    folder: (agent) => join(home, { claude: ".claude", codex: ".codex", opencode: ".config/opencode", cursor: ".cursor" }[agent], "skills"),
+    folder: (agent) => join(home, { claude: ".claude", codex: ".codex", opencode: ".config/opencode", cursor: ".cursor", copilot: ".copilot" }[agent], "skills"),
   };
   return w;
 }
 
-const AGENTS = ["claude", "codex", "opencode", "cursor"];
+const AGENTS = ["claude", "codex", "opencode", "cursor", "copilot"];
 
 test("the team source's own list is installed for everyone, and the user's manifest only adds to it", () => {
   const w = world();
@@ -62,7 +62,7 @@ test("the team source's own list is installed for everyone, and the user's manif
     writeFileSync(join(dir, "sk.json"), JSON.stringify({ skills: { deploy: { tier: "always-on" } } }));
   });
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: {} });
-  assert.match(w.sk("sync").stdout, /1 skills .*Reachable: claude 1, codex 1, opencode 1, cursor 1/);
+  assert.match(w.sk("sync").stdout, /1 skills .*Reachable: claude 1, codex 1, opencode 1, cursor 1, copilot 1/);
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: { rollback: { tier: "core" } } });
   w.sk("sync");
   for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["deploy", "rollback"], agent);
@@ -169,10 +169,10 @@ test("a skill that asks to be loaded only by name gets each harness's own spelli
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" }, plain: { tier: "core" } } });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);
+  assert.match(run.stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2, copilot 2\. Every agent gets the same skills/);
   const md = (agent) => readFileSync(join(w.folder(agent), "deploy", "SKILL.md"), "utf8");
   const base = readFileSync(join(team.work, "ops", "deploy", "SKILL.md"), "utf8");
-  for (const agent of ["claude", "opencode"]) assert.equal(md(agent), base.replace("---\n", "---\ndisable-model-invocation: true\n"), agent);
+  for (const agent of ["claude", "opencode", "copilot"]) assert.equal(md(agent), base.replace("---\n", "---\ndisable-model-invocation: true\n"), agent);
   assert.equal(md("cursor"), base.replace("---\n", '---\npaths: "infra/**"\ndisable-model-invocation: true\n'));
   assert.equal(md("codex"), base);
   assert.equal(readFileSync(join(w.folder("codex"), "deploy", "agents", "openai.yaml"), "utf8"), "policy:\n  allow_implicit_invocation: false\n");

@@ -22,7 +22,7 @@ import { agentHomes, agentTargets, manifestPath, selectedAgentNames, stateDir, t
 import { compositions } from "./composition.ts";
 import { codePolicies, layerFiles, manifestLayers, type CodeWorkflow } from "./manifest-layers.ts";
 
-const clients = ["claude", "codex", "cursor", "opencode"] as const;
+const clients = ["claude", "codex", "cursor", "opencode", "copilot"] as const;
 type Client = (typeof clients)[number];
 type Homes = Record<Client, string>;
 type Workflow = { server?: string; id: string; spec: Pick<CodeWorkflow, "file" | "tool" | "description"> & { servers?: string[] } };
@@ -55,6 +55,7 @@ function files(home: Homes, name: string) {
     { client: "cursor", file: join(home.cursor, "skills", name, "SKILL.md") },
     { client: "claude", file: claudePaths(home.claude, name).selected },
     { client: "opencode", file: join(home.opencode, "commands", name + ".md") },
+    { client: "copilot", file: join(home.copilot, "skills", name, "SKILL.md") },
   ] as const;
 }
 function content(name: string, workflow: Workflow) {
@@ -122,7 +123,7 @@ function workflowScopes(manifest: string, selection?: AgentSelection, personalOn
   return [...roots].flatMap((root) => {
     const key = root ?? "user";
     const homes: Homes = root
-      ? { claude: join(root, ".claude"), codex: join(root, ".agents"), cursor: join(root, ".cursor"), opencode: join(root, ".opencode") }
+      ? { claude: join(root, ".claude"), codex: join(root, ".agents"), cursor: join(root, ".cursor"), opencode: join(root, ".opencode"), copilot: join(root, ".github") }
       : agentHomes();
     if (!root && explicit) return agentTargets(selection).map(target => ({ key, root, h: agentHomes(target), clients: [target.agent],
       receipt: join(stateDir(), "workflow-menus", hash(JSON.stringify([key, target.agent, target.dir])) + ".json") }));
@@ -214,7 +215,8 @@ export function planWorkflowMenus(manifest: string, selection: AgentSelection = 
         // inspect an alternate that could contain an earlier managed entry.
         if (file === alternate && (!tracked || !lstatSync(dirname(file), { throwIfNoEntry: false })?.isDirectory())) continue;
         const install = workflow && allowed.includes(client) && primary !== undefined && file !== alternate;
-        const redundant = client === "cursor" && cursorReadsCodex;
+        // Copilot reads a project's .agents/skills, where Codex's entry already is.
+        const redundant = (client === "cursor" && cursorReadsCodex) || (client === "copilot" && root !== undefined && allowed.includes("codex") && scopeClients.includes("codex"));
         if (root) inside(root, file);
         else if (existsSync(h[client])) inside(h[client], file);
         const info = lstatSync(file, { throwIfNoEntry: false });

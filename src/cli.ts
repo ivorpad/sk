@@ -6,7 +6,7 @@
 //   node sk.mjs unlink <name>                   take it out of the listing, keeping its other files for the session
 //   node sk.mjs prune [--hours N] [--dry-run] [--hook]   delete temp folders and copies whose session has ended
 //   node sk.mjs index [--check]                 write INDEX.md and INDEX.json from the library's frontmatter
-//   node sk.mjs claude | codex | opencode | cursor [args...]   bring the skills up to date, then start that agent
+//   node sk.mjs claude | codex | opencode | cursor | copilot [args...]   bring the skills up to date, then start that agent
 //   node sk.mjs init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source>] [--hooks]
 //   node sk.mjs add <name>... [--tier T] [--from <source>] | remove <name>...   change the manifest and install at once
 //   node sk.mjs sync [--dry-run] [--manifest <file>] [--json] [--frozen] [--prune] [--hook]   install the manifest's skills in every agent

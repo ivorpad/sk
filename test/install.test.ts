@@ -58,7 +58,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   ok(sk("add", "rollback", "--tier", "domain"));
   ok(sk("remove", "rollback"));
   const first = ok(sk("sync"));
-  assert.match(first, /Reachable: claude 2, codex 2, opencode 2, cursor 2\. Every agent gets the same skills/);
+  assert.match(first, /Reachable: claude 2, codex 2, opencode 2, cursor 2, copilot 2\. Every agent gets the same skills/);
 
   // All four agent folders hold the same skills with the same files.
   const fingerprint = (folder: string) => {

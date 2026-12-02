@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
@@ -56,6 +56,22 @@ async function native(bin: string, args: string[], conversation?: Conversation, 
 }
 // A standalone command-list request can arrive before OpenCode has loaded a
 // location's plugins. Create a probe session and query the same private server.
+const realOf = (path: string) => {
+  try { return realpathSync(path); } catch { return path; }
+};
+// `copilot skill list --json`: what Copilot loaded, without starting a session.
+async function copilotSkills(bin: string) {
+  const child = spawn(bin, ["skill", "list", "--json"], { env: { ...process.env, COPILOT_AUTO_UPDATE: "false" }, stdio: ["ignore", "pipe", "ignore"] });
+  const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  try {
+    await new Promise((res, rej) => { child.on("error", rej); child.on("close", res); });
+  } finally {
+    clearTimeout(timer);
+  }
+  return out;
+}
 async function openCodeCommands(bin: string, expected: string) {
   const env = { ...process.env, OPENCODE_PASSWORD: randomBytes(32).toString("hex") };
   const child = spawn(bin, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
@@ -106,6 +122,7 @@ function deadCommands(targets: { agent: string; id: string; dir: string }[] | un
   const files = (targets ?? []).flatMap(({ agent, id, dir }) =>
     agent === "claude" ? [join(dir, "settings.json"), id === "default" ? join(homedir(), ".claude.json") : join(dir, ".claude.json")]
       : agent === "opencode" ? [join(dir, "plugins", "sk-telemetry.js")]
+      : agent === "copilot" ? [join(dir, "hooks", "sk.json")]
       : [join(dir, "hooks.json")]);
   const gone = new Set<string>();
   for (const file of files) {
@@ -190,6 +207,16 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
       found = (commands?.some((x: { name?: string }) => x.name === name) ?? false) && openCodeCommandId(agentHomes().opencode, name) === s.id;
     } catch {}
     return { ok: found, detail: "OpenCode command.list /" + name };
+  }
+  if (agent === "copilot") {
+    // Copilot's own list of skills, which feeds its / menu, from the folder sync wrote.
+    const entry = join(agentHomes().copilot, "skills", "sk-library", folder(menuLabel(s)));
+    let found = false;
+    try {
+      const listed: { name?: string; path?: string; enabled?: boolean }[] = JSON.parse(await copilotSkills(bin));
+      found = listed.some((k) => k.name === menuLabel(s) && k.enabled !== false && !!k.path && realOf(k.path) === realOf(entry));
+    } catch {}
+    return { ok: found, detail: "Copilot skill list /" + menuLabel(s) };
   }
   const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
   const observed = rows.some((r: UsageRow) => r.event === "skill" && r.skill === s.name && r.via === "slash");
