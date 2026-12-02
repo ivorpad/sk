@@ -215,9 +215,8 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
   let turn = 0;
   // Each prompt is its own turn: the log keeps one row per skill and turn.
   const submit = (prompt) => w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t9-" + turn++, prompt_id: undefined, prompt });
-  // Without the plugin on disk, $security:vault is no skill: nothing is printed or logged.
-  quiet(submit("$security:vault please"));
-  assert.deepEqual(w.usage(), []);
+  // Without the plugin on disk, $security:vault is the skill by its menu name, handed over by the hook.
+  assert.match(submit("$security:vault please").stdout, /<name>security:vault<\/name>/);
   // The entries as sync writes them: each names the skill it stands for.
   for (const [plugin, name, label] of [["security", "vault", "security:vault"], ["pack", "mode", "pack:mode"]]) {
     const dir = join(w.home, ".codex", "plugins", "cache", "sk", plugin, "local", "skills", name);
@@ -227,8 +226,13 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
   // On disk but not turned on in config.toml (a hook-run sync adds no table): Codex lists nothing, so the hook hands it over.
   assert.match(submit("$pack:mode go").stdout, /<name>pack:mode<\/name>/);
   const config = join(w.home, ".codex", "config.toml");
-  writeFileSync(config, '[plugins."security@sk"]\nenabled = true\n\n[plugins."pack@sk"]\nenabled = false\n');
+  writeFileSync(config, '[plugins."security@sk"]\nenabled = false\n\n[plugins."pack@sk"]\nenabled = false\n');
   assert.match(submit("$pack:mode go").stdout, /<name>pack:mode<\/name>/);
+  // A category skill by its menu name too.
+  assert.match(submit("$security:vault go").stdout, /<name>security:vault<\/name>/);
+  // Turned on in another spelling: Codex lists it, so no hand-over.
+  writeFileSync(config, '[plugins]\n"pack@sk" = { enabled = true }\n');
+  quiet(submit("$pack:mode go"));
   writeFileSync(config, '[plugins."security@sk"]\nenabled = true\n\n[plugins."pack@sk"]\nenabled = true\n');
   const before = w.usage().length;
   quiet(submit("$security:vault and $pack:mode please"));

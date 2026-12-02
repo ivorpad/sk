@@ -174,7 +174,8 @@ function codex(event, inject) {
       continue;
     }
     const own = roots.map((r) => join(r, name)).find((d) => existsSync(join(d, "SKILL.md")));
-    const dir = own ?? inLibrary(name);
+    // $<group>:<name> of a category skill whose plugin Codex does not list: the menu name finds it.
+    const dir = own ?? inLibrary(name) ?? (name.includes(":") ? catalog().find((s) => menuLabel(s) === name)?.dir : undefined);
     if (!dir) continue;
     const held = Boolean(own) || codexHolds(dir, roots);
     records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });
@@ -208,14 +209,15 @@ function fromCodexMenu(codexHome, name) {
   return skill && { skill, legacy };
 }
 
-// A name typed in a picker: a menu entry's name first (security:vault, or
-// Cursor's security-vault), then the skill's own id or title.
+// A skill by name: a menu entry's name first (security:vault), then, for a
+// pick typed in a picker, Cursor's folder name (security-vault), then the
+// skill's own id or title. A skill tool's name is never a Cursor folder name.
 function picked(name, via) {
   if (!named(name)) return [];
   const all = catalog();
   const s =
     all.find((s) => menuLabel(s) === name) ??
-    all.find((s) => folder(menuLabel(s)) === name) ??
+    (via === "slash" ? all.find((s) => folder(menuLabel(s)) === name) : undefined) ??
     all.find((s) => [s.id, s.title, folder(s.id)].includes(name));
   return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
 }

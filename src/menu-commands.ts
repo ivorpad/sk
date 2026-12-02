@@ -132,7 +132,15 @@ export function claudeCommands(home: string, skills: MenuSkill[], enabled: boole
       continue;
     }
     if (group && commands.whole.has(group.toLowerCase())) {
-      notes.push(`${join(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
+      const linked = !isDir(join(root, commands.names.get(group.toLowerCase()) ?? group));
+      notes.push(linked
+        ? `${join(root, group)} is a link of yours, so sync writes nothing through it; load ${s.id} with /sk use ${s.id}`
+        : `${join(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
+      continue;
+    }
+    // Installed in Claude's skills folder already (the manifest's "skills"): Claude lists it there.
+    if (group && personal.occupied.has(short.toLowerCase())) {
+      notes.push(`Claude already has the skill /${short} in ${skillsRoot}, so it gets no /${label}`);
       continue;
     }
     // Subcommands of the user's in the folder this command would take: a SKILL.md there hides them.

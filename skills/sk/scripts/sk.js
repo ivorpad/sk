@@ -17115,7 +17115,12 @@ function claudeCommands(home2, skills2, enabled, { dry, unattended }) {
       continue;
     }
     if (group && commands.whole.has(group.toLowerCase())) {
-      notes.push(`${join21(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
+      const linked = !isDir(join21(root, commands.names.get(group.toLowerCase()) ?? group));
+      notes.push(linked ? `${join21(root, group)} is a link of yours, so sync writes nothing through it; load ${s.id} with /sk use ${s.id}` : `${join21(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
+      continue;
+    }
+    if (group && personal.occupied.has(short.toLowerCase())) {
+      notes.push(`Claude already has the skill /${short} in ${skillsRoot}, so it gets no /${label}`);
       continue;
     }
     if (commands.occupied.has(key2) || !group && personal.occupied.has(key2) || group && hasClaudeSubcommands(join21(root, group, name))) {
@@ -17233,8 +17238,11 @@ function codexPlugin(s, taken) {
 }
 function codexPluginOn(codexHome, plugin) {
   const text2 = read2(join22(codexHome, "config.toml")) ?? "";
-  const at2 = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${escape(plugin + "@sk")}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text2);
-  return !!at2 && !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text2.slice(at2.index + at2[0].length).split(/^[ \t]*\[/m)[0]);
+  const id2 = escape(plugin + "@sk");
+  const at2 = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id2}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text2);
+  if (at2) return !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text2.slice(at2.index + at2[0].length).split(/^[ \t]*\[/m)[0]);
+  const line = text2.split("\n").find((l) => new RegExp(`(?<![\\w.-])${id2}`).test(l) && !/^\s*#/.test(l));
+  return !!line && !/enabled[ \t]*=[ \t]*false/.test(line);
 }
 function codexEntry(codexHome, s) {
   const plugin = codexPlugin(s, codexPluginsOf(join22(codexHome, "config.toml")));
@@ -17278,7 +17286,7 @@ enabled = true
       named: new RegExp(`(?<![\\w.-])${id2}`),
       header: new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id2}\\1[ \\t]*\\][ \\t]*$`, "m"),
       // The table as sync wrote it and nothing added to it, with or without the comment above it.
-      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id2}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|#|$))`)
+      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id2}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|# (?:Library skills|The sk skill library) in the \\$ picker|$))`)
     },
     limit: (names2) => names2.length * 2 + 1 > CODEX_FOLDERS ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and ${plugin} needs more: some of its skills will be missing from the $ picker` : void 0
   };
@@ -17423,25 +17431,31 @@ function codexMenus(homes, skills2, enabled, options2) {
 function libServer(agent, homes, { unattended }) {
   if (unattended) return [];
   const json = (file2) => {
+    const text2 = (read2(file2) ?? "null").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m2, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1");
     try {
-      return JSON.parse(read2(file2) ?? "null");
+      return JSON.parse(text2);
     } catch {
       return void 0;
     }
   };
+  const ours = (server) => /sk(\.m?js)?["',\s\]]+mcp\b|127\.0\.0\.1:7339\/mcp/.test(JSON.stringify(server ?? ""));
   const how = "which lists every library skill a second time as /lib:<name>; remove it";
   if (agent === "claude") {
-    const file2 = join22(real(homes.claude) === real(join22(homedir9(), ".claude")) ? homedir9() : homes.claude, ".claude.json");
-    return json(file2)?.mcpServers?.lib ? [`${file2} registers an MCP server named lib, ${how} with claude mcp remove lib -s user`] : [];
+    const own = real(homes.claude) === real(join22(homedir9(), ".claude"));
+    const file2 = join22(own ? homedir9() : homes.claude, ".claude.json");
+    const command3 = (own ? "" : `CLAUDE_CONFIG_DIR=${homes.claude} `) + "claude mcp remove lib -s user";
+    return ours(json(file2)?.mcpServers?.lib) ? [`${file2} registers sk's MCP server as lib, ${how} with ${command3}`] : [];
   }
   if (agent === "opencode") {
     const file2 = ["opencode.jsonc", "opencode.json"].map((n3) => join22(homes.opencode, n3)).find(existsSync18);
     const config = file2 && json(file2);
-    return config?.mcp?.lib || config?.mcp?.servers?.lib ? [`${file2} registers an MCP server named lib, ${how} from "mcp"`] : [];
+    return ours(config?.mcp?.lib ?? config?.mcp?.servers?.lib) ? [`${file2} registers sk's MCP server as lib, ${how} from "mcp"`] : [];
   }
   if (agent === "codex") {
     const file2 = join22(homes.codex, "config.toml");
-    return /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(["']?)lib\1[ \t]*\]/m.test(read2(file2) ?? "") ? [`${file2} registers an MCP server named lib, ${how} from [mcp_servers]`] : [];
+    const text2 = read2(file2) ?? "";
+    const at2 = /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(["']?)lib\1[ \t]*\][^\n]*\n([\s\S]*?)(?=^[ \t]*\[|$(?![\s\S]))/m.exec(text2);
+    return at2 && ours(at2[2]) ? [`${file2} registers sk's MCP server as lib, ${how} from [mcp_servers]`] : [];
   }
   return [];
 }
@@ -19042,7 +19056,7 @@ function codex(event, inject) {
       continue;
     }
     const own = roots.map((r2) => join27(r2, name)).find((d) => existsSync24(join27(d, "SKILL.md")));
-    const dir = own ?? inLibrary(name);
+    const dir = own ?? inLibrary(name) ?? (name.includes(":") ? catalog().find((s) => menuLabel(s) === name)?.dir : void 0);
     if (!dir) continue;
     const held = Boolean(own) || codexHolds(dir, roots);
     records.push({ ...identify(dir), trigger: "user", via: held ? "dollar" : "sk-inject" });
@@ -19072,7 +19086,7 @@ function fromCodexMenu(codexHome, name) {
 function picked(name, via) {
   if (!named(name)) return [];
   const all = catalog();
-  const s = all.find((s2) => menuLabel(s2) === name) ?? all.find((s2) => folder(menuLabel(s2)) === name) ?? all.find((s2) => [s2.id, s2.title, folder(s2.id)].includes(name));
+  const s = all.find((s2) => menuLabel(s2) === name) ?? (via === "slash" ? all.find((s2) => folder(menuLabel(s2)) === name) : void 0) ?? all.find((s2) => [s2.id, s2.title, folder(s2.id)].includes(name));
   return s ? [{ ...identify(s.dir), trigger: "user", via }] : [];
 }
 function extraLoads(agent, event) {

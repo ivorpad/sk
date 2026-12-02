@@ -82,8 +82,12 @@ function codexPlugin(s: Named, taken: Set<string>) {
 // Is <plugin>@sk turned on in Codex's config: its table there, not switched off?
 export function codexPluginOn(codexHome: string, plugin: string) {
   const text = read(join(codexHome, "config.toml")) ?? "";
-  const at = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${escape(plugin + "@sk")}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text);
-  return !!at && !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0]);
+  const id = escape(plugin + "@sk");
+  const at = new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id}\\1[ \\t]*\\][ \\t]*$`, "m").exec(text);
+  if (at) return !/^[ \t]*enabled[ \t]*=[ \t]*false/m.test(text.slice(at.index + at[0].length).split(/^[ \t]*\[/m)[0]);
+  // Named in another spelling TOML allows ("pack@sk" = { enabled = true }): on unless its line says false.
+  const line = text.split("\n").find((l) => new RegExp(`(?<![\\w.-])${id}`).test(l) && !/^\s*#/.test(l));
+  return !!line && !/enabled[ \t]*=[ \t]*false/.test(line);
 }
 // Where sync puts Codex's entry for a library skill, for the hook to look.
 export function codexEntry(codexHome: string, s: Named) {
@@ -127,7 +131,7 @@ function codexMenu(homes: ReturnType<typeof agentHomes>, plugin: string): FileMe
       named: new RegExp(`(?<![\\w.-])${id}`),
       header: new RegExp(`^[ \\t]*\\[[ \\t]*plugins[ \\t]*\\.[ \\t]*(["'])${id}\\1[ \\t]*\\][ \\t]*$`, "m"),
       // The table as sync wrote it and nothing added to it, with or without the comment above it.
-      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|#|$))`),
+      written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|# (?:Library skills|The sk skill library) in the \\$ picker|$))`),
     },
     limit: (names) =>
       names.length * 2 + 1 > CODEX_FOLDERS ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and ${plugin} needs more: some of its skills will be missing from the $ picker` : undefined,
@@ -320,26 +324,34 @@ function codexMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], e
 // is the user's call, since the registration is in their own config.
 function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unattended }: MenuOptions) {
   if (unattended) return [];
+  // JSONC: comments and trailing commas out, outside strings, before parsing.
   const json = (file: string) => {
+    const text = (read(file) ?? "null").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1");
     try {
-      return JSON.parse(read(file) ?? "null");
+      return JSON.parse(text);
     } catch {
       return undefined;
     }
   };
-  const how = 'which lists every library skill a second time as /lib:<name>; remove it';
+  // Only a server that is sk's: one running sk's mcp command, or sk's local service.
+  const ours = (server: unknown) => /sk(\.m?js)?["',\s\]]+mcp\b|127\.0\.0\.1:7339\/mcp/.test(JSON.stringify(server ?? ""));
+  const how = "which lists every library skill a second time as /lib:<name>; remove it";
   if (agent === "claude") {
-    const file = join(real(homes.claude) === real(join(homedir(), ".claude")) ? homedir() : homes.claude, ".claude.json");
-    return json(file)?.mcpServers?.lib ? [`${file} registers an MCP server named lib, ${how} with claude mcp remove lib -s user`] : [];
+    const own = real(homes.claude) === real(join(homedir(), ".claude"));
+    const file = join(own ? homedir() : homes.claude, ".claude.json");
+    const command = (own ? "" : `CLAUDE_CONFIG_DIR=${homes.claude} `) + "claude mcp remove lib -s user";
+    return ours(json(file)?.mcpServers?.lib) ? [`${file} registers sk's MCP server as lib, ${how} with ${command}`] : [];
   }
   if (agent === "opencode") {
     const file = ["opencode.jsonc", "opencode.json"].map((n) => join(homes.opencode, n)).find(existsSync);
     const config = file && json(file);
-    return config?.mcp?.lib || config?.mcp?.servers?.lib ? [`${file} registers an MCP server named lib, ${how} from "mcp"`] : [];
+    return ours(config?.mcp?.lib ?? config?.mcp?.servers?.lib) ? [`${file} registers sk's MCP server as lib, ${how} from "mcp"`] : [];
   }
   if (agent === "codex") {
     const file = join(homes.codex, "config.toml");
-    return /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(["']?)lib\1[ \t]*\]/m.test(read(file) ?? "") ? [`${file} registers an MCP server named lib, ${how} from [mcp_servers]`] : [];
+    const text = read(file) ?? "";
+    const at = /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(["']?)lib\1[ \t]*\][^\n]*\n([\s\S]*?)(?=^[ \t]*\[|$(?![\s\S]))/m.exec(text);
+    return at && ours(at[2]) ? [`${file} registers sk's MCP server as lib, ${how} from [mcp_servers]`] : [];
   }
   return [];
 }
