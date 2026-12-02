@@ -1,0 +1,135 @@
+# Library, manifest and sources
+
+## A few skills installed everywhere
+
+Loading on demand suits the long tail. For the handful you use every week, keep one manifest and let `sk` put the same skills in every agent, on every machine.
+
+After installing the CLI, connect the repository that holds your team's skills.
+
+```
+sk setup repo https://github.com/you/skills.git
+sk add vault finish-task        # installs in every agent's folder at once
+sk claude                       # or: sk codex, sk opencode, sk cursor
+```
+
+`sk claude [args]` brings the skills up to date and starts Claude Code with your arguments passed through, and likewise for the others. It never holds a start up: the network gets five seconds, a problem is one line on stderr and the agent starts anyway, and when the manifest and lock file haven't changed since a start in the last ten minutes it skips the check. `"launch": {"cursor": "cursor-agent"}` in the manifest names the program when it isn't the usual one. If you start an agent directly, the `SessionStart` hook that setup installs does the same refresh.
+
+`sk sync` is the same install by hand, with `--dry-run` to see what would change.
+
+`sk setup` lets you pick agent profiles and prints the command that repeats your choices. Use `sk doctor discover --json` to see the executables, profiles and MCP registrations it found.
+
+`sk add ./my-skill` imports a directory and `sk add owner/repo@pdf` imports a skill from a repository. Both work before setup and alongside a team library. `sk outdated` lists imported skills and their status. `sk update pdf` refreshes a clean copy. If you have edited it, sk asks for `--force` before replacing it.
+
+## A private team repo and personal skills
+
+Give each developer Git read access to the team repository through SSH or an HTTPS credential helper. A folder such as `code-review/SKILL.md` makes the skill available on demand. To install a required skill for everyone, commit `{"skills":{"team-policy":{}}}` as `sk.json` at the repository root.
+
+```sh
+sk setup repo git@github.com:YOUR-ORG/skills.git --ref main
+sk use code-review
+```
+
+Personal imports go into `~/.skills` by default. To use an existing personal folder alongside the team source, place a skill at `~/my-skills/debug-api/SKILL.md` and register the folder once.
+
+```sh
+sk init --name local --dir "$HOME/my-skills"
+sk sync
+sk find --local debug
+sk add debug-api --from local
+```
+
+`sk remove debug-api` removes the installation. The personal copy is still available through `sk use debug-api`. To select skills for one project, use its `.sk.local.json` and run `sk sync` there. [Project manifests](#bundles-and-project-manifests)
+
+If a source named `team` already points to a folder, change its `dir` to `repo` and `ref` in the user manifest before syncing. In 0.4.0, `sk init --name team --repo …` retains an existing `dir`. To keep the folder too, give it its own source name and point its personal selections at that name. [Manifest example](#the-manifest)
+
+## The manifest
+
+```json
+{
+  "version": 1,
+  "sources": [
+    { "name": "team", "repo": "https://github.com/acme/skills.git", "ref": "stable" },
+    { "name": "mine", "repo": "https://github.com/you/skills.git" },
+    { "name": "local", "dir": "~/skills" }
+  ],
+  "skills": { "vault": { "tier": "core" }, "journal": { "tier": "domain", "from": "mine" } }
+}
+```
+
+`init --repo <url>` or `--dir <folder>` adds a source (`--name`, `--ref`). `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others.
+
+## Sources are layers
+
+The first source is the team's. Later ones, a personal repository or a plain folder, only add.
+
+- A source can carry `sk.json` at its root, `{ "skills": { "deploy": { "tier": "always-on" } } }`: the skills everyone using that source gets, without listing them. Your manifest adds to those and can't remove them.
+- A name two sources both have is never picked for you. sync stops and asks for `sk add <name> --from <source>`. A skill the team lists can't be replaced by one of yours with the same name, and sync says when yours is being left out for that reason.
+- Imports go to a writable directory source outside Git. With only a team repository configured, sk adds a personal source at `$SKILLS_HOME` or `~/.skills`.
+- With no sources, the one layer is the folder `SKILLS_HOME` points at, as it stands.
+
+## Versions
+
+`ref` is a branch or a tag. A branch moves, so `"ref": "stable"` is a channel: every sync follows it. A tag doesn't, so `"ref": "v1.4.0"` stays put. A name that is both a branch and a tag is refused, so a tag pin can't quietly become a channel. `"commit": "<sha>"` pins harder still. `"path": "~/my/checkout"` makes sk use a checkout of yours, which it will only ever fast-forward.
+
+Beside the manifest, `manifest.lock.json` records what each source resolved to (repo, ref, branch or tag, commit) and what each skill is: its source, path, `version` (the last commit that touched it), `dirty` and `digest` (a hash of its files). Your manifest is never rewritten. `sk sync --frozen` installs exactly what the lock file says, which is how a second machine reproduces the first: any difference stops it, and it never writes the lock file. The usage log records the same version for every load.
+
+- A checkout with uncommitted changes is left exactly as it is, and sync stops and says so. It never resets, cleans or forces.
+- The checkout moves only after the whole manifest has been checked against the new commit. A manifest skill the new commit lacks stops sync, naming every one, and the agents stay on the commit they had.
+- When the remote can't be reached, sync says so and goes on with the commit it has. `$SK_FETCH_TIMEOUT` (milliseconds, 30 seconds by default) bounds the wait.
+- A dry run moves nothing and creates no checkout. It opens the new commit in a throwaway worktree (a throwaway clone, the first time).
+- A user name or token in a remote's URL is never printed or logged.
+
+## One skill, every harness
+
+A skill is written once, with no wording for a particular model. What differs between harnesses is spelling, and sk handles that. A skill says what it needs under `metadata`:
+
+```yaml
+metadata:
+  sk-invocation: explicit      # load only when asked for by name
+  sk-paths: "src/**/*.sql"     # offer only when working on matching files
+```
+
+| Request | Claude Code, OpenCode | Cursor | Codex |
+|---|---|---|---|
+| `sk-invocation: explicit` | `disable-model-invocation: true` | `disable-model-invocation: true` | `agents/openai.yaml` with `policy.allow_implicit_invocation: false` |
+| `sk-paths` | not mapped | `paths` | not mapped |
+
+A skill that asks for nothing is a symlink in each agent's folder. One that asks gets a copy per harness, in sk's data folder, with that one change and the rest byte for byte. Each row was checked against that harness's own skills docs on 26 Nov 2026. Tool names are not mapped. A skill that carries an `overlays/` folder of per-model wording is installed as a copy without that folder, and sync says so: every agent's folder is one Cursor also reads, and Cursor runs any model. A copy nothing asks for any more is removed.
+
+## What it touches
+
+With a manifest you wrote by hand, sync writes only its own symlinks, in each agent's own skill folder, and keeps the list in `sync.json`; `"menu"` is the one thing that writes elsewhere. `sk setup` turns `"menu"` on and installs hooks as well, listed in [What setup changes](https://github.com/ivorpad/sk/blob/main/README.md#what-setup-changes).
+
+- It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
+- A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
+- A link that hands an agent the whole library, like `~/.codex/skills/library`, is pointed out. `"exposeLibrary": false` removes it.
+- With `"menu"`, the `sk` entry of each Claude profile's `mcpServers` (through `claude mcp`), OpenCode's commands folder, Codex's `plugins/cache/sk` and Cursor's `skills/sk-library` (all in [the library in every agent's own menu](menus.md)), and one table per group in Codex's `config.toml`.
+- Dangling links that aren't sk's stay unless you run `sk sync --prune`, which prints where each pointed. `"keep": ["name"]` protects one even then.
+- A link of sk's that you repointed is yours from then on.
+
+The last line of a sync says whether every agent ends up with the same skills: no skips, no different copies, no link to the whole library. A second run with nothing changed writes nothing. Any flag sync doesn't know stops it before it writes, so a mistyped `--dry-run` can't become a real run. Each time a skill arrives at an agent or its version changes, a line goes to `receipts.jsonl`.
+
+## Where sk keeps things
+
+| File | Location |
+|---|---|
+| Manifest and lock file | `$SK_MANIFEST`, else `$XDG_CONFIG_HOME/sk/manifest.json`, else `~/.config/sk/manifest.json` (`%APPDATA%\\sk` on Windows) |
+| `sync.json`, `receipts.jsonl`, `usage.jsonl` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.local/state/sk` (`%LOCALAPPDATA%\\sk\\state`) |
+| Checkouts of git sources, per-harness copies | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.local/share/sk` (`%LOCALAPPDATA%\\sk\\data`) |
+| The library | `$SKILLS_HOME`, else `~/.skills`, unless the manifest names its sources |
+| Setup's receipt, hook installs, session files | `setup.json`, `hook-installs/` and `sessions/` in the state folder above |
+| Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor` |
+
+Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short.
+
+## Bundles and project manifests
+
+A bundle is a plugin folder in the library: a `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` or `.cursor-plugin/plugin.json`, or a root `plugin.json` beside `skills/`. `sk add acme` installs a bundle named `acme` as one choice, and `sk remove acme` drops it. A plugin can declare its name in `plugin.json` and ship ordinary skills under `skills/`. Existing Claude and Cursor plugin manifests and namespaced skills also work. On sync, a bundle picks up new members from the pinned source.
+
+A repository can list required skills or bundles in `.sk.json`. A subdirectory can add its own `.sk.json`. Your user manifest applies everywhere, and `.sk.local.json` in the working directory adds local choices. Project files select from your configured library sources. For example:
+
+```json
+{"bundles":{"data-analyst":{"tier":"domain"}},"skills":{"check-schema":{"tier":"core"}}}
+```
+
+Start a harness with `sk claude` or run `sk sync`. Project selections go into that project's native skill folders. A user selection stays available outside the project. `sk sync --dry-run` names the source of each selection, including its bundle.

@@ -1,0 +1,36 @@
+# The library in every agent's own menu
+
+`sk setup` puts `"menu": true` in sk's manifest (add it yourself to a manifest you wrote by hand, or use a list such as `"menu": ["claude", "codex"]`), and `sk sync` then lists every library skill in each agent's own picker, once, under one name: `<group>:<name>`. The group is the bundle a skill came in (`acme:deploy`) or the category folder it sits in (`security:vault`). A loose skill at the library's top keeps its bare name, except in Codex (below). With `"menu": true` and no `"agents"` in the manifest, only the agents whose config folder exists get a menu. Nothing is in the model's context until you pick a skill.
+
+| Agent | You type | What sync writes | What a pick does |
+|---|---|---|---|
+| Claude Code | `/sk:security:vault (MCP)` | nothing: sk's MCP server, registered as `sk` in `.claude.json`, lists one prompt per skill | the prompt has Claude link the skill and load it with its Skill tool |
+| OpenCode | `/security:vault` | `~/.config/opencode/commands/security:vault.md` | the command tells the agent to read the skill's SKILL.md |
+| Codex | `$security:vault` | a plugin per group, `security@sk`, in `<codex home>/plugins/cache/sk/security/local` | Codex's own skill load |
+| Cursor | `/security-vault` | `~/.cursor/skills/sk-library/security-vault` with `disable-model-invocation: true` | Cursor's own skill load |
+
+Claude Code gets no files because the Cursor app imports every file under `~/.claude/commands`, nested, linked or hidden, as a command of its own (checked in the app on 2026-12-02). So Claude's menu is one MCP server, `sk mcp`, which serves each skill as a prompt named `<group>:<name>` and costs nothing in context (`claude -p /context` reads 25.4k tokens with and without it). A hand-run `sk sync` registers it in each Claude profile through Claude's own `claude mcp add-json -s user sk …`, keeps it pointing at the installed sk, and takes it out with `"menu"`; a hook only reports, and without the `claude` command sync prints the command to run. A server named `sk` that isn't sk's stays, and sync says so. Typing part of a name, `/vau`, finds `/sk:security:vault`, and `/sk` lists the whole library under the real `/sk`. A skill Claude already has in its skills folder isn't listed again. Start a fresh session after the first sync.
+
+OpenCode gets a pointer instead of a copy because it runs `` !`command` `` and fills `$1`, `$ARGUMENTS` and `@file` in a command's text, and skills hold all of these as plain text. The command ends with `$ARGUMENTS`, so `/security:vault rotate the key` keeps your request. A skill whose folder path holds one of those characters gets no OpenCode command, and sync says so. On Windows a file name takes no `:`, so the command is `/security-vault`.
+
+Codex lists a plugin's skills as `$<plugin>:<name>`, so each group is its own plugin, and `[plugins."<group>@sk"]` with `enabled = true` goes at the end of `config.toml`. The file as it was before sk's first table is kept once as `config.toml.bak-sk-menu` (none when there was no file), with the same mode, and a table is not added when the file already mentions that plugin anywhere, a comment included: sync says so and leaves it to you. A `config.toml` that is a link to a file stays a link. Each entry has `agents/openai.yaml` with `allow_implicit_invocation: false`, so Codex never offers it to the model, whatever `[skills] include_instructions` says. When a group has the name of a plugin your config already turns on from another marketplace (`browser@openai-bundled`), sync names its plugin `sk-browser` and leaves yours alone. All loose skills share one plugin, `skills@sk` (`$skills:plantuml`). A category named `lib` gets the plugin `sk-lib@sk`, because earlier versions wrote a single plugin named `lib`. If `[features]` has `plugins = false`, Codex loads no plugin at all, and sync says so.
+
+OpenCode's commands folder is yours as well, so each file sync writes there carries a checksum of itself, and sync rewrites or removes only a file that still matches it. A command of yours with the same name stays and sync names the skill it left out, which you can still load with `/sk use <name>`. The Claude command files earlier versions wrote carry the same checksum: sync removes them, hooks included, once that profile has sk's server, and leaves any you edited.
+
+A Codex or Cursor entry is the skill's text under a frontmatter sk writes (name, description, the flag), plus one line naming the folder the skill's other files are in. It is a copy, so an edited skill reaches the menus on the next `sk sync`. Claude Code's and Codex's `SessionStart` hooks, which setup installs, run one, and so does sk's OpenCode plugin as OpenCode starts, so a skill added to the library or with `sk add` reaches every menu by the next session. Cursor has no such hook, so on a machine with only Cursor, run `sk sync` or start it with `sk cursor`.
+
+`.sk-menu.json` in each Codex and Cursor folder lists the entries sync wrote. It removes only the files it writes in them (`SKILL.md`, `agents/openai.yaml`), and a folder only once it is empty, so a file you put there stays. A library that reads as empty (a source not mounted) leaves the menus as they are. Take `"menu"` out of the manifest and the next `sk sync` you run by hand removes its entries and takes each table out of `config.toml` if it is still the two lines sync wrote. A hook never does either. The same hand-run sync removes the single `lib@sk` plugin and the flat `/vault` commands earlier versions wrote.
+
+A `lib` server from earlier versions lists every skill a second time; sync names it and the command that removes it.
+
+Typing `$vault` in full without the picker still works in Codex: the `UserPromptSubmit` hook hands the skill over (see `sk hook`), and the model gets it once.
+
+Why these routes, from each agent's source or bundle:
+
+- Codex resolves `$name` only against skills it loaded from its roots, and Cursor reads `~/.codex/skills` and `~/.agents/skills`, so anything put there shows up in Cursor too. A plugin's skills are scanned from the plugin cache, which only Codex reads. The manifest is `.codex-plugin/plugin.json` because Codex cuts a skill from the other kind of plugin (a `plugin.json` at the root) at 8,000 bytes. Codex stops at 2,000 folders per skills root, so the entries sit in one root per first character.
+- Cursor's `/` menu does not list MCP prompts. It does list a skill marked `disable-model-invocation: true`, and leaves that skill out of the model's list.
+- OpenCode 2.2.5 lists skills under `@` and in `/skills`, and MCP prompts and commands under `/`.
+
+On 27 Nov 2026 all four Mac pickers listed 656 library skills. We compared the first model turn with zero, 656, then zero entries visible. Claude Code 2.1.332 sent identical system text, messages and tool definitions. OpenCode 2.4.2 sent identical messages and tools. Cursor Agent 2026.11.22 counted 17,782 input tokens including cache reads in each run.
+
+With other plugins already enabled, Codex CLI 0.172.0 sent identical first-turn input after removing request-specific IDs. In a separate profile where sk was the first plugin, Codex added 1,014 bytes of generic plugin instructions. That block contained no library skill names or bodies.

@@ -1,7 +1,7 @@
 {
   "name": "@ivorpad/sk",
   "version": "0.4.0",
-  "description": "One skill that loads every other skill on demand, and a CLI that installs the few you always want into Claude Code, Codex, OpenCode and Cursor from one manifest.",
+  "description": "One skill that loads every other skill on demand, and lists your whole library in the / and $ menus of Claude Code, Codex, OpenCode and Cursor without adding it to the model's context.",
   "license": "MIT",
   "author": "Ivor Padilla",
   "homepage": "https://github.com/ivorpad/sk",
