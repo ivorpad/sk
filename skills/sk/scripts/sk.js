@@ -18265,6 +18265,7 @@ function run({ dry, unattended, frozen, prune: prune3, manifestFile, selection, 
   let p, original;
   const scopes = [];
   let workflowMenus;
+  let menuManifest;
   try {
     if (!existsSync21(manifestFile) && !selection) {
       const projectWorkflows = !selection && manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
@@ -18276,6 +18277,7 @@ function run({ dry, unattended, frozen, prune: prune3, manifestFile, selection, 
     }
     original = readJson(manifestFile, {});
     const manifest = selection ? mergeSelections(original, selection.before, selection.after) : original;
+    menuManifest = manifest;
     const target2 = real2(manifestFile) ?? manifestFile;
     workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state2 = readJson(stateFile, { links: [] });
@@ -18335,6 +18337,12 @@ function run({ dry, unattended, frozen, prune: prune3, manifestFile, selection, 
       if (differs.length > 0) throw new Refusal(`--frozen: the lock file does not match what would be installed for ${differs.join(", ")}; run sync without --frozen to update it`);
     }
   } catch (e) {
+    if (menuManifest && !frozen) {
+      try {
+        for (const note2 of menus(menuManifest, catalog(unique([...sources2.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources2[0]?.home ?? library })) say(note2);
+      } catch {
+      }
+    }
     done();
     fail4(e.message);
     return e instanceof Refusal ? 1 : 2;

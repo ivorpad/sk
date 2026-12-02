@@ -574,6 +574,10 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
   let p, original;
   const scopes = [];
   let workflowMenus;
+  // The manifest once read, for the menus: they list the library's folders,
+  // not the manifest's skills, so a skill the manifest names and the library
+  // lost must not freeze every agent's menu.
+  let menuManifest;
   try {
     if (!existsSync(manifestFile) && !selection) {
       const projectWorkflows = !selection && manifestFile === manifestPath() ? planWorkflowMenus(manifestFile) : [];
@@ -585,6 +589,7 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
     }
     original = readJson(manifestFile, {});
     const manifest = selection ? mergeSelections(original, selection.before, selection.after) : original;
+    menuManifest = manifest;
     const target = real(manifestFile) ?? manifestFile;
     workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
     const state = readJson(stateFile, { links: [] });
@@ -645,6 +650,11 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
       if (differs.length > 0) throw new Refusal(`--frozen: the lock file does not match what would be installed for ${differs.join(", ")}; run sync without --frozen to update it`);
     }
   } catch (e) {
+    if (menuManifest && !frozen) {
+      try {
+        for (const note of menus(menuManifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library })) say(note);
+      } catch {}
+    }
     done();
     fail(e.message);
     return e instanceof Refusal ? 1 : 2;

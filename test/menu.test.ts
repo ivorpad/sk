@@ -602,7 +602,7 @@ test("Claude: a library skill already in Claude's skills folder gets no second c
   assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server/);
 });
 
-test("OpenCode brings the library's commands up to date as it starts, through sk's plugin", async () => {
+test("OpenCode brings the library's commands up to date as it starts and as each session begins, through sk's plugin", () => {
   const w = world();
   w.write({ menu: ["opencode"] });
   mkdirSync(join(w.home, ".config", "opencode"), { recursive: true });
@@ -611,17 +611,40 @@ test("OpenCode brings the library's commands up to date as it starts, through sk
   const plugin = join(w.home, ".config", "opencode", "plugins", "sk-telemetry.js");
   assert.ok(existsSync(plugin));
   rmSync(w.opencode, { recursive: true, force: true });
-  // OpenCode loads the plugin and calls setup; the sync it starts inherits OpenCode's environment.
-  const env = { HOME: process.env.HOME, SKILLS_HOME: process.env.SKILLS_HOME };
-  Object.assign(process.env, { HOME: w.home, SKILLS_HOME: w.lib });
-  try {
-    const { default: hooks } = await import(plugin);
-    const idle = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) };
-    hooks.setup({ event: { subscribe: () => idle } });
-    const vault = join(w.opencode, "security:vault.md");
-    for (let i = 0; i < 100 && !existsSync(vault); i++) await new Promise((r) => setTimeout(r, 100));
-    assert.ok(existsSync(vault), "the plugin's sync wrote no OpenCode command");
-  } finally {
-    for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
+  // OpenCode's service loads the plugin once; a session begins later. Run that in its own
+  // process: the plugin's workers would keep this one alive.
+  const script = `
+    import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+    const { default: hooks } = await import(${JSON.stringify(plugin)});
+    let begin;
+    const events = [new Promise((r) => (begin = r)).then(() => ({ type: "session.created", data: { sessionID: "s1" }, created: 1 }))];
+    const stream = { [Symbol.asyncIterator]: () => ({ next: () => (events.length ? events.shift().then((value) => ({ value, done: false })) : new Promise(() => {})) }) };
+    hooks.setup({ event: { subscribe: () => stream }, location: { directory: ${JSON.stringify(w.root)} } });
+    const wait = async (file) => { for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, 100)); return existsSync(file); };
+    const at = ${JSON.stringify(w.opencode)};
+    if (!(await wait(at + "/security:vault.md"))) { console.log("load: no sync"); process.exit(1); }
+    mkdirSync(${JSON.stringify(join(w.lib, "cloud", "fresh"))});
+    writeFileSync(${JSON.stringify(join(w.lib, "cloud", "fresh", "SKILL.md"))}, "---\\nname: fresh\\ndescription: x\\n---\\n");
+    const now = Date.now; Date.now = () => now() + 120000;
+    begin();
+    if (!(await wait(at + "/cloud:fresh.md"))) { console.log("session: no sync"); process.exit(1); }
+    console.log("ok"); process.exit(0);`;
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60000, env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
+  assert.equal(run.stdout.trim(), "ok", run.stdout + run.stderr);
+});
+
+test("a skill the manifest names and the library lost does not freeze the menus", () => {
+  const w = world();
+  w.write({ menu: ["opencode"], skills: { gone: {} } });
+  const run = w.sk("sync");
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /gone/);
+  // The menus still follow the library, by hand and from a hook.
+  assert.ok(existsSync(join(w.opencode, "security:vault.md")));
+  mkdirSync(join(w.lib, "cloud", "fresh"));
+  writeFileSync(join(w.lib, "cloud", "fresh", "SKILL.md"), "---\nname: fresh\ndescription: x\n---\n");
+  rmSync(join(w.lib, "security", "vault"), { recursive: true });
+  w.sk("sync", "--hook");
+  assert.ok(existsSync(join(w.opencode, "cloud:fresh.md")));
+  assert.equal(existsSync(join(w.opencode, "security:vault.md")), false);
 });
