@@ -163,6 +163,15 @@ const cursorMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
 });
 
 // Copilot CLI takes ":" in a skill's name, so its entry keeps the menu's one name.
+// It refuses a description over 1,024 characters, so a longer one is cut, in
+// UTF-8 bytes to be safe. Only the menu shows it: the model never sees the entry.
+const COPILOT_DESCRIPTION = 1024;
+const shorter = (text: string) => {
+  if (Buffer.byteLength(text) <= COPILOT_DESCRIPTION) return text;
+  let chars = [...text];
+  while (Buffer.byteLength(chars.join("").trimEnd() + "…") > COPILOT_DESCRIPTION) chars = chars.slice(0, -1);
+  return chars.join("").trimEnd() + "…";
+};
 const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   root: join(homes.copilot, "skills", "sk-library"),
   key: (s) => folder(menuLabel(s)),
@@ -171,7 +180,7 @@ const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   files: ["SKILL.md"],
   own: [],
   top: join(homes.copilot, "skills", "sk-library"),
-  entry: (s) => ({ "SKILL.md": entry(s, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
+  entry: (s) => ({ "SKILL.md": entry({ ...s, description: shorter(s.description) }, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
 });
 
 export const menuAgents = () => ["codex", "cursor", "claude", "opencode", "copilot"];

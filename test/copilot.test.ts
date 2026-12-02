@@ -48,6 +48,15 @@ test("Copilot CLI: each library skill is a <group>:<name> entry in its / menu th
   assert.equal(existsSync(join(w.home, ".agents")), false);
   assert.doesNotMatch(w.sk("sync").stdout, /written/);
 
+  // Copilot refuses a description over 1,024 characters: the entry's is cut to fit, in UTF-8 bytes.
+  const long = "Ünïcode words. ".repeat(100);
+  mkdirSync(join(w.lib, "notes", "long"), { recursive: true });
+  writeFileSync(join(w.lib, "notes", "long", "SKILL.md"), `---\nname: long\ndescription: ${long}\n---\n# Long\n`);
+  w.sk("sync");
+  const cut = JSON.parse(/^description: (".*")$/m.exec(readFileSync(join(w.menu, "notes-long", "SKILL.md"), "utf8"))![1]);
+  assert.ok(Buffer.byteLength(cut) <= 1024 && Buffer.byteLength(cut) > 1000, String(Buffer.byteLength(cut)));
+  assert.ok(cut.endsWith("…") && long.startsWith(cut.slice(0, -1)));
+
   w.write({ agents: ["copilot"] });
   assert.match(w.sk("sync").stdout, /did remove copilot's library menu at .*sk-library/);
   assert.equal(existsSync(w.menu), false);
