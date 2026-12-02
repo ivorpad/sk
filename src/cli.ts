@@ -44,6 +44,7 @@ import { stripVTControlCharacters } from "node:util";
 import { helpPage, helpRequest } from "./cli-help.ts";
 import { cliPath, skCommand, version } from "./distribution.ts";
 import { library, type LibrarySkill } from "./library.ts";
+import { menuLabel } from "./menu-files.ts";
 import { catalog } from "./sources.ts";
 import { Refusal } from "./source.ts";
 import { skill } from "./skill.ts";
@@ -230,16 +231,15 @@ function alias(target: string | undefined) {
   return target?.replace(/^@(plugin:[^:]+:)?[^:\s]+:(?!\/\/)/, "");
 }
 
-// A library path (security/vault) or a bare name: the library first, in any
-// category, then a skill installed in this project's or the user's
-// .claude/skills. An installed skill the Skill tool won't take
+// A library path (security/vault), a bare name or a menu's <group>:<name>: the library first, then a skill
+// installed in this project's or the user's .claude/skills. An installed skill the Skill tool won't take
 // (disable-model-invocation) still loads here when the user asks for it.
 function named(name: string) {
   const all = catalog(undefined, { includeSelf: true });
   if (name.includes("/")) return all.find((skill: LibrarySkill) => skill.path === name)?.dir;
   let hits = all.filter((s: LibrarySkill) => s.name === name);
-  // A folder name beats a frontmatter name; the frontmatter one is the fallback.
-  if (hits.length === 0) hits = all.filter((s: LibrarySkill) => s.title === name);
+  // A folder name beats a frontmatter name or the menus' security:vault; those are the fallback.
+  if (hits.length === 0) hits = all.filter((s: LibrarySkill) => s.title === name || menuLabel(s) === name);
   if (hits.length > 1) {
     fail(`${hits.length} skills named ${name}: ${hits.map((s: LibrarySkill) => s.path).join(", ")}. Pick one by path`);
   }

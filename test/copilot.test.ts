@@ -62,6 +62,17 @@ test("Copilot CLI: each library skill is a <group>:<name> entry in its / menu th
   assert.equal(existsSync(w.menu), false);
 });
 
+// copilot -p does not expand a menu entry, so a script goes through /sk use with the name the menu shows.
+test("sk use takes the menus' <group>:<name> as well as the skill's own name", () => {
+  const w = world();
+  for (const name of ["security:vault", "vault"]) {
+    const run = w.sk("use", name);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /# Vault/, name);
+  }
+  assert.match(w.sk("use", "cloud:vault").stderr, /no skill named cloud:vault/);
+});
+
 test("Copilot CLI: a manifest skill is linked into its skills folder", () => {
   const w = world();
   w.write({ agents: ["copilot"], skills: { vault: { tier: "core" } } });
