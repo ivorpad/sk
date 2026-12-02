@@ -48,7 +48,7 @@ var init_package = __esm({
     package_default = {
       name: "@ivorpad/sk",
       version: "0.4.0",
-      description: "One skill that loads every other skill on demand, and a CLI that installs the few you always want into Claude Code, Codex, OpenCode and Cursor from one manifest.",
+      description: "One skill that loads every other skill on demand, and lists your whole library in the / and $ menus of Claude Code, Codex, OpenCode and Cursor without adding it to the model's context.",
       license: "MIT",
       author: "Ivor Padilla",
       homepage: "https://github.com/ivorpad/sk",
@@ -23390,11 +23390,17 @@ async function uninstall(r2, o) {
   }
   const keys = new Set(removed.map(profileKey)), remaining = r2.targets.filter((target2) => !keys.has(profileKey(target2)));
   const files4 = r2.files.filter((file2) => file2.owners.length ? file2.owners.some((owner2) => keys.has(owner2)) && !file2.owners.some((owner2) => !keys.has(owner2)) : !remaining.length);
-  console.log("Restore " + files4.map((file2) => file2.file).join(", "));
-  if (o["dry-run"]) return 0;
-  if (!remaining.length && existsSync36(join38(stateDir(), "service.json"))) await (await Promise.resolve().then(() => (init_service(), service_exports))).service(["remove"]);
+  if (files4.length) console.log((o["dry-run"] ? "Would restore " : "Restore ") + files4.map((file2) => file2.file).join(", "));
   const hookId = (target2) => hookReceipt(target2.agent, target2.dir);
   const hooks = r2.hooks.filter((target2) => keys.has(profileKey(target2)) && !remaining.some((other) => hookId(other) === hookId(target2)));
+  if (o["dry-run"]) {
+    for (const target2 of hooks) console.log(`Would take sk's hooks out of ${target2.agent} at ${target2.dir}`);
+    const links = r2.links.filter((link2) => link2.owners.some((owner2) => keys.has(owner2)) && !link2.owners.some((owner2) => !keys.has(owner2)));
+    if (links.length) console.log(`Would remove ${links.length} sk link(s): ${links.map((link2) => link2.path).join(", ")}`);
+    for (const line of menus({ ...r2.originalManifest, menu: false }, catalog(), { dry: true, unattended: false, sourceRoot: library, targets: removed })) console.log(line);
+    return 0;
+  }
+  if (!remaining.length && existsSync36(join38(stateDir(), "service.json"))) await (await Promise.resolve().then(() => (init_service(), service_exports))).service(["remove"]);
   if (installHooks(true, hooks) !== 0) throw Error("Could not restore hooks");
   const removedCodex = r2.codexes.filter((config) => config.profiles.every((owner2) => keys.has(owner2)));
   const exactCodex = new Set(removedCodex.filter((config) => Object.hasOwn(config, "installed") && read8(config.file) === config.installed).map((config) => config.file));
@@ -23445,9 +23451,16 @@ async function uninstall(r2, o) {
   console.log("Restored setup-managed files. Restart open agent sessions.");
   if (!remaining.length) {
     const manifestFile = r2.files.find((file2) => file2.file === physical4(manifestPath()));
-    if (existsSync36(manifestPath()) && manifestFile?.before == null) console.log(`Kept ${manifestPath()}: it changed after setup (skills you added or removed). Delete it to forget them.`);
-    if (existsSync36(library)) console.log(`Kept your library at ${library}.`);
-    console.log(`Kept usage records in ${stateDir()}. To remove the sk command too: npm uninstall -g @ivorpad/sk`);
+    const lock = lockPath(manifestPath());
+    if (existsSync36(manifestPath()) && manifestFile?.before == null) console.log(`Kept ${manifestPath()}${existsSync36(lock) ? " and its lock file" : ""}: it changed after setup (skills you added or removed). Delete ${existsSync36(lock) ? "both" : "it"} to forget them.`);
+    else if (existsSync36(lock) && r2.syncLock?.before == null) console.log(`Kept ${lock}. Delete it to forget the revisions sync recorded.`);
+    const dir = r2.choice?.dir ? tilde(r2.choice.dir) : library;
+    if (existsSync36(dir)) console.log(`Kept your library at ${dir}.`);
+    if (r2.choice?.repo) {
+      const checkout = checkoutPath({ repo: r2.choice.repo, ...r2.choice.ref && { ref: r2.choice.ref } });
+      if (existsSync36(checkout)) console.log(`Kept sk's checkout of ${r2.choice.repo} at ${checkout}. Delete it to free the space.`);
+    }
+    console.log(`Kept usage records and sync's own state in ${stateDir()}. To remove the sk command too: npm uninstall -g @ivorpad/sk`);
   }
   return 0;
 }
@@ -23571,10 +23584,16 @@ async function setupWork(command3, args2, onInstalled) {
     for (const target2 of r2.targets) mkdirSync27(target2.dir, { recursive: true });
     for (const move of r2.moves) moveSkill(move);
     changeSetupFiles(r2.files, (file2) => {
-      if (read8(file2.file) !== file2.before) return;
-      if (!(file2.patches ?? []).some((patch) => patch.path.at(-1) === "lib")) return put3(file2.file, file2.after);
+      const now3 = read8(file2.file);
+      if (now3 !== file2.before && (file2.applied === void 0 || now3 !== file2.applied)) return;
+      if (!(file2.patches ?? []).some((patch) => patch.path.at(-1) === "lib")) {
+        put3(file2.file, file2.after);
+        file2.applied = file2.after;
+        return;
+      }
       const text2 = reapplied(file2);
       if (!same3(object3(text2, file2.file), object3(file2.before, file2.file))) put3(file2.file, text2);
+      file2.applied = read8(file2.file);
     });
     for (const link2 of r2.links) if (!entry3(link2.path)) {
       mkdirSync27(dirname25(link2.path), { recursive: true });

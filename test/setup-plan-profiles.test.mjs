@@ -361,7 +361,7 @@ test("uninstall takes out a skill added after setup too, and says what it leaves
   assert.ok(existsSync(join(fixture.home, ".claude/skills/vault/SKILL.md")));
   const out = run(fixture, ["uninstall"]);
   assert.equal(existsSync(join(fixture.home, ".claude/skills/vault")), false);
-  assert.match(out, /Kept .*manifest\.json: it changed after setup/);
+  assert.match(out, /Kept .*manifest\.json and its lock file: it changed after setup/);
   assert.match(out, /npm uninstall -g @ivorpad\/sk/);
 });
 
@@ -374,4 +374,16 @@ test("setup in a shell with CLAUDE_CONFIG_DIR sets up that profile and writes fo
   const agents = JSON.parse(readFileSync(fixture.env.SK_MANIFEST, "utf8")).agents;
   assert.ok(!Array.isArray(agents) && Object.values(agents.claude).some((dir) => dir.endsWith(".claude-work")), JSON.stringify(agents));
   assert.match(run(fixture, ["setup", "--agent", "claude@nope", "--empty"], 2), /~\/\.claude-work for claude@work/);
+});
+
+test("a second setup that adds an agent writes it into the manifest, so sync gives it a menu", t => {
+  const fixture = createSetupHome(t, { agents: ["claude", "codex"] });
+  writeSkill(fixture.home, ".skills/notes/hello", "hello", "HELLO_RERUN");
+  run(fixture, ["setup", "empty", "--agent", "codex@default"]);
+  run(fixture, ["setup", "empty", "--agent", "claude@default"]);
+  const agents = JSON.parse(readFileSync(fixture.env.SK_MANIFEST, "utf8")).agents;
+  assert.deepEqual(Object.keys(agents).sort(), ["claude", "codex"], JSON.stringify(agents));
+  assert.match(readFileSync(join(fixture.home, ".claude.json"), "utf8"), /"sk"/);
+  run(fixture, ["uninstall"]);
+  assert.equal(existsSync(fixture.env.SK_MANIFEST), false);
 });
