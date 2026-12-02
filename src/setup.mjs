@@ -95,18 +95,6 @@ export function configFiles(target) {
   };
 }
 
-// sk's MCP server as setup registers it: Claude Code's / menu for the library.
-export function mcpRegistration(agent) {
-  const env = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
-  return agent === "claude"
-    ? { type: "stdio", command: process.execPath, args: [cli, "mcp"], env }
-    : {
-        type: "local",
-        command: [process.execPath, cli, "mcp", "--text"],
-        environment: env,
-        enabled: true,
-      };
-}
 
 const profileKey = (target) => target.agent + "@" + target.id;
 function physical(file) {
@@ -378,7 +366,8 @@ async function uninstall(r, o) {
   const exactCodex = new Set(removedCodex.filter((config) => Object.hasOwn(config, "installed") && read(config.file) === config.installed).map((config) => config.file));
   removeTrackedLinks(r, removed, remaining);
   applyWorkflowMenus(planWorkflowMenus(manifestPath(), removed, true), false);
-  menus({ ...r.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removed });
+  // What the menus could not undo themselves (claude missing, say) is said, with the command to run.
+  for (const line of menus({ ...r.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removed })) console.log(line);
   changeSetupFiles([...files].reverse(), undoFile);
   for (const config of removedCodex) {
     const now = read(config.file);

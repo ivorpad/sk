@@ -635,3 +635,42 @@ test("sk's OpenCode plugin carries the manifest and library it was installed wit
   assert.match(plugin, new RegExp(`const env = \\{[^\\n]*"SKILLS_HOME":${JSON.stringify(w.lib).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   assert.match(plugin, /child\.on\("error", \(\) => \{\}\)/);
 });
+
+test("Claude: a failed update keeps the old command files, and the printed command can repair it", () => {
+  const w = world();
+  mkdirSync(join(w.commands, "security", "vault"), { recursive: true });
+  writeFileSync(join(w.commands, "security", "vault", "SKILL.md"), signed('---\nname: "vault"\nsk-library-id: "vault"\n---\n\nold\n'));
+  writeFileSync(join(w.home, ".claude.json"), JSON.stringify({ mcpServers: { sk: { command: "sk", args: ["mcp"] } } }));
+  // A claude whose remove works and whose add-json fails.
+  const broken = join(w.root, "half-claude");
+  writeFileSync(broken, `#!${process.execPath}\nconst fs=require("node:fs");const f=process.env.HOME+"/.claude.json";const a=process.argv.slice(2);if(a[1]==="remove"){const c=JSON.parse(fs.readFileSync(f,"utf8"));delete c.mcpServers.sk;fs.writeFileSync(f,JSON.stringify(c));process.exit(0);}process.exit(1);\n`, { mode: 0o755 });
+  w.write({ menu: ["claude"] });
+  const run = spawnSync(process.execPath, [SK, "sync"], { cwd: w.root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib, SK_CLAUDE_BIN: broken } });
+  assert.ok(existsSync(join(w.commands, "security", "vault", "SKILL.md")), run.stdout);
+  assert.doesNotMatch(run.stdout, /did remove/);
+  // The entry is gone, so the command to run is the add alone.
+  assert.match(run.stdout, /has sk's MCP server: claude mcp add-json -s user sk/);
+  assert.doesNotMatch(run.stdout, /claude mcp remove sk/);
+  // A hook with the menu off leaves the files; a hand-run sync takes them.
+  w.write({});
+  w.sk("sync", "--hook");
+  assert.ok(existsSync(join(w.commands, "security", "vault", "SKILL.md")));
+  w.sk("sync");
+  assert.equal(existsSync(join(w.commands, "security")), false);
+});
+
+test("sk's server: a name is the first skill's, installed or not, and a pick of a hidden prompt still loads", () => {
+  const w = world();
+  // Two sources hold security/vault; the first is linked into Claude's skills folder.
+  const team = join(w.root, "team");
+  mkdirSync(join(team, "security", "vault"), { recursive: true });
+  writeFileSync(join(team, "security", "vault", "SKILL.md"), "---\nname: vault\ndescription: team copy\n---\n");
+  writeFileSync(join(w.home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, sources: [{ name: "team", dir: team }, { name: "lib", dir: w.lib }] }));
+  mkdirSync(join(w.home, ".claude", "skills"), { recursive: true });
+  symlinkSync(join(team, "security", "vault"), join(w.home, ".claude", "skills", "vault"));
+  const rpc = (id: number, method: string, params?: unknown) => JSON.stringify({ jsonrpc: "2.0", id, method, params });
+  const run = spawnSync(process.execPath, [SK, "mcp"], { cwd: w.root, encoding: "utf8", input: `${rpc(1, "prompts/list")}\n${rpc(2, "prompts/get", { name: "security:vault" })}\n`, env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
+  const [list, got] = run.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(list.result.prompts.some((p: { name: string }) => p.name === "security:vault"), false);
+  assert.match(got.result.messages[0].content.text, /link /);
+});

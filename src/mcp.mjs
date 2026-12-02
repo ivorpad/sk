@@ -56,15 +56,21 @@ export function mcp(flags) {
       installed = new Set(readdirSync(root).map((name) => real(join(root, name))));
     } catch {}
     const seen = new Set();
+    // The name is taken by the first skill to have it, installed or not, as
+    // sync and link resolve it, so a second copy never shows under it.
     return catalog().filter((s) => {
       const key = menuLabel(s).toLowerCase();
-      if (installed.has(real(s.dir)) || seen.has(key)) return false;
+      const first = !seen.has(key);
       seen.add(key);
-      return true;
+      return first && !installed.has(real(s.dir));
     });
   };
   // A prompt is the skill's menu name; a client holding an older list may still ask by id.
-  const find = (name) => listed().find((s) => menuLabel(s) === name) ?? listed().find((s) => s.id === name);
+  // A pick from a list a session fetched earlier may name a skill the list now leaves out: the whole catalog answers it.
+  const find = (name) => {
+    const all = catalog();
+    return all.find((s) => menuLabel(s) === name) ?? all.find((s) => s.id === name);
+  };
 
   // The skill as the message a pick puts in front of the model.
   const handedOver = (s) => {

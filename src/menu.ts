@@ -410,7 +410,12 @@ function claudeServer(home: string, on: boolean, { dry, unattended }: MenuOption
   // add-json refuses a name that is taken, so a server to bring up to date goes first.
   // Registered is what the file says afterwards, not what the command exited with.
   const ok = (!current || run(remove)) && run(add) && (dry || JSON.stringify(readJsonc(file)?.mcpServers?.sk) === JSON.stringify(want));
-  if (!ok) return { ready: !!current, said: [`Claude lists the library once ${file} has sk's MCP server: ${current ? shown(remove) + " && " : ""}${shown(add)}`] };
+  if (!ok) {
+    // What the file holds now decides, not what it held before: a remove that
+    // worked and an add that did not leave no server, so the old files stay.
+    const now = dry ? current : readJsonc(file)?.mcpServers?.sk;
+    return { ready: !!now && ours(now), said: [`Claude lists the library once ${file} has sk's MCP server: ${now ? shown(remove) + " && " : ""}${shown(add)}`] };
+  }
   return { ready: !dry || !!current, said: [`${verb} ${current ? "update" : "add"} sk's MCP server in ${file} (claude mcp add-json): Claude lists the library as /sk:<group>:<name> in a new session`] };
 }
 
@@ -427,7 +432,8 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     if (agent === "claude") {
       // The command files go once the server is there to take their place, or with the menu.
       const server = claudeServer(homes.claude, on, options);
-      return [...server.said, ...(server.ready || !on ? claudeCommands(homes.claude, options) : []), ...extra];
+      // With the menu off, as for the other agents, only a run someone watches takes the files out.
+      return [...server.said, ...(server.ready || (!on && !unattended) ? claudeCommands(homes.claude, options) : []), ...extra];
     }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];

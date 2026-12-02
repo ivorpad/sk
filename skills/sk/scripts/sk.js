@@ -16654,12 +16654,15 @@ function mcp(flags2) {
     const seen = /* @__PURE__ */ new Set();
     return catalog().filter((s) => {
       const key2 = menuLabel(s).toLowerCase();
-      if (installed2.has(real4(s.dir)) || seen.has(key2)) return false;
+      const first = !seen.has(key2);
       seen.add(key2);
-      return true;
+      return first && !installed2.has(real4(s.dir));
     });
   };
-  const find = (name) => listed().find((s) => menuLabel(s) === name) ?? listed().find((s) => s.id === name);
+  const find = (name) => {
+    const all = catalog();
+    return all.find((s) => menuLabel(s) === name) ?? all.find((s) => s.id === name);
+  };
   const handedOver = (s) => {
     let dir = s.dir;
     try {
@@ -17460,7 +17463,10 @@ function claudeServer(home2, on, { dry, unattended }) {
   if (JSON.stringify(current2) === JSON.stringify(want)) return { ready: true, said: [] };
   if (unattended) return { ready: !!current2, said: [] };
   const ok = (!current2 || run3(remove3)) && run3(add2) && (dry || JSON.stringify(readJsonc(file2)?.mcpServers?.sk) === JSON.stringify(want));
-  if (!ok) return { ready: !!current2, said: [`Claude lists the library once ${file2} has sk's MCP server: ${current2 ? shown(remove3) + " && " : ""}${shown(add2)}`] };
+  if (!ok) {
+    const now3 = dry ? current2 : readJsonc(file2)?.mcpServers?.sk;
+    return { ready: !!now3 && ours(now3), said: [`Claude lists the library once ${file2} has sk's MCP server: ${now3 ? shown(remove3) + " && " : ""}${shown(add2)}`] };
+  }
   return { ready: !dry || !!current2, said: [`${verb} ${current2 ? "update" : "add"} sk's MCP server in ${file2} (claude mcp add-json): Claude lists the library as /sk:<group>:<name> in a new session`] };
 }
 function menus(manifest, skills2, { dry, unattended, sourceRoot, targets }) {
@@ -17474,7 +17480,7 @@ function menus(manifest, skills2, { dry, unattended, sourceRoot, targets }) {
     const extra = on ? libServer(agent, homes, options2) : [];
     if (agent === "claude") {
       const server = claudeServer(homes.claude, on, options2);
-      return [...server.said, ...server.ready || !on ? claudeCommands(homes.claude, options2) : [], ...extra];
+      return [...server.said, ...server.ready || !on && !unattended ? claudeCommands(homes.claude, options2) : [], ...extra];
     }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills2, on, options2), ...extra];
     if (agent === "codex") return [...codexMenus(homes, skills2, on, options2), ...extra];
@@ -23014,7 +23020,6 @@ var setup_exports = {};
 __export(setup_exports, {
   configFiles: () => configFiles,
   detected: () => detected,
-  mcpRegistration: () => mcpRegistration,
   put: () => put3,
   setup: () => setup,
   tested: () => tested
@@ -23068,15 +23073,6 @@ function configFiles(target2) {
   return {
     claude: join37(physical4(homes.claude) === physical4(join37(homedir13(), ".claude")) ? homedir13() : homes.claude, ".claude.json"),
     opencode: (!target2 || resolve25(target2.dir) === resolve25(agentHomes().opencode)) && process.env.OPENCODE_CONFIG || ["opencode.jsonc", "opencode.json"].map((n3) => join37(homes.opencode, n3)).find(existsSync36) || join37(homes.opencode, "opencode.json")
-  };
-}
-function mcpRegistration(agent) {
-  const env4 = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
-  return agent === "claude" ? { type: "stdio", command: process.execPath, args: [cli, "mcp"], env: env4 } : {
-    type: "local",
-    command: [process.execPath, cli, "mcp", "--text"],
-    environment: env4,
-    enabled: true
   };
 }
 function physical4(file2) {
@@ -23331,7 +23327,7 @@ async function uninstall(r2, o) {
   const exactCodex = new Set(removedCodex.filter((config) => Object.hasOwn(config, "installed") && read8(config.file) === config.installed).map((config) => config.file));
   removeTrackedLinks(r2, removed, remaining);
   applyWorkflowMenus(planWorkflowMenus(manifestPath(), removed, true), false);
-  menus({ ...r2.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removed });
+  for (const line of menus({ ...r2.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removed })) console.log(line);
   changeSetupFiles([...files4].reverse(), undoFile);
   for (const config of removedCodex) {
     const now3 = read8(config.file);
