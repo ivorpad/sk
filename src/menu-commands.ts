@@ -5,9 +5,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { entry, fold, folder, menuLabel, menuName, quote, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
-
-type Named = Parameters<typeof menuName>[0];
+import { fold, folder, menuLabel, quote, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 
 // Claude treats a commands directory containing SKILL.md as a single command.
 // Keep that filename and the native commands from the tested Claude release free.
@@ -100,74 +98,17 @@ function prune(owned: Map<string, string>, keep: Set<string>, roots: string[], d
   return removed;
 }
 
-// What Claude's / menu shows for a library skill, as sync writes it. A group
-// may share its name with a Claude plugin (pstack): Claude lists both, and a
-// bundle's own plugin is where such a group usually comes from.
-export function claudeLabel(s: Named) {
-  const { group, name } = menuName(s);
-  return group ? `${group}:${name}` : claudeCommandName(name);
-}
-
-// Claude Code: <home>/commands/<group>/<name>/SKILL.md, which its / menu lists
-// as /<group>:<name>. A loose skill is <home>/commands/<name>/SKILL.md. Cursor
-// imports flat Claude commands, not this directory form, so it shows none.
-export function claudeCommands(home: string, skills: MenuSkill[], enabled: boolean, { dry, unattended }: MenuOptions) {
-  if ((!enabled && unattended) || (enabled && !skills.length)) return [];
+// Claude Code lists the library from sk's MCP server, one prompt per skill
+// (/sk:security:vault), not from files: Cursor imports every file under
+// <home>/commands, nested, linked or hidden, as a command of its own. The
+// command files earlier versions wrote are taken out here, in Claude's skills
+// folder too; a file whose checksum no longer matches was edited and stays.
+export function claudeCommands(home: string, { dry }: Pick<MenuOptions, "dry">) {
   const root = join(home, "commands");
   const skillsRoot = join(home, "skills");
-  const commands = scan(root, 2), personal = scan(skillsRoot, 1);
-  const owned = new Map([...commands.owned, ...personal.owned]);
-  const groups = new Set(skills.map((s) => menuName(s).group.toLowerCase()).filter(Boolean));
-  const used = new Set<string>(), keep = new Set<string>();
-  const notes = [];
-  let written = 0;
-  for (const s of enabled ? skills : []) {
-    const { group, name: short } = menuName(s);
-    const name = group ? short : claudeCommandName(short);
-    if (!name || name.startsWith(".") || group.startsWith(".")) continue;
-    const label = group ? `${group}:${name}` : name;
-    const key = (group ? `${group}/${name}` : name).toLowerCase();
-    if (used.has(key)) {
-      notes.push(`Claude command /${label} already represents another library skill; load ${s.id} with /sk use ${s.id}`);
-      continue;
-    }
-    if (group && commands.whole.has(group.toLowerCase())) {
-      const linked = !isDir(join(root, commands.names.get(group.toLowerCase()) ?? group));
-      notes.push(linked
-        ? `${join(root, group)} is a link of yours, so sync writes nothing through it; load ${s.id} with /sk use ${s.id}`
-        : `${join(root, group, "SKILL.md")} is a command of yours, and Claude lists nothing inside its folder; load ${s.id} with /sk use ${s.id}`);
-      continue;
-    }
-    // This very skill installed in Claude's skills folder (the manifest's "skills"): Claude lists it there.
-    const installed = join(skillsRoot, personal.names.get(short.toLowerCase()) ?? short);
-    if (group && personal.occupied.has(short.toLowerCase()) && real(installed) === real(s.dir)) {
-      notes.push(`Claude already has the skill /${short} in ${skillsRoot}, so it gets no /${label}`);
-      continue;
-    }
-    // Subcommands of the user's in the folder this command would take: a SKILL.md there hides them.
-    // The folder as it is on disk, whatever its case, for the check and the write alike.
-    const groupDir = group ? join(root, commands.names.get(group.toLowerCase()) ?? group) : "";
-    const entryDir = group ? join(groupDir, commands.names.get(key)?.split("/").pop() ?? name) : "";
-    if (commands.occupied.has(key) || (!group && personal.occupied.has(key)) || (group && hasClaudeSubcommands(entryDir))) {
-      notes.push(`Kept existing Claude command /${label}; load ${s.id} with /sk use ${s.id}`);
-      continue;
-    }
-    used.add(key);
-    // A SKILL.md beside a folder's subcommands, ours or the user's, would hide
-    // them in Claude: such a loose skill goes in Claude's skills folder instead.
-    const nests = !group && (groups.has(key) || hasClaudeSubcommands(join(root, commands.names.get(key) ?? name)));
-    const file = group
-      ? join(entryDir, "SKILL.md")
-      : join(nests ? skillsRoot : root, (nests ? personal : commands).names.get(key) ?? name, "SKILL.md");
-    keep.add(file);
-    const text = signed(entry(s, { name, "disable-model-invocation": "true", "sk-library-id": quote(s.id) }));
-    if (owned.get(file) === text) continue;
-    written++;
-    if (!dry) place(file, text, owned.has(file));
-  }
-  const removed = prune(owned, keep, [root, skillsRoot], dry);
-  if (written || removed) notes.push((dry ? "would" : "did") + " update Claude library commands: " + written + " written, " + removed + " removed");
-  return notes;
+  const owned = new Map([...scan(root, 2).owned, ...scan(skillsRoot, 1).owned]);
+  const removed = prune(owned, new Set(), [root, skillsRoot], dry);
+  return removed ? [`${dry ? "would" : "did"} remove ${removed} Claude command files earlier versions of sync wrote; Claude lists the library from sk's MCP server`] : [];
 }
 
 // The library id behind a Claude command name (security:vault, or plantuml), when sync wrote that command.

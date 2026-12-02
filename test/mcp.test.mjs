@@ -30,7 +30,7 @@ test("over stdio: every library skill but sk is a prompt, a bundle skill under i
   const w = world();
   const run = spawnSync(process.execPath, [SK, "mcp"], { encoding: "utf8", env: w.env, input: `${rpc(1, "prompts/list")}\n${rpc(2, "prompts/get", { name: "pack:mode" })}\n${rpc(3, "resources/list")}\n` });
   const [list, get, resources] = run.stdout.trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
+  assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
   const text = get.result.messages[0].content.text;
   assert.match(text, /args "link pack:mode"/);
   assert.match(text, /call the Skill tool with the name that command prints, then run the unlink command it prints/);
@@ -53,7 +53,7 @@ test("over HTTP: /mcp serves prompts, /mcp/resources adds resources, and a forei
     });
     const post = (path, body, headers = {}) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
     const list = await (await post("/mcp", rpc(1, "prompts/list"))).json();
-    assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
+    assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
     assert.equal((await (await post("/mcp", rpc(2, "resources/list"))).json()).error.code, -32601);
     const resources = await (await post("/mcp/resources", rpc(3, "resources/list"))).json();
     assert.deepEqual(resources.result.resources.map((r) => r.uri).sort(), ["pack:mode", "vault"]);
@@ -77,7 +77,7 @@ test("--text and /mcp/text answer a pick with the skill itself: its SKILL.md in 
   const expected = new RegExp(`^The user called the skill "vault" from the sk library\\..*\\nFollow the SKILL\\.md below as your instructions\\. Its other files are in ${dir}; read relative paths from there\\.\\n[^\\n]*\\n\\n<SKILL\\.md path="${dir}/SKILL\\.md">\\n---\\nname: vault\\n[\\s\\S]*Read scripts/vault\\.sh first\\.\\n</SKILL\\.md>$`);
   const run = spawnSync(process.execPath, [SK, "mcp", "--text"], { encoding: "utf8", env: w.env, input: `${rpc(1, "prompts/list")}\n${rpc(2, "prompts/get", { name: "vault" })}\n${rpc(3, "prompts/get", { name: "nope" })}\n` });
   const [list, get, missing] = run.stdout.trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
+  assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
   assert.match(get.result.messages[0].content.text, expected);
   assert.doesNotMatch(get.result.messages[0].content.text, /Skill tool/);
   assert.equal(missing.error.code, -32602);
@@ -95,7 +95,7 @@ test("--text and /mcp/text answer a pick with the skill itself: its SKILL.md in 
     });
     const post = (path, body) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body }).then((r) => r.json());
     assert.match((await post("/mcp/text", rpc(1, "prompts/get", { name: "vault" }))).result.messages[0].content.text, expected);
-    assert.deepEqual((await post("/mcp/text", rpc(2, "prompts/list"))).result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
+    assert.deepEqual((await post("/mcp/text", rpc(2, "prompts/list"))).result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
     // The same server still answers Claude Code's endpoint with the two steps.
     assert.match((await post("/mcp", rpc(3, "prompts/get", { name: "vault" }))).result.messages[0].content.text, /args "link vault"/);
   } finally {
@@ -109,7 +109,7 @@ test("a library reached under two names is listed once", () => {
   symlinkSync(join(w.root, "library"), join(w.root, "home", ".skills"));
   writeFileSync(join(w.root, "home", ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, sources: [{ name: "l", dir: join(w.root, "library") }], skills: {} }));
   const run = spawnSync(process.execPath, [SK, "mcp"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(w.root, "home") }, input: `${rpc(1, "prompts/list")}\n` });
-  assert.deepEqual(JSON.parse(run.stdout.trim()).result.prompts.map((p) => p.name).sort(), ["pack:mode", "vault"]);
+  assert.deepEqual(JSON.parse(run.stdout.trim()).result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
 });
 
 test("prune as a hook prints nothing, because an agent puts a SessionStart hook's output into the conversation", () => {

@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.mjs";
 import { stateDir, agentHomes } from "./paths.ts";
 import { catalog } from "./sources.mjs";
-import { claudeCommandId, claudeLabel, codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
+import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.mjs";
 import { discoveryReport } from "./mcp-inventory.ts";
 
@@ -114,9 +114,10 @@ async function menu(agent, bin, s, rows) {
         }
       })
       .find((x) => x.subtype === "init");
-    const name = claudeLabel(s);
-    const listed = init?.slash_commands?.includes(name) && claudeCommandId(agentHomes().claude, name) === s.id;
-    return { ok: !!listed, detail: listed ? "Claude session command /" + name : "Claude session command list" };
+    // sk's MCP server, registered as sk: the prompt is mcp__sk__<group>:<name>, shown as /sk:<group>:<name>.
+    const name = menuLabel(s);
+    const listed = init?.slash_commands?.includes("mcp__sk__" + name);
+    return { ok: !!listed, detail: listed ? "Claude session command /sk:" + name + " (MCP)" : "Claude session command list" };
   }
   if (agent === "codex") {
     const result = await native(bin, ["app-server", "--stdio"], (send, msg) => {

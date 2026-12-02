@@ -97,10 +97,12 @@ function claude(event) {
     const name = named(event.command_name);
     if (!name) return [];
     if (event.expansion_type === "mcp_prompt") {
-      // The lib server's menu: mcp__lib__vault, or mcp__plugin_sk_lib__vault from the plugin.
-      const picked = /^mcp__(?:plugin_[^_]+_)?lib__(.+)$/.exec(name)?.[1];
-      const dir = picked && catalog().find((s) => s.id === picked)?.dir;
-      return dir ? [{ ...identify(dir), trigger: "user", via: "lib" }] : [];
+      // sk's server: mcp__sk__security:vault, or mcp__lib__vault from earlier
+      // versions (mcp__plugin_sk_lib__vault from the plugin).
+      const [, server, picked] = /^mcp__(?:plugin_[^_]+_)?(sk|lib)__(.+)$/.exec(name) ?? [];
+      const all = picked ? catalog() : [];
+      const dir = (all.find((s) => menuLabel(s) === picked) ?? all.find((s) => s.id === picked))?.dir;
+      return dir ? [{ ...identify(dir), trigger: "user", via: server === "sk" ? "slash" : "lib" }] : [];
     }
     if (event.command_source === "plugin") return [unresolved(name, "user", "slash")];
     if (event.command_source === "userSettings") {

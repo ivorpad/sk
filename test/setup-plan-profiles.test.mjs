@@ -67,13 +67,16 @@ test("explicit profile setup replays its printed command and selectively restore
     const starts = settings.hooks.SessionStart;
     const commands = starts.flatMap(group => group.hooks.map(hook => hook.command));
     assert.equal(commands.length, new Set(commands).size);
-    assert.ok(existsSync(join(fixture.home, profile, "commands", "pdf", "SKILL.md")));
+    // Claude lists the library from sk's MCP server, registered as sk, and no command files.
+    assert.equal(existsSync(join(fixture.home, profile, "commands", "pdf", "SKILL.md")), false);
+    const config = profile === ".claude" ? join(fixture.home, ".claude.json") : join(fixture.home, profile, ".claude.json");
+    assert.deepEqual(JSON.parse(readFileSync(config, "utf8")).mcpServers.sk.args.slice(-1), ["mcp"]);
   }
   run(fixture, ["uninstall", "--profile", "work"]);
   assert.equal(readFileSync(join(fixture.home, ".claude-work/.claude.json"), "utf8"), before[1]);
   assert.ok(!existsSync(join(fixture.home, ".claude-work/settings.json")));
-  assert.ok(existsSync(join(fixture.home, ".claude/commands/pdf/SKILL.md")));
-  assert.match(readFileSync(join(fixture.home, ".claude/commands/pdf/SKILL.md"), "utf8"), /PROFILE_SKILL_RESULT/);
+  // The default profile keeps its sk server.
+  assert.ok(JSON.parse(readFileSync(join(fixture.home, ".claude.json"), "utf8")).mcpServers.sk);
   assert.match(run(fixture, ["use", "pdf"]), /PROFILE_SKILL_RESULT/);
   const remaining = JSON.parse(readFileSync(fixture.env.SK_MANIFEST, "utf8"));
   assert.deepEqual(Object.keys(remaining.agents.claude), ["default"]);
@@ -104,7 +107,7 @@ test("adoption skips conflicts, resolves them on retry and keeps shared skills a
   assert.match(readFileSync(join(fixture.home, ".claude-work/skills/vault/SKILL.md"), "utf8"), /SHARED_VAULT_BODY/);
   assert.match(run(fixture, ["use", "vault"]), /SHARED_VAULT_BODY/);
   assert.match(run(fixture, ["use", "shared-one"]), /SHARED_SKILL_BODY/);
-  assert.ok(existsSync(join(fixture.home, ".claude/commands/vault/SKILL.md")));
+  assert.ok(JSON.parse(readFileSync(join(fixture.home, ".claude.json"), "utf8")).mcpServers.sk);
   run(fixture, ["uninstall"]);
   assert.match(readFileSync(join(fixture.home, ".claude/skills/vault/SKILL.md"), "utf8"), /SHARED_VAULT_BODY/);
   assert.match(readFileSync(join(fixture.home, ".agents/skills/shared-one/SKILL.md"), "utf8"), /SHARED_SKILL_BODY/);
@@ -175,7 +178,7 @@ test("interactive setup and its printed command produce the same native configur
   const printed = output.split("\n").find(line => line.startsWith("sk setup empty --agent "));
   assert.equal(printed?.trim(), "sk setup empty --agent claude@default,claude@work");
   run(replay, printed.trim().split(" ").slice(1));
-  for (const path of [".claude.json", ".claude-work/.claude.json", ".claude/settings.json", ".claude-work/settings.json", ".claude/commands/pdf/SKILL.md", ".claude-work/commands/pdf/SKILL.md"]) {
+  for (const path of [".claude.json", ".claude-work/.claude.json", ".claude/settings.json", ".claude-work/settings.json"]) {
     const normalize = fixture => {
       let text = readFileSync(join(fixture.home, path), "utf8");
       const marker = /^sk-menu-sha256: ([a-f0-9]{64})\n/m.exec(text);

@@ -6,6 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts", "sk.js");
@@ -46,6 +47,9 @@ function world() {
   return w;
 }
 
+// A command file as earlier versions of sync wrote it: a checksum of itself first.
+const signed = (body: string) => body.replace(/^---\n/, "---\nsk-menu-sha256: " + createHash("sha256").update(body).digest("hex") + "\n");
+
 const NAMES = ["cloud-deploy", "cloud-odd", "notes-plain", "pack-mode", "security-vault"];
 
 test("menu writes one <group>:<name> entry per library skill in each agent's own picker, and each is one the model is not shown", () => {
@@ -55,7 +59,7 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   assert.match(dry.stdout, /would bring codex security@sk's library menu up to date: 2 written, 0 removed, 1 skills/);
   assert.match(dry.stdout, /would bring codex cloud@sk's library menu up to date: 3 written, 0 removed, 2 skills/);
   assert.match(dry.stdout, /would add \[plugins\."security@sk"\] to .*config\.toml\n/);
-  assert.match(dry.stdout, /would update Claude library commands: 5 written, 0 removed/);
+  assert.match(dry.stdout, /Claude lists the library once .*\.claude\.json registers sk's MCP server: claude mcp add -s user sk -- sk mcp/);
   assert.match(dry.stdout, /would update OpenCode library commands: 5 written, 0 removed/);
   assert.equal(existsSync(join(w.home, ".codex")), false);
   assert.equal(existsSync(join(w.home, ".cursor")), false);
@@ -86,11 +90,8 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   assert.equal(existsSync(join(w.home, ".agents")), false);
   assert.equal(existsSync(join(w.home, ".claude", "skills")), false);
 
-  // Claude: commands/<group>/<name>/SKILL.md, listed as /<group>:<name>, never offered to the model.
-  assert.deepEqual(readdirSync(w.commands).sort(), ["cloud", "notes", "pack", "security"]);
-  const claude = readFileSync(join(w.commands, "security", "vault", "SKILL.md"), "utf8");
-  assert.match(claude, /^---\nsk-menu-sha256: [a-f0-9]{64}\nname: "vault"\ndescription: "Read secrets\. Use when asked\."\ndisable-model-invocation: true\nsk-library-id: "vault"\n---\n\nThis is "security:vault"/);
-  assert.ok(existsSync(join(w.commands, "pack", "mode", "SKILL.md")));
+  // Claude: no files at all. Its / menu is sk's MCP server (/sk:security:vault), and Cursor imports every file under commands.
+  assert.equal(existsSync(w.commands), false);
 
   // OpenCode: commands/<group>:<name>.md, a pointer to the skill with no text OpenCode would run or fill in.
   assert.deepEqual(readdirSync(w.opencode).sort(), ["cloud:deploy.md", "cloud:odd.md", "notes:plain.md", "pack:mode.md", "security:vault.md"]);
@@ -115,13 +116,11 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
 
 test("the lib menus of earlier versions go: the Codex plugin and its table, and the flat Claude commands", () => {
   const w = world();
-  // A /vault command an earlier sync wrote.
-  w.write({ menu: ["claude"] });
-  assert.equal(w.sk("sync").status, 0);
-  const flat = readFileSync(join(w.commands, "security", "vault", "SKILL.md"), "utf8");
-  rmSync(join(w.commands, "security"), { recursive: true });
-  mkdirSync(join(w.commands, "vault"));
-  writeFileSync(join(w.commands, "vault", "SKILL.md"), flat);
+  // Claude commands earlier syncs wrote: a flat /vault and a nested /security:vault.
+  for (const path of ["vault", join("security", "vault")]) {
+    mkdirSync(join(w.commands, path), { recursive: true });
+    writeFileSync(join(w.commands, path, "SKILL.md"), signed('---\nname: "vault"\ndisable-model-invocation: true\nsk-library-id: "vault"\n---\n\nold\n'));
+  }
   // What an earlier sync left: the lib plugin with its mark and table.
   const lib = join(w.codex, "lib", "local");
   mkdirSync(join(lib, "skills", "v", "vault", "agents"), { recursive: true });
@@ -144,8 +143,8 @@ test("the lib menus of earlier versions go: the Codex plugin and its table, and 
   assert.equal(existsSync(join(w.codex, "lib")), false);
   assert.doesNotMatch(readFileSync(config, "utf8"), /lib@sk/);
   assert.match(readFileSync(config, "utf8"), /\[plugins\."security@sk"\]/);
-  assert.equal(existsSync(join(w.commands, "vault")), false);
-  assert.ok(existsSync(join(w.commands, "security", "vault", "SKILL.md")));
+  // Both old Claude commands go, already from the hook run, and nothing takes their place.
+  assert.deepEqual(readdirSync(w.commands), []);
 });
 
 test("a changed, a new and a removed skill reach the menu on the next sync, and sync removes only its own entries", () => {
@@ -355,14 +354,12 @@ test("two skills that would share an entry: the first keeps it and the other is 
   // The category skill a/b goes by the same a:b.
   mkdirSync(join(w.lib, "a", "b"), { recursive: true });
   writeFileSync(join(w.lib, "a", "b", "SKILL.md"), "---\nname: b\ndescription: category\n---\n");
-  w.write({ menu: ["cursor", "claude", "opencode"] });
+  w.write({ menu: ["cursor", "opencode"] });
   const run = w.sk("sync");
   assert.equal(run.status, 0);
   assert.match(run.stdout, /a:b and b would share the menu entry a-b; a:b is left out of cursor's menu/);
-  assert.match(run.stdout, /Claude command \/a:b already represents another library skill; load a:b with \/sk use a:b/);
   assert.match(run.stdout, /OpenCode command \/a:b already represents another library skill; a:b has no OpenCode command/);
   assert.match(readFileSync(join(w.cursor, "a-b", "SKILL.md"), "utf8"), /description: "category"/);
-  assert.match(readFileSync(join(w.commands, "a", "b", "SKILL.md"), "utf8"), /description: "category"/);
   assert.match(readFileSync(join(w.opencode, "a:b.md"), "utf8"), /description: "category"/);
 });
 
@@ -388,81 +385,6 @@ test("a description the skill wrote as a quoted YAML string is read as the text 
   assert.match(w.sk("find", "quoted", "--runner", "none").stdout + "", /Use for "how", and it's C:\\x\./);
 });
 
-test("Claude library commands keep foreign files and edited commands, including on removal", () => {
-  const w = world();
-  const commands = w.commands;
-  mkdirSync(commands, { recursive: true });
-  // The user's own: a flat /vault, a dangling link, a subcommand inside a group, and a folder that is one command.
-  writeFileSync(join(commands, "vault.md"), "user command");
-  symlinkSync(join(w.root, "missing"), join(commands, "odd.md"));
-  mkdirSync(join(commands, "security"));
-  writeFileSync(join(commands, "security", "audit.md"), "My subcommand");
-  mkdirSync(join(commands, "cloud"));
-  writeFileSync(join(commands, "cloud", "SKILL.md"), "My cloud command");
-  mkdirSync(join(commands, "notes", "plain"), { recursive: true });
-  writeFileSync(join(commands, "notes", "plain", "SKILL.md"), "My own /notes:plain");
-  // Loose skills at the library's top: one with a built-in's name, one whose name groups a subcommand of the user's.
-  for (const name of ["debug", "top"]) {
-    mkdirSync(join(w.lib, name));
-    writeFileSync(join(w.lib, name, "SKILL.md"), "# " + name);
-  }
-  mkdirSync(join(commands, "top"));
-  writeFileSync(join(commands, "top", "custom.md"), "My top subcommand");
-  w.write({ menu: ["claude"] });
-  const run = w.sk("sync");
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /cloud\/SKILL\.md is a command of yours, and Claude lists nothing inside its folder; load deploy with \/sk use deploy/);
-  assert.match(run.stdout, /Kept existing Claude command \/notes:plain; load plain with \/sk use plain/);
-  // Beside the user's: /security:vault in their group folder, and nothing of theirs changed.
-  assert.ok(existsSync(join(commands, "security", "vault", "SKILL.md")));
-  assert.equal(readFileSync(join(commands, "security", "audit.md"), "utf8"), "My subcommand");
-  assert.equal(readFileSync(join(commands, "vault.md"), "utf8"), "user command");
-  assert.equal(lstatSync(join(commands, "odd.md")).isSymbolicLink(), true);
-  assert.equal(readFileSync(join(commands, "cloud", "SKILL.md"), "utf8"), "My cloud command");
-  assert.equal(readdirSync(join(commands, "cloud")).length, 1);
-  assert.equal(readFileSync(join(commands, "notes", "plain", "SKILL.md"), "utf8"), "My own /notes:plain");
-  // A built-in's name gets sk- in front; a name that groups the user's subcommands goes to the skills folder.
-  assert.ok(existsSync(join(commands, "sk-debug", "SKILL.md")));
-  const fallback = join(w.home, ".claude", "skills", "top", "SKILL.md");
-  assert.ok(existsSync(fallback));
-  assert.ok(!existsSync(join(commands, "top", "SKILL.md")));
-
-  // A pick of /pack:mode is the library skill behind it.
-  const event = {
-    hook_event_name: "UserPromptExpansion", command_name: "pack:mode",
-    command_source: "userSettings", expansion_type: "slash_command",
-    session_id: "alias-test", cwd: w.root,
-  };
-  const hooked = spawnSync(process.execPath, [SK, "hook", "claude"], {
-    input: JSON.stringify(event), encoding: "utf8",
-    env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib },
-  });
-  assert.equal(hooked.status, 0);
-  const usage = readFileSync(join(w.home, ".local/state/sk/usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));
-
-  // A command an earlier sync wrote elsewhere goes; the one it should be comes back.
-  const own = join(commands, "security", "vault", "SKILL.md");
-  const legacy = join(commands, "vault-old.md");
-  writeFileSync(legacy, readFileSync(own));
-  rmSync(own);
-  assert.equal(w.sk("sync").status, 0);
-  assert.ok(!existsSync(legacy));
-  assert.ok(existsSync(own));
-  // Edited by the user, it is theirs: taking the menu away leaves it and everything else of theirs.
-  const edited = readFileSync(own, "utf8") + "A personal edit.\n";
-  writeFileSync(own, edited);
-  w.write({});
-  assert.equal(w.sk("sync").status, 0);
-  assert.equal(readFileSync(own, "utf8"), edited);
-  assert.equal(existsSync(join(commands, "pack")), false);
-  assert.equal(existsSync(join(commands, "sk-debug")), false);
-  assert.equal(existsSync(fallback), false);
-  assert.equal(readFileSync(join(commands, "vault.md"), "utf8"), "user command");
-  assert.equal(readFileSync(join(commands, "security", "audit.md"), "utf8"), "My subcommand");
-  assert.equal(readFileSync(join(commands, "top", "custom.md"), "utf8"), "My top subcommand");
-});
-
 test("OpenCode library commands leave the user's commands alone and skip a folder OpenCode would read as syntax", () => {
   const w = world();
   mkdirSync(w.opencode, { recursive: true });
@@ -480,27 +402,6 @@ test("OpenCode library commands leave the user's commands alone and skip a folde
   w.write({});
   assert.equal(w.sk("sync").status, 0);
   assert.deepEqual(readdirSync(w.opencode).sort(), ["review.md", "security:vault.md"]);
-});
-
-test("a Claude commands folder that is a link to another profile's is read and written through the link", () => {
-  const w = world();
-  const shared = join(w.root, "shared-commands");
-  mkdirSync(shared);
-  mkdirSync(join(w.home, ".claude"), { recursive: true });
-  symlinkSync(shared, w.commands);
-  writeFileSync(join(shared, "mine.md"), "my command");
-  w.write({ menu: ["claude"] });
-  assert.equal(w.sk("sync").status, 0);
-  assert.ok(existsSync(join(shared, "security", "vault", "SKILL.md")));
-  // A command an earlier sync wrote at the top of the shared folder is found and removed.
-  const old = join(shared, "vault", "SKILL.md");
-  mkdirSync(dirname(old));
-  writeFileSync(old, readFileSync(join(shared, "security", "vault", "SKILL.md")));
-  const run = w.sk("sync");
-  assert.match(run.stdout, /did update Claude library commands: 0 written, 1 removed/);
-  assert.equal(existsSync(join(shared, "vault")), false);
-  assert.equal(readFileSync(join(shared, "mine.md"), "utf8"), "my command");
-  assert.equal(lstatSync(w.commands).isSymbolicLink(), true);
 });
 
 test("Codex: every group's table comes out of config.toml when the menu goes, and a renamed group's table with it", () => {
@@ -525,26 +426,6 @@ test("Codex: every group's table comes out of config.toml when the menu goes, an
   assert.equal(readFileSync(config, "utf8"), 'model = "x"\n\n# Library skills in the $ picker, written by `sk sync` ("menu" in sk\'s manifest).\n[plugins."notes@sk"]\nenabled = true\n# my note\nextra = 1\n');
 });
 
-test("Claude: nothing is written through a group folder that is a link, or beside the user's subcommands", () => {
-  const w = world();
-  const elsewhere = join(w.root, "elsewhere");
-  mkdirSync(elsewhere);
-  mkdirSync(w.commands, { recursive: true });
-  symlinkSync(elsewhere, join(w.commands, "security"));
-  mkdirSync(join(w.commands, "cloud", "deploy"), { recursive: true });
-  writeFileSync(join(w.commands, "cloud", "deploy", "rotate.md"), "my subcommand");
-  w.write({ menu: ["claude"] });
-  const run = w.sk("sync");
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /commands\/security is a link of yours, so sync writes nothing through it/);
-  assert.match(run.stdout, /Kept existing Claude command \/cloud:deploy; load deploy with \/sk use deploy/);
-  assert.deepEqual(readdirSync(elsewhere), []);
-  assert.deepEqual(readdirSync(join(w.commands, "cloud", "deploy")), ["rotate.md"]);
-  assert.ok(existsSync(join(w.commands, "cloud", "odd", "SKILL.md")));
-  // A second run is as quiet as the first left it.
-  assert.doesNotMatch(w.sk("sync").stdout, /written/);
-});
-
 test("a lib MCP server an older sk registered is named, and left for the user to remove", () => {
   const w = world();
   writeFileSync(join(w.home, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://127.0.0.1:7339/mcp" } } }));
@@ -564,42 +445,34 @@ test("a lib MCP server an older sk registered is named, and left for the user to
   assert.match(w.sk("sync").stdout, /config\.toml registers sk's MCP server as lib/);
 });
 
-test("Claude: a library skill already in Claude's skills folder gets no second command, and a linked group is named as a link", () => {
-  const w = world();
-  mkdirSync(join(w.home, ".claude", "skills"), { recursive: true });
-  symlinkSync(join(w.lib, "security", "vault"), join(w.home, ".claude", "skills", "vault"));
-  mkdirSync(w.commands, { recursive: true });
-  mkdirSync(join(w.root, "elsewhere"));
-  symlinkSync(join(w.root, "elsewhere"), join(w.commands, "cloud"));
-  w.write({ menu: ["claude"] });
-  const run = w.sk("sync");
-  assert.match(run.stdout, /Claude already has the skill \/vault in .*skills, so it gets no \/security:vault/);
-  // A skill of the user's that only shares the name is no reason to leave the library's out.
-  mkdirSync(join(w.home, ".claude", "skills", "plain"));
-  writeFileSync(join(w.home, ".claude", "skills", "plain", "SKILL.md"), "mine");
-  assert.match(run.stdout, /commands\/cloud is a link of yours, so sync writes nothing through it/);
-  assert.equal(existsSync(join(w.commands, "security")), false);
-  assert.equal(w.sk("sync").status, 0);
-  assert.ok(existsSync(join(w.commands, "notes", "plain", "SKILL.md")));
+test("the lib line, and the sk server Claude's menu needs, are named for each Claude profile", () => {
   // Another profile's config dir gets the command with that dir in front; a server that is not sk's is not named.
   const other = world();
   const dir = join(other.home, "work-profile");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "stdio", command: "node", args: ["/x/sk.mjs", "mcp"] } } }));
   writeFileSync(join(other.home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, menu: true, agents: { claude: { work: dir } } }));
-  assert.match(other.sk("sync").stdout, new RegExp(`with CLAUDE_CONFIG_DIR=${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} claude mcp remove lib -s user`));
+  const first = other.sk("sync").stdout;
+  const quoted = dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(first, new RegExp(`with CLAUDE_CONFIG_DIR=${quoted} claude mcp remove lib -s user`));
+  assert.match(first, new RegExp(`registers sk's MCP server: CLAUDE_CONFIG_DIR=${quoted} claude mcp add -s user sk -- sk mcp`));
+  // An sk server that is not sk's is named; sk's is enough.
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { sk: { command: "other-tool" } } }));
+  assert.match(other.sk("sync").stdout, /has an MCP server named sk that is not sk's/);
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { sk: { command: "sk", args: ["mcp"] } } }));
+  assert.doesNotMatch(other.sk("sync").stdout, /MCP server/);
   // sk's global bin, and the service on another port, are sk's too.
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { command: "sk", args: ["mcp"] } } }));
-  assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
+  assert.match(other.sk("sync").stdout, /registers sk's MCP server as lib/);
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://localhost:7400/mcp/text" } } }));
-  assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
+  assert.match(other.sk("sync").stdout, /registers sk's MCP server as lib/);
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { command: "node", args: ["C:\\Users\\x\\sk\\scripts\\sk.js", "mcp"] } } }));
-  assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
+  assert.match(other.sk("sync").stdout, /registers sk's MCP server as lib/);
   // Someone else's local server at /mcp is not sk's.
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://localhost:3000/mcp" } } }));
-  assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server/);
+  assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server as lib/);
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "stdio", command: "my-lib-server" } } }));
-  assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server/);
+  assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server as lib/);
 });
 
 test("OpenCode brings the library's commands up to date as it starts and as each session begins, through sk's plugin", () => {
@@ -648,3 +521,39 @@ test("a skill the manifest names and the library lost does not freeze the menus"
   assert.ok(existsSync(join(w.opencode, "cloud:fresh.md")));
   assert.equal(existsSync(join(w.opencode, "security:vault.md")), false);
 });
+test("Claude: sync writes no command files, removes the ones earlier versions wrote, and keeps the user's and edited ones", () => {
+  const w = world();
+  const commands = w.commands;
+  mkdirSync(join(commands, "security"), { recursive: true });
+  writeFileSync(join(commands, "vault.md"), "user command");
+  writeFileSync(join(commands, "security", "audit.md"), "My subcommand");
+  // Written by earlier versions: flat, nested, and one in Claude's skills folder.
+  const old = (path: string, text = "old") => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, signed(`---\nname: "x"\ndisable-model-invocation: true\nsk-library-id: "x"\n---\n\n${text}\n`));
+  };
+  old(join(commands, "deploy", "SKILL.md"));
+  old(join(commands, "security", "vault", "SKILL.md"));
+  old(join(w.home, ".claude", "skills", "top", "SKILL.md"));
+  // Edited since: the user's now.
+  old(join(commands, "pack", "mode", "SKILL.md"));
+  writeFileSync(join(commands, "pack", "mode", "SKILL.md"), readFileSync(join(commands, "pack", "mode", "SKILL.md"), "utf8") + "A personal edit.\n");
+  w.write({ menu: ["claude"] });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /did remove 3 Claude command files earlier versions of sync wrote; Claude lists the library from sk's MCP server/);
+  assert.deepEqual(readdirSync(commands).sort(), ["pack", "security", "vault.md"]);
+  assert.deepEqual(readdirSync(join(commands, "security")), ["audit.md"]);
+  assert.match(readFileSync(join(commands, "pack", "mode", "SKILL.md"), "utf8"), /A personal edit/);
+  assert.equal(existsSync(join(w.home, ".claude", "skills", "top")), false);
+  // A second run has nothing to do.
+  assert.doesNotMatch(w.sk("sync").stdout, /did remove/);
+
+  // A pick from sk's server is the library skill behind it.
+  const event = { hook_event_name: "UserPromptExpansion", command_name: "mcp__sk__pack:mode", expansion_type: "mcp_prompt", session_id: "mcp-test", cwd: w.root };
+  const hooked = spawnSync(process.execPath, [SK, "hook", "claude"], { input: JSON.stringify(event), encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
+  assert.equal(hooked.status, 0);
+  const usage = readFileSync(join(w.home, ".local/state/sk/usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));
+});
+

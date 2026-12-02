@@ -95,7 +95,7 @@ export function configFiles(target) {
   };
 }
 
-// What setup registered as the lib server before the menus came from files.
+// sk's MCP server as setup registers it: Claude Code's / menu for the library.
 export function mcpRegistration(agent) {
   const env = { SK_MANIFEST: manifestPath(), SKILLS_HOME: library };
   return agent === "claude"
@@ -143,9 +143,11 @@ function prepareFiles(targets, manifest, desired) {
     .filter(([key, value]) => !same(manifest[key], value))
     .map(([key, value]) => ({ path: [key], value })));
   for (const target of targets) {
-    // Each agent lists the library from the files sync writes ("menu"), so
-    // setup registers no MCP server for it.
-    const { agent, dir } = target, owner = profileKey(target);
+    // Claude Code lists the library from sk's MCP server, registered as sk
+    // (/sk:security:vault). The other agents list it from the files sync
+    // writes ("menu"), so they get no server.
+    const { agent, dir } = target, owner = profileKey(target), configs = configFiles(target);
+    if (agent === "claude") json(configs.claude, [{ path: ["mcpServers", "sk"], value: mcpRegistration("claude") }], [owner]);
     if (agent !== "codex") continue;
     const file = physical(join(dir, "AGENTS.md")), before = read(file);
     const existing = files.find((item) => item.file === file);

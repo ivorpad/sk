@@ -40,7 +40,7 @@ import { claudeCommands, openCodeCommands } from "./menu-commands.ts";
 import { entry, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { agentHomes, agentTargets, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
-export { claudeCommandId, claudeCommandName, claudeLabel, hasClaudeSubcommands, openCodeCommandId } from "./menu-commands.ts";
+export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeCommandId } from "./menu-commands.ts";
 export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
 
 type MenuManifest = { menu?: unknown; agents?: AgentSelection };
@@ -346,8 +346,13 @@ function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unatte
   if (agent === "claude") {
     const own = real(homes.claude) === real(join(homedir(), ".claude"));
     const file = join(own ? homedir() : homes.claude, ".claude.json");
-    const command = (own ? "" : `CLAUDE_CONFIG_DIR=${homes.claude} `) + "claude mcp remove lib -s user";
-    return ours(json(file)?.mcpServers?.lib) ? [`${file} registers sk's MCP server as lib, ${how} with ${command}`] : [];
+    const prefix = own ? "" : `CLAUDE_CONFIG_DIR=${homes.claude} `;
+    const servers = json(file)?.mcpServers ?? {};
+    const said = ours(servers.lib) ? [`${file} registers sk's MCP server as lib, ${how} with ${prefix}claude mcp remove lib -s user`] : [];
+    // Claude's / menu is sk's MCP server, registered as sk (setup does it).
+    if (!servers.sk) said.push(`Claude lists the library once ${file} registers sk's MCP server: ${prefix}claude mcp add -s user sk -- sk mcp`);
+    else if (!ours(servers.sk)) said.push(`${file} has an MCP server named sk that is not sk's, so Claude's / menu has no library`);
+    return said;
   }
   if (agent === "opencode") {
     const file = ["opencode.jsonc", "opencode.json"].map((n) => join(homes.opencode, n)).find(existsSync);
@@ -373,7 +378,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     const homes = agentHomes(profile);
     const on = agents.includes(agent);
     const extra = on ? libServer(agent, homes, options) : [];
-    if (agent === "claude") return [...claudeCommands(homes.claude, skills, on, options), ...extra];
+    if (agent === "claude") return [...claudeCommands(homes.claude, options), ...extra];
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     return on ? build(agent, cursorMenu(homes), skills, options) : clear(agent, cursorMenu(homes), options);

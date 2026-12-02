@@ -4,14 +4,14 @@ import { createServer } from "node:http";
 import { version } from "./distribution.ts";
 import { join } from "node:path";
 import { folders } from "./library.ts";
+import { menuLabel } from "./menu-files.ts";
 import { catalog, libraries } from "./sources.mjs";
 
 // A minimal MCP server (JSON-RPC 2.0) that lists each library skill as a prompt
-// named after its folder. Claude Code shows prompts in its / menu as
-// /<server>:<name> (MCP) and matches what you type anywhere in that name, so
-// /vau finds /lib:vault with no prefix to type.
-// Name the server something without "sk" in it: every entry carries the server
-// name, so typing /sk would list the whole library under the real /sk.
+// named <group>:<name>, the name it has in every agent's menu. Claude Code
+// shows prompts in its / menu as /<server>:<name> (MCP) and matches what you
+// type anywhere in that name, so /vau finds /sk:security:vault. Setup
+// registers it in Claude Code as sk, so typing /sk also lists the library.
 // --resources also lists each skill as an @ resource. Claude Code ranks files
 // above resources, so the query has to start with the server name (@lib:vau),
 // and it adds two resource tools to every session while the server is connected.
@@ -39,7 +39,8 @@ import { catalog, libraries } from "./sources.mjs";
 export function mcp(flags) {
   const brief = (s) => (s.description.length > 200 ? `${s.description.slice(0, 199)}…` : s.description);
   const listed = () => catalog();
-  const find = (id) => listed().find((s) => s.id === id);
+  // A prompt is the skill's menu name; a client holding an older list may still ask by id.
+  const find = (name) => listed().find((s) => menuLabel(s) === name) ?? listed().find((s) => s.id === name);
 
   // The skill as the message a pick puts in front of the model.
   const handedOver = (s) => {
@@ -73,7 +74,7 @@ export function mcp(flags) {
       "tools/list": () => ({ tools: [] }),
       "prompts/list": () => ({
         prompts: listed().map((s) => ({
-          name: s.id,
+          name: menuLabel(s),
           title: s.title || s.name,
           description: brief(s) || `Library skill ${s.path}`,
         })),
