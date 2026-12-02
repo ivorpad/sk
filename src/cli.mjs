@@ -388,6 +388,7 @@ function unlink(given) {
   // The name link printed, or the skill's own name in this session.
   const name = isOurs(join(claudeSkills, given)) ? given : folderName(given);
   const path = join(claudeSkills, name);
+  if (!existsSync(path)) return console.log(`Nothing linked as ${name}; nothing to unlink`), 0;
   if (!isOurs(path)) fail(`${path} was not made by sk link; leaving it alone`);
   rmSync(join(path, "SKILL.md"), { force: true });
   const rest = readdirSync(path).filter((n) => n !== MARK);

@@ -24078,6 +24078,7 @@ function unlink(given) {
   if (!given) fail3("unlink needs a skill name");
   const name = isOurs(join39(claudeSkills, given)) ? given : folderName(given);
   const path = join39(claudeSkills, name);
+  if (!existsSync38(path)) return console.log(`Nothing linked as ${name}; nothing to unlink`), 0;
   if (!isOurs(path)) fail3(`${path} was not made by sk link; leaving it alone`);
   rmSync24(join39(path, "SKILL.md"), { force: true });
   const rest2 = readdirSync17(path).filter((n3) => n3 !== MARK3);
