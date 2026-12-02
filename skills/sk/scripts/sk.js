@@ -17124,13 +17124,15 @@ function claudeCommands(home2, skills2, enabled, { dry, unattended }) {
       notes.push(`Claude already has the skill /${short} in ${skillsRoot}, so it gets no /${label}`);
       continue;
     }
-    if (commands.occupied.has(key2) || !group && personal.occupied.has(key2) || group && hasClaudeSubcommands(join21(root, group, name))) {
+    const groupDir = group ? join21(root, commands.names.get(group.toLowerCase()) ?? group) : "";
+    const entryDir = group ? join21(groupDir, commands.names.get(key2)?.split("/").pop() ?? name) : "";
+    if (commands.occupied.has(key2) || !group && personal.occupied.has(key2) || group && hasClaudeSubcommands(entryDir)) {
       notes.push(`Kept existing Claude command /${label}; load ${s.id} with /sk use ${s.id}`);
       continue;
     }
     used.add(key2);
     const nests = !group && (groups2.has(key2) || hasClaudeSubcommands(join21(root, commands.names.get(key2) ?? name)));
-    const file2 = group ? join21(root, commands.names.get(group.toLowerCase()) ?? group, commands.names.get(key2) ?? name, "SKILL.md") : join21(nests ? skillsRoot : root, (nests ? personal : commands).names.get(key2) ?? name, "SKILL.md");
+    const file2 = group ? join21(entryDir, "SKILL.md") : join21(nests ? skillsRoot : root, (nests ? personal : commands).names.get(key2) ?? name, "SKILL.md");
     keep.add(file2);
     const text2 = signed(entry(s, { name, "disable-model-invocation": "true", "sk-library-id": quote(s.id) }));
     if (owned3.get(file2) === text2) continue;
@@ -17443,7 +17445,7 @@ function libServer(agent, homes, { unattended }) {
   };
   const ours = (server) => {
     const flat = (typeof server === "string" ? server : JSON.stringify(server ?? "")).replace(/\\?["'\[\],:{}=]/g, " ").replace(/\s+/g, " ");
-    return /(^|[\s/])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost)[\s:]+\d+\/mcp\b/.test(flat);
+    return /(^|[\s/\\])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost) 7339\/mcp\b|(127\.0\.0\.1|localhost) \d+\/mcp\/(text|resources)\b/.test(flat);
   };
   const how = "which lists every library skill a second time as /lib:<name>; remove it";
   if (agent === "claude") {
@@ -23103,6 +23105,18 @@ function prepareFiles(targets, manifest, desired) {
   }
   return files4;
 }
+function reapplied(file2) {
+  let text2 = file2.after;
+  if (text2 === null || text2 === void 0) return text2;
+  for (const patch of file2.patches ?? []) {
+    if (patch.path.at(-1) !== "lib") continue;
+    text2 = edit2(text2, patch.path, void 0);
+    const parent = patch.path.slice(0, -1);
+    const left = parent.length ? get(object3(text2, file2.file), parent) : void 0;
+    if (left && typeof left === "object" && !Object.keys(left).length && get(object3(file2.before, file2.file), parent) === void 0) text2 = edit2(text2, parent, void 0);
+  }
+  return text2;
+}
 function changeSetupFiles(files4, change) {
   for (const f of files4) {
     if (f.file === physical4(manifestPath())) withManifestLock(f.file, () => change(f));
@@ -23449,12 +23463,6 @@ async function setupWork(command3, args2, onInstalled) {
   }
   try {
     if (command3 === "uninstall") return await uninstall(r2, o);
-    for (const file2 of r2.files ?? []) {
-      const lib = (file2.patches ?? []).filter((patch) => patch.path.at(-1) === "lib");
-      if (!lib.length) continue;
-      for (const patch of lib) file2.after = edit2(file2.after, patch.path, void 0);
-      file2.patches = file2.patches.filter((patch) => patch.path.at(-1) !== "lib");
-    }
     save(r2);
     if (command3 === "update" && r2.skillDir !== skillDir) {
       for (const link2 of r2.links) if (entry3(link2.path)?.isSymbolicLink() && readlinkSync6(link2.path) === r2.skillDir) rmSync23(link2.path);
@@ -23464,7 +23472,10 @@ async function setupWork(command3, args2, onInstalled) {
     for (const target2 of r2.targets) mkdirSync27(target2.dir, { recursive: true });
     for (const move of r2.moves) moveSkill(move);
     changeSetupFiles(r2.files, (file2) => {
-      if (read8(file2.file) === file2.before) put3(file2.file, file2.after);
+      if (read8(file2.file) !== file2.before) return;
+      if (!(file2.patches ?? []).some((patch) => patch.path.at(-1) === "lib")) return put3(file2.file, file2.after);
+      const text2 = reapplied(file2);
+      if (!same3(object3(text2, file2.file), object3(file2.before, file2.file))) put3(file2.file, text2);
     });
     for (const link2 of r2.links) if (!entry3(link2.path)) {
       mkdirSync27(dirname25(link2.path), { recursive: true });

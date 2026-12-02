@@ -591,8 +591,13 @@ test("Claude: a library skill already in Claude's skills folder gets no second c
   // sk's global bin, and the service on another port, are sk's too.
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { command: "sk", args: ["mcp"] } } }));
   assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
-  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://localhost:7400/mcp" } } }));
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://localhost:7400/mcp/text" } } }));
   assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { command: "node", args: ["C:\\Users\\x\\sk\\scripts\\sk.js", "mcp"] } } }));
+  assert.match(other.sk("sync").stdout, /registers sk's MCP server/);
+  // Someone else's local server at /mcp is not sk's.
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "http", url: "http://localhost:3000/mcp" } } }));
+  assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server/);
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "stdio", command: "my-lib-server" } } }));
   assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server/);
 });

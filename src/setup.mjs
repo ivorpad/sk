@@ -159,6 +159,24 @@ function prepareFiles(targets, manifest, desired) {
   return files;
 }
 
+// What a rerun of setup writes into a config it changed before: the recorded
+// "after", minus a lib MCP server an older setup registered (and a parent
+// object setup made only for it). Setup registers none now, and the user may
+// have removed it as sync asks. The receipt keeps the patch, so uninstall
+// still takes out a lib server that is there.
+function reapplied(file) {
+  let text = file.after;
+  if (text === null || text === undefined) return text;
+  for (const patch of file.patches ?? []) {
+    if (patch.path.at(-1) !== "lib") continue;
+    text = edit(text, patch.path, undefined);
+    const parent = patch.path.slice(0, -1);
+    const left = parent.length ? get(object(text, file.file), parent) : undefined;
+    if (left && typeof left === "object" && !Object.keys(left).length && get(object(file.before, file.file), parent) === undefined) text = edit(text, parent, undefined);
+  }
+  return text;
+}
+
 function changeSetupFiles(files, change) {
   for (const f of files) {
     if (f.file === physical(manifestPath())) withManifestLock(f.file, () => change(f));
@@ -491,15 +509,6 @@ async function setupWork(command, args, onInstalled) {
   }
   try {
     if (command === "uninstall") return await uninstall(r, o);
-    // A receipt from before the menus came from files records the lib MCP
-    // server in a config's "after". Setup registers none now, and the user
-    // may have removed it as sync asks, so it is never written back.
-    for (const file of r.files ?? []) {
-      const lib = (file.patches ?? []).filter((patch) => patch.path.at(-1) === "lib");
-      if (!lib.length) continue;
-      for (const patch of lib) file.after = edit(file.after, patch.path, undefined);
-      file.patches = file.patches.filter((patch) => patch.path.at(-1) !== "lib");
-    }
     save(r);
     if (command === "update" && r.skillDir !== skillDir) {
       // A lib MCP server an older setup registered is left as it is: setup
@@ -510,7 +519,12 @@ async function setupWork(command, args, onInstalled) {
     }
     for (const target of r.targets) mkdirSync(target.dir, { recursive: true });
     for (const move of r.moves) moveSkill(move);
-    changeSetupFiles(r.files, (file) => { if (read(file.file) === file.before) put(file.file, file.after); });
+    changeSetupFiles(r.files, (file) => {
+      if (read(file.file) !== file.before) return;
+      if (!(file.patches ?? []).some((patch) => patch.path.at(-1) === "lib")) return put(file.file, file.after);
+      const text = reapplied(file);
+      if (!same(object(text, file.file), object(file.before, file.file))) put(file.file, text);
+    });
     for (const link of r.links) if (!entry(link.path)) {
       mkdirSync(dirname(link.path), { recursive: true });
       symlinkSync(skillDir, link.path, process.platform === "win32" ? "junction" : "dir");

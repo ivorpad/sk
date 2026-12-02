@@ -339,7 +339,8 @@ function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unatte
   // Only a server that is sk's: one running sk's mcp command, or sk's local service.
   const ours = (server: unknown) => {
     const flat = (typeof server === "string" ? server : JSON.stringify(server ?? "")).replace(/\\?["'\[\],:{}=]/g, " ").replace(/\s+/g, " ");
-    return /(^|[\s/])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost)[\s:]+\d+\/mcp\b/.test(flat);
+    // sk's command, or sk's local service: port 7339, or its /mcp/text and /mcp/resources on any port.
+    return /(^|[\s/\\])sk(\.m?js)? (args )?mcp\b/.test(flat) || /(127\.0\.0\.1|localhost) 7339\/mcp\b|(127\.0\.0\.1|localhost) \d+\/mcp\/(text|resources)\b/.test(flat);
   };
   const how = "which lists every library skill a second time as /lib:<name>; remove it";
   if (agent === "claude") {

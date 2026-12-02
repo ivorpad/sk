@@ -145,7 +145,10 @@ export function claudeCommands(home: string, skills: MenuSkill[], enabled: boole
       continue;
     }
     // Subcommands of the user's in the folder this command would take: a SKILL.md there hides them.
-    if (commands.occupied.has(key) || (!group && personal.occupied.has(key)) || (group && hasClaudeSubcommands(join(root, group, name)))) {
+    // The folder as it is on disk, whatever its case, for the check and the write alike.
+    const groupDir = group ? join(root, commands.names.get(group.toLowerCase()) ?? group) : "";
+    const entryDir = group ? join(groupDir, commands.names.get(key)?.split("/").pop() ?? name) : "";
+    if (commands.occupied.has(key) || (!group && personal.occupied.has(key)) || (group && hasClaudeSubcommands(entryDir))) {
       notes.push(`Kept existing Claude command /${label}; load ${s.id} with /sk use ${s.id}`);
       continue;
     }
@@ -154,7 +157,7 @@ export function claudeCommands(home: string, skills: MenuSkill[], enabled: boole
     // them in Claude: such a loose skill goes in Claude's skills folder instead.
     const nests = !group && (groups.has(key) || hasClaudeSubcommands(join(root, commands.names.get(key) ?? name)));
     const file = group
-      ? join(root, commands.names.get(group.toLowerCase()) ?? group, commands.names.get(key) ?? name, "SKILL.md")
+      ? join(entryDir, "SKILL.md")
       : join(nests ? skillsRoot : root, (nests ? personal : commands).names.get(key) ?? name, "SKILL.md");
     keep.add(file);
     const text = signed(entry(s, { name, "disable-model-invocation": "true", "sk-library-id": quote(s.id) }));
