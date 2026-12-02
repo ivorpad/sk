@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buried, skillsIn } from "../src/library.ts";
+import { skillsIn } from "../src/library.ts";
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "sk", "scripts");
 
@@ -25,7 +25,7 @@ test("a plugin bundle in a category is walked, and its skills go by their prefix
   const root = library({
     "vault/SKILL.md": skill("vault"),
     "git/commit/SKILL.md": skill("commit"),
-    // Not skills: a category's loose folder, and a SKILL.md deeper inside a skill.
+    // A skill at any depth is one; a SKILL.md inside another skill's folder is not.
     "git/commit/examples/demo/SKILL.md": skill("demo"),
     "git/notes/deeper/hidden/SKILL.md": skill("hidden"),
     "engineering/pack/.claude-plugin/plugin.json": "{}",
@@ -39,7 +39,7 @@ test("a plugin bundle in a category is walked, and its skills go by their prefix
   const found = skillsIn(root);
   assert.deepEqual(
     found.map((s) => `${s.name} @ ${s.path}`).sort(),
-    ["commit @ git/commit", "other:mode @ engineering/other/skills/mode", "pack:mode @ engineering/pack/skills/mode", "plain @ engineering/pack/skills/group/plain", "vault @ vault"],
+    ["commit @ git/commit", "hidden @ git/notes/deeper/hidden", "other:mode @ engineering/other/skills/mode", "pack:mode @ engineering/pack/skills/mode", "plain @ engineering/pack/skills/group/plain", "vault @ vault"],
   );
   assert.equal(found.find((s) => s.name === "pack:mode")?.category, "engineering");
 });
@@ -56,7 +56,7 @@ test("a command that takes a skill name finds a bundle skill by its prefixed nam
   assert.equal(sk("lint", "mode").status, 2);
 });
 
-test("a Codex-only bundle is a bundle, and skills sk cannot reach are named, not loaded", () => {
+test("a Codex-only bundle is a bundle, and a skill at any depth is a skill, but nothing inside a skill is", () => {
   const lib = mkdtempSync(join(tmpdir(), "sk-buried-"));
   const skill = (dir: string, name: string) => {
     mkdirSync(join(lib, dir), { recursive: true });
@@ -68,7 +68,6 @@ test("a Codex-only bundle is a bundle, and skills sk cannot reach are named, not
   skill("deep/a/b/three", "three");
   skill("cat/real", "real");
   skill("cat/real/examples/inner", "inner");
-  assert.deepEqual(skillsIn(lib).map((s) => [s.name, s.bundle ?? ""]).sort(), [["cx", "cpack"], ["real", ""]]);
-  assert.deepEqual(buried(lib), [join("deep", "a", "b", "three")]);
+  assert.deepEqual(skillsIn(lib).map((s) => [s.name, s.category, s.bundle ?? ""]).sort(), [["cx", "", "cpack"], ["real", "cat", ""], ["three", "deep", ""]]);
   rmSync(lib, { recursive: true });
 });

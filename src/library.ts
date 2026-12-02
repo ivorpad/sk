@@ -3,7 +3,7 @@
 // or inside a plugin bundle that sits in a category.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 
 export const library = process.env.SKILLS_HOME || join(homedir(), ".skills");
 
@@ -57,10 +57,11 @@ export function localSkills() {
 }
 
 // The same for any library folder, such as the checkout `sync` keeps of a git source.
-// A category may also hold a plugin bundle (a folder with .claude-plugin/plugin.json or
-// .cursor-plugin/plugin.json): its skills sit deeper, in the bundle's own layout, and are
-// found by walking it. Ordinary categories keep the one-level scan, so examples and
-// reference material inside a skill never show up as skills. A skill whose frontmatter
+// The library is the user's own, so every SKILL.md in it is a skill, at any
+// depth. A folder holding a SKILL.md is one skill and is not searched further:
+// what it carries (examples, templates) is the skill's own. The category is the
+// top folder; a plugin bundle (PLUGIN_MANIFESTS) met on the way names the group
+// of the skills under it instead. A skill whose frontmatter
 // name carries a prefix (pstack:poteto-mode) goes by that name, since the folder name
 // alone would clash across bundles.
 export function skillsIn(library: string): LibrarySkill[] {
@@ -75,7 +76,8 @@ export function skillsIn(library: string): LibrarySkill[] {
       found.push({ name: basename(dir), category, dir, path, bundle });
       return;
     }
-    for (const sub of folders(dir)) walk(join(dir, sub), `${path}/${sub}`, category, bundle);
+    const inner = bundle || bundleAt(dir, basename(dir)) || "";
+    for (const sub of folders(dir)) walk(join(dir, sub), `${path}/${sub}`, category, inner);
   };
   const rootBundle = bundleAt(library, basename(library));
   for (const top of folders(library)) {
@@ -90,11 +92,7 @@ export function skillsIn(library: string): LibrarySkill[] {
       walk(dir, top, "", topBundle);
       continue;
     }
-    for (const sub of folders(dir)) {
-      const inner = join(dir, sub);
-      if (existsSync(join(inner, "SKILL.md"))) found.push({ name: sub, category: top, dir: inner, path: `${top}/${sub}` });
-      else { const bundle = bundleAt(inner,sub); if (bundle) walk(inner,`${top}/${sub}`,top,bundle); }
-    }
+    for (const sub of folders(dir)) walk(join(dir, sub), `${top}/${sub}`, top, "");
   }
   return found.map((s) => {
     const file = join(s.dir, "SKILL.md");
@@ -105,34 +103,6 @@ export function skillsIn(library: string): LibrarySkill[] {
 
 // The files that make a folder a plugin bundle, for every agent sk knows.
 export const PLUGIN_MANIFESTS = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json"];
-
-// SKILL.md files the walk above does not reach: deeper than <category>/<name>
-// and outside a bundle. Reported, not loaded, so a deeper layout is not
-// silently empty. Folders that are skills are not searched, so a skill's own
-// examples stay out.
-export function buried(library: string): string[] {
-  if (!existsSync(library)) return [];
-  const reached = new Set(skillsIn(library).map((s) => realpathSync(s.dir)));
-  const out: string[] = [];
-  const look = (dir: string, depth: number) => {
-    if (depth > 6 || out.length >= 50) return;
-    for (const sub of folders(dir)) {
-      const inner = join(dir, sub);
-      if (reached.has(realpathSync(inner))) continue;
-      if (existsSync(join(inner, "SKILL.md"))) out.push(relative(library, inner));
-      else look(inner, depth + 1);
-    }
-  };
-  look(library, 1);
-  return out;
-}
-
-// The line sync, lint --all and index print when buried() finds any.
-export function buriedNote(root: string): string | undefined {
-  const deep = buried(root);
-  if (!deep.length) return;
-  return `${deep.length}${deep.length === 50 ? "+" : ""} SKILL.md file(s) in ${root} sit deeper than <category>/<skill> outside a plugin bundle, so sk does not see them: ${deep.slice(0, 3).join(", ")}${deep.length > 3 ? ", ..." : ""}. Move each up to ${root}/<category>/<skill>, or make the folder above them a plugin bundle (.claude-plugin/plugin.json)`;
-}
 
 function bundleAt(dir: string, fallback: string): string | undefined {
   for (const marker of PLUGIN_MANIFESTS) {

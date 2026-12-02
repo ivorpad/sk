@@ -12677,7 +12677,7 @@ var init_task_requirements = __esm({
 // src/library.ts
 import { existsSync as existsSync9, readdirSync as readdirSync5, readFileSync as readFileSync11, realpathSync as realpathSync9, statSync as statSync11 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
-import { basename as basename7, join as join14, relative as relative3 } from "node:path";
+import { basename as basename7, join as join14 } from "node:path";
 function field(file2, key2) {
   const text2 = readFileSync11(file2, "utf8");
   const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text2)?.[1] ?? "";
@@ -12724,7 +12724,8 @@ function skillsIn(library2) {
       found.push({ name: basename7(dir), category, dir, path, bundle });
       return;
     }
-    for (const sub of folders(dir)) walk(join14(dir, sub), `${path}/${sub}`, category, bundle);
+    const inner = bundle || bundleAt(dir, basename7(dir)) || "";
+    for (const sub of folders(dir)) walk(join14(dir, sub), `${path}/${sub}`, category, inner);
   };
   const rootBundle = bundleAt(library2, basename7(library2));
   for (const top of folders(library2)) {
@@ -12742,41 +12743,13 @@ function skillsIn(library2) {
       walk(dir, top, "", topBundle);
       continue;
     }
-    for (const sub of folders(dir)) {
-      const inner = join14(dir, sub);
-      if (existsSync9(join14(inner, "SKILL.md"))) found.push({ name: sub, category: top, dir: inner, path: `${top}/${sub}` });
-      else {
-        const bundle = bundleAt(inner, sub);
-        if (bundle) walk(inner, `${top}/${sub}`, top, bundle);
-      }
-    }
+    for (const sub of folders(dir)) walk(join14(dir, sub), `${top}/${sub}`, top, "");
   }
   return found.map((s) => {
     const file2 = join14(s.dir, "SKILL.md");
     const title = field(file2, "name");
     return { ...s, name: title.includes(":") ? title : s.name, file: file2, title, description: field(file2, "description") };
   });
-}
-function buried(library2) {
-  if (!existsSync9(library2)) return [];
-  const reached = new Set(skillsIn(library2).map((s) => realpathSync9(s.dir)));
-  const out2 = [];
-  const look = (dir, depth) => {
-    if (depth > 6 || out2.length >= 50) return;
-    for (const sub of folders(dir)) {
-      const inner = join14(dir, sub);
-      if (reached.has(realpathSync9(inner))) continue;
-      if (existsSync9(join14(inner, "SKILL.md"))) out2.push(relative3(library2, inner));
-      else look(inner, depth + 1);
-    }
-  };
-  look(library2, 1);
-  return out2;
-}
-function buriedNote(root) {
-  const deep = buried(root);
-  if (!deep.length) return;
-  return `${deep.length}${deep.length === 50 ? "+" : ""} SKILL.md file(s) in ${root} sit deeper than <category>/<skill> outside a plugin bundle, so sk does not see them: ${deep.slice(0, 3).join(", ")}${deep.length > 3 ? ", ..." : ""}. Move each up to ${root}/<category>/<skill>, or make the folder above them a plugin bundle (.claude-plugin/plugin.json)`;
 }
 function bundleAt(dir, fallback) {
   for (const marker2 of PLUGIN_MANIFESTS) {
@@ -13035,9 +13008,9 @@ __export(portable_skill_exports, {
   libraryTask: () => libraryTask
 });
 import { copyFileSync, existsSync as existsSync12, mkdirSync as mkdirSync9, readFileSync as readFileSync13, realpathSync as realpathSync11, rmSync as rmSync8, statSync as statSync13, writeFileSync as writeFileSync5 } from "node:fs";
-import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute4, join as join16, relative as relative4, resolve as resolve9, sep as sep2 } from "node:path";
+import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute4, join as join16, relative as relative3, resolve as resolve9, sep as sep2 } from "node:path";
 function inside(root, file2) {
-  const path = relative4(realpathSync11(root), realpathSync11(file2));
+  const path = relative3(realpathSync11(root), realpathSync11(file2));
   return path !== ".." && !path.startsWith(".." + sep2) && !isAbsolute4(path);
 }
 function libraryTask(name, hasTask) {
@@ -13205,7 +13178,7 @@ var init_codemode_runtime = __esm({
 // src/composition.ts
 import { execFile } from "node:child_process";
 import { statSync as statSync14 } from "node:fs";
-import { dirname as dirname8, relative as relative5, resolve as resolve10 } from "node:path";
+import { dirname as dirname8, relative as relative4, resolve as resolve10 } from "node:path";
 function workflowMetadata(spec) {
   const metadata = { ...spec };
   delete metadata.steps;
@@ -13298,7 +13271,7 @@ function registrationSteps(args2, file2) {
       if (extra !== void 0 || member === "") throw Error("use path.ts#exportName");
       const path = resolve10(part);
       if (!statSync14(path, { throwIfNoEntry: false })?.isFile()) throw Error(`script not found: ${path}`);
-      steps.push(step({ script: relative5(dirname8(file2), path) + (member ? "#" + member : "") }));
+      steps.push(step({ script: relative4(dirname8(file2), path) + (member ? "#" + member : "") }));
     } else steps.push(step(flag === "--cli" ? { cli: values } : { tool: values[0] }));
     i2 = end;
   }
@@ -16355,7 +16328,7 @@ child.on("exit", (code, signal) => process.exit(code ?? 128 + (constants.signals
 import { spawnSync as spawnSync12 } from "node:child_process";
 import { chmodSync as chmodSync3, existsSync as existsSync14, lstatSync as lstatSync2, mkdirSync as mkdirSync11, mkdtempSync as mkdtempSync4, readFileSync as readFileSync15, readlinkSync, rmSync as rmSync9, symlinkSync, writeFileSync as writeFileSync7 } from "node:fs";
 import { homedir as homedir8, tmpdir as tmpdir3 } from "node:os";
-import { dirname as dirname10, isAbsolute as isAbsolute5, join as join18, posix, relative as relative6, resolve as resolve12, sep as sep3 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute5, join as join18, posix, relative as relative5, resolve as resolve12, sep as sep3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function expanded(target2) {
   return target2.startsWith("~/") ? join18(homedir8(), target2.slice(2)) : target2;
@@ -16591,7 +16564,7 @@ async function openSkillRepository(target2, options2 = {}) {
           if (entry4.mode === "120000") {
             const link2 = bytes.toString("utf8");
             const resolved = resolve12(dirname10(file2), link2);
-            const inside3 = relative6(destination3, resolved);
+            const inside3 = relative5(destination3, resolved);
             if (isAbsolute5(link2) || inside3 === ".." || inside3.startsWith(".." + sep3)) throw Error("skill contains a link outside its folder");
             symlinkSync(link2, file2);
           } else {
@@ -17113,7 +17086,7 @@ var init_bundles = __esm({
 // src/menu-commands.ts
 import { createHash as createHash10 } from "node:crypto";
 import { lstatSync as lstatSync3, mkdirSync as mkdirSync14, readdirSync as readdirSync8, rmSync as rmSync11, statSync as statSync17, writeFileSync as writeFileSync10 } from "node:fs";
-import { dirname as dirname13, join as join22, relative as relative7, sep as sep4 } from "node:path";
+import { dirname as dirname13, join as join22, relative as relative6, sep as sep4 } from "node:path";
 function claudeCommandName(id2) {
   const short = folder(id2);
   return claudeReserved.has(short.toLowerCase()) ? "sk-" + short : short;
@@ -17174,7 +17147,7 @@ function prune(owned3, keep, roots, dry) {
     if (!dry) {
       rmSync11(file2, { force: true });
       const root = roots.find((r2) => file2.startsWith(r2 + sep4));
-      const parts = root ? relative7(root, file2).split(sep4) : [];
+      const parts = root ? relative6(root, file2).split(sep4) : [];
       if (root && parts.length > 1) fold(dirname13(file2), join22(root, parts[0]));
     }
     removed++;
@@ -17617,7 +17590,7 @@ import {
   writeFileSync as writeFileSync12
 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
-import { dirname as dirname15, isAbsolute as isAbsolute6, join as join24, relative as relative8, resolve as resolve13 } from "node:path";
+import { dirname as dirname15, isAbsolute as isAbsolute6, join as join24, relative as relative7, resolve as resolve13 } from "node:path";
 function signed2(body, yaml = false) {
   return body + (yaml ? "# sk-workflow " + hash2(body) : "<!-- sk-workflow " + hash2(body) + " -->") + "\n";
 }
@@ -17682,7 +17655,7 @@ function replace(file2, entry4, existing) {
 function inside2(root, file2) {
   let parent = dirname15(file2);
   while (!lstatSync4(parent, { throwIfNoEntry: false })) parent = dirname15(parent);
-  const path = relative8(realpathSync14(root), realpathSync14(parent));
+  const path = relative7(realpathSync14(root), realpathSync14(parent));
   if (isAbsolute6(path) || path.split(/[\\/]/)[0] === "..") throw Error(`workflow picker path leads outside ${root}: ${file2}`);
 }
 function current(file2) {
@@ -17800,10 +17773,10 @@ function planWorkflowMenus(manifest, selection = configuredAgents(manifest) ?? c
         if (install && !redundant && file2 !== legacy) {
           if (file2 === primary) next = asFile(content(name, workflow));
           else if (file2.endsWith("openai.yaml")) next = asFile(signed2("policy:\n  allow_implicit_invocation: false\n", true));
-          else next = { kind: "link", value: relative8(dirname15(file2), primary) };
+          else next = { kind: "link", value: relative7(dirname15(file2), primary) };
         }
         if (same(old, next)) continue;
-        const managed = old?.kind === "link" ? tracked && knownPaths.some((p) => p.file !== file2 && !p.file.endsWith(".yaml") && old.value === relative8(dirname15(file2), p.file)) : old && owned(old.value);
+        const managed = old?.kind === "link" ? tracked && knownPaths.some((p) => p.file !== file2 && !p.file.endsWith(".yaml") && old.value === relative7(dirname15(file2), p.file)) : old && owned(old.value);
         if (old && !managed) {
           if (install)
             throw Error(
@@ -17933,7 +17906,7 @@ import {
   writeFileSync as writeFileSync14
 } from "node:fs";
 import { createHash as createHash12 } from "node:crypto";
-import { dirname as dirname17, isAbsolute as isAbsolute7, join as join25, relative as relative9, resolve as resolve14 } from "node:path";
+import { dirname as dirname17, isAbsolute as isAbsolute7, join as join25, relative as relative8, resolve as resolve14 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 function agents(only) {
   const homes = agentHomes();
@@ -17957,7 +17930,7 @@ function real2(path) {
 function canonicalFolder(path) {
   const resolved = real2(path);
   if (resolved || dirname17(path) === path) return resolved ?? path;
-  return resolve14(canonicalFolder(dirname17(path)), relative9(dirname17(path), path));
+  return resolve14(canonicalFolder(dirname17(path)), relative8(dirname17(path), path));
 }
 function linkText(path) {
   try {
@@ -18408,7 +18381,7 @@ function run({ dry, unattended, frozen, prune: prune3, manifestFile, selection, 
       const scopedAgents = agents().map((a2) => {
         const write2 = join25(root, homes[a2.name], "skills");
         for (const candidate of [dirname17(write2), write2]) {
-          if (existsSync21(candidate) && relative9(root, realpathSync16(candidate)).split(/[\\/]/)[0] === "..") throw Error(`project skill folder leads outside ${root}: ${candidate}`);
+          if (existsSync21(candidate) && relative8(root, realpathSync16(candidate)).split(/[\\/]/)[0] === "..") throw Error(`project skill folder leads outside ${root}: ${candidate}`);
         }
         return { name: a2.name, write: write2, reads: [a2.write, ...a2.reads] };
       });
@@ -18457,10 +18430,6 @@ function run({ dry, unattended, frozen, prune: prune3, manifestFile, selection, 
     p.notes = expose(p.manifest, sources2, { dry });
     p.notes.push(...applyWorkflowMenus(plans, dry));
     p.notes.push(...menus(p.manifest, catalog(unique([...sources2.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources2[0]?.home ?? library }));
-    if (!unattended) for (const root of unique([...sources2.map((l) => l.home), library])) {
-      const note2 = buriedNote(root);
-      if (note2) p.notes.push(note2);
-    }
     for (const layer of sources2.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {
         const was = refresh(s.dir, { dry });
@@ -19038,7 +19007,7 @@ var init_hook_install = __esm({
 
 // src/hook.mjs
 import { appendFileSync as appendFileSync4, existsSync as existsSync24, mkdirSync as mkdirSync21, readdirSync as readdirSync12, readFileSync as readFileSync24, realpathSync as realpathSync18 } from "node:fs";
-import { basename as basename11, dirname as dirname19, join as join28, relative as relative10, sep as sep6, resolve as resolve17 } from "node:path";
+import { basename as basename11, dirname as dirname19, join as join28, relative as relative9, sep as sep6, resolve as resolve17 } from "node:path";
 function real3(path) {
   try {
     return realpathSync18(path);
@@ -19050,7 +19019,7 @@ function identify(dir) {
   const at2 = real3(dir);
   for (const root of libraries().map(real3).filter(Boolean)) {
     if (at2 && (at2 + sep6).startsWith(root + sep6)) {
-      return { dir: at2, skill: basename11(at2), path: relative10(root, at2).split(sep6).join("/"), source: "library", ...stamp2(at2) };
+      return { dir: at2, skill: basename11(at2), path: relative9(root, at2).split(sep6).join("/"), source: "library", ...stamp2(at2) };
     }
     const known = skillsIn(root).find((s) => real3(s.dir) === at2);
     if (known) return { dir: at2, skill: known.name, path: known.path, source: "library", ...stamp2(at2) };
@@ -19365,8 +19334,6 @@ function index(flags2) {
   }
   const cats = order.filter((c3) => c3).length;
   console.log(`${all.length} skills in ${cats} categories${stale === 0 ? ", index up to date" : ""}`);
-  const note2 = buriedNote(library);
-  if (note2) console.log(note2);
   return check2 && stale > 0 ? 1 : 0;
 }
 var init_index = __esm({
@@ -19453,7 +19420,7 @@ var init_launch = __esm({
 
 // src/lint.mjs
 import { existsSync as existsSync27, readdirSync as readdirSync13, readFileSync as readFileSync27, statSync as statSync21 } from "node:fs";
-import { basename as basename12, join as join31, relative as relative11, resolve as resolve18, sep as sep7 } from "node:path";
+import { basename as basename12, join as join31, relative as relative10, resolve as resolve18, sep as sep7 } from "node:path";
 function frontmatter2(text2) {
   const block2 = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text2);
   const fields = {};
@@ -19542,14 +19509,10 @@ function lint(args2) {
   } else {
     const cwd = process.cwd() + sep7;
     for (const r2 of results) {
-      const where = r2.dir.startsWith(cwd) ? relative11(process.cwd(), r2.dir) : r2.dir;
+      const where = r2.dir.startsWith(cwd) ? relative10(process.cwd(), r2.dir) : r2.dir;
       for (const f of r2.findings) console.log(`${where}: ${f.level} ${f.rule}: ${f.message}`);
     }
     console.log(`${results.length} skill(s): ${results.filter((r2) => !failed(r2)).length} pass, ${count3("error")} error(s), ${count3("warning")} warning(s)`);
-    if (flags2.includes("--all")) for (const root of libraries()) {
-      const note2 = buriedNote(root);
-      if (note2) console.log(note2);
-    }
   }
   return results.some(failed) ? 1 : 0;
 }
@@ -19687,7 +19650,7 @@ var init_lint = __esm({
 // src/skill-import.mjs
 import { createHash as createHash15 } from "node:crypto";
 import { accessSync as accessSync4, constants as constants4, cpSync as cpSync2, existsSync as existsSync28, lstatSync as lstatSync7, mkdirSync as mkdirSync23, readFileSync as readFileSync28, readdirSync as readdirSync14, readlinkSync as readlinkSync4, realpathSync as realpathSync19, renameSync as renameSync13, rmSync as rmSync17, statSync as statSync22, writeFileSync as writeFileSync19 } from "node:fs";
-import { basename as basename13, dirname as dirname20, isAbsolute as isAbsolute8, join as join32, relative as relative12, resolve as resolve19, sep as sep8 } from "node:path";
+import { basename as basename13, dirname as dirname20, isAbsolute as isAbsolute8, join as join32, relative as relative11, resolve as resolve19, sep as sep8 } from "node:path";
 import { stripVTControlCharacters as stripVTControlCharacters4 } from "node:util";
 function recoverImport(transaction) {
   const file2 = join32(transaction, "journal.json");
@@ -19784,7 +19747,7 @@ function destination(manifest, preferred) {
   function managed(directory3) {
     const path = physicalPath(directory3);
     return checkouts.some((root) => {
-      const suffix = relative12(root, path);
+      const suffix = relative11(root, path);
       return suffix !== ".." && !suffix.startsWith(".." + sep8) && !isAbsolute8(suffix);
     });
   }
@@ -21451,7 +21414,7 @@ __export(codemode_author_exports, {
 });
 import { spawnSync as spawnSync15 } from "node:child_process";
 import { existsSync as existsSync31, lstatSync as lstatSync8, readFileSync as readFileSync32, rmSync as rmSync18 } from "node:fs";
-import { basename as basename16, dirname as dirname22, relative as relative13, resolve as resolve21 } from "node:path";
+import { basename as basename16, dirname as dirname22, relative as relative12, resolve as resolve21 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 function releases(pkg) {
   if (!validPackage(pkg)) throw Error("expected an npm package name such as chrome-devtools-mcp");
@@ -22097,7 +22060,7 @@ async function author(args2, policies, inspect, trial, openResolver) {
         if ("tool" in step2) replay.push("--tool", step2.tool);
         else if ("script" in step2) {
           const [path, member] = step2.script.split("#");
-          replay.push("--script", relative13(process.cwd(), resolve21(dirname22(file2), path)) + (member ? "#" + member : ""));
+          replay.push("--script", relative12(process.cwd(), resolve21(dirname22(file2), path)) + (member ? "#" + member : ""));
         } else replay.push("--cli", ...step2.cli);
       }
       if (flow.bindings) replay.push("--bindings", JSON.stringify(flow.bindings));
@@ -22517,7 +22480,7 @@ var init_codemode = __esm({
 import { createHash as createHash16, randomUUID as randomUUID8 } from "node:crypto";
 import { cpSync as cpSync3, existsSync as existsSync33, lstatSync as lstatSync9, mkdirSync as mkdirSync25, readFileSync as readFileSync34, readdirSync as readdirSync15, readlinkSync as readlinkSync5, realpathSync as realpathSync20, renameSync as renameSync14, rmSync as rmSync20, rmdirSync as rmdirSync5, statSync as statSync23 } from "node:fs";
 import { homedir as homedir11 } from "node:os";
-import { dirname as dirname23, isAbsolute as isAbsolute9, join as join35, relative as relative14, resolve as resolve23 } from "node:path";
+import { dirname as dirname23, isAbsolute as isAbsolute9, join as join35, relative as relative13, resolve as resolve23 } from "node:path";
 function treeDigest(dir) {
   const hash4 = createHash16("sha256");
   function visit4(path, rel) {
@@ -22549,7 +22512,7 @@ function planAdoptions(targets, library2, options2 = {}) {
     if (options2.only && !options2.only.includes(name)) continue;
     const dest = join35(library2, name);
     if (existsSync33(dest) && realpathSync20(dest) === realpathSync20(src)) continue;
-    const inside3 = relative14(src, resolve23(dest));
+    const inside3 = relative13(src, resolve23(dest));
     if (!inside3.startsWith("..") && !isAbsolute9(inside3)) throw Error("Library is inside " + src);
     const item = { name, src, digest: treeDigest(src), mtime: statSync23(src).mtimeMs, profile: profileName(target2), profiles: target2.profiles };
     if (!groups2.has(name)) groups2.set(name, []);
@@ -22671,7 +22634,7 @@ var init_setup_adoption = __esm({
 // src/setup-picker.mjs
 import { stripVTControlCharacters as stripVTControlCharacters5 } from "node:util";
 import { realpathSync as realpathSync21 } from "node:fs";
-import { isAbsolute as isAbsolute10, relative as relative15, resolve as resolve24 } from "node:path";
+import { isAbsolute as isAbsolute10, relative as relative14, resolve as resolve24 } from "node:path";
 function selected(value) {
   if (typeof value !== "symbol") return value;
   cancel("Setup cancelled");
@@ -22788,7 +22751,7 @@ function summarizeSources(report2, { targets, hint = true } = {}) {
     for (const def of server.defs ?? []) {
       if (selectedProfiles && !selectedProfiles.has(def.profile)) continue;
       if (def.project) {
-        const path = relative15(physical5(def.project), cwd);
+        const path = relative14(physical5(def.project), cwd);
         if (path === ".." || path.startsWith("../") || path.startsWith("..\\") || isAbsolute10(path)) continue;
       }
       const profile = def.registration ?? (def.profile?.endsWith("@default") ? def.profile.slice(0, -8) : def.profile);
@@ -23126,7 +23089,7 @@ import {
   rmdirSync as rmdirSync6
 } from "node:fs";
 import { homedir as homedir13 } from "node:os";
-import { dirname as dirname25, join as join38, resolve as resolve25, relative as relative16, isAbsolute as isAbsolute11 } from "node:path";
+import { dirname as dirname25, join as join38, resolve as resolve25, relative as relative15, isAbsolute as isAbsolute11 } from "node:path";
 function put3(file2, data) {
   if (data === null) {
     rmSync23(file2, { force: true });
@@ -23166,7 +23129,7 @@ function physical4(file2) {
   const path = resolve25(file2);
   let parent = path;
   while (!existsSync36(parent) && parent !== dirname25(parent)) parent = dirname25(parent);
-  return join38(realpathSync23(parent), relative16(parent, path));
+  return join38(realpathSync23(parent), relative15(parent, path));
 }
 function profileManifest(targets) {
   const agents2 = {};
@@ -23377,7 +23340,7 @@ function addPlan(r2, targets, manifest, desired) {
   r2.names = [...new Set(r2.targets.map((target2) => target2.agent))];
 }
 function underProfile(path, target2) {
-  const rel = relative16(target2.dir, resolve25(path));
+  const rel = relative15(target2.dir, resolve25(path));
   return !rel.startsWith("..") && !isAbsolute11(rel);
 }
 function removeTrackedLinks(r2, removed, remaining) {
@@ -23980,7 +23943,7 @@ import {
   writeFileSync as writeFileSync23
 } from "node:fs";
 import { homedir as homedir15, tmpdir as tmpdir4 } from "node:os";
-import { join as join40, relative as relative17, resolve as resolve26, sep as sep9 } from "node:path";
+import { join as join40, relative as relative16, resolve as resolve26, sep as sep9 } from "node:path";
 import { stripVTControlCharacters as stripVTControlCharacters6 } from "node:util";
 function fail3(message, status = 2) {
   process.stderr.write(`sk: ${message}
@@ -24222,7 +24185,7 @@ function alive(pid) {
   }
 }
 function fetchedRoot(dir) {
-  const parts = relative17(tmpdir4(), dir).split(sep9);
+  const parts = relative16(tmpdir4(), dir).split(sep9);
   const fetched = parts.length === 4 && /^sk-/.test(parts[0]) && parts[1] === ".claude" && parts[2] === "skills";
   return fetched ? join40(tmpdir4(), parts[0]) : void 0;
 }

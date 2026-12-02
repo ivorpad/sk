@@ -15,7 +15,7 @@ sk add anthropics/skills@pdf
 sk use pdf
 ```
 
-`sk add` copies `pdf/SKILL.md` and its supporting files into the folder you chose and installs it in every agent, so its description is in every session; `sk use pdf` loads it for one request, and `sk remove pdf` takes it out of the agents while the library copy stays. You decide what to commit. A skill can also live at `<category>/<name>/SKILL.md`, or inside a plugin's `skills/` folder. After adding files by hand, run `sk sync` to refresh the agent menus.
+`sk add` copies `pdf/SKILL.md` and its supporting files into the folder you chose and installs it in every agent, so its description is in every session; `sk use pdf` loads it for one request, and `sk remove pdf` takes it out of the agents while the library copy stays. You decide what to commit. A skill can also live at `<category>/<name>/SKILL.md`, any folder deeper, or inside a plugin's `skills/` folder. After adding files by hand, run `sk sync` to refresh the agent menus.
 
 | What you have | What to run |
 | --- | --- |

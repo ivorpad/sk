@@ -53,7 +53,7 @@ EOF
 sk sync
 ```
 
-A skill is a folder with a `SKILL.md`, at `<library>/<name>` or `<library>/<category>/<name>`. In a new session of each agent:
+A skill is a folder with a `SKILL.md`, anywhere in the library: `<library>/<name>`, `<library>/<category>/<name>` or deeper. The top folder is its category, and sk does not look inside a skill's own folder for more. In a new session of each agent:
 
 | Agent | Type | It shows as |
 |---|---|---|
@@ -82,7 +82,7 @@ In Codex, `$sk find pdf`. Saying "use the pdf skill" or "is there a skill for X"
 
 Run `sk doctor skill <name>` first. It starts each agent briefly to read its menu (`claude -p`, `codex app-server`, `opencode serve`), checks that skill is there, says when a hook last saw a session, and exits 1 only for a failure.
 
-- **The skill isn't in the menu.** Start a new session: the menus are read at start. Run `sk sync` by hand. It names every skill it left out and why, including a `SKILL.md` that sits too deep (deeper than `<category>/<skill>` outside a plugin bundle).
+- **The skill isn't in the menu.** Start a new session: the menus are read at start. Run `sk sync` by hand. It names every skill it left out and why.
 - **Claude Code asks to run `sk` commands on the first pick.** A pick loads the skill through `sk skill show`, `sk link` and `sk unlink`, which your permission mode may ask about. Allow them, or allow `Bash(sk:*)`.
 - **OpenCode asks for access to a folder outside the project.** The command reads the skill from your library. Allow it once with "always", or add `"permission": {"external_directory": {"<library>/**": "allow"}}` to `opencode.json`.
 - **Codex shows no library.** If `config.toml` has `plugins = false` under `[features]`, Codex loads no plugin; `sk sync` says so. Trust sk's hooks in `/hooks`.

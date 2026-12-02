@@ -61,7 +61,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { adaptation, materialize } from "./adapt.mjs";
 import { stamp } from "./stamp.mjs";
-import { buriedNote, library, skillsIn } from "./library.ts";
+import { library, skillsIn } from "./library.ts";
 import { agentHomes, agentTargets, selectedAgentNames, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
 import { selections } from "./bundles.mjs";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
@@ -683,10 +683,6 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
     p.notes = expose(p.manifest, sources, { dry });
     p.notes.push(...applyWorkflowMenus(plans, dry));
     p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }));
-    if (!unattended) for (const root of unique([...sources.map((l) => l.home), library])) {
-      const note = buriedNote(root);
-      if (note) p.notes.push(note);
-    }
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {

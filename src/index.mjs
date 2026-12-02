@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { skCommand } from "./distribution.ts";
-import { buriedNote, library, localSkills } from "./library.ts";
+import { library, localSkills } from "./library.ts";
 
 function fail(message) {
   process.stderr.write(`sk: ${message}\n`);
@@ -76,7 +76,5 @@ export function index(flags) {
   }
   const cats = order.filter((c) => c).length;
   console.log(`${all.length} skills in ${cats} categories${stale === 0 ? ", index up to date" : ""}`);
-  const note = buriedNote(library);
-  if (note) console.log(note);
   return check && stale > 0 ? 1 : 0;
 }
