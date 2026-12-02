@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.mjs";
 import { stateDir, agentHomes } from "./paths.ts";
@@ -91,6 +92,21 @@ async function openCodeCommands(bin, expected) {
     child.stdin.end();
     child.kill();
   }
+}
+// Paths a hook or Claude's sk server runs that are gone (a Node upgrade, sk
+// reinstalled at another prefix): every agent calling them fails quietly.
+function deadCommands(targets) {
+  const files = (targets ?? []).flatMap(({ agent, id, dir }) =>
+    agent === "claude" ? [join(dir, "settings.json"), id === "default" ? join(homedir(), ".claude.json") : join(dir, ".claude.json")]
+      : agent === "opencode" ? [join(dir, "plugins", "sk-telemetry.js")]
+      : [join(dir, "hooks.json")]);
+  const gone = new Set();
+  for (const file of files) {
+    let text;
+    try { text = readFileSync(file, "utf8"); } catch { continue; }
+    for (const m of text.matchAll(/(\/[^\s"'\\]*?\/(?:sk\.js|bin\/node))(?=["'\s\\])/g)) if (!existsSync(m[1])) gone.add(m[1]);
+  }
+  return [...gone];
 }
 async function menu(agent, bin, s, rows) {
   if (!s) return { ok: false, detail: "library is empty" };
@@ -247,6 +263,9 @@ export async function doctor(args) {
       };
     }),
   );
+  const dead = deadCommands(setupReceipt?.targets);
+  if (dead.length && !json) console.log(`Hooks or sk's MCP server run ${dead.join(", ")}, which no longer exist${dead.length > 1 ? "" : "s"}; run sk update to point them at the installed sk.`);
+  if (dead.length) return 1;
   // An empty library has nothing to check yet: say what to do, and nothing failed.
   if (!s && since && !json) {
     console.log("Setup is installed and the library is empty. Add a skill with sk add, or put a folder with a SKILL.md in the library and run sk sync, then use it in a fresh agent session.");

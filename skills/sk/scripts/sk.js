@@ -12773,6 +12773,11 @@ function buried(library2) {
   look(library2, 1);
   return out2;
 }
+function buriedNote(root) {
+  const deep = buried(root);
+  if (!deep.length) return;
+  return `${deep.length}${deep.length === 50 ? "+" : ""} SKILL.md file(s) in ${root} sit deeper than <category>/<skill> outside a plugin bundle, so sk does not see them: ${deep.slice(0, 3).join(", ")}${deep.length > 3 ? ", ..." : ""}. Move each up to ${root}/<category>/<skill>, or make the folder above them a plugin bundle (.claude-plugin/plugin.json)`;
+}
 function bundleAt(dir, fallback) {
   for (const marker2 of PLUGIN_MANIFESTS) {
     const file2 = join14(dir, marker2);
@@ -17537,8 +17542,11 @@ function menus(manifest, skills2, { dry, unattended, sourceRoot, targets }) {
   return agentTargets(selected2).filter((target2) => menuAgents().includes(target2.agent)).flatMap((profile) => {
     const agent = profile.agent;
     const homes = agentHomes(profile);
-    const absent = !selected2 && !manifest.agents && manifest.menu === true && !existsSync18(homes[agent]);
+    const home2 = homes[agent];
+    const absent = !selected2 && !manifest.agents && manifest.menu === true && !existsSync18(home2);
     const on = agents2.includes(agent) && !absent;
+    if (absent && !options2.unattended && !(agent === "claude" && readJsonc(join23(homedir9(), ".claude.json"))?.mcpServers?.sk))
+      return [`${agent} gets no menu: ${home2} does not exist. "agents" in the manifest chooses the agents.`];
     const extra = on ? libServer(agent, homes, options2) : [];
     if (agent === "claude") {
       const server = claudeServer(homes.claude, on, options2);
@@ -18450,8 +18458,8 @@ function run({ dry, unattended, frozen, prune: prune3, manifestFile, selection, 
     p.notes.push(...applyWorkflowMenus(plans, dry));
     p.notes.push(...menus(p.manifest, catalog(unique([...sources2.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources2[0]?.home ?? library }));
     if (!unattended) for (const root of unique([...sources2.map((l) => l.home), library])) {
-      const deep = buried(root);
-      if (deep.length) p.notes.push(`${deep.length}${deep.length === 50 ? "+" : ""} SKILL.md file(s) in ${root} sit deeper than <category>/<skill> outside a plugin bundle, so sk does not see them: ${deep.slice(0, 3).join(", ")}${deep.length > 3 ? ", ..." : ""}. Move each up to ${root}/<category>/<skill>, or make the folder above them a plugin bundle (.claude-plugin/plugin.json)`);
+      const note2 = buriedNote(root);
+      if (note2) p.notes.push(note2);
     }
     for (const layer of sources2.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {
@@ -19357,6 +19365,8 @@ function index(flags2) {
   }
   const cats = order.filter((c3) => c3).length;
   console.log(`${all.length} skills in ${cats} categories${stale === 0 ? ", index up to date" : ""}`);
+  const note2 = buriedNote(library);
+  if (note2) console.log(note2);
   return check2 && stale > 0 ? 1 : 0;
 }
 var init_index = __esm({
@@ -19536,6 +19546,10 @@ function lint(args2) {
       for (const f of r2.findings) console.log(`${where}: ${f.level} ${f.rule}: ${f.message}`);
     }
     console.log(`${results.length} skill(s): ${results.filter((r2) => !failed(r2)).length} pass, ${count3("error")} error(s), ${count3("warning")} warning(s)`);
+    if (flags2.includes("--all")) for (const root of libraries()) {
+      const note2 = buriedNote(root);
+      if (note2) console.log(note2);
+    }
   }
   return results.some(failed) ? 1 : 0;
 }
@@ -23108,7 +23122,8 @@ import {
   rmSync as rmSync23,
   statSync as statSync24,
   symlinkSync as symlinkSync4,
-  writeFileSync as writeFileSync22
+  writeFileSync as writeFileSync22,
+  rmdirSync as rmdirSync6
 } from "node:fs";
 import { homedir as homedir13 } from "node:os";
 import { dirname as dirname25, join as join38, resolve as resolve25, relative as relative16, isAbsolute as isAbsolute11 } from "node:path";
@@ -23354,6 +23369,10 @@ function addPlan(r2, targets, manifest, desired) {
     if (config) config.profiles = [.../* @__PURE__ */ new Set([...config.profiles ?? [config.profile], profileKey(target2)])];
     else r2.codexes.push({ file: file2, profile: profileKey(target2), profiles: [profileKey(target2)], before: read8(file2), hadBackup: existsSync36(file2 + ".bak-sk-menu") });
   }
+  const fresh = (dir) => !existsSync36(dir) && !(r2.created ??= []).includes(dir);
+  for (const target2 of newTargets)
+    for (const dir of [target2.dir, ...["skills", "commands", "plugins", "plugins/cache", "skills/sk-library"].map((d) => join38(target2.dir, d))]) if (fresh(dir)) r2.created.push(dir);
+  for (const dir of [dirname25(manifestPath()), join38(stateDir(), "hook-installs")]) if (fresh(dir)) r2.created.push(dir);
   r2.targets.push(...newTargets);
   r2.names = [...new Set(r2.targets.map((target2) => target2.agent))];
 }
@@ -23449,6 +23468,10 @@ async function uninstall(r2, o) {
   restoreAdoptions(moves, { retainedMoves });
   if (remaining.length) save(r2);
   if (!remaining.length) removeSetupReceipt(receipt());
+  if (!remaining.length) for (const dir of [...r2.created ?? []].sort((x, y) => y.length - x.length)) try {
+    rmdirSync6(dir);
+  } catch {
+  }
   console.log("Restored setup-managed files. Restart open agent sessions.");
   if (!remaining.length) {
     const manifestFile = r2.files.find((file2) => file2.file === physical4(manifestPath()));
@@ -23681,6 +23704,7 @@ import { randomBytes as randomBytes2 } from "node:crypto";
 import { spawn as spawn5 } from "node:child_process";
 import { existsSync as existsSync37, readFileSync as readFileSync38 } from "node:fs";
 import { join as join39 } from "node:path";
+import { homedir as homedir14 } from "node:os";
 import { createInterface as createInterface5 } from "node:readline";
 async function native(bin, args2, conversation, env4 = process.env) {
   const child = spawn5(bin, args2, { env: env4, stdio: ["pipe", "pipe", "ignore"] });
@@ -23762,6 +23786,20 @@ async function openCodeCommands2(bin, expected) {
     child.stdin.end();
     child.kill();
   }
+}
+function deadCommands(targets) {
+  const files4 = (targets ?? []).flatMap(({ agent, id: id2, dir }) => agent === "claude" ? [join39(dir, "settings.json"), id2 === "default" ? join39(homedir14(), ".claude.json") : join39(dir, ".claude.json")] : agent === "opencode" ? [join39(dir, "plugins", "sk-telemetry.js")] : [join39(dir, "hooks.json")]);
+  const gone = /* @__PURE__ */ new Set();
+  for (const file2 of files4) {
+    let text2;
+    try {
+      text2 = readFileSync38(file2, "utf8");
+    } catch {
+      continue;
+    }
+    for (const m2 of text2.matchAll(/(\/[^\s"'\\]*?\/(?:sk\.js|bin\/node))(?=["'\s\\])/g)) if (!existsSync37(m2[1])) gone.add(m2[1]);
+  }
+  return [...gone];
 }
 async function menu(agent, bin, s, rows3) {
   if (!s) return { ok: false, detail: "library is empty" };
@@ -23895,6 +23933,9 @@ async function doctor(args2) {
       };
     })
   );
+  const dead = deadCommands(setupReceipt?.targets);
+  if (dead.length && !json) console.log(`Hooks or sk's MCP server run ${dead.join(", ")}, which no longer exist${dead.length > 1 ? "" : "s"}; run sk update to point them at the installed sk.`);
+  if (dead.length) return 1;
   if (!s && since && !json) {
     console.log("Setup is installed and the library is empty. Add a skill with sk add, or put a folder with a SKILL.md in the library and run sk sync, then use it in a fresh agent session.");
     return 0;
@@ -23938,7 +23979,7 @@ import {
   renameSync as renameSync17,
   writeFileSync as writeFileSync23
 } from "node:fs";
-import { homedir as homedir14, tmpdir as tmpdir4 } from "node:os";
+import { homedir as homedir15, tmpdir as tmpdir4 } from "node:os";
 import { join as join40, relative as relative17, resolve as resolve26, sep as sep9 } from "node:path";
 import { stripVTControlCharacters as stripVTControlCharacters6 } from "node:util";
 function fail3(message, status = 2) {
@@ -24022,7 +24063,7 @@ function save2(text2) {
 async function use(target2, extra) {
   target2 = alias(target2);
   if (!target2) fail3("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const dir = resolve26(target2.replace(/^~(?=$|[\/\\])/, homedir14()));
+  const dir = resolve26(target2.replace(/^~(?=$|[\/\\])/, homedir15()));
   const fromLibrary = named2(target2);
   if (fromLibrary && /^[\w.-]+\/[\w.-]+$/.test(target2) && !target2.startsWith(".")) {
     console.error(`Using the library skill ${target2}. For the repository, use https://github.com/${target2}.`);

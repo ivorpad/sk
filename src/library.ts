@@ -127,6 +127,13 @@ export function buried(library: string): string[] {
   return out;
 }
 
+// The line sync, lint --all and index print when buried() finds any.
+export function buriedNote(root: string): string | undefined {
+  const deep = buried(root);
+  if (!deep.length) return;
+  return `${deep.length}${deep.length === 50 ? "+" : ""} SKILL.md file(s) in ${root} sit deeper than <category>/<skill> outside a plugin bundle, so sk does not see them: ${deep.slice(0, 3).join(", ")}${deep.length > 3 ? ", ..." : ""}. Move each up to ${root}/<category>/<skill>, or make the folder above them a plugin bundle (.claude-plugin/plugin.json)`;
+}
+
 function bundleAt(dir: string, fallback: string): string | undefined {
   for (const marker of PLUGIN_MANIFESTS) {
     const file=join(dir,marker);

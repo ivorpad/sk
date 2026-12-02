@@ -87,7 +87,7 @@ Run `sk doctor skill <name>` first. It starts each agent briefly to read its men
 - **OpenCode asks for access to a folder outside the project.** The command reads the skill from your library. Allow it once with "always", or add `"permission": {"external_directory": {"<library>/**": "allow"}}` to `opencode.json`.
 - **Codex shows no library.** If `config.toml` has `plugins = false` under `[features]`, Codex loads no plugin; `sk sync` says so. Trust sk's hooks in `/hooks`.
 - **`sk doctor` cannot query OpenCode.** It needs OpenCode 2 (`curl -fsSL https://opencode.ai/v2/install | bash`). npm's `opencode-ai` package is OpenCode 1.
-- **Everything stopped after a Node upgrade or a reinstall at another npm prefix.** Hooks and Claude's server name the `node` and `sk.js` paths they were set up with. Run `sk update`.
+- **Everything stopped after a Node upgrade or a reinstall at another npm prefix.** Hooks and Claude's server name the `node` and `sk.js` paths they were set up with; `sk doctor` names any that are gone. Run `sk update`.
 - **`sk setup repo` cannot read the repository.** A private one needs Git credentials on this machine: an SSH key, or a credential helper for HTTPS.
 
 ## Remove sk
@@ -98,7 +98,7 @@ sk uninstall
 npm uninstall -g @ivorpad/sk
 ```
 
-Uninstall restores every file setup edited (byte for byte when you have not edited it since), removes sk's MCP server, links, hooks and menus, and moves adopted skills back. It keeps your library and the usage log, and says so. Run it before `npm uninstall`: the hooks call the installed `sk.js`. `sk uninstall --profile claude@work` removes one profile.
+For the Claude Code plugin or an `npx skills add` copy, see [removing the loader](https://github.com/ivorpad/sk/blob/main/INSTALL.md#without-the-cli). Uninstall restores every file setup edited (byte for byte when you have not edited it since), removes sk's MCP server, links, hooks and menus, and moves adopted skills back. It keeps your library and the usage log, and says so. Run it before `npm uninstall`: the hooks call the installed `sk.js`. `sk uninstall --profile claude@work` removes one profile.
 
 ## More
 

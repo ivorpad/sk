@@ -387,3 +387,14 @@ test("a second setup that adds an agent writes it into the manifest, so sync giv
   run(fixture, ["uninstall"]);
   assert.equal(existsSync(fixture.env.SK_MANIFEST), false);
 });
+
+test("uninstall removes the folders setup created once they are empty, and keeps one that holds something", t => {
+  const fixture = createSetupHome(t, { agents: ["claude", "codex"] });
+  const had = existsSync(join(fixture.home, ".claude/skills"));
+  run(fixture, ["setup", "empty", "--agent", "claude@default,codex@default"]);
+  writeFile(fixture.home, ".codex/skills/mine/SKILL.md", "---\nname: mine\ndescription: Mine. Use when asked.\n---\n");
+  run(fixture, ["uninstall"]);
+  assert.equal(had, false);
+  assert.equal(existsSync(join(fixture.home, ".claude/skills")), false);
+  assert.ok(existsSync(join(fixture.home, ".codex/skills/mine/SKILL.md")));
+});

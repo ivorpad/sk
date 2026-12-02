@@ -11,6 +11,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  rmdirSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute } from "node:path";
@@ -325,6 +326,11 @@ function addPlan(r, targets, manifest, desired) {
     if (config) config.profiles = [...new Set([...(config.profiles ?? [config.profile]), profileKey(target)])];
     else r.codexes.push({ file, profile: profileKey(target), profiles: [profileKey(target)], before: read(file), hadBackup: existsSync(file + ".bak-sk-menu") });
   }
+  // Folders setup or its first sync may create, recorded only when missing now: uninstall removes them once empty.
+  const fresh = (dir) => !existsSync(dir) && !(r.created ??= []).includes(dir);
+  for (const target of newTargets)
+    for (const dir of [target.dir, ...["skills", "commands", "plugins", "plugins/cache", "skills/sk-library"].map((d) => join(target.dir, d))]) if (fresh(dir)) r.created.push(dir);
+  for (const dir of [dirname(manifestPath()), join(stateDir(), "hook-installs")]) if (fresh(dir)) r.created.push(dir);
   r.targets.push(...newTargets);
   r.names = [...new Set(r.targets.map((target) => target.agent))];
 }
@@ -417,6 +423,8 @@ async function uninstall(r, o) {
   restoreAdoptions(moves, { retainedMoves });
   if (remaining.length) save(r);
   if (!remaining.length) removeSetupReceipt(receipt());
+  // Deepest first, and only an empty folder: anything put there since stays.
+  if (!remaining.length) for (const dir of [...(r.created ?? [])].sort((x, y) => y.length - x.length)) try { rmdirSync(dir); } catch {}
   console.log("Restored setup-managed files. Restart open agent sessions.");
   if (!remaining.length) {
     // What is the user's and stays: said, with the way to remove each.

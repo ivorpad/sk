@@ -38,3 +38,5 @@ To move the user's existing skills into that folder by hand:
 7. Verify with `node <sk folder>/scripts/sk.mjs find <a word from one moved skill>` and show the user the output.
 
 `sk setup adopt` does steps 1 to 7 with the CLI, and `sk uninstall` reverses it.
+
+To remove the loader: `claude plugin uninstall sk@sk` for the plugin (and `claude plugin marketplace remove sk` for its marketplace), or delete the `sk` folder `npx skills add` made (`~/.claude/skills/sk`, `~/.agents/skills/sk`, or that agent's own skills folder). The library folder stays either way.

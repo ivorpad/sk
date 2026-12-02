@@ -10,7 +10,7 @@
 //   --json, --strict
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
-import { library, skillsIn } from "./library.ts";
+import { buriedNote, library, skillsIn } from "./library.ts";
 import { manifestPath } from "./paths.ts";
 import { libraries } from "./sources.mjs";
 
@@ -253,6 +253,7 @@ export function lint(args) {
       for (const f of r.findings) console.log(`${where}: ${f.level} ${f.rule}: ${f.message}`);
     }
     console.log(`${results.length} skill(s): ${results.filter((r) => !failed(r)).length} pass, ${count("error")} error(s), ${count("warning")} warning(s)`);
+    if (flags.includes("--all")) for (const root of libraries()) { const note = buriedNote(root); if (note) console.log(note); }
   }
   return results.some(failed) ? 1 : 0;
 }

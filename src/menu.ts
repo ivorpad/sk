@@ -431,8 +431,11 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     const agent = profile.agent;
     const homes = agentHomes(profile);
     // "menu": true with no "agents" means the agents this machine has, not a folder for each.
-    const absent = !selected && !manifest.agents && manifest.menu === true && !existsSync(homes[agent as keyof typeof homes]);
+    const home = homes[agent as keyof typeof homes];
+    const absent = !selected && !manifest.agents && manifest.menu === true && !existsSync(home);
     const on = agents.includes(agent) && !absent;
+    if (absent && !options.unattended && !(agent === "claude" && readJsonc(join(homedir(), ".claude.json"))?.mcpServers?.sk))
+      return [`${agent} gets no menu: ${home} does not exist. "agents" in the manifest chooses the agents.`];
     const extra = on ? libServer(agent, homes, options) : [];
     if (agent === "claude") {
       // The command files go once the server is there to take their place, or with the menu.

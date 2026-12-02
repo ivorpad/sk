@@ -61,7 +61,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { adaptation, materialize } from "./adapt.mjs";
 import { stamp } from "./stamp.mjs";
-import { buried, library, skillsIn } from "./library.ts";
+import { buriedNote, library, skillsIn } from "./library.ts";
 import { agentHomes, agentTargets, selectedAgentNames, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
 import { selections } from "./bundles.mjs";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
@@ -684,8 +684,8 @@ function run({ dry, unattended, frozen, prune, manifestFile, selection, json, sa
     p.notes.push(...applyWorkflowMenus(plans, dry));
     p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }));
     if (!unattended) for (const root of unique([...sources.map((l) => l.home), library])) {
-      const deep = buried(root);
-      if (deep.length) p.notes.push(`${deep.length}${deep.length === 50 ? "+" : ""} SKILL.md file(s) in ${root} sit deeper than <category>/<skill> outside a plugin bundle, so sk does not see them: ${deep.slice(0, 3).join(", ")}${deep.length > 3 ? ", ..." : ""}. Move each up to ${root}/<category>/<skill>, or make the folder above them a plugin bundle (.claude-plugin/plugin.json)`);
+      const note = buriedNote(root);
+      if (note) p.notes.push(note);
     }
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
