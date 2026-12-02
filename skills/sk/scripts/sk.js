@@ -126,6 +126,22 @@ function nodePath() {
   }
   return process.execPath;
 }
+function skCommand() {
+  let self;
+  try {
+    self = realpathSync(cliPath);
+  } catch {
+    return `node "${cliPath}"`;
+  }
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    try {
+      if (realpathSync(join(dir, process.platform === "win32" ? "sk.cmd" : "sk")) === self) return "sk";
+    } catch {
+    }
+  }
+  return `node "${cliPath}"`;
+}
 var version, cliURL, cliPath, scriptAsset;
 var init_distribution = __esm({
   "src/distribution.ts"() {
@@ -24104,7 +24120,7 @@ function link(target2, extra) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2e3);
   console.log(`Linked ${name} from ${dir}`);
   if (invocable !== text2) console.log("Removed disable-model-invocation from the copy, so the Skill tool takes it");
-  console.log(`Call the Skill tool with "${name}", then run: node "${cliPath}" unlink ${name}`);
+  console.log(`Call the Skill tool with "${name}", then run: ${skCommand()} unlink ${name}`);
   return 0;
 }
 function modelInvocable(text2) {

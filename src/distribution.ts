@@ -28,3 +28,21 @@ export function nodePath() {
   }
   return process.execPath;
 }
+
+// How a printed command names this CLI: `sk` when the sk on PATH is this one,
+// so one allow rule (Bash(sk:*)) covers it, else node and the full path.
+export function skCommand() {
+  let self: string;
+  try {
+    self = realpathSync(cliPath);
+  } catch {
+    return `node "${cliPath}"`;
+  }
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    try {
+      if (realpathSync(join(dir, process.platform === "win32" ? "sk.cmd" : "sk")) === self) return "sk";
+    } catch {}
+  }
+  return `node "${cliPath}"`;
+}

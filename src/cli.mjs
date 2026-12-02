@@ -42,7 +42,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { helpPage, helpRequest } from "./cli-help.ts";
-import { cliPath, version } from "./distribution.ts";
+import { cliPath, skCommand, version } from "./distribution.ts";
 import { library } from "./library.ts";
 import { catalog } from "./sources.mjs";
 import { Refusal } from "./source.mjs";
@@ -323,7 +323,7 @@ function link(target, extra) {
   console.log(`Linked ${name} from ${dir}`);
   if (invocable !== text) console.log("Removed disable-model-invocation from the copy, so the Skill tool takes it");
   // The full path: an agent runs this line as it is, from whatever folder it is in.
-  console.log(`Call the Skill tool with "${name}", then run: node "${cliPath}" unlink ${name}`);
+  console.log(`Call the Skill tool with "${name}", then run: ${skCommand()} unlink ${name}`);
   return 0;
 }
 
