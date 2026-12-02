@@ -96,6 +96,8 @@ metadata:
 | `sk-invocation: explicit` | `disable-model-invocation: true` | `disable-model-invocation: true` | `agents/openai.yaml` with `policy.allow_implicit_invocation: false` |
 | `sk-paths` | not mapped | `paths` | not mapped |
 
+For Codex, sk reads `agents/openai.yaml` as YAML. An authored `policy.allow_implicit_invocation` that is `true` or `false` is kept. A file that doesn't parse, repeats a key, has a value that isn't a boolean, or puts `allow_implicit_invocation` anywhere but under `policy` is an error naming the file before sk installs the Codex copy, and the folder you wrote is never changed.
+
 A skill that asks for nothing is a symlink in each agent's folder. One that asks gets a copy per harness, in sk's data folder, with that one change and the rest byte for byte. Each row was checked against that harness's own skills docs on 26 Nov 2026, and Pi's on 2 Dec 2026. In Pi an explicit skill still runs as `/skill:<name>`. Tool names are not mapped. A skill that carries an `overlays/` folder of per-model wording is installed as a copy without that folder, and sync says so: every agent's folder is one Cursor also reads, and Cursor runs any model. A copy nothing asks for any more is removed.
 
 ## What it touches
