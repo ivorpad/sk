@@ -99,7 +99,7 @@ function activeProfileMatches(row, source) {
   if (file) return existsSync(file) && realpathSync(file) === realpathSync(row.file);
   return existsSync(home) && realpathSync(home) === realpathSync(dirname(row.file));
 }
-export function appliedServers(source = "all") {
+export function appliedRegistrations(source = "all") {
   const result = new Map(), choices = new Map();
   for (const row of archivedRows()) {
     const projectPath = row.project && relative(physical(row.project), physical(process.cwd()));
@@ -112,9 +112,12 @@ export function appliedServers(source = "all") {
   }
   for (const row of choices.values()) {
     const conflicting = [...choices.values()].some(other => other.name === row.name && !isDeepStrictEqual(other.entry, row.entry));
-    result.set(source === "all" && conflicting ? row.source + ":" + row.name : row.name, row.entry);
+    result.set(source === "all" && conflicting ? row.source + ":" + row.name : row.name, row);
   }
   return result;
+}
+export function appliedServers(source = "all") {
+  return new Map([...appliedRegistrations(source)].map(([name, row]) => [name, row.entry]));
 }
 function tomlSections(text) {
   const headers = [...text.matchAll(/^[ \t]*\[\[?[^\r\n]+?\]\]?[ \t]*(?:#[^\r\n]*)?\r?$/gm)];

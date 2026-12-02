@@ -13,6 +13,23 @@
 // Nothing here varies by model: a harness can run any model.
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+// Bundle the pinned parser's ESM distribution in the standalone CLI.
+import { isAlias, parseDocument } from "../node_modules/yaml/browser/index.js";
+/*! Bundled yaml license
+Copyright Eemeli Aro <eemeli@gmail.com>
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+*/
 
 const frontmatter = (text) => /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
 
@@ -39,25 +56,60 @@ const field = (name, value) => (dir) => {
 };
 
 // Codex reads invocation policy from agents/openai.yaml beside SKILL.md.
-const codexPolicy = (dir) => {
-  const file = join(dir, "agents", "openai.yaml");
+const policyFile = (dir) => join(dir, "agents", "openai.yaml");
+function codexPolicy(dir, explicit) {
+  const file = policyFile(dir);
   const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-  if (/allow_implicit_invocation/.test(text)) return;
-  mkdirSync(dirname(file), { recursive: true });
-  // Under the policy the file already has, or in a new one.
-  const policy = /^policy:[ \t]*\r?\n/m;
-  const next = policy.test(text)
-    ? text.replace(policy, (line) => `${line}  allow_implicit_invocation: false\n`)
-    : `${text}${text && !text.endsWith("\n") ? "\n" : ""}policy:\n  allow_implicit_invocation: false\n`;
-  writeFileSync(file, next);
-};
+  const doc = parseDocument(text);
+  try {
+    if (doc.errors.length) throw doc.errors[0];
+    const root = doc.toJS({ mapAsMap: true });
+    const empty = !doc.contents || (root === null && doc.contents.source === "");
+    if (!empty && !(root instanceof Map)) throw Error("expected a root mapping");
+    const flag = "allow_implicit_invocation";
+    const policy = root?.get("policy");
+    if (root?.has("policy") && !(policy instanceof Map)) throw Error("policy must be a mapping");
+    const misplaced = () => Error(flag + " belongs at policy." + flag);
+    if (root?.has(flag)) throw misplaced();
+    const nested = [...(root ?? [])].filter(([key]) => key !== "policy").map(([, value]) => value);
+    for (const [key, value] of policy ?? []) {
+      if (key !== flag) nested.push(value);
+    }
+    const seen = new Set();
+    while (nested.length) {
+      const node = nested.pop();
+      if (!(node instanceof Map || Array.isArray(node)) || seen.has(node)) continue;
+      seen.add(node);
+      if (node instanceof Map && node.has(flag)) throw misplaced();
+      for (const child of node.values()) nested.push(child);
+    }
+    if (policy?.has(flag)) {
+      if (typeof policy.get(flag) !== "boolean") throw Error("policy." + flag + " must be a boolean");
+      return;
+    }
+    if (!explicit) return;
+    const node = doc.get("policy", true);
+    if (isAlias(node) || node?.anchor || (policy && !node)) {
+      // Detach shared YAML nodes so adding the flag cannot change another field.
+      const updated = new Map([[flag, false], ...policy]);
+      doc.contents = doc.createNode(new Map(root).set("policy", updated));
+    } else if (node) {
+      node.items.unshift(doc.createPair(flag, false));
+    } else {
+      if (empty && doc.contents) doc.contents = doc.createNode({});
+      doc.setIn(["policy", flag], false);
+    }
+    return doc.toString();
+  } catch (error) {
+    throw Error(file + ": " + error.message, { cause: error });
+  }
+}
 
 const noModel = field("disable-model-invocation", "true");
 const SPELLINGS = {
   claude: { explicit: noModel },
   cursor: { explicit: noModel, paths: (value) => field("paths", JSON.stringify(value)) },
   opencode: { explicit: noModel },
-  codex: { explicit: codexPolicy },
 };
 
 // What `agent` needs changed in the skill at `dir`, or undefined when the base serves as it is.
@@ -70,9 +122,20 @@ export function adaptation(agent, dir) {
   // Wording for one model family never reaches an agent's folder: every one
   // of them is a folder Cursor also reads, and Cursor runs any model.
   if (existsSync(join(dir, "overlays"))) steps.push(["base-only", (copy) => rmSync(join(copy, "overlays"), { recursive: true, force: true })]);
+  let current;
+  if (agent === "codex") {
+    const next = codexPolicy(dir, asks.explicit);
+    if (asks.explicit) steps.push(["explicit", copy => {
+      if (next === undefined) return;
+      mkdirSync(dirname(policyFile(copy)), { recursive: true });
+      writeFileSync(policyFile(copy), next);
+    }]);
+    // Rebuild copies made by the old text-based adapter even if the source digest matches.
+    if (next !== undefined) current = copy => existsSync(policyFile(copy)) && readFileSync(policyFile(copy), "utf8") === next;
+  }
   if (asks.explicit && table.explicit) steps.push(["explicit", table.explicit]);
   if (asks.paths && table.paths) steps.push(["paths", table.paths(asks.paths)]);
-  return steps.length > 0 ? { id: steps.map(([name]) => name).join("+"), steps: steps.map(([, run]) => run) } : undefined;
+  return steps.length > 0 ? { id: steps.map(([name]) => name).join("+"), steps: steps.map(([, run]) => run), current } : undefined;
 }
 
 // Writes the harness's copy: the skill's files, the changes, and a note of

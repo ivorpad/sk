@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import { appliedServers, hasPorter, taskSources, taskServers } from "./codemode-config.mjs";
+import { hasPorter, taskSources, taskRegistrations } from "./codemode-config.mjs";
+import { appliedRegistrations } from "./codemode-apply.mjs";
 import type { CodePolicy } from "./manifest-layers.ts";
 import type { ServerEntry } from "./mcp-client.ts";
 import { toolReference } from "./composition.ts";
@@ -34,29 +35,51 @@ function nativeStdio(entry: ServerEntry) {
   );
 }
 
+type Registration = { name: string; entry: ServerEntry; source: string; profile?: string };
+
+export function registrationPolicy(policies: Map<string, CodePolicy>, row: Registration) {
+  const base = policies.get(row.name);
+  let allow = base?.allow;
+  const deny = new Set(base?.deny);
+  let restricted = false;
+  for (const source of new Set([row.source, row.profile])) {
+    const policy = source && policies.get(source + ":" + row.name);
+    if (!policy) continue;
+    restricted = true;
+    const permitted = policy.allow;
+    if (permitted) allow = allow?.filter(tool => permitted.includes(tool)) ?? permitted;
+    for (const tool of policy.deny) deny.add(tool);
+  }
+  return restricted ? { output: "file" as const, ...base, allow, deny: [...deny] } : base;
+}
+
+export const allowed = (policy: CodePolicy | undefined, tool: string) =>
+  !policy?.deny.includes(tool) && (!policy?.allow || policy.allow.includes(tool));
+
 // Resolve an exact reference again at run time, keeping transport details in the source config.
 export function toolResolver(policies: Map<string, CodePolicy>) {
   const withPorter = hasPorter();
-  const configs = new Map<string, Map<string, ServerEntry>>();
+  const configs = new Map<string, Map<string, Registration>>();
   function from(scope: string) {
-    if (!configs.has(scope)) configs.set(scope, taskServers(scope, withPorter));
+    if (!configs.has(scope)) configs.set(scope, taskRegistrations(scope));
     return configs.get(scope)!;
   }
   return (ref: string) => {
     const { source, server, tool } = toolReference(ref);
     const pin = source === "all" ? policies.get(server)?.npm : undefined;
-    if (pin) return { entry: npmEntry(pin), native: true, reference: ref };
+    if (pin) return { entry: npmEntry(pin), native: true, reference: ref, policy: policies.get(server) };
     const matches = (source === "all" ? taskSources() : [source]).flatMap((s) => {
-      const entry = from(s).get(server);
-      return entry ? [{ entry, source: s, ref: s + ":" + server + "." + tool }] : [];
+      const row = from(s).get(server);
+      return row ? [{ row, ref: s + ":" + server + "." + tool }] : [];
     });
     if (!matches.length) {
-      const archived = appliedServers(source).get(server);
-      if (archived) return { entry: archived as ServerEntry, native: !withPorter || nativeStdio(archived as ServerEntry), reference: ref };
+      const archived = appliedRegistrations(source).get(server);
+      if (archived) return { entry: archived.entry, native: !withPorter || nativeStdio(archived.entry), reference: ref, policy: registrationPolicy(policies, archived) };
     }
     if (!matches.length) throw Error("unknown MCP server " + (source === "all" ? server : source + ":" + server));
-    if (matches.some((m) => !isDeepStrictEqual(m.entry, matches[0].entry)))
+    if (matches.some((m) => !isDeepStrictEqual(m.row.entry, matches[0].row.entry)))
       throw Error(`multiple registrations for ${ref}; specify ${matches.map((m) => m.ref).join(" or ")}`);
-    return { entry: matches[0].entry, native: !withPorter || nativeStdio(matches[0].entry), reference: matches[0].ref };
+    const { row, ref: reference } = matches[0];
+    return { entry: row.entry, native: !withPorter || nativeStdio(row.entry), reference, policy: registrationPolicy(policies, row) };
   };
 }

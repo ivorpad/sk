@@ -211,7 +211,7 @@ function plan(manifest, state, lock, sources, { unattended, prune, scope, known 
       }
       const dir = join(adaptedRoot,agent.name,skill.name);
       const made = readJson(join(dir, ".sk-adapted.json"), {});
-      if (made.digest !== skill.digest || made.change !== change.id) copies.push({ agent: agent.name, skill: skill.name, from: skill.read, dir, change, digest: skill.digest });
+      if (made.digest !== skill.digest || made.change !== change.id || change.current?.(dir) === false) copies.push({ agent: agent.name, skill: skill.name, from: skill.read, dir, change, digest: skill.digest });
       target.set(`${agent.name}/${skill.name}`, { dir, real: real(dir) ?? dir, adapted: change.id });
     }
   }

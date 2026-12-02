@@ -6,7 +6,7 @@ import { PickerCancelled, shellArg, taskPicker as picker, type Choice } from "./
 import { libraryKey, libraryMatches } from "./context7-task.ts";
 import { npmExecutables } from "./npm-server.ts";
 import { isDeepStrictEqual } from "node:util";
-import { npmEntry, toolResolver } from "./mcp-registrations.ts";
+import { allowed, npmEntry, registrationPolicy, toolResolver } from "./mcp-registrations.ts";
 import {
   compositions,
   referencedTools,
@@ -17,7 +17,7 @@ import {
   type Composition,
   type Step,
 } from "./composition.ts";
-import { taskServers, taskSources, hasPorter } from "./codemode-config.mjs";
+import { taskRegistrations, taskServers, taskSources, hasPorter } from "./codemode-config.mjs";
 import {
   codePolicies,
   layerFiles,
@@ -327,13 +327,13 @@ async function findTool(
   const unavailable: string[] = [];
   const native = !hasPorter();
   for (const source of taskSources({ aliases: false })) {
-    for (const [server, entry] of taskServers(source)) {
+    for (const [server, row] of taskRegistrations(source)) {
       if (!validMcpName(server)) continue;
-      const policy = policies.get(server);
+      const policy = registrationPolicy(policies, row);
       try {
-        const tools = await inspect(server, entry, native);
+        const tools = await inspect(server, row.entry, native);
         for (const tool of tools) {
-          if (policy?.deny.includes(tool.name) || (policy?.allow && !policy.allow.includes(tool.name))) continue;
+          if (!allowed(policy, tool.name)) continue;
           if (exact ? tool.name !== query : !tool.name.toLowerCase().includes(query.toLowerCase())) continue;
           matches.push({ value: source + ":" + server + "." + tool.name, label: tool.description?.split("\n")[0] });
         }
@@ -409,9 +409,9 @@ async function selectSource(
     const [kind, name, extra] = value.split(":");
     if (extra !== undefined || !taskSources().includes(kind) || !validMcpName(name))
       throw Error("invalid server source " + value);
-    const server = taskServers(kind).get(name);
-    if (!server) throw Error("unknown registered server " + value);
-    return { name, prefix: value + ".", entry: server as ServerEntry, native: !hasPorter(), searchedTool };
+    const registration = taskRegistrations(kind).get(name);
+    if (!registration) throw Error("unknown registered server " + value);
+    return { name, prefix: value + ".", entry: registration.entry as ServerEntry, registration, native: !hasPorter(), searchedTool };
   }
   const at = value.lastIndexOf("@");
   const pkg = at > 0 ? value.slice(0, at) : value;
@@ -601,11 +601,10 @@ export async function author(
       const { compose } = await import("./compose-picker.ts");
       const saved = await compose(name, ui, sourceChoices(), async source => {
         const [scope, server] = source.split(":");
-        const entry = taskServers(scope).get(server);
-        if (!entry) throw Error("unknown registered server " + source);
-        const policy = policies.get(server);
-        return (await inspect(server, entry, !hasPorter())).filter(tool =>
-          !policy?.deny.includes(tool.name) && (!policy?.allow || policy.allow.includes(tool.name)));
+        const row = taskRegistrations(scope).get(server);
+        if (!row) throw Error("unknown registered server " + source);
+        const policy = registrationPolicy(policies, row);
+        return (await inspect(server, row.entry, !hasPorter())).filter(tool => allowed(policy, tool.name));
       }, (calls, input, confirmed, trace) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false, trace), calls => {
         manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
         commitManifest(file, previous, manifest);
@@ -657,13 +656,14 @@ export async function author(
       if (base && base.mode !== "tools")
         throw Error("append to a sequence with --tool source:server.tool, --script, or --cli");
       const otherLayers = "pin" in src && base ? manifestLayers().filter((layer) => layer.file !== file) : undefined;
-      const policy = otherLayers ? codePolicies(otherLayers).get(src.name) : policies.get(src.name);
+      const applicable = otherLayers ? codePolicies(otherLayers) : policies;
+      const policy = src.registration ? registrationPolicy(applicable, src.registration) : applicable.get(src.name);
       if (options.steps.length < 2) ui.start();
       const tools = await ui.lookup(
         "Reading tools from " + source + "…",
         async () =>
           (await inspect(src.name, src.entry, src.native)).filter(
-            (t) => !policy?.deny.includes(t.name) && (!policy?.allow || policy.allow.includes(t.name)),
+            (t) => allowed(policy, t.name),
           ),
         (rows) => "Found " + rows.length + (rows.length === 1 ? " tool" : " tools"),
       );
@@ -748,9 +748,8 @@ export async function author(
         const { server, tool } = toolReference(ref),
           key = binding.reference.slice(0, binding.reference.lastIndexOf("."));
         if (!resolved.has(key)) resolved.set(key, await inspect(server, binding.entry, binding.native));
-        const schema = resolved.get(key)!.find((t) => t.name === tool),
-          policy = policies.get(server);
-        if (!schema || policy?.deny.includes(tool) || (policy?.allow && !policy.allow.includes(tool)))
+        const schema = resolved.get(key)!.find((t) => t.name === tool);
+        if (!schema || !allowed(binding.policy, tool))
           throw Error("tool unavailable or denied: " + ref);
         s.tool = binding.reference;
         catalog.set(s.tool, schema);

@@ -25,7 +25,7 @@ import { applyMode, discover, hasPorter, porter, porterPath } from "./codemode-c
 import type { openMcp, ServerEntry } from "./mcp-client.ts";
 import { compositions, executeComposition, positional, referencedTools, toolReference, type Composition } from "./composition.ts";
 import type { Trace } from "./composed-calls.ts";
-import { npmEntry, toolResolver } from "./mcp-registrations.ts";
+import { allowed, npmEntry, registrationPolicy, toolResolver } from "./mcp-registrations.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
 type Entry = ServerEntry;
@@ -39,8 +39,6 @@ type Gateway = {
   confirmed: Set<string>;
   multi: boolean;
 };
-const allowed = (policy: CodePolicy | undefined, tool: string) =>
-  !policy?.deny.includes(tool) && (!policy?.allow || policy.allow.includes(tool));
 const resultDir = () => join(stateDir(), "tool-results");
 function outputFile() {
   mkdirSync(resultDir(), { recursive: true, mode: 0o700 });
@@ -309,10 +307,9 @@ async function runComposition(
   for (const ref of activeRefs) {
     const { source, server, tool } = toolReference(ref),
       key = source + ":" + server;
-    const policy = policies.get(server);
     let ctx = gateways.get(key);
     if (!ctx) {
-      const { entry, native } = resolveTool(ref);
+      const { entry, native, policy } = resolveTool(ref);
       const selected = new Set(
         refs
           .map(toolReference)
@@ -420,10 +417,10 @@ export async function codeMode(command: string, args: string[]) {
         },
         async (ref, lookupPolicies) => {
           const { server, tool } = toolReference(ref);
-          const { entry, native } = toolResolver(lookupPolicies)(ref);
+          const { entry, native, policy } = toolResolver(lookupPolicies)(ref);
           mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
           dir ??= mkdtempSync(join(stateDir(), "cm-"));
-          const ctx = await gateway(dir, server, entry, lookupPolicies.get(server), new Set(), true, native, new Set([tool]));
+          const ctx = await gateway(dir, server, entry, policy, new Set(), true, native, new Set([tool]));
           gateways.set(ref, ctx);
           const schema = ctx.tools.find(t => t.name === tool);
           if (!schema) throw Error("tool unavailable or denied: " + ref);
@@ -549,17 +546,19 @@ export async function codeMode(command: string, args: string[]) {
     if (multi && [...confirmed].some((name) => !name.includes(".")))
       throw Error("multi-server workflows require --confirm server.tool");
     const withPorter = hasPorter();
-    const servers =
+    const inventory =
       names.length && names.every((name) => policies.get(name)?.npm)
-        ? new Map<string, Entry>()
-        : discover("all", withPorter).servers;
+        ? undefined
+        : discover("all", withPorter);
+    const servers = inventory?.servers ?? new Map<string, Entry>();
     for (const [name, policy] of policies) if (policy.npm) servers.set(name, npmEntry(policy.npm));
     mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
     dir = mkdtempSync(join(stateDir(), "cm-"));
     let failures = 0;
     for (const server of listing && !names.length ? [...servers.keys()].filter(name => valid(name) || /^[\w@-]+:[\w-]+$/.test(name)).sort() : names) {
       try {
-        const policy = policies.get(server);
+        const binding = inventory?.bindings.get(server);
+        const policy = binding && !policies.get(server)?.npm ? registrationPolicy(policies, binding) : policies.get(server);
         const context = await gateway(
           dir,
           server,

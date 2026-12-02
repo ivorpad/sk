@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { configurationInventory, discoveryReport } from "./mcp-inventory.ts";
 import { mcporterState } from "./profiles.ts";
-import { appliedServers, archivedSources } from "./codemode-apply.mjs";
+import { appliedRegistrations, appliedServers, archivedSources } from "./codemode-apply.mjs";
 
 export { configurationInventory, discoveryReport, appliedServers, archivedSources };
 export { applyMode } from "./codemode-apply.mjs";
@@ -40,19 +40,23 @@ export function taskSources({ aliases = true } = {}) {
   return [...new Set(["claude", "codex", "mcporter", "cursor", "opencode", ...registrations.map(row => row.source), ...(aliases ? registrations.filter(row => !row.profile.endsWith("@project")).map(row => row.profile) : []), ...archivedSources({ aliases })])];
 }
 
-export function taskServers(source, _withPorter = hasPorter()) {
+export function taskRegistrations(source) {
   const { registrations } = configurationInventory({ project: true });
   const rows = registrations.filter(row => row.source === source || row.profile === source);
-  const map = new Map(appliedServers(source));
-  for (const [name, row] of usable(rows)) map.set(name, row.entry);
+  const map = appliedRegistrations(source);
+  for (const [name, row] of usable(rows)) map.set(name, row);
   return map;
+}
+
+export function taskServers(source, _withPorter = hasPorter()) {
+  return new Map([...taskRegistrations(source)].map(([name, row]) => [name, row.entry]));
 }
 
 export function discover(source = "all", _withPorter = hasPorter()) {
   const { registrations, warnings } = configurationInventory({ project: true });
   const selected = registrations.filter(row => source === "all" || source === "harness" && row.kind !== "mcporter" || row.source === source || row.profile === source);
-  const servers = source === "all" ? new Map(appliedServers()) : new Map();
-  const origins = new Map([...servers.keys()].map(name => [name, "sk"]));
+  const bindings = source === "all" ? appliedRegistrations() : new Map();
+  const origins = new Map([...bindings.keys()].map(name => [name, "sk"]));
   const byName = new Map();
   const managedSources = new Set(selected.filter(row => row.scope === "managed").map(row => row.source));
   for (const row of selected) {
@@ -71,14 +75,14 @@ export function discover(source = "all", _withPorter = hasPorter()) {
     const fingerprints = new Set(active.map(row => row.fingerprint));
     if (fingerprints.size > 1) {
       for (const row of active) {
-        servers.set(row.source + ":" + name, row.entry);
+        bindings.set(row.source + ":" + name, row);
         origins.set(row.source + ":" + name, row.source);
       }
       continue;
     }
     const row = active.at(-1);
     if (row) {
-      servers.set(name, row.entry);
+      bindings.set(name, row);
       origins.set(name, row.source);
     }
   }
@@ -89,5 +93,6 @@ export function discover(source = "all", _withPorter = hasPorter()) {
     group.entries.push({ name: row.name, entry: row.entry });
     files.set(key, group);
   }
-  return { servers, imports: [...files.values()], origins, registrations: selected, warnings };
+  const servers = new Map([...bindings].map(([name, row]) => [name, row.entry]));
+  return { bindings, servers, imports: [...files.values()], origins, registrations: selected, warnings };
 }

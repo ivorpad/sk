@@ -201,9 +201,9 @@ export function referencedTools(flow: Composition) {
   return flow.steps.flatMap((s) => ("tool" in s ? [s.tool] : []));
 }
 
-function command(argv: string[], cwd: string, input: unknown, timeout = 25_000): Promise<unknown> {
+function command(argv: string[], cwd: string, input: unknown): Promise<unknown> {
   return new Promise((done, reject) => {
-    const child = execFile(argv[0], argv.slice(1), { cwd, timeout, maxBuffer: 16 * 1024 * 1024 },
+    const child = execFile(argv[0], argv.slice(1), { cwd, timeout: 25_000, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) return reject(Error(argv[0] + " failed: " + (stderr.trim().slice(0, 500) || error.message)));
         try { done(JSON.parse(stdout)); } catch { done(stdout); }
@@ -234,7 +234,7 @@ export async function executeComposition(
         if (!await approveHost(argv)) throw Error("Run cancelled");
       }
     }
-    return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin, 0), words, trace);
+    return runCalls(flow.calls, input, call, (argv, stdin) => command(argv, cwd, stdin), words, trace);
   }
   const methods: McpTool[] = [];
   const lines = ["async (input) => { let value = input; const results = [];"];
