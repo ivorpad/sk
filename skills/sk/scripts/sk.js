@@ -23264,12 +23264,12 @@ function selectedTargets(o, manifest, discovered) {
       if (selector.split("@").length > 2) throw Error("Invalid agent profile " + selector);
       const [agent, id2] = selector.split("@");
       const match = id2 ? all.find((profile) => profile.agent === agent && profile.id === id2) : all.find((profile) => profile.agent === agent && resolve25(profile.dir) === resolve25(agentHomes()[agent] ?? "."));
-      if (!match) throw Error(all.length ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ") : noAgentMessage(discovered));
+      if (!match) throw Error(all.length ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ") + ". A second profile is a folder beside the first, named for its id (~/.claude-work for claude@work, ~/.codex-work for codex@work); create it, then run setup again" : noAgentMessage(discovered));
       if (match.readOnly) throw Error("Windows agents must be set up from Windows: " + selector);
       return match;
     });
   } else if (manifest.agents) selected2 = agentTargets(manifest.agents);
-  else selected2 = all.filter((profile) => profile.installed && profile.ticked && !profile.readOnly);
+  else selected2 = all.filter((profile) => profile.installed && !profile.readOnly && (profile.ticked || resolve25(profile.dir) === resolve25(agentHomes()[profile.agent] ?? ".")));
   if (!selected2.length) throw Error(noAgentMessage(discovered));
   return agentTargets(selected2);
 }
@@ -23480,7 +23480,8 @@ async function setupWork(command3, args2, onInstalled) {
         ...manifest,
         version: manifest.version ?? 1,
         skills: manifest.skills ?? {},
-        agents: o.agent || allTargets.some((target2) => target2.id !== "default") || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target2) => target2.agent))],
+        // Folders, not names, whenever a name alone would mean another folder in a shell with other variables set.
+        agents: o.agent || allTargets.some((target2) => target2.id !== "default" || resolve25(target2.dir) !== resolve25(agentHomes()[target2.agent])) || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target2) => target2.agent))],
         menu: true
       };
       if (o.dir || o.repo) {

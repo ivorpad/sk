@@ -253,13 +253,14 @@ function selectedTargets(o, manifest, discovered) {
       const match = id ? all.find((profile) => profile.agent === agent && profile.id === id)
         : all.find((profile) => profile.agent === agent && resolve(profile.dir) === resolve(agentHomes()[agent] ?? "."));
       if (!match) throw Error(all.length
-        ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ")
+        ? "Unknown agent profile " + selector + ". Choose " + all.map(profileKey).join(", ") + ". A second profile is a folder beside the first, named for its id (~/.claude-work for claude@work, ~/.codex-work for codex@work); create it, then run setup again"
         : noAgentMessage(discovered));
       if (match.readOnly) throw Error("Windows agents must be set up from Windows: " + selector);
       return match;
     });
   } else if (manifest.agents) selected = agentTargets(manifest.agents);
-  else selected = all.filter((profile) => profile.installed && profile.ticked && !profile.readOnly);
+  // The profile an environment variable points at (CLAUDE_CONFIG_DIR, CODEX_HOME) is the one this shell uses.
+  else selected = all.filter((profile) => profile.installed && !profile.readOnly && (profile.ticked || resolve(profile.dir) === resolve(agentHomes()[profile.agent] ?? ".")));
   if (!selected.length) throw Error(noAgentMessage(discovered));
   return agentTargets(selected);
 }
@@ -467,7 +468,8 @@ async function setupWork(command, args, onInstalled) {
     if (fresh || o.agent) {
       const allTargets = [...(r?.targets ?? []), ...targets.filter((target) => !(r?.targets ?? []).some((old) => old.agent === target.agent && old.dir === target.dir))];
       const desired = { ...manifest, version: manifest.version ?? 1, skills: manifest.skills ?? {},
-        agents: o.agent || allTargets.some((target) => target.id !== "default") || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target) => target.agent))], menu: true };
+        // Folders, not names, whenever a name alone would mean another folder in a shell with other variables set.
+        agents: o.agent || allTargets.some((target) => target.id !== "default" || resolve(target.dir) !== resolve(agentHomes()[target.agent])) || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target) => target.agent))], menu: true };
       if (o.dir || o.repo) {
         if (!savedSource) desired.sources = [{ name: "team", ...(o.dir ? { dir: resolve(o.dir) } : { repo: o.repo, ...(o.ref && { ref: o.ref }) }) }];
       }

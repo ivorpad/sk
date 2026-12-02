@@ -364,3 +364,14 @@ test("uninstall takes out a skill added after setup too, and says what it leaves
   assert.match(out, /Kept .*manifest\.json: it changed after setup/);
   assert.match(out, /npm uninstall -g @ivorpad\/sk/);
 });
+
+test("setup in a shell with CLAUDE_CONFIG_DIR sets up that profile and writes folders, not names", t => {
+  const fixture = createSetupHome(t, { agents: ["claude"] });
+  mkdirSync(join(fixture.home, ".claude-work"), { recursive: true });
+  const env = { CLAUDE_CONFIG_DIR: join(fixture.home, ".claude-work") };
+  run(fixture, ["setup", "--empty"], 0, { env });
+  assert.ok(existsSync(join(fixture.home, ".claude-work/skills/sk")));
+  const agents = JSON.parse(readFileSync(fixture.env.SK_MANIFEST, "utf8")).agents;
+  assert.ok(!Array.isArray(agents) && Object.values(agents.claude).some((dir) => dir.endsWith(".claude-work")), JSON.stringify(agents));
+  assert.match(run(fixture, ["setup", "--agent", "claude@nope", "--empty"], 2), /~\/\.claude-work for claude@work/);
+});
