@@ -11,7 +11,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { manifestPath, stateDir } from "./paths.ts";
+import { manifestPath } from "./paths.ts";
+import { readState, writeState } from "./state.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import { hasWorkflowMenuReceipt } from "./workflow-menus.ts";
 import { lockPath, quietly } from "./sync.ts";
@@ -33,19 +34,15 @@ function refresh() {
     for (const [,file] of layerFiles(manifest)) hash.update(file).update("\0").update(read(file)).update("\0");
     return hash.update(read(lockPath(manifest))).digest("hex");
   };
-  const file = join(stateDir(), "launch.json");
-  let last: { key?: unknown; at?: number } = {};
-  try {
-    last = JSON.parse(read(file) || "{}");
-  } catch {}
+  const saved = readState("launch");
+  const last: { key?: unknown; at?: number } = saved && typeof saved === "object" ? saved : {};
   if (configured && last.key === key() && Date.now() - (last.at ?? NaN) < FRESH) return;
   const { problem } = quietly();
   if (problem) {
     process.stderr.write(`sk: skills not refreshed: ${problem.split("\n")[0]}\n`);
     return;
   }
-  mkdirSync(stateDir(), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ key: key(), at: Date.now() })}\n`);
+  writeState("launch", { key: key(), at: Date.now() });
 }
 
 // Resolves when the agent has exited, with this process exiting the way it did.

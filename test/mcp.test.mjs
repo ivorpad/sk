@@ -105,9 +105,9 @@ test("--text and /mcp/text answer a pick with the skill itself: its SKILL.md in 
 
 test("a library reached under two names is listed once", () => {
   const w = world();
-  mkdirSync(join(w.root, "home", ".config", "sk"), { recursive: true });
+  mkdirSync(join(w.root, "home", ".sk"), { recursive: true });
   symlinkSync(join(w.root, "library"), join(w.root, "home", ".skills"));
-  writeFileSync(join(w.root, "home", ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, sources: [{ name: "l", dir: join(w.root, "library") }], skills: {} }));
+  writeFileSync(join(w.root, "home", ".sk", "config.json"), JSON.stringify({ version: 1, sources: [{ name: "l", dir: join(w.root, "library") }], skills: {} }));
   const run = spawnSync(process.execPath, [SK, "mcp"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(w.root, "home") }, input: `${rpc(1, "prompts/list")}\n` });
   assert.deepEqual(JSON.parse(run.stdout.trim()).result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
 });

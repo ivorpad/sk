@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.ts";
-import { stateDir, agentHomes } from "./paths.ts";
+import { stateDir, agentHomes, type AgentTarget } from "./paths.ts";
+import { readState } from "./state.ts";
 import { catalog } from "./sources.ts";
 import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.ts";
@@ -224,8 +225,8 @@ export async function doctor(args: string[]) {
     }
     return discover ? 0 : 1;
   }
-  const receipt = join(stateDir(), "setup.json");
-  const setupReceipt = existsSync(receipt) ? JSON.parse(readFileSync(receipt, "utf8")) : null;
+  const stored = readState("setup");
+  const setupReceipt: { installedAt?: string; names?: unknown; targets?: AgentTarget[] } | null = stored && typeof stored === "object" ? stored : null;
   const since = setupReceipt?.installedAt ?? null;
   // The agents setup was given; an agent installed but left out has no menu to check.
   const setUp = Array.isArray(setupReceipt?.names) ? setupReceipt.names : null;

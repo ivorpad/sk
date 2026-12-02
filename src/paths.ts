@@ -1,6 +1,7 @@
-// Where sk keeps its own files and where each agent keeps its skills. Every
-// path comes from an environment variable or the platform's convention:
-// XDG folders on Linux and macOS, %APPDATA% and %LOCALAPPDATA% on Windows.
+// Where sk keeps its own files and where each agent keeps its skills. sk's
+// files live in one folder, ~/.sk ($SK_HOME). A user who sets the XDG
+// variables gets the XDG layout for that kind of file instead:
+// $XDG_CONFIG_HOME/sk, $XDG_STATE_HOME/sk, $XDG_DATA_HOME/sk.
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
@@ -8,20 +9,20 @@ import { existsSync, realpathSync } from "node:fs";
 const env = process.env;
 const windows = process.platform === "win32";
 
-// $XDG_<kind>_HOME/sk, else the platform's default for that kind of file.
-function base(xdg: string, unix: string[], win: [string | undefined, string, string?]) {
+// sk's one folder: $SK_HOME, else ~/.sk.
+export const skHome = () => env.SK_HOME || join(homedir(), ".sk");
+// $XDG_<kind>_HOME/sk when the user set it, else sk's folder.
+const folder = (xdg: string) => {
   const directory = env[xdg];
-  if (directory) return join(directory, "sk");
-  if (windows) return join(win[0] || join(homedir(), "AppData", win[1]), "sk", win[2] ?? "");
-  return join(homedir(), ...unix, "sk");
-}
+  return directory ? join(directory, "sk") : skHome();
+};
 
-// The manifest: $SK_MANIFEST, else manifest.json in the config folder.
-export const manifestPath = () => env.SK_MANIFEST || join(base("XDG_CONFIG_HOME", [".config"], [env.APPDATA, "Roaming"]), "manifest.json");
-// receipts.jsonl, usage.jsonl, sync.json: $SK_STATE, else the state folder.
-export const stateDir = () => env.SK_STATE || base("XDG_STATE_HOME", [".local", "state"], [env.LOCALAPPDATA, "Local", "state"]);
-// Checkouts of git sources: $SK_DATA, else the data folder.
-export const dataDir = () => env.SK_DATA || base("XDG_DATA_HOME", [".local", "share"], [env.LOCALAPPDATA, "Local", "data"]);
+// What the user wants (sources, agents, menu, skills): $SK_MANIFEST, else config.json.
+export const manifestPath = () => env.SK_MANIFEST || join(folder("XDG_CONFIG_HOME"), "config.json");
+// What sk did on this machine (state.json, usage.jsonl, sessions/): $SK_STATE, else sk's folder.
+export const stateDir = () => env.SK_STATE || folder("XDG_STATE_HOME");
+// Checkouts of git sources and Code Mode packages: $SK_DATA, else sk's folder.
+export const dataDir = () => env.SK_DATA || folder("XDG_DATA_HOME");
 
 // Resolve symlinks even when the last part of a destination does not exist yet.
 export function physicalPath(file: string) {

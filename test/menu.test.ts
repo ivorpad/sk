@@ -35,7 +35,7 @@ function world() {
   mkdirSync(join(lib, "eng", "pack", ".claude-plugin"), { recursive: true });
   writeFileSync(join(lib, "eng", "pack", ".claude-plugin", "plugin.json"), "{}");
   add("eng/pack/skills/mode", '---\nname: "pack:mode"\ndescription: A mode. Use when asked.\n---\n# Mode\n');
-  mkdirSync(join(home, ".config", "sk"), { recursive: true });
+  mkdirSync(join(home, ".sk"), { recursive: true });
   // The four agents are installed: "menu": true writes only for the agents a machine has.
   for (const dir of [".claude", ".codex", ".cursor", ".config/opencode"]) mkdirSync(join(home, dir), { recursive: true });
   const claude = join(root, "claude");
@@ -48,7 +48,7 @@ function world() {
     commands: join(home, ".claude", "commands"),
     opencode: join(home, ".config", "opencode", "commands"),
     cursor: join(home, ".cursor", "skills", "sk-library"),
-    write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
+    write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".sk", "config.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
     sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, SK_CLAUDE_BIN: claude } }),
   };
   return w;
@@ -458,7 +458,7 @@ test("the lib line, and the sk server Claude's menu needs, are named for each Cl
   const dir = join(other.home, "work-profile");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ mcpServers: { lib: { type: "stdio", command: "node", args: ["/x/sk.mjs", "mcp"] } } }));
-  writeFileSync(join(other.home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, menu: true, agents: { claude: { work: dir } } }));
+  writeFileSync(join(other.home, ".sk", "config.json"), JSON.stringify({ version: 1, skills: {}, menu: true, agents: { claude: { work: dir } } }));
   const first = other.sk("sync").stdout;
   const quoted = dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   assert.match(first, new RegExp(`with CLAUDE_CONFIG_DIR=${quoted} claude mcp remove lib -s user`));
@@ -566,7 +566,7 @@ test("Claude: sync writes no command files, removes the ones earlier versions wr
   const event = { hook_event_name: "UserPromptExpansion", command_name: "mcp__sk__pack:mode", expansion_type: "mcp_prompt", session_id: "mcp-test", cwd: w.root };
   const hooked = spawnSync(process.execPath, [SK, "hook", "claude"], { input: JSON.stringify(event), encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
   assert.equal(hooked.status, 0);
-  const usage = readFileSync(join(w.home, ".local/state/sk/usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const usage = readFileSync(join(w.home, ".sk/usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));
 });
 
@@ -667,7 +667,7 @@ test("sk's server: a name is the first skill's, installed or not, and a pick of 
   const team = join(w.root, "team");
   mkdirSync(join(team, "security", "vault"), { recursive: true });
   writeFileSync(join(team, "security", "vault", "SKILL.md"), "---\nname: vault\ndescription: team copy\n---\n");
-  writeFileSync(join(w.home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, sources: [{ name: "team", dir: team }, { name: "lib", dir: w.lib }] }));
+  writeFileSync(join(w.home, ".sk", "config.json"), JSON.stringify({ version: 1, skills: {}, sources: [{ name: "team", dir: team }, { name: "lib", dir: w.lib }] }));
   mkdirSync(join(w.home, ".claude", "skills"), { recursive: true });
   symlinkSync(join(team, "security", "vault"), join(w.home, ".claude", "skills", "vault"));
   const rpc = (id: number, method: string, params?: unknown) => JSON.stringify({ jsonrpc: "2.0", id, method, params });

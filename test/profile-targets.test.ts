@@ -34,6 +34,11 @@ function fixture(t: { after: (fn: () => void) => void }) {
   return { dir, home, library, project, manifest, env, run, source };
 }
 
+// What sk recorded on this machine: state.json in the fixture's state folder, or nothing yet.
+function stateOf(dir: string): { hooks?: Record<string, unknown>; sync?: { links: unknown[] } } {
+  try { return JSON.parse(readFileSync(join(dir, "state", "state.json"), "utf8")); } catch { return {}; }
+}
+
 test("sync and hook lifecycle use every selected physical profile", t => {
   const f = fixture(t);
   const work = join(f.home, ".claude-work"), personal = join(f.home, ".claude-personal"), alt = join(f.home, ".codex-alt");
@@ -58,7 +63,7 @@ test("sync and hook lifecycle use every selected physical profile", t => {
   assert.ok(existsSync(join(alt, "plugins", "cache", "sk", "skills", "local", "skills", "sample", "SKILL.md")));
   assert.equal(existsSync(join(f.home, ".claude")), false);
   assert.equal(existsSync(join(f.home, ".codex")), false);
-  assert.equal(readdirSync(join(f.dir, "state", "hook-installs")).length, 3);
+  assert.equal(Object.keys(stateOf(f.dir).hooks ?? {}).length, 3);
   f.run(["uninstall", "--hooks"]);
   assert.equal(readFileSync(join(work, "settings.json"), "utf8"), '{"user":"work"}\n');
   assert.equal(readFileSync(join(personal, "settings.json"), "utf8"), '{"user":"personal"}\n');
@@ -95,8 +100,7 @@ test("shared skills directories receive one owned link and legacy arrays follow 
   writeFileSync(f.manifest, JSON.stringify({ version: 1, skills: { sample: {} }, agents: { claude: { work, personal } } }));
   f.run(["sync"]);
   f.run(["sync"]);
-  const state = JSON.parse(readFileSync(join(f.dir, "state", "sync.json"), "utf8"));
-  assert.equal(state.links.length, 1);
+  assert.equal(stateOf(f.dir).sync?.links.length, 1);
   assert.ok(existsSync(join(personal, "skills", "sample", "SKILL.md")));
   const envHome = join(f.home, "custom-codex");
   writeFileSync(f.manifest, JSON.stringify({ version: 1, skills: { sample: {} }, agents: ["codex"] }));
@@ -133,27 +137,36 @@ for (const sequential of [false, true]) test(`hook config aliases retain one ori
   const select = (agents: object) => writeFileSync(f.manifest, JSON.stringify({ agents }));
   select({ claude: sequential ? { work } : { work, personal } });
   f.run(["init", "--hooks"]);
-  const root = join(f.dir, "state", "hook-installs");
+  // Hook records are the hooks section of state.json, keyed by the hooks file's hash.
+  const hookKeys = () => Object.keys(stateOf(f.dir).hooks ?? {});
+  const editHooks = (change: (hooks: Record<string, Record<string, unknown>>) => void) => {
+    const file = join(f.dir, "state", "state.json");
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    change(state.hooks);
+    writeFileSync(file, JSON.stringify(state));
+  };
   if (sequential) {
-    const receipt = join(root, readdirSync(root)[0]);
-    const legacy = createHash("sha256").update(join(work, "settings.json")).digest("hex") + ".json";
-    const value = JSON.parse(readFileSync(receipt, "utf8"));
-    delete value.file;
-    writeFileSync(receipt, JSON.stringify(value));
-    renameSync(receipt, join(root, legacy));
+    const legacy = createHash("sha256").update(join(work, "settings.json")).digest("hex");
+    let value: Record<string, unknown> = {};
+    editHooks((hooks) => {
+      const key = Object.keys(hooks)[0];
+      value = hooks[key];
+      delete value.file;
+      delete hooks[key];
+      hooks[legacy] = value;
+    });
     const installed = readFileSync(settings, "utf8");
     const aliasBackup = join(personal, "settings.json.bak-sk");
     writeFileSync(aliasBackup, installed);
-    const aliasReceipt = createHash("sha256").update(join(personal, "settings.json")).digest("hex") + ".json";
-    writeFileSync(join(root, aliasReceipt), JSON.stringify({ ...value, backup: aliasBackup,
-      original: createHash("sha256").update(installed).digest("hex") }));
+    const aliasReceipt = createHash("sha256").update(join(personal, "settings.json")).digest("hex");
+    editHooks((hooks) => { hooks[aliasReceipt] = { ...value, backup: aliasBackup, original: createHash("sha256").update(installed).digest("hex") }; });
     select({ claude: { personal } });
     f.run(["init", "--hooks"]);
   }
-  assert.equal(readdirSync(root).length, 1);
+  assert.equal(hookKeys().length, 1);
   f.run(["init", "--hooks"]);
   assert.equal(JSON.parse(readFileSync(settings, "utf8")).hooks.SessionStart.length, 3);
   f.run(["uninstall", "--hooks"]);
   assert.equal(readFileSync(settings, "utf8"), original);
-  assert.equal(readdirSync(root).length, 0);
+  assert.equal(hookKeys().length, 0);
 });

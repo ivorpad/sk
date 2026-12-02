@@ -98,7 +98,7 @@ A skill that asks for nothing is a symlink in each agent's folder. One that asks
 
 ## What it touches
 
-With a manifest you wrote by hand, sync writes only its own symlinks, in each agent's own skill folder, and keeps the list in `sync.json`; `"menu"` is the one thing that writes elsewhere. `sk setup` turns `"menu"` on and installs hooks as well, listed in [What setup changes](https://github.com/ivorpad/sk/blob/main/README.md#what-setup-changes).
+With a manifest you wrote by hand, sync writes only its own symlinks, in each agent's own skill folder, and keeps the list in `state.json`; `"menu"` is the one thing that writes elsewhere. `sk setup` turns `"menu"` on and installs hooks as well, listed in [What setup changes](https://github.com/ivorpad/sk/blob/main/README.md#what-setup-changes).
 
 - It never reads, counts or touches a dot folder there (Codex's `.system`), or anything that isn't one of its links: a plugin's skills, your own folders, your own links.
 - A folder already there under a skill's name **with the same files** is that skill, and counts. One with **different files** is skipped and reported. So is a different skill of that name in another folder the agent also reads (`~/.agents/skills` for Codex, OpenCode and Cursor), since the agent would list both.
@@ -114,11 +114,14 @@ The last line of a sync says whether every agent ends up with the same skills: n
 
 | File | Location |
 |---|---|
-| Manifest and lock file | `$SK_MANIFEST`, else `$XDG_CONFIG_HOME/sk/manifest.json`, else `~/.config/sk/manifest.json` (`%APPDATA%\\sk` on Windows) |
-| `sync.json`, `receipts.jsonl`, `usage.jsonl` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.local/state/sk` (`%LOCALAPPDATA%\\sk\\state`) |
-| Checkouts of git sources, per-harness copies | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.local/share/sk` (`%LOCALAPPDATA%\\sk\\data`) |
+Everything sk keeps of its own is in one folder, `~/.sk` (`$SK_HOME` moves it). If you set an XDG variable, that kind of file follows it instead.
+
+| File | Location |
+|---|---|
+| `config.json` (what you want) and `config.lock.json` (what sync resolved) | `$SK_MANIFEST`, else `$XDG_CONFIG_HOME/sk/config.json`, else `~/.sk/config.json` |
+| `state.json` (setup's receipt, sync's links, hook records, the launcher's last refresh), `receipts.jsonl`, `usage.jsonl`, `sessions/` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.sk` |
+| Checkouts of git sources (`sources/`), per-agent copies, Code Mode packages | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.sk` |
 | The library | `$SKILLS_HOME`, else `~/.skills`, unless the manifest names its sources |
-| Setup's receipt, hook installs, session files | `setup.json`, `hook-installs/` and `sessions/` in the state folder above |
 | Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor` |
 
 Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short.

@@ -118,3 +118,4 @@ export function pushAll<K extends PlanList>(into: Lists<K>, from: Lists<K>, key:
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const errorCode = (error: unknown) => (error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "");
+export { readLinks, writeLinks, USER_SYNC_STATE } from "./state.ts";

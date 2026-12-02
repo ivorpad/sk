@@ -21,13 +21,13 @@ function world() {
   };
   add(lib, "security/vault");
   add(join(root, "extra"), "notes/journal");
-  mkdirSync(join(home, ".config", "sk"), { recursive: true });
+  mkdirSync(join(home, ".sk"), { recursive: true });
   const w = {
     root,
     home,
     lib,
-    data: join(home, ".local", "share", "sk"),
-    write: (manifest) => writeFileSync(join(home, ".config", "sk", "manifest.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
+    data: join(home, ".sk"),
+    write: (manifest) => writeFileSync(join(home, ".sk", "config.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
     sk: (...args) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, ...w.env } }),
     env: {},
   };
@@ -38,7 +38,7 @@ test("exposeLibrary keeps one library path and points the agent's path at it, an
   const w = world();
   const path = join(w.root, "system", "codex", "skills", "library");
   w.write({ exposeLibrary: { codex: path } });
-  assert.match(w.sk("sync", "--dry-run").stdout, /would point .*share\/sk\/library at .*\/library\n.*would point .*system\/codex\/skills\/library at/);
+  assert.match(w.sk("sync", "--dry-run").stdout, /would point .*\.sk\/library at .*\/library\n.*would point .*system\/codex\/skills\/library at/);
   assert.equal(existsSync(join(w.data, "library")), false);
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stdout + run.stderr);
@@ -75,12 +75,12 @@ test("the library path is never made over files sync did not put there, and a li
   mkdirSync(join(w.data, "library"), { recursive: true });
   writeFileSync(join(w.data, "library", "mine.txt"), "keep me\n");
   w.write({ exposeLibrary: { codex: path } });
-  for (const args of [["sync", "--dry-run"], ["sync"]]) assert.match(w.sk(...args).stderr, /share\/sk\/library holds files sync did not put there/);
+  for (const args of [["sync", "--dry-run"], ["sync"]]) assert.match(w.sk(...args).stderr, /\.sk\/library holds files sync did not put there/);
   assert.equal(readFileSync(join(w.data, "library", "mine.txt"), "utf8"), "keep me\n");
   rmSync(join(w.data, "library"), { recursive: true });
   mkdirSync(dirname(path), { recursive: true });
   symlinkSync(join(w.root, "extra"), path);
-  assert.match(w.sk("sync").stdout, /did point .*system\/library at .*share\/sk\/library \(it led to .*\/extra\)/);
+  assert.match(w.sk("sync").stdout, /did point .*system\/library at .*\.sk\/library \(it led to .*\/extra\)/);
   // A path inside the agent's own folder is the link that was asked for, not a leak to report.
   const own = join(w.home, ".codex", "skills", "library");
   w.write({ exposeLibrary: { codex: own } });

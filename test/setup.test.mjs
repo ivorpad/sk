@@ -83,7 +83,7 @@ for (const scenario of ["missing backup", "edited backup", "edited harness", "ha
     writeFileSync(join(harness, "notes.txt"), "original");
     if (scenario === "a second harness copy") cpSync(harness, shared, { recursive: true });
     run("setup", "--adopt");
-    const { moves } = JSON.parse(readFileSync(join(env.SK_STATE, "setup.json"), "utf8"));
+    const { moves } = JSON.parse(readFileSync(join(env.SK_STATE, "state.json"), "utf8")).setup;
     const move = moves.find((m) => m.src.endsWith(join(".claude", "skills", "sample")));
     if (scenario === "edited backup") writeFileSync(join(move.backup, "notes.txt"), "edited");
     else rmSync(move.backup, { recursive: true });

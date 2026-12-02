@@ -26,7 +26,7 @@ The tarball is the release: it holds the compiled `dist/` and the `sk` skill, an
 
 | Where | What |
 |---|---|
-| `~/.config/sk/manifest.json` | sk's manifest: your library, your agents, `"menu": true` |
+| `~/.sk/` | sk's own folder: `config.json` (your library, your agents, `"menu": true`), its lock file, and `state.json`, the record of everything below that uninstall reads. With `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `XDG_DATA_HOME` set, that kind of file goes under `$XDG_…/sk` instead |
 | Each agent's skills folder | a link named `sk` (`~/.claude/skills/sk`, `~/.codex/skills/sk`, `~/.config/opencode/skills/sk`, `~/.cursor/skills/sk`) |
 | Claude Code | hooks in `settings.json`, and sk's MCP server, registered as `sk` with `claude mcp add-json` |
 | Codex | hooks in `hooks.json`, one line in `AGENTS.md`, one plugin per skill group in `plugins/cache/sk` and a table for each in `config.toml` |
@@ -35,7 +35,7 @@ The tarball is the release: it holds the compiled `dist/` and the `sk` skill, an
 | `setup adopt` only | each skill already in an agent's folder moved into the library, with a backup |
 | Beside edited files | backups named `*.sk-setup-*.bak`, `<hooks file>.bak-sk` and `config.toml.bak-sk-menu`, removed by uninstall |
 
-The hooks keep the menus current (each session start runs `sk sync --hook`), clean up skill copies sk made for a session, and log which skills and tools each session used to `usage.jsonl` in `~/.local/state/sk`, and send nothing over the network unless you name an endpoint ([usage records](https://github.com/ivorpad/sk/blob/main/docs/usage.md)). Setup keeps each file's previous content in its receipt, `~/.local/state/sk/setup.json`, so uninstall can put it back. In Codex, open `/hooks` once and trust sk's entries. In Cursor, trust the workspace.
+The hooks keep the menus current (each session start runs `sk sync --hook`), clean up skill copies sk made for a session, and log which skills and tools each session used to `~/.sk/usage.jsonl`, and send nothing over the network unless you name an endpoint ([usage records](https://github.com/ivorpad/sk/blob/main/docs/usage.md)). Setup records each file's previous content in `~/.sk/state.json`, so uninstall can put it back. In Codex, open `/hooks` once and trust sk's entries. In Cursor, trust the workspace.
 
 ## Your first pick
 

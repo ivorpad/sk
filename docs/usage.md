@@ -31,7 +31,7 @@ Cost and context are mean USD and mean input tokens per measured invocation. Eac
 
 [Phoenix](https://github.com/Arize-ai/phoenix) is an open-source trace server. Sending works with any OTLP endpoint that takes a bearer key; `sk stats` and `sk doctor` read records back through Phoenix's own REST API, so reading back needs Phoenix.
 
-With a default manifest, the usage log stays in `usage.jsonl` under `SK_STATE` or the platform's sk state directory. Add an OTLP endpoint to the **user manifest** and every hook sends its records there as they happen. Nothing is written to `usage.jsonl` while the sink is set:
+With a default manifest, the usage log stays in `usage.jsonl` in `~/.sk` (or `$SK_STATE`, or `$XDG_STATE_HOME/sk`). Add an OTLP endpoint to the **user manifest** and every hook sends its records there as they happen. Nothing is written to `usage.jsonl` while the sink is set:
 
 ```json
 {

@@ -37,11 +37,11 @@ function repo(root, name, fill) {
 function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-layers-")));
   const home = join(root, "home");
-  mkdirSync(join(home, ".config", "sk"), { recursive: true });
+  mkdirSync(join(home, ".sk"), { recursive: true });
   const w = {
     root,
     home,
-    manifest: join(home, ".config", "sk", "manifest.json"),
+    manifest: join(home, ".sk", "config.json"),
     env: {},
     sk: (...args) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: join(root, "no-library"), ...w.env } }),
     write: (manifest) => writeFileSync(w.manifest, JSON.stringify({ version: 1, ...manifest })),
@@ -272,7 +272,7 @@ test("sk claude brings the skills up to date, then starts the agent with its arg
     skill(dir, "ops/rollback");
     writeFileSync(join(dir, "sk.json"), JSON.stringify({ skills: { rollback: {} } }));
   });
-  execFileSync("touch", ["-t", "202001010000", join(w.home, ".local", "share", "sk", "sources", readdirSync(join(w.home, ".local", "share", "sk", "sources"))[0], ".git", "FETCH_HEAD")]);
+  execFileSync("touch", ["-t", "202001010000", join(w.home, ".sk", "sources", readdirSync(join(w.home, ".sk", "sources"))[0], ".git", "FETCH_HEAD")]);
   fakeAgent(w, "claude");
   w.env.FAKE_EXIT = "7";
   const run = w.sk("claude", "-p", "hello there", "--out", "--runner", "x");
@@ -290,12 +290,13 @@ test("the launcher skips the sync when nothing changed, names another program fr
   fakeAgent(w, "my-cursor");
   assert.equal(w.sk("cursor", "chat").status, 0);
   assert.equal(readFileSync(join(w.root, "my-cursor.args"), "utf8"), "chat\n");
-  const stamp = join(w.home, ".local", "state", "sk", "launch.json");
-  const first = readFileSync(stamp, "utf8");
+  // The launcher's record is the launch section of state.json.
+  const stamp = () => JSON.stringify(JSON.parse(readFileSync(join(w.home, ".sk", "state.json"), "utf8")).launch);
+  const first = stamp();
   // Second start: same manifest and lock, so no sync runs and the stamp is not rewritten.
   team.push("later", (dir) => skill(dir, "ops/rollback"));
   assert.equal(w.sk("cursor").status, 0);
-  assert.equal(readFileSync(stamp, "utf8"), first);
+  assert.equal(stamp(), first);
   // A name no machine has, so the test does not start a real agent where one is installed.
   const missing = w.sk("opencode");
   assert.equal(missing.status, 127);
@@ -308,7 +309,7 @@ test("the agent still starts, after one line, when the skills cannot be refreshe
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } } });
   w.sk("sync");
   fakeAgent(w, "codex");
-  const checkout = join(w.home, ".local", "share", "sk", "sources", readdirSync(join(w.home, ".local", "share", "sk", "sources"))[0]);
+  const checkout = join(w.home, ".sk", "sources", readdirSync(join(w.home, ".sk", "sources"))[0]);
   const old = () => execFileSync("touch", ["-t", "202001010000", join(checkout, ".git", "FETCH_HEAD")]);
 
   const server = createServer(() => {});
@@ -424,7 +425,7 @@ test("a harness copy follows the skill: a comment after the value, an existing p
   assert.match(readFileSync(join(w.folder("claude"), "deploy", "SKILL.md"), "utf8"), /^---\ndisable-model-invocation: true\n/);
   assert.equal(readFileSync(join(w.folder("codex"), "deploy", "agents", "openai.yaml"), "utf8"), "interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: false\n  other: 1\n");
   assert.equal(existsSync(join(w.folder("cursor"), "deploy", "node_modules", "dep", "index.js")), true);
-  const copies = join(w.home, ".local", "share", "sk", "adapted");
+  const copies = join(w.home, ".sk", "adapted");
   assert.deepEqual(readdirSync(join(copies, "codex")), ["deploy"]);
 
   team.push("no longer explicit", (dir) => skill(dir, "ops/deploy", "Deploys. Use when asked."));

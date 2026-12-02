@@ -22,21 +22,21 @@ import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./pr
 import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.ts";
 import { subcommandRows } from "./cli-help.ts";
 import { SetupCancelled, noAgentMessage, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.ts";
-import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt } from "./setup-receipt.ts";
+import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt, SETUP_RECEIPT } from "./setup-receipt.ts";
 import { checkoutPath, requireReachable, requireRepositoryGit } from "./source.ts";
 import { withManifestLock } from "./manifest-file.ts";
 import { manifestSources } from "./manifest-data.ts";
 import { library } from "./library.ts";
-import { installHooks, hookReceipt } from "./hook-install.ts";
+import { installHooks, hookReceipt, hookInstalled } from "./hook-install.ts";
 import { sync, lockPath } from "./sync.ts";
 import { menus } from "./menu.ts";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { catalog, tilde } from "./sources.ts";
-import type { AgentDiscovery, AgentTarget, JsonPath, LibraryChoice, Patch, SetupFile, SetupLink, SetupManifest, SetupOptions, SetupReceipt, SourceReport, StoredReceipt, SyncLink, SyncState } from "./setup-types.ts";
+import { readLinks, writeLinks, hasUserLinks, USER_SYNC_STATE, type AgentDiscovery, type AgentTarget, type JsonPath, type LibraryChoice, type Patch, type SetupFile, type SetupLink, type SetupManifest, type SetupOptions, type SetupReceipt, type SourceReport, type StoredReceipt, type SyncLink, type SyncState } from "./setup-types.ts";
 
 const cli = cliPath;
 const skillDir = skillHome;
-const receipt = () => join(stateDir(), "setup.json");
+const receipt = () => SETUP_RECEIPT;
 const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 const entry = (file: string) => lstatSync(file, { throwIfNoEntry: false });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -319,7 +319,7 @@ function addPlan(r: SetupReceipt, targets: AgentTarget[], manifest: SetupManifes
     if (previous) previous.owners = [...new Set([...previous.owners, profileKey(target)])];
   }
   r.links.push(...ownedLinks(newTargets).filter((link) => !r.links.some((old) => join(physical(dirname(old.path)), "sk") === join(physical(dirname(link.path)), "sk"))));
-  r.hooks.push(...newTargets.filter((target) => !existsSync(hookReceipt(target.agent, target.dir))));
+  r.hooks.push(...newTargets.filter((target) => !hookInstalled(target.agent, target.dir)));
   for (const target of newTargets.filter((target) => target.agent === "codex")) {
     const file = physical(join(target.dir, "config.toml"));
     const config = r.codexes.find(config => config.file === file);
@@ -330,7 +330,7 @@ function addPlan(r: SetupReceipt, targets: AgentTarget[], manifest: SetupManifes
   const fresh = (dir: string) => !existsSync(dir) && !(r.created ??= []).includes(dir);
   for (const target of newTargets)
     for (const dir of [target.dir, ...["skills", "commands", "plugins", "plugins/cache", "skills/sk-library"].map((d) => join(target.dir, d))]) if (fresh(dir)) r.created?.push(dir);
-  for (const dir of [dirname(manifestPath()), join(stateDir(), "hook-installs")]) if (fresh(dir)) r.created?.push(dir);
+  for (const dir of [dirname(manifestPath()), stateDir()]) if (fresh(dir)) r.created?.push(dir);
   r.targets.push(...newTargets);
   r.names = [...new Set(r.targets.map((target) => target.agent))];
 }
@@ -341,15 +341,15 @@ function underProfile(path: string, target: AgentTarget) {
 function removeTrackedLinks(r: SetupReceipt, removed: AgentTarget[], remaining: AgentTarget[]) {
   const chosen = (r.addedLinks ?? []).filter((link) => removed.some((target) => underProfile(link.path, target)) && !remaining.some((target) => underProfile(link.path, target)));
   if (!remaining.length) chosen.push(...(r.addedLinks ?? []).filter((link) => !chosen.includes(link)));
-  const syncState = join(stateDir(), "sync.json");
+  const syncState = USER_SYNC_STATE;
   // The last profile out also takes the links later syncs made (a skill sk add installed), not only setup's own.
-  if (!remaining.length && existsSync(syncState))
-    chosen.push(...((JSON.parse(String(read(syncState))) as SyncState).links ?? []).filter((link) => !(r.previousLinks ?? []).some((old) => same(old, link)) && !chosen.some((owned) => same(owned, link))));
+  if (!remaining.length && hasUserLinks())
+    chosen.push(...readLinks(syncState).links.filter((link) => !(r.previousLinks ?? []).some((old) => same(old, link)) && !chosen.some((owned) => same(owned, link))));
   for (const link of chosen) if (entry(link.path)?.isSymbolicLink() && readlinkSync(link.path) === link.target) rmSync(link.path);
-  if (existsSync(syncState) && chosen.length) {
-    const state: SyncState = JSON.parse(String(read(syncState)));
+  if (hasUserLinks() && chosen.length) {
+    const state: SyncState = readLinks(syncState);
     state.links = state.links.filter((link) => !chosen.some((owned) => same(link, owned)));
-    put(syncState, !state.links.length && !r.hadSyncState && !remaining.length ? null : JSON.stringify(state, null, 2) + "\n");
+    writeLinks(syncState, !state.links.length && !r.hadSyncState && !remaining.length ? null : state);
   }
   r.addedLinks = (r.addedLinks ?? []).filter((link) => !chosen.includes(link));
 }
@@ -496,7 +496,7 @@ async function setupWork(command: string, args: string[], onInstalled?: () => un
         if (!savedSource) desired.sources = [{ name: "team", ...(o.dir ? { dir: resolve(o.dir) } : { repo: o.repo, ...(o.ref && { ref: o.ref }) }) }];
       }
       r ??= { installedAt: new Date().toISOString(), manifest: manifestPath(), names: [], targets: [], originalManifest: manifest,
-        hadSyncState: existsSync(join(stateDir(), "sync.json")), previousLinks: JSON.parse(read(join(stateDir(), "sync.json")) ?? '{"links":[]}').links,
+        hadSyncState: hasUserLinks(), previousLinks: readLinks(USER_SYNC_STATE).links,
         syncLock: { file: lockPath(manifestPath()), before: read(lockPath(manifestPath())) }, files: [], skillDir, links: [], moves: [], hooks: [], codexes: [] };
       addPlan(r, targets, manifest, desired);
       r.choice ??= effectiveChoice ?? Object.fromEntries((["adopt", "empty", "dir", "repo", "ref"] as const).filter((key) => o[key]).map((key) => [key, o[key]])) as LibraryChoice;
@@ -564,7 +564,7 @@ async function setupWork(command: string, args: string[], onInstalled?: () => un
       symlinkSync(skillDir, link.path, process.platform === "win32" ? "junction" : "dir");
     }
     if (installHooks(false, r.targets) !== 0 || sync([]) !== 0) throw Error("Setup incomplete. Fix the reported problem and rerun sk setup, or run sk uninstall to undo what setup did.");
-    const currentLinks: SyncLink[] = JSON.parse(read(join(stateDir(), "sync.json")) ?? '{"links":[]}').links;
+    const currentLinks: SyncLink[] = readLinks(USER_SYNC_STATE).links;
     r.addedLinks = currentLinks.filter((link) => !r.previousLinks.some((old) => same(old, link)));
     r.syncLock.after = read(r.syncLock.file);
     for (const config of r.codexes) config.installed = read(config.file);

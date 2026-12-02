@@ -30,16 +30,16 @@ function world() {
   sh(other, "add", "-A");
   sh(other, "commit", "-qm", "first");
   sh(other, "push", "-q", "origin", "HEAD:main");
-  mkdirSync(join(home, ".config", "sk"), { recursive: true });
+  mkdirSync(join(home, ".sk"), { recursive: true });
   const w = {
     root,
     remote,
     other,
     home,
     first: sh(other, "rev-parse", "HEAD"),
-    manifest: join(home, ".config", "sk", "manifest.json"),
-    checkout: join(home, ".local", "share", "sk", "sources", `${root.split("/").pop().toLowerCase()}-remote`),
-    state: join(home, ".local", "state", "sk"),
+    manifest: join(home, ".sk", "config.json"),
+    checkout: join(home, ".sk", "sources", `${root.split("/").pop().toLowerCase()}-remote`),
+    state: join(home, ".sk"),
     env: {},
     sk: (...args) =>
       spawnSync(process.execPath, [SK, ...args], {
@@ -280,7 +280,8 @@ test("a first dry run clones nowhere that stays", () => {
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /would clone .* to .*sources/);
   assert.match(run.stdout, /would link .*\.claude\/skills\/vault -> .*sources.*security\/vault/);
-  assert.deepEqual(readdirSync(w.home), [".config"]);
+  assert.deepEqual(readdirSync(w.home), [".sk"]);
+  assert.deepEqual(readdirSync(join(w.home, ".sk")), ["config.json"]);
 });
 
 test("your own checkout with a commit you have not pushed is linked as it stands, and a second sync changes nothing", () => {

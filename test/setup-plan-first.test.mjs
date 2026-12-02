@@ -132,7 +132,7 @@ test("top-level help exits zero and teaches the six common actions", t => {
 
 test("command help works in a pipe before setup without reading the manifest or launching agents", t => {
   const fixture = createSetupHome(t);
-  writeFile(fixture.home, ".config/sk/manifest.json", "{broken");
+  writeFile(fixture.home, ".sk/config.json", "{broken");
   const before = snapshotTree(fixture.home);
   for (const topic of ["setup", "setup repo", "find", "use", "add", "run", "doctor discover", "codemode add", "codemode undo", "skill show"]) {
     const words = topic.split(" ");

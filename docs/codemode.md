@@ -201,7 +201,7 @@ For example, set `"codeMode": {"context7": {"mode": "code", "allow": ["resolve-l
 
 ### Register your own workflow
 
-Add a workflow to `~/.config/sk/manifest.json` for personal use, or to a project's `.sk.json` to share it. Paths are relative to the file that declares them.
+Add a workflow to `~/.sk/config.json` for personal use, or to a project's `.sk.json` to share it. Paths are relative to the file that declares them.
 
 ```json
 {

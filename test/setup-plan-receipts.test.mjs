@@ -188,12 +188,18 @@ test("built setup and uninstall keep existing config credentials out of receipts
   }
   run("setup", "--empty");
   run("setup", "--empty");
-  assert.ok(!readFileSync(f.ledger, "utf8").includes(marker));
+  // The CLI keeps its receipt in the setup section of state.json.
+  const stateFile = join(f.root, "state", "state.json");
+  assert.ok(!readFileSync(stateFile, "utf8").includes(marker));
   assert.ok(!readFileSync(f.manifest, "utf8").includes(marker));
   for (const backup of backupFiles(f.root)) assert.equal(statSync(backup).mode & 0o777, 0o600);
-  writeFileSync(f.ledger, JSON.stringify(loadSetupReceipt(f.ledger)));
+  // An older receipt with every file's content inline: update must store it without them.
+  const state = JSON.parse(readFileSync(stateFile, "utf8"));
+  writeFileSync(f.ledger, JSON.stringify(state.setup));
+  state.setup = loadSetupReceipt(f.ledger);
+  writeFileSync(stateFile, JSON.stringify(state));
   run("update");
-  assert.ok(!readFileSync(f.ledger, "utf8").includes(marker));
+  assert.ok(!readFileSync(stateFile, "utf8").includes(marker));
   const current = JSON.parse(readFileSync(config, "utf8"));
   current.newSetting = "user edit";
   writeFileSync(config, JSON.stringify(current));

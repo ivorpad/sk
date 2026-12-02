@@ -53,7 +53,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   mkdirSync(join(home, ".codex"));
   writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ model: "x", hooks: { Stop: [{ hooks: [{ type: "command", command: "true" }] }] } }));
 
-  assert.match(ok(sk("init", "--repo", remote, "--branch", "main", "--hooks")), /Wrote .*\.config\/sk\/manifest\.json/);
+  assert.match(ok(sk("init", "--repo", remote, "--branch", "main", "--hooks")), /Wrote .*\.sk\/config\.json/);
   ok(sk("add", "tone", "deploy"));
   ok(sk("add", "rollback", "--tier", "domain"));
   ok(sk("remove", "rollback"));
@@ -73,7 +73,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const prints = folders.map(fingerprint);
   assert.match(prints[0], /^deploy,tone /);
   assert.deepEqual(prints, [prints[0], prints[0], prints[0], prints[0]]);
-  const manifest = JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.lock.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(join(home, ".sk", "config.lock.json"), "utf8"));
   assert.deepEqual([manifest.skills.tone.version, manifest.skills.tone.dirty, manifest.skills.deploy.path], [head, false, "ops/deploy"]);
   assert.match(ok(sk("sync")), /: 0 change\(s\)/);
 
@@ -103,7 +103,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const chosen = fire(command(".claude/settings.json", "PostToolUse"), { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "tone" }, tool_response: { success: true }, session_id: "s1", prompt_id: "p1" });
   const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$deploy the thing" });
   for (const run of [chosen, typed]) assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
-  const usage = readFileSync(join(home, ".local", "state", "sk", "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const usage = readFileSync(join(home, ".sk", "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(usage.filter(r => r.event === "install").map(r => [r.action, r.skill]), [
     ["add", "tone"], ["add", "deploy"], ["add", "rollback"], ["remove", "rollback"],
   ]);
@@ -118,7 +118,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   git("add", "-A");
   git("commit", "-qm", "revise tone");
   git("push", "-q", "origin", "HEAD:main");
-  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "sources", readdirSync(join(home, ".local", "share", "sk", "sources"))[0], ".git", "FETCH_HEAD")]);
+  execFileSync("touch", ["-t", "202001010000", join(home, ".sk", "sources", readdirSync(join(home, ".sk", "sources"))[0], ".git", "FETCH_HEAD")]);
   const start = fire(command(".claude/settings.json", "SessionStart", 1), { hook_event_name: "SessionStart", session_id: "s3" });
   assert.deepEqual([start.status, start.stdout, start.stderr], [0, "", ""]);
   for (const folder of folders) assert.match(readFileSync(join(folder, "tone", "SKILL.md"), "utf8"), /Tone, revised/);
@@ -138,13 +138,13 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   git("commit", "-qm", "more rollback");
   git("push", "-q", "origin", "HEAD:main");
   const pushed = git("rev-parse", "HEAD");
-  execFileSync("touch", ["-t", "202001010000", join(home, ".local", "share", "sk", "sources", readdirSync(join(home, ".local", "share", "sk", "sources"))[0], ".git", "FETCH_HEAD")]);
+  execFileSync("touch", ["-t", "202001010000", join(home, ".sk", "sources", readdirSync(join(home, ".sk", "sources"))[0], ".git", "FETCH_HEAD")]);
   const claude = spawnSync("sk", ["claude", "--resume", "two words"], { encoding: "utf8", env: launchEnv, cwd: home });
   assert.deepEqual([claude.status, claude.stdout, claude.stderr], [3, "", ""]);
   assert.equal(readFileSync(join(root, "claude.args"), "utf8"), "--resume\ntwo words\n");
   assert.equal(readFileSync(join(root, "claude.saw"), "utf8"), "deploy\nrollback\ntone\n");
   assert.equal(readFileSync(join(home, ".cursor", "skills", "rollback", "extra", "more.md"), "utf8"), "more\n");
-  assert.equal(JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.lock.json"), "utf8")).sources.team.commit, pushed);
+  assert.equal(JSON.parse(readFileSync(join(home, ".sk", "config.lock.json"), "utf8")).sources.team.commit, pushed);
   const codex = spawnSync("sk", ["codex", "exec", "--json"], { encoding: "utf8", env: launchEnv, cwd: home });
   assert.equal(codex.status, 3);
   assert.equal(readFileSync(join(root, "codex.args"), "utf8"), "exec\n--json\n");

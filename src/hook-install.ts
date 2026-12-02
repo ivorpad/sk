@@ -19,6 +19,7 @@ import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { cliPath, nodePath, scriptAsset } from "./distribution.ts";
 import { agentHomes, agentTargets, manifestPath, stateDir } from "./paths.ts";
 import type { AgentName, AgentSelection } from "./paths.ts";
+import { readState, readStateEntry, writeStateEntry } from "./state.ts";
 
 /** One entry in a hook group, as an agent's hooks file holds it. */
 type HookEntry = { command?: unknown; async?: unknown; [field: string]: unknown } | null;
@@ -173,9 +174,15 @@ function physical(file: string): string {
     return parent === file ? file : join(physical(parent), basename(file));
   }
 }
+// The key of a hooks file's record in state.json's hooks section.
 export function hookReceipt(agent: AgentName, dir = agentHomes()[agent]) {
-  return join(stateDir(), "hook-installs", hash(physical(join(dir, hookFiles[agent]))) + ".json");
+  return hash(physical(join(dir, hookFiles[agent])));
 }
+export const hookInstalled = (agent: AgentName, dir: string) => readStateEntry("hooks", hookReceipt(agent, dir)) !== undefined;
+const savedHooks = (): Record<string, Receipt> => {
+  const all = readState("hooks");
+  return all && typeof all === "object" ? (all as Record<string, Receipt>) : {};
+};
 
 export function installHooks(remove = false, only?: AgentSelection) {
   const targets = agentTargets(only ?? JSON.parse(read(manifestPath()) ?? "{}").agents);
@@ -190,8 +197,8 @@ export function installHooks(remove = false, only?: AgentSelection) {
     original: string | null;
     exact: boolean;
   }[] = [];
-  const root = join(stateDir(), "hook-installs");
-  const lock = join(root, "setup.lock");
+  const root = stateDir();
+  const lock = join(root, "hooks.lock");
   let acquired = false;
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -221,14 +228,15 @@ export function installHooks(remove = false, only?: AgentSelection) {
       if (seen.has(file)) continue;
       seen.add(file);
       const receipt = hookReceipt(agent, dir);
-      const oldReceipts = [join(root, hash(lexical) + ".json"), ...readdirSync(root).filter(name => name.endsWith(".json")).map(name => join(root, name))]
-        .filter(path => path !== receipt && existsSync(path)).filter(path => {
-          if (path === join(root, hash(lexical) + ".json")) return true;
-          const value: Receipt = JSON.parse(String(read(path)));
-          const source = value.file ?? value.backup?.replace(/\.bak-sk(?:-[a-f0-9-]+)?$/, "");
-          return source && physical(source) === file;
-        });
-      const candidates = [receipt, ...oldReceipts].filter(path => existsSync(path)).map((path): Receipt => JSON.parse(String(read(path))));
+      // Records of the same file under another key: its unresolved path, or an earlier link layout.
+      const records = savedHooks();
+      const oldReceipts = Object.keys(records).filter(key => key !== receipt).filter(key => {
+        if (key === hash(lexical)) return true;
+        const value = records[key];
+        const source = value.file ?? value.backup?.replace(/\.bak-sk(?:-[a-f0-9-]+)?$/, "");
+        return source && physical(source) === file;
+      });
+      const candidates = [receipt, ...oldReceipts].filter(key => records[key] !== undefined).map((key): Receipt => records[key]);
       const installed = new Set(candidates.map(value => value.installed));
       const saved = candidates.find(value => !installed.has(value.original)) ?? candidates[0] ?? null;
       if (!existsSync(dir) && !saved) {
@@ -290,18 +298,15 @@ export function installHooks(remove = false, only?: AgentSelection) {
             }
           }
           if (backup) chmodSync(backup, 0o600);
-          put(
-            receipt,
-            JSON.stringify({
-              file,
-              backup,
-              exact,
-              original: fingerprint(original),
-              previous: fingerprint(before),
-              installed: fingerprint(after),
-            }),
-          );
-          for (const old of oldReceipts) rmSync(old, { force: true });
+          writeStateEntry("hooks", receipt, {
+            file,
+            backup,
+            exact,
+            original: fingerprint(original),
+            previous: fingerprint(before),
+            installed: fingerprint(after),
+          });
+          for (const old of oldReceipts) writeStateEntry("hooks", old, undefined);
         }
         if (before === after) continue;
         if (after === null) rmSync(file);
@@ -309,8 +314,8 @@ export function installHooks(remove = false, only?: AgentSelection) {
       }
       if (remove) {
         if (saved?.backup) rmSync(saved.backup);
-        rmSync(receipt);
-        for (const old of oldReceipts) rmSync(old, { force: true });
+        writeStateEntry("hooks", receipt, undefined);
+        for (const old of oldReceipts) writeStateEntry("hooks", old, undefined);
       }
       console.log((remove ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
     }

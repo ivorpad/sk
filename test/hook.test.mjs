@@ -24,7 +24,7 @@ function world() {
   git("init", "-q");
   git("add", "-A");
   git("commit", "-qm", "first");
-  const state = join(home, ".local", "state", "sk");
+  const state = join(home, ".sk");
   mkdirSync(join(home, ".claude", "skills"), { recursive: true });
   symlinkSync(join(lib, "security", "vault"), join(home, ".claude", "skills", "vault"));
   return {

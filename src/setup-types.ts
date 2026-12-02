@@ -72,3 +72,4 @@ export type SetupManifest = Record<string, unknown> & {
 // sync.json, as far as setup reads it.
 export type SyncState = { links: SyncLink[] };
 export type { AgentTarget, AgentDiscovery, SourceReport };
+export { readLinks, writeLinks, hasUserLinks, USER_SYNC_STATE } from "./state.ts";

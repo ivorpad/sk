@@ -41,9 +41,9 @@ function world(skills = { "security/vault": "Vault", "git/commit": "Commit" }) {
   const w = {
     home,
     lib,
-    manifest: join(home, ".config", "sk", "manifest.json"),
-    locked: (name) => JSON.parse(readFileSync(join(home, ".config", "sk", "manifest.lock.json"), "utf8")).skills[name],
-    receipts: join(home, ".local", "state", "sk", "receipts.jsonl"),
+    manifest: join(home, ".sk", "config.json"),
+    locked: (name) => JSON.parse(readFileSync(join(home, ".sk", "config.lock.json"), "utf8")).skills[name],
+    receipts: join(home, ".sk", "receipts.jsonl"),
     head: git("rev-parse", "HEAD").toString().trim(),
     sk: (...args) =>
       spawnSync(process.execPath, [SK, ...args], {
@@ -355,7 +355,7 @@ test("a manifest an earlier sk stamped hands its stamps to the lock file, with n
   const lock = w.locked("vault");
   mkdirSync(dirname(w.manifest), { recursive: true });
   writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: { vault: { tier: "always-on", path: lock.path, version: lock.version, dirty: lock.dirty, digest: lock.digest } } }));
-  execFileSync("rm", [join(w.home, ".config", "sk", "manifest.lock.json")]);
+  execFileSync("rm", [join(w.home, ".sk", "config.lock.json")]);
   const run = w.sk("sync");
   assert.match(run.stdout, /: 0 change\(s\), 0 skipped, 0 receipt\(s\)/);
   assert.deepEqual(JSON.parse(readFileSync(w.manifest, "utf8")).skills.vault, { tier: "always-on" });

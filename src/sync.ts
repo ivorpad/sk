@@ -71,7 +71,7 @@ import { refresh } from "./skill.ts";
 import { Refusal } from "./source.ts";
 import { catalog, isGitLayer, layers, tilde, unique } from "./sources.ts";
 import { menus, wanted as menuWanted } from "./menu.ts";
-import { errorCode, messageOf, must, pushAll, type Agent, type AgentSelection, type ExposePath, type Layer, type Lead, type LockFile, type Locked, type Manifest, type Materialize, type MenuPlans, type Plan, type PlanList, type PlanOptions, type PlanSkill, type QuietOptions, type Reach, type Removal, type Link, type Skip, type Clash, type RunOptions, type Selected, type Selection, type SelectionManifest, type StampKey, type StateLink, type SyncState } from "./sync-types.ts";
+import { errorCode, messageOf, must, pushAll, readLinks, writeLinks, USER_SYNC_STATE, type Agent, type AgentSelection, type ExposePath, type Layer, type Lead, type LockFile, type Locked, type Manifest, type Materialize, type MenuPlans, type Plan, type PlanList, type PlanOptions, type PlanSkill, type QuietOptions, type Reach, type Removal, type Link, type Skip, type Clash, type RunOptions, type Selected, type Selection, type SelectionManifest, type StampKey, type StateLink, type SyncState } from "./sync-types.ts";
 import { tiers, isTier } from "./manifest-data.ts";
 const STAMP: StampKey[] = ["source", "path", "version", "dirty", "digest"];
 
@@ -456,7 +456,7 @@ function apply(p: Plan, manifestFile: string, stateFile: string, stateDir: strin
     }
   } finally {
     const links = [...p.state.links.filter((l) => !gone.has(l.path)), ...added];
-    if (added.length > 0 || links.length !== p.state.links.length) writeJson(stateFile, { links });
+    if (added.length > 0 || links.length !== p.state.links.length) writeLinks(stateFile, { links });
   }
   const lockFile = p.scope?.lockFile ?? lockPath(real(manifestFile) ?? manifestFile);
   if (JSON.stringify(readJson(lockFile, null)) !== JSON.stringify(p.locked)) writeJson(lockFile, p.locked);
@@ -568,7 +568,7 @@ export function now(selection: Selection) {
 
 function run({ dry = false, unattended = false, frozen, prune, manifestFile, selection, json, say, fail = (m) => process.stderr.write(`sk: ${m}\n`) }: RunOptions) {
   const stateDir = stateFolder();
-  const stateFile = join(stateDir, "sync.json");
+  const stateFile = USER_SYNC_STATE;
   let sources: Layer[] = [];
   const done = () => sources.forEach((l) => l.done());
   let p: Plan, original: Manifest;
@@ -591,7 +591,7 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
     const manifest = selection ? mergeSelections(original, selection.before, selection.after) : original;
     const target = real(manifestFile) ?? manifestFile;
     workflowMenus = planWorkflowMenus(manifestFile, manifest.agents);
-    const state = readJson<SyncState>(stateFile, { links: [] });
+    const state: SyncState = readLinks(stateFile);
     const lock = readJson<LockFile>(lockPath(target), {});
     const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
     sources = layers(manifest, lock, { dry, unattended, frozen, timeout });

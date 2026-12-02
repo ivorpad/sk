@@ -6,6 +6,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { parse } from "jsonc-parser";
 import { physicalPath } from "./paths.ts";
+import { readState, writeState } from "./state.ts";
 import type { JsonPath, StoredReceipt } from "./setup-types.ts";
 
 // A receipt as JSON: on disk its snapshots are backup references, in memory the text itself.
@@ -157,9 +158,22 @@ function references(value: unknown): Reference[] {
   return Object.values(value).flatMap(references);
 }
 
+// The receipt sk keeps: the setup section of state.json. A path names a file
+// of its own instead, as older receipts and the tests use.
+export const SETUP_RECEIPT = "state.json#setup";
+function storedReceipt(file: string): ReceiptData | null {
+  if (file === SETUP_RECEIPT) return (readState("setup") as ReceiptData | undefined) ?? null;
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+}
+function storeReceipt(file: string, value: ReceiptData | null) {
+  if (file === SETUP_RECEIPT) return writeState("setup", value ?? undefined);
+  if (value === null) return rmSync(file);
+  atomic(file, JSON.stringify(value));
+}
+
 export function loadSetupReceipt(file: string): StoredReceipt | null {
-  if (!existsSync(file)) return null;
-  const receipt: ReceiptData = JSON.parse(readFileSync(file, "utf8"));
+  const receipt = storedReceipt(file);
+  if (!receipt) return null;
   if (receipt.receiptVersion === undefined) return receipt as StoredReceipt;
   if (receipt.receiptVersion !== 2) throw Error("Unsupported setup receipt version in " + file);
   const restored = transformReceipt(receipt, (_anchor, value) => restore(value));
@@ -170,7 +184,7 @@ export function loadSetupReceipt(file: string): StoredReceipt | null {
 }
 
 export function saveSetupReceipt(file: string, receipt: ReceiptData) {
-  const previous: ReceiptData | null = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+  const previous = storedReceipt(file);
   const saved = previous?.backupOwner ?? "";
   const owner = /^[a-f\d-]{32,36}$/.test(saved)
     ? saved
@@ -184,12 +198,12 @@ export function saveSetupReceipt(file: string, receipt: ReceiptData) {
   stored.receiptVersion = 2;
   stored.backupOwner = owner;
   stored.snapshotBackups = [...backups.values()];
-  atomic(file, JSON.stringify(stored));
+  storeReceipt(file, stored);
 }
 
 export function removeSetupReceipt(file: string) {
-  if (!existsSync(file)) return;
-  const receipt: ReceiptData = JSON.parse(readFileSync(file, "utf8"));
+  const receipt = storedReceipt(file);
+  if (!receipt) return;
   if (receipt.receiptVersion === 2) {
     const backups = new Map<string, Reference>((receipt.snapshotBackups ?? []).map((reference) => [reference.backup, reference]));
     const current = { ...receipt };
@@ -198,7 +212,7 @@ export function removeSetupReceipt(file: string) {
       checkedText(reference);
       backups.set(reference.backup, reference);
     }
-    rmSync(file);
+    storeReceipt(file, null);
     for (const reference of backups.values()) {
       const suffix = ".sk-setup-" + receipt.backupOwner + "-" + reference.sha256 + ".bak";
       if (!reference.backup.endsWith(suffix)) continue;
@@ -209,5 +223,5 @@ export function removeSetupReceipt(file: string) {
         if (existsSync(reference.backup)) console.log("Kept changed setup backup at " + reference.backup);
       }
     }
-  } else rmSync(file);
+  } else storeReceipt(file, null);
 }

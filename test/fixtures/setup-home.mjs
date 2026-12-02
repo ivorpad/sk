@@ -51,7 +51,7 @@ export function createSetupHome(t, { agents = ["claude"], full = false, mcporter
   const env = {
     HOME: home, USERPROFILE: home, PATH: bin, TERM: "dumb", NO_COLOR: "1", SK_DISCOVERY_SYSTEM_PATHS: "0",
     XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"),
-    SK_MANIFEST: join(home, ".config", "sk", "manifest.json"), SK_STATE: join(home, ".local", "state", "sk"), SKILLS_HOME: join(home, ".skills"),
+    SK_MANIFEST: join(home, ".sk", "config.json"), SK_STATE: join(home, ".sk"), SKILLS_HOME: join(home, ".skills"),
     TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
     SK_FIXTURE_AGENT_LOG: agentLog, SK_FIXTURE_PORTER_LOG: porterLog, SK_FIXTURE_SERVER_LOG: serverLog,
   };

@@ -31,7 +31,7 @@ test("redirecting either terminal stream requires a fresh library choice, permit
     const preview = execute(["--dry-run"]);
     assert.equal(preview.status, 0, preview.stdout + preview.stderr);
     assert.deepEqual(snapshotTree(fixture.home), before);
-    writeFile(fixture.home, ".config/sk/manifest.json", JSON.stringify({ version: 1, skills: {} }));
+    writeFile(fixture.home, ".sk/config.json", JSON.stringify({ version: 1, skills: {} }));
     const saved = execute([]);
     assert.equal(saved.status, 0, saved.stdout + saved.stderr);
   }
@@ -56,11 +56,11 @@ test("explicit profile setup replays its printed command and selectively restore
   const before = [".claude.json", ".claude-work/.claude.json"].map(path => readFileSync(join(fixture.home, path), "utf8"));
   const output = run(fixture, args);
   assert.match(output, /sk setup empty --agent claude@default,claude@work/);
-  const receipt = join(fixture.env.SK_STATE, "setup.json");
-  assert.equal(JSON.parse(readFileSync(receipt, "utf8")).targets.length, 2);
-  const installed = snapshotTree(fixture.home).filter(file => !file.path.includes(".sk-setup-") && !file.path.includes("setup.json"));
+  const receipt = join(fixture.env.SK_STATE, "state.json");
+  assert.equal(JSON.parse(readFileSync(receipt, "utf8")).setup.targets.length, 2);
+  const installed = snapshotTree(fixture.home).filter(file => !file.path.includes(".sk-setup-") && !file.path.includes("state.json"));
   run(fixture, args);
-  const repeated = snapshotTree(fixture.home).filter(file => !file.path.includes(".sk-setup-") && !file.path.includes("setup.json"));
+  const repeated = snapshotTree(fixture.home).filter(file => !file.path.includes(".sk-setup-") && !file.path.includes("state.json"));
   assert.deepEqual(repeated, installed);
   for (const profile of [".claude", ".claude-work"]) {
     const settings = JSON.parse(readFileSync(join(fixture.home, profile, "settings.json"), "utf8"));
@@ -160,7 +160,7 @@ async function terminalSetup(fixture, answers) {
 
 test("cancelling the setup profile picker leaves the disposable home unchanged", async t => {
   const fixture = twoProfiles(t);
-  writeFile(fixture.home, ".config/sk/manifest.json", JSON.stringify({ version: 1, codeMode: { fixture: { npm: { package: "fixture-mcp", version: "1.0.0" } } } }));
+  writeFile(fixture.home, ".sk/config.json", JSON.stringify({ version: 1, codeMode: { fixture: { npm: { package: "fixture-mcp", version: "1.0.0" } } } }));
   const npmLog = join(fixture.home, "npm-launched");
   writeFile(fixture.bin, "npm", `#!${process.execPath}\nif(process.argv.includes('install'))require('node:fs').writeFileSync(${JSON.stringify(npmLog)},'launched'); process.exit(1);\n`, { mode: 0o755 });
   const before = snapshotTree(fixture.home);
@@ -247,7 +247,7 @@ test("Linux refuses Windows profile config symlinks and manifest targets without
     const fixture = twoProfiles(t);
     const config = writeFile(windows, mode + "/.claude.json", '{"windowsOwned":true}\n');
     if (mode === "receipt") run(fixture, ["setup", "--agent", "claude@default", "--empty"]);
-    if (mode === "manifest") writeFile(fixture.home, ".config/sk/manifest.json", JSON.stringify({ agents: { claude: { work: join(windows, mode) } } }));
+    if (mode === "manifest") writeFile(fixture.home, ".sk/config.json", JSON.stringify({ agents: { claude: { work: join(windows, mode) } } }));
     else {
       rmSync(join(fixture.home, ".claude.json"));
       symlinkSync(config, join(fixture.home, ".claude.json"));
@@ -307,7 +307,7 @@ for (const kind of ["dir", "repo"]) test(`explicit ${kind} setup flags replay tw
     assert.deepEqual(snapshotTree(fixture.home), before);
   }
   const fresh = twoProfiles(t);
-  writeFile(fresh.home, ".config/sk/manifest.json", JSON.stringify({ version: 1, sources: manifest.sources }));
+  writeFile(fresh.home, ".sk/config.json", JSON.stringify({ version: 1, sources: manifest.sources }));
   const preview = run(fresh, ["setup", "--dry-run"]);
   assert.ok(preview.includes("Library: " + team), preview);
   if (kind === "repo") symlinkSync("/usr/bin/git", join(fresh.bin, "git"));
@@ -361,7 +361,7 @@ test("uninstall takes out a skill added after setup too, and says what it leaves
   assert.ok(existsSync(join(fixture.home, ".claude/skills/vault/SKILL.md")));
   const out = run(fixture, ["uninstall"]);
   assert.equal(existsSync(join(fixture.home, ".claude/skills/vault")), false);
-  assert.match(out, /Kept .*manifest\.json and its lock file: it changed after setup/);
+  assert.match(out, /Kept .*config\.json and its lock file: it changed after setup/);
   assert.match(out, /npm uninstall -g @ivorpad\/sk/);
 });
 

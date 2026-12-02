@@ -83,7 +83,7 @@ test("built setup picker and its printed command produce the same native configu
   const replay=output.split("\n").find(line=>line.startsWith("sk setup adopt --agent"));
   assert.equal(replay,"sk setup adopt --agent claude@default");
   run(second,replay.split(" ").slice(1));
-  for(const file of [".claude.json",".claude/settings.json",".config/sk/manifest.json"]) {
+  for(const file of [".claude.json",".claude/settings.json",".sk/config.json"]) {
     const normalize=(f)=>existsSync(join(f.home,file))?readFileSync(join(f.home,file),"utf8").replaceAll(f.home,"<home>").replaceAll(f.root,"<fixture>"):undefined;
     assert.equal(normalize(first),normalize(second),file);
   }
