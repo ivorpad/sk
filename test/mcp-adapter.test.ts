@@ -210,3 +210,52 @@ test("direct tool calls reuse the tool list until the listing or the credentials
   assert.equal((await run("tool", "cached.lookup", "--args", "{}")).status, 0);
   assert.equal(lists, 3);
 });
+
+// Two sources register the same name differently: the bare name names both, and either
+// source-qualified name lists, types and calls that registration.
+test("a name two sources register differently is called by its source-qualified name", async t => {
+  const { Server, createMcpHandler } = await import("@modelcontextprotocol/server");
+  const handler = createMcpHandler(() => {
+    const s = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
+    s.setRequestHandler("tools/list", async () => ({ tools: [{ name: "lookup", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] }));
+    s.setRequestHandler("tools/call", async () => ({ content: [{ type: "text", text: "TWIN-RESULT" }] }));
+    return s;
+  });
+  const http = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c);
+    const r = await handler.fetch(new Request("http://127.0.0.1" + req.url, { method: req.method, headers: req.headers as Record<string, string>,
+      body: req.method === "GET" ? undefined : Buffer.concat(chunks) }));
+    res.writeHead(r.status, Object.fromEntries(r.headers));
+    res.end(Buffer.from(await r.arrayBuffer()));
+  });
+  await new Promise<void>(done => http.listen(0, "127.0.0.1", done));
+  const h = mkdtempSync(join(tmpdir(), "sk-twins-"));
+  t.after(() => { http.closeAllConnections(); http.close(); rmSync(h, { recursive: true, force: true }); });
+  const base = "http://127.0.0.1:" + (http.address() as AddressInfo).port;
+  mkdirSync(join(h, "state"));
+  mkdirSync(join(h, ".cursor"));
+  writeFileSync(join(h, "config.json"), "{}");
+  writeFileSync(join(h, "mcporter.json"), JSON.stringify({ mcpServers: { twin: { baseUrl: base + "/mcp" } } }));
+  writeFileSync(join(h, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { twin: { url: base + "/mcp?from=cursor" } } }));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, HOME: h, USERPROFILE: h, SK_STATE: join(h, "state"), SK_MANIFEST: join(h, "config.json"),
+    SKILLS_HOME: join(h, "library"), CLAUDE_CONFIG_DIR: join(h, "claude"), CODEX_HOME: join(h, "codex"),
+    XDG_CONFIG_HOME: join(h, "xdg"), MCPORTER_CONFIG: join(h, "mcporter.json"),
+  };
+  for (const key of ["OPENCODE_CONFIG", "SK_MCP_ADAPTER", "COPILOT_HOME", "OPENCODE_CONFIG_DIR"]) delete env[key];
+  const run = (...args: string[]) => new Promise<{ status: number | null; text: string }>(done => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd: h, env });
+    let text = "";
+    child.stdout.on("data", d => text += d);
+    child.stderr.on("data", d => text += d);
+    child.on("close", status => done({ status, text }));
+  });
+  const bare = await run("tool", "twin.lookup", "--args", "{}");
+  assert.notEqual(bare.status, 0);
+  assert.match(bare.text, /twin has different registrations in cursor and mcporter; use cursor:twin or mcporter:twin/);
+  const qualified = await run("tool", "mcporter:twin.lookup", "--args", "{}");
+  assert.equal(qualified.status, 0, qualified.text);
+  assert.match(qualified.text, /TWIN-RESULT/);
+  assert.match((await run("tool", "list", "cursor:twin")).text, /cursor:twin: lookup/);
+});

@@ -262,10 +262,12 @@ export async function codeMode(command: string, args: string[]) {
       "Use sk tool --help or sk codemode --help for commands and usage.";
     let names: string[];
     let workflow: CodeWorkflow | undefined;
+    // A name two sources register differently is listed source-first (mcporter:context7).
+    const serverName = (name: string) => valid(name) || /^[\w@-]+:[\w-]+$/.test(name);
     if (direct) {
       const [server, tool, ...extra] = (operation ?? "").split(".");
       if (
-        !valid(server) ||
+        !serverName(server) ||
         !valid(tool) ||
         extra.length ||
         !(rest.length === 1 || (rest.length === 3 && selector === "--args"))
@@ -275,11 +277,11 @@ export async function codeMode(command: string, args: string[]) {
       if (!allowed(policies.get(server), tool)) throw Error(`denied: ${server}.${tool}`);
       names = [server];
     } else if (listing) {
-      if (rest.length > 2 || (selector !== undefined && !valid(selector))) throw Error(usage);
+      if (rest.length > 2 || (selector !== undefined && !serverName(selector))) throw Error(usage);
       names = selector ? [selector] : [];
     } else {
       names = selector?.split(",") ?? [];
-      if (!names.length || !names.every(valid) || new Set(names).size !== names.length) throw Error(usage);
+      if (!names.length || !names.every(serverName) || new Set(names).size !== names.length) throw Error(usage);
       if (operation === "run" && (rest.length === 3 || (rest.length === 5 && rest[3] === "--args"))) {
         workflow = policies.get(names[0])?.workflows?.get(scriptOrName);
         if (workflow) {
@@ -310,6 +312,8 @@ export async function codeMode(command: string, args: string[]) {
     let failures = 0;
     for (const server of listing && !names.length ? [...servers.keys()].filter(name => valid(name) || /^[\w@-]+:[\w-]+$/.test(name)).sort() : names) {
       try {
+        const twins = servers.has(server) ? [] : [...servers.keys()].filter(key => key.endsWith(":" + server));
+        if (twins.length) throw Error(`${server} has different registrations in ${twins.map(k => k.slice(0, -server.length - 1)).join(" and ")}; use ${twins.join(" or ")}`);
         const binding = inventory?.bindings.get(server);
         const policy = binding && !policies.get(server)?.npm ? registrationPolicy(policies, binding) : policies.get(server);
         const context = await gateway(
