@@ -188,7 +188,7 @@ export function planWorkflowMenus(manifest: string, selection: AgentSelection = 
   for (const { key, root, h, receipt, clients: scopeClients } of workflowScopes(manifest, selection, remove && explicit)) {
     if (cleanup && root !== cleanup.root) continue;
     const enabled = clients.filter(client => scopeClients.includes(client) && allowed.includes(client) && (root !== undefined ||
-      allowedTargets.some(target => target.agent === client && target.dir === physicalPath(h[client]))));
+      allowedTargets.some(target => target.agent === client && physicalPath(target.dir) === physicalPath(h[client]))));
     const before: string[] = existsSync(receipt) ? JSON.parse(read(receipt)) : [];
     if (!Array.isArray(before) || !before.every((n) => typeof n === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n)))
       throw Error(`invalid workflow picker receipt: ${receipt}`);
