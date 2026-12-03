@@ -21,13 +21,20 @@ function expanded(target: string) {
   return target.startsWith("~/") ? join(homedir(), target.slice(2)) : target;
 }
 
-export function parseRepositoryTarget(target: string) {
+export function parseRepositoryTarget(target: string): { repo: string; github: string | undefined; ref?: string; path?: string } {
   const value = expanded(target);
   if (value.startsWith("file://")) return { repo: fileURLToPath(value), github: undefined };
   if (existsSync(value) || isAbsolute(value) || value.startsWith("./") || value.startsWith("../"))
     return { repo: resolve(value), github: undefined };
   const github = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(value)?.[1];
   if (github) return { repo: `https://github.com/${github}.git`, github };
+  // A link to a folder or file on GitHub: .../tree/<branch>/<path> or .../blob/<branch>/<path>/SKILL.md.
+  // The branch is the first part after tree/; one with a "/" in its name needs --ref and the repository's URL.
+  const page = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/(?:tree|blob)\/([^/?#]+)(?:\/([^?#]*?))?\/?(?:[?#].*)?$/.exec(value);
+  if (page) {
+    const path = decodeURIComponent(page[3] ?? "").replace(/(?:^|\/)SKILL\.md$/, "");
+    return { repo: `https://github.com/${page[1]}.git`, github: page[1], ref: decodeURIComponent(page[2]), ...(path && { path }) };
+  }
   return { repo: value.replace(/\/$/, ""), github: undefined };
 }
 
@@ -36,7 +43,9 @@ function git(args: string[], cwd?: string, input?: string) {
     cwd, input, encoding: "utf8", timeout: 45_000, maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
-  if (result.error || result.status !== 0) throw Error(`could not fetch repository (git ${(result.error as NodeJS.ErrnoException | undefined)?.code ?? `exited ${result.status}`})`);
+  // git's own last line says why (a repository that is not there, a ref it does not have).
+  const why = result.stderr?.trim().split("\n").at(-1)?.replace(/^(fatal|error): /, "");
+  if (result.error || result.status !== 0) throw Error(`could not fetch repository (git ${(result.error as NodeJS.ErrnoException | undefined)?.code ?? `exited ${result.status}`}${why ? `: ${why}` : ""})`);
   return result.stdout;
 }
 
@@ -177,8 +186,8 @@ async function batch<T>(values: T[], action: (value: T) => Promise<void>) {
 }
 
 export async function openSkillRepository(target: string, options: RepositoryOptions = {}): Promise<SkillRepository> {
-  const { repo, github } = parseRepositoryTarget(target);
-  const ref = options.ref ?? "HEAD";
+  const { repo, github, ref: linked, path: within } = parseRepositoryTarget(target);
+  const ref = options.ref ?? linked ?? "HEAD";
   const root = mkdtempSync(join(tmpdir(), "sk-fetch-"));
   const work = join(root, "repository");
   const content = new Map<string, Buffer>();
@@ -218,7 +227,10 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
       return data;
     }
     await batch(metadata, async entry => { await read(entry); });
-    const skills = listSkills(entries, content, options.allPaths ?? false, posix.basename(repo.replace(/\.git$/, "")));
+    const listed = listSkills(entries, content, options.allPaths ?? false, posix.basename(repo.replace(/\.git$/, "")));
+    // A link to a folder: only the skills in it.
+    const skills = within ? listed.filter(skill => skill.path === within || skill.path.startsWith(within + "/")) : listed;
+    if (within && !skills.length) throw Error(`no skill in ${within} of ${github ?? repo}`);
     async function checkout(paths: string[]) {
       const selected = paths.map(path => {
         const skill = skills.find(item => item.path === path);
