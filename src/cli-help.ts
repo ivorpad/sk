@@ -130,6 +130,6 @@ export function helpRequest(args: string[]): string | undefined {
     if (["setup", "doctor", "skill", "codemode", "service", "telemetry"].includes(first) && !rest[0].startsWith("-")) return subcommand;
     return first;
   }
-  if (args.length === 1 && ["skill", "codemode", "tool", "service", "telemetry"].includes(first)) return first;
+  if (args.length === 1 && ["skill", "codemode", "tool", "service"].includes(first)) return first;
   return undefined;
 }

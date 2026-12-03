@@ -33,6 +33,7 @@ test("with no choice made nothing is recorded, no session file either, and sk st
   assert.equal(existsSync(join(w.home, ".sk", "usage.jsonl")), false);
   assert.equal(existsSync(join(w.home, ".sk", "sessions")), false);
   assert.match(w.sk("stats").stderr, /Usage recording is off\. sk telemetry local or sk telemetry otlp <endpoint> turns it on/);
+  assert.match(w.sk("telemetry").stdout, /^Usage recording is off\./);
 });
 
 test("sk telemetry local records on this machine, and sk telemetry off stops it", t => {
