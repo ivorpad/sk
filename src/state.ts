@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { stateDir } from "./paths.ts";
 
-export type StateSection = "setup" | "sync" | "hooks" | "launch";
+export type StateSection = "setup" | "sync" | "hooks" | "launch" | "bases";
 type StateFile = Partial<Record<StateSection, unknown>>;
 
 export const statePath = () => join(stateDir(), "state.json");

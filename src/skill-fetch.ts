@@ -227,7 +227,8 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
       return data;
     }
     await batch(metadata, async entry => { await read(entry); });
-    const listed = listSkills(entries, content, options.allPaths ?? false, posix.basename(repo.replace(/\.git$/, "")));
+    // A link to a folder means the skills in it, whatever the repository's manifest publishes.
+    const listed = listSkills(entries, content, options.allPaths || !!within, posix.basename(repo.replace(/\.git$/, "")));
     // A link to a folder: only the skills in it.
     const skills = within ? listed.filter(skill => skill.path === within || skill.path.startsWith(within + "/")) : listed;
     if (within && !skills.length) throw Error(`no skill in ${within} of ${github ?? repo}`);

@@ -20,7 +20,7 @@ type Origin = { version: 1; skill?: string; subpath?: string; digest?: string }
 type Journal = { items: { name: string; digest: string | undefined; hadOriginal: boolean }[]; committed?: boolean };
 type ImportOptions = {
   targets: string[]; skills: string[]; allPaths: boolean; force: boolean; update: boolean;
-  yes?: boolean; as?: string; ref?: string | null; tier?: string; from?: string;
+  yes?: boolean; dry?: boolean; as?: string; ref?: string | null; tier?: string; from?: string;
 };
 type ImportManifest = { version?: number; skills?: Record<string, SkillEntry>; source?: unknown; sources?: ManifestSource[] };
 type Picked = { name: string; path: string; dir: string };
@@ -180,6 +180,7 @@ function parse(args: string[]) {
     else if (arg === "--force") options.force = true;
     else if (arg === "--update") options.update = true;
     else if (arg === "--yes" || arg === "-y") options.yes = true;
+    else if (arg === "--dry-run") options.dry = true;
     else if (arg.startsWith("--")) throw Error("unknown add option " + arg);
     else options.targets.push(arg);
   }
@@ -250,6 +251,8 @@ export async function importSkill(args: string[]) {
   const before: ImportManifest | undefined = existsSync(file) ? readJSON(file) : undefined;
   let target = safeTarget(options.targets[0]);
   let previousSelection;
+  // A link or a folder: every library copy of its skills, compared and confirmed one by one.
+  if (options.update && (repoTarget(target) || localPath(target))) return (await import("./skill-update.ts")).updateFromLink(target, options);
   if (options.update) {
     const skill = catalog(undefined, { includeSelf: true }).find(item => [item.name, item.path].includes(target));
     if (!skill) throw Error("no imported skill named " + target);
