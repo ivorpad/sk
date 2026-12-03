@@ -31,7 +31,7 @@ test("a standalone copy of the skill runs the installed sk, or says how to insta
   // No sk installed: the copy says how to get one.
   const bare = run(["--version"], { bin: join(home, "no-sk") });
   assert.equal(bare.status, 127);
-  assert.match(bare.stderr, /npm install -g \.\/ivorpad-sk-\*\.tgz/);
+  assert.match(bare.stderr, /npm install -g @ivorpad\/sk/);
   // With the package's sk on PATH, the copy runs it.
   symlinkSync(fileURLToPath(new URL("../dist/sk.js", import.meta.url)), join(home, "sk"));
   assert.equal(run(["--version"]).stdout.trim(), metadata.version);

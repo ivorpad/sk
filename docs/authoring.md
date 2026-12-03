@@ -23,7 +23,7 @@ Wording inside code fences and code spans isn't read as wording. A skill that is
 
 ```yaml
 - uses: actions/setup-node@v4
-- run: npm install -g ./ivorpad-sk-*.tgz && sk lint .   # the tarball made with npm pack
+- run: npm install -g @ivorpad/sk && sk lint .
 ```
 
 `sk eval <skill>` runs the cases in the skill's `evals/cases.json`:
