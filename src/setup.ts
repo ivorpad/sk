@@ -216,7 +216,7 @@ const sources = ["empty", "adopt", "dir", "repo"];
 
 function options(command: string, args: string[]): SetupOptions {
   if (command === "setup" && args[0] && !args[0].startsWith("-")) {
-    if (!sources.includes(args[0])) throw Error("Unknown setup command " + args[0] + ". Run sk help setup.");
+    if (!sources.includes(args[0])) throw Error("Unknown setup command " + args[0] + ". Run sk setup --help.");
     if (["dir", "repo"].includes(args[0]) && (!args[1] || args[1].startsWith("--")))
       throw Error("Usage: sk setup " + (args[0] === "dir" ? "dir <path>" : "repo <url>"));
     args = ["--" + args[0], ...args.slice(1)];
@@ -225,7 +225,7 @@ function options(command: string, args: string[]): SetupOptions {
   for (let index = 0; index < args.length; index++) {
     const key = args[index];
     if (key.startsWith("--") && sources.includes(key.slice(2)) && sources.some(source => flags[source]))
-      throw Error("Choose one library source. Run sk help setup.");
+      throw Error("Choose one library source. Run sk setup --help.");
     if (["--dir", "--repo", "--ref", "--agent", "--profile", "--resolve", "--telemetry"].includes(key)) {
       const value = args[++index];
       if (!value || value.startsWith("--")) throw Error(key + " requires a value");
@@ -236,7 +236,7 @@ function options(command: string, args: string[]): SetupOptions {
         result.resolve.set(name, choice);
       } else flags[key.slice(2)] = value;
     } else if (["--adopt", "--empty", "--dry-run", "--yes"].includes(key)) flags[key.slice(2)] = true;
-    else throw Error("Unknown argument " + key + ". Run sk help " + command + ".");
+    else throw Error("Unknown argument " + key + ". Run sk " + command + " --help.");
   }
   if (result.ref && !result.repo) throw Error("--ref requires a repository library");
   if (result.resolve.size && !result.adopt) throw Error("--resolve requires sk setup adopt");

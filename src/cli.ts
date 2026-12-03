@@ -41,7 +41,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { helpPage, helpRequest } from "./cli-help.ts";
+import { exitOnMissingArguments, helpPage, helpRequest } from "./cli-help.ts";
 import { cliPath, skCommand, version } from "./distribution.ts";
 import { library, type LibrarySkill } from "./library.ts";
 import { menuLabel } from "./menu-files.ts";
@@ -64,7 +64,7 @@ import { agentHomes } from "./paths.ts";
 if (Object.hasOwn(AGENTS, process.argv[2])) await launch(process.argv[2], process.argv.slice(3));
 
 const args = process.argv.slice(2);
-const helpTopic = helpRequest(args);
+const helpTopic = helpRequest(args) ?? exitOnMissingArguments(args);
 const forwarded = args[0] === "run" || (args[0] === "codemode" && args[1] === "run");
 const optionIndex = (flag: string) => {
   const at = args.indexOf(flag), end = forwarded ? args.indexOf("--") : -1;

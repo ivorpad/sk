@@ -9,7 +9,7 @@ const pages: Record<string, Page> = {
   "setup repo": ["Use a Git repository as the library", "<url>", "Git is required for a repository library. Use --ref REF to select a branch or tag."],
   find: ["Search for a skill", "<words...>", "Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Ranking options are --keyword, --jev and --context TEXT."],
   use: ["Load a skill for this request", "<skill>", "Pass a name, category/name, folder or owner/repo@skill. Use --out to save the complete prompt and get its path. Read supporting files from the directory in the prompt."],
-  add: ["Install a skill in your configured agents", "<skill>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nTo save a task, use sk add <task> --tool [source:]server.tool. See sk help codemode add for other step types."],
+  add: ["Install a skill in your configured agents", "<skill>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nTo save a task, use sk add <task> --tool [source:]server.tool. See sk codemode add --help for other step types."],
   run: ["Run a saved task or executable library skill", "<task> [args...]", "Run in the project that owns the task. Use -- before literal arguments, --args JSON for structured input, and --confirm TOKEN when a task requests approval."],
   check: ["Verify an executable skill's MCP tools and command requirements", "<skill>", "Prints ready only when every requirement holds. Otherwise it names the requirement with SK_REQUIREMENT_MISSING or SK_REQUIREMENT_UNVERIFIED, or SK_SCHEMA_DRIFT server.tool when a used tool's input schema changed."],
   doctor: ["Check agent integration", "[command]", "With no subcommand, check native picker and hook status. Add --json for machine-readable results."],
@@ -25,7 +25,7 @@ const pages: Record<string, Page> = {
   sk codemode add <task> --from <package@version> --tool <name>
 Add --skill to write an executable skill to your library. Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for fixed input, or --append to extend a task. A docs task can use --library NAME and --choice /owner/library. The sk add <task> --tool shortcut also saves a task.`],
   "codemode list": ["List project tasks and workflows", "[server]"],
-  "codemode login": ["Sign in to a registered HTTP MCP server", "<server>"],
+  "codemode login": ["Sign in to a registered HTTP MCP server", "<server>", "Opens the sign-in page with $BROWSER, or prints its URL, and waits up to 3 minutes for the browser to return. The registered URL must be the resource the server's OAuth metadata names. Tokens go into credentials.json in sk's state folder and refresh on their own. Check with sk codemode types <server>."],
   "codemode logout": ["Remove the credential for this registration and URL", "<server>"],
   "codemode export": ["Export a project task as a portable skill", "<task> <dir>", "Creates <dir>/<task> with SKILL.md, its execution contract and any script steps."],
   "codemode remove": ["Remove a saved task and its native entries", "<task>"],
@@ -100,18 +100,29 @@ export function subcommandRows(path: string) {
 export function helpPage(path: string): string | undefined {
   if (!path) {
     return "Find and load skills in your coding agents.\n\n" + rows(common, true)
-      + "\n\nUse sk help <command> for usage, sk help all for the command list, or sk skill show for the agent guide.";
+      + "\n\nUse sk <command> --help for usage, sk help all for the command list, or sk skill show for the agent guide.";
   }
   if (path === "all" || path === "--all") {
     return Object.entries(groups).map(([name, commands]) =>
       name + "\n" + rows(commands.flatMap(key => [key, ...childrenOf(key)]), false)).join("\n\n")
-      + "\n\nUse sk help <command> to see its subcommands and options.";
+      + "\n\nUse sk <command> --help to see its subcommands and options.";
   }
   if (!Object.hasOwn(pages, path)) return undefined;
   const [description, , details] = pages[path];
   const children = subcommandRows(path);
   return [description, "Usage: " + usage(path), children, details,
-    children && "Use sk help " + path + " <command> for details."].filter(Boolean).join("\n\n");
+    children && "Use sk " + path + " <command> --help for details."].filter(Boolean).join("\n\n");
+}
+
+// sk codemode login with no server: the command's help page on stderr, exit 2. hook is left out
+// because agents call it, codemode add because bare it opens the task picker, and bare group
+// commands already show their page.
+export function exitOnMissingArguments(args: string[]): undefined {
+  const path = args.join(" ");
+  if (!Object.hasOwn(pages, path) || ["hook", "codemode", "codemode add", "service", "help"].includes(path)) return undefined;
+  if (!pages[path][1]?.startsWith("<")) return undefined;
+  console.error(helpPage(path));
+  process.exit(2);
 }
 
 export function helpRequest(args: string[]): string | undefined {

@@ -104,6 +104,10 @@ if (process.argv.includes("--version")) console.log("0.17.1"); else process.exit
     assert.equal(r.status, 0, r.out);
     assert.match(r.out, /lookup/i);
   }
+  env.FIXTURE_TOKEN = "wrong-token";
+  const rejected = await run("codemode", "types", "streamed");
+  assert.notEqual(rejected.status, 0);
+  assert.equal(rejected.out.trim(), "sk: configured MCP credentials rejected for streamed");
   const calls = existsSync(join(h, "porter-calls")) ? readFileSync(join(h, "porter-calls"), "utf8") : "";
   assert.ok(calls.split("\n").filter(Boolean).every(line => line.includes("--version")), "sk ran mcporter without being asked: " + calls);
 });

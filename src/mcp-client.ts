@@ -98,6 +98,9 @@ export async function openMcp(entry: ServerEntry, server: string, budget?: RunBu
     };
   } catch (error) {
     await client.close();
+    // The SDK wraps a failed server/discover probe; sk's own reason (sign in, rejected token) is the cause.
+    const cause = (error as { cause?: unknown })?.cause;
+    if (error instanceof Error && error.message.startsWith("Version negotiation probe failed") && cause instanceof Error) throw cause;
     throw error;
   }
 }

@@ -17,7 +17,7 @@ sk setup adopt
 
 With no choice, a piped first run prints these commands and exits 2 before writing. Adoption moves existing skills to the library and keeps a private backup. For a named profile, look up its ID with `sk doctor discover --json`, then use it, for example `sk setup empty --agent codex@work`. Setup prints the command that reproduces the choices.
 
-Run `sk --help` for the common actions, `sk help setup repo` for one command, and `sk help all` for the command list.
+Run `sk --help` for the common actions, `sk setup repo --help` for one command, and `sk help all` for the command list.
 
 ## Install a skill
 

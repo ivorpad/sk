@@ -102,7 +102,7 @@ export async function oauthCommand(action: string, server: string, url: URL) {
 
   const state = randomUUID();
   const callback = createServer();
-  const code = Promise.withResolvers<string>();
+  const code = Promise.withResolvers<{ value: string; iss?: string }>();
   void code.promise.catch(() => {});
   const expired = () => code.reject(Error("OAuth login timed out"));
   signal.addEventListener("abort", expired, { once: true });
@@ -118,7 +118,7 @@ export async function oauthCommand(action: string, server: string, url: URL) {
       res.end("Return to sk.");
       const value = query.get("code");
       if (query.has("error") || !value) code.reject(Error("OAuth authorization denied"));
-      else code.resolve(value);
+      else code.resolve({ value, iss: query.get("iss") ?? undefined });
     });
     const registration = await registerClient(issuer, { metadata, fetchFn, clientMetadata: {
       redirect_uris: [redirectUri], grant_types: ["authorization_code", "refresh_token"],
@@ -134,8 +134,10 @@ export async function oauthCommand(action: string, server: string, url: URL) {
       browser.once("exit", status => { if (status) code.reject(Error("BROWSER failed")); });
       browser.unref();
     } else console.log(authorizationUrl.href);
+    // iss goes back to the SDK, which checks it against the issuer (RFC 9207) when the server sends one.
+    const reply = await code.promise;
     const tokens = await exchangeAuthorization(issuer, { metadata, clientInformation: client,
-      authorizationCode: await code.promise, codeVerifier, redirectUri, resource: url, fetchFn });
+      authorizationCode: reply.value, iss: reply.iss, codeVerifier, redirectUri, resource: url, fetchFn });
     await update(server, key, async () => ({ metadata, client, tokens }), signal);
   } finally {
     signal.removeEventListener("abort", expired);

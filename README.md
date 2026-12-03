@@ -112,7 +112,7 @@ For the Claude Code plugin or an `npx skills add` copy, see [removing the loader
 - [Usage records and statistics](https://github.com/ivorpad/sk/blob/main/docs/usage.md)
 - [Code Mode](https://github.com/ivorpad/sk/blob/main/docs/codemode.md): save a CLI command or a sequence of MCP tools as your own `/task`
 - [Installation instructions for agents](https://github.com/ivorpad/sk/blob/main/INSTALL.md)
-- `sk help` lists every command, and `sk help <command>` explains one.
+- `sk help` lists every command, and `sk <command> --help` explains one.
 
 ## License
 

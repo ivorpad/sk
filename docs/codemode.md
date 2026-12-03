@@ -2,7 +2,7 @@
 
 In a terminal at your project root, run `sk codemode add <name>`. Pick what to run and where its input comes from. Saving writes the steps to `.sk.json` and adds the task to your agents' command pickers. [Install the sk CLI](../README.md#install)
 
-`sk help codemode` lists the task commands. `sk help codemode add` gives examples for an agent shell. Add `--skill` to write a task to your library as a skill, or keep a script that worked with `sk codemode save <name> <server> <script.ts>`.
+`sk codemode --help` lists the task commands. `sk codemode add --help` gives examples for an agent shell. Add `--skill` to write a task to your library as a skill, or keep a script that worked with `sk codemode save <name> <server> <script.ts>`.
 
 ## Make `/orly` ask a question
 
@@ -150,7 +150,24 @@ Add an optional `requires` field to the skill contract to check tools and minimu
 
 `sk check report` prints `ready` after verification. Both check and run resolve tools against the caller's registrations and policy. A missing tool, executable or credential produces `SK_REQUIREMENT_MISSING`. A failed connection or ambiguous registration produces `SK_REQUIREMENT_UNVERIFIED`. Version checks invoke the executable with `--version`.
 
-For a Streamable HTTP registration with OAuth protected-resource metadata, use `sk codemode login directory`. The client registers with the issuer and opens its authorization URL with `$BROWSER`, or prints the URL when that variable is unset. The authorization code returns to a loopback listener. Tokens are stored under the registration name and URL in the private state file `credentials.json`. A 401 triggers one refresh attempt per connection. Use `sk codemode logout directory` to remove that entry.
+### Sign in to an HTTP server
+
+A server that answers 401 with a `resource_metadata` link in `WWW-Authenticate` supports OAuth sign-in. Register it with any agent, or in mcporter's config, with its URL and no `Authorization` header:
+
+```json
+{ "mcpServers": { "directory": { "url": "https://mcp.example.com/mcp" } } }
+```
+
+Then sign in once:
+
+```sh
+BROWSER=open sk codemode login directory    # macOS; xdg-open on Linux
+sk codemode types directory                 # lists the tools if the sign-in worked
+```
+
+sk registers itself with the server's authorization server, opens the sign-in page with `$BROWSER` (without it, sk prints the URL for you to open) and waits up to 3 minutes for the browser to come back to a listener on `127.0.0.1`. When the server sends `iss` with the code, sk checks it against the issuer (RFC 9207) before trading the code for tokens. The tokens go into `credentials.json` in sk's state folder, readable only by you, keyed by the registration name and URL. When the access token expires, the next connection refreshes it once. If that fails, sk says `authentication failed; run sk codemode login directory`. `sk codemode logout directory` removes the entry.
+
+The registered URL must be the `resource` the server's metadata names. sk stops with `OAuth resource does not match the registration` when they differ. Some servers serve several URLs but sign in only one of them, so register that one. Before signing in, a call fails with `authentication required; run sk codemode login directory`.
 
 ### Get a token from a credential helper
 

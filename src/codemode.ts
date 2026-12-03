@@ -256,7 +256,7 @@ export async function codeMode(command: string, args: string[]) {
     const listing = command === "tool" && ["list", "--list"].includes(operation);
     const direct = command === "tool" && !listing;
     const usage =
-      "Use sk help tool or sk help codemode for commands and usage.";
+      "Use sk tool --help or sk codemode --help for commands and usage.";
     let names: string[];
     let workflow: CodeWorkflow | undefined;
     if (direct) {
