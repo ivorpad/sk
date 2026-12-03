@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { typedCommand } from "./dispatch.ts";
 import { stateDir } from "./paths.ts";
@@ -35,9 +35,11 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // The reply for this PreToolUse, or undefined when nothing is waiting for the session.
 export function handOverToGrok(session: unknown, toolName: unknown, toolInput: unknown): string | undefined {
   if (typeof session !== "string" || !session) return undefined;
+  // Parallel tool calls run their hooks at once: the one whose rename wins hands the result over.
+  const claimed = file(session) + "." + process.pid + ".claimed";
+  try { renameSync(file(session), claimed); } catch { return undefined; }
   let kept: Kept;
-  try { kept = JSON.parse(readFileSync(file(session), "utf8")); } catch { return undefined; }
-  rmSync(file(session), { force: true });
+  try { kept = JSON.parse(readFileSync(claimed, "utf8")); } catch { return undefined; } finally { rmSync(claimed, { force: true }); }
   if (!kept || typeof kept.text !== "string" || Date.now() - kept.at > TTL) return undefined;
   const text = kept.text.slice(0, LIMIT);
   const command = toolName === "run_terminal_command" && toolInput && typeof toolInput === "object"

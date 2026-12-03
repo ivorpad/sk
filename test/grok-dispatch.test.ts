@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,4 +47,26 @@ test("Grok: a typed task runs at the prompt and its result reaches the model at 
   assert.equal(reply(hook({ hook_event_name: "PreToolUse", session_id: "s3", tool_name: "run_terminal_command", tool_input: { command: "ls" } })), undefined, "nothing waiting, nothing said");
   hook({ hook_event_name: "UserPromptSubmit", session_id: "s4", prompt: "please /hello" });
   assert.equal(reply(hook({ hook_event_name: "PreToolUse", session_id: "s4", tool_name: "run_terminal_command", tool_input: { command: "sk run hello" } })), undefined, "only a prompt that is exactly the command runs it");
+});
+
+// TLC path (grok/Handover.tla, Parallel = TRUE): two PreToolUse hooks read the kept result
+// before either deleted it, and both handed it over.
+test("Grok: parallel tool calls hand a kept result over once", async t => {
+  const state = mkdtempSync(join(tmpdir(), "sk-grok-parallel-"));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const src = new URL("../src/grok-dispatch.ts", import.meta.url).href;
+  const env = { ...process.env, SK_STATE: state };
+  for (let round = 0; round < 10; round++) {
+    const keep = spawnSync(process.execPath, ["--input-type=module", "-e", `const g = await import(${JSON.stringify(src)}); g.keepForGrok("s${round}", "/hello", "RESULT");`], { env, encoding: "utf8" });
+    assert.equal(keep.status, 0, keep.stderr);
+    const at = Date.now() + 400;
+    const hooks = Array.from({ length: 6 }, () => new Promise<string>(done => {
+      const child = spawn(process.execPath, ["--input-type=module", "-e",
+        `const g = await import(${JSON.stringify(src)}); while (Date.now() < ${at}) {} process.stdout.write(g.handOverToGrok("s${round}", "read_file", {}) ? "got" : "-");`], { env });
+      let out = "";
+      child.stdout.on("data", d => (out += d));
+      child.on("exit", () => done(out));
+    }));
+    assert.equal((await Promise.all(hooks)).filter(o => o === "got").length, 1);
+  }
 });
