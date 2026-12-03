@@ -219,10 +219,8 @@ export async function updateFromLink(link: string, { yes = false, dry = false }:
     const differing = (r: Row) => [...r.upstream!].filter(([p, d]) => !r.plain?.get(p)?.equals(d)).map(([p]) => p).join(", ");
     const groups = new Map<string, Row[]>();
     for (const r of changes) { const key = r.decision + ":" + (r.conflict ? "!" : "") + differing(r); groups.set(key, [...(groups.get(key) ?? []), r]); }
-    for (const of of groups.values()) {
-      const r = of[0];
-      console.log(diff(r.plain, r.decision === "merge" && !r.conflict ? r.merged! : r.upstream!, of.length > 1 ? `${r.name}, and the same files in ${of.slice(1).map(x => x.name).join(", ")}` : r.name));
-    }
+    // Every skill's own diff: a group shares changed paths, not changes.
+    for (const r of changes) console.log(diff(r.plain, r.decision === "merge" && !r.conflict ? r.merged! : r.upstream!, r.name));
     if (dry || !changes.length) return 0;
 
     // Preselected: new skills, upstream-only changes and clean merges. Anything
@@ -239,9 +237,18 @@ export async function updateFromLink(link: string, { yes = false, dry = false }:
       for (const of of groups.values()) {
         if (safe(of[0])) continue;
         const who = of.length > 1 ? `${of.length} skills (${of.map(r => r.name).join(", ")})` : of[0].name;
-        const how = await prompts.select({ message: `${who}: ${LABEL[of[0].decision]}${of[0].conflict ? ", and merging conflicts" : ""}, in ${differing(of[0])}`, initialValue: "keep", options: [{ value: "keep", label: "keep the library's copy" }, { value: "overwrite", label: "take upstream's, replacing what differs" }] });
+        const how = await prompts.select({ message: `${who}: ${LABEL[of[0].decision]}${of[0].conflict ? ", and merging conflicts" : ""}, in ${differing(of[0])}. Each one's diff is above.`, initialValue: "keep", options: [
+          { value: "keep", label: of.length > 1 ? "keep the library's copy of all of them" : "keep the library's copy" },
+          { value: "overwrite", label: of.length > 1 ? `take upstream's for all ${of.length}, replacing what differs` : "take upstream's, replacing what differs" },
+          ...(of.length > 1 ? [{ value: "each", label: "decide for each one" }] : []),
+        ] });
         if (prompts.isCancel(how)) return 1;
         if (how === "overwrite") for (const r of of) chosen.set(r, "overwrite");
+        if (how === "each") for (const r of of) {
+          const one = await prompts.select({ message: `${r.name}: take upstream's ${differing(r)}?`, initialValue: "keep", options: [{ value: "keep", label: "keep the library's copy" }, { value: "overwrite", label: "take upstream's" }] });
+          if (prompts.isCancel(one)) return 1;
+          if (one === "overwrite") chosen.set(r, "overwrite");
+        }
       }
     } else {
       console.log("Nothing written. Run it in a terminal to choose, or add --yes to apply new skills, upstream-only changes and clean merges.");

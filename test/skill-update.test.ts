@@ -106,3 +106,13 @@ test("a copy with no record of its source is shown and asked about, never taken 
   assert.match(run.stdout, /-3\n\+three/);
   assert.match(w.read("grp/beta/SKILL.md"), /\n3\n/);
 });
+
+test("skills asked about together still show their own diffs, since one answer applies to all of them", t => {
+  const w = world(t);
+  w.put(join(w.lib, "grp/beta/SKILL.md"), w.read("grp/beta/SKILL.md").replace("three", "3"));
+  w.put(join(w.lib, "grp/alpha/SKILL.md"), w.read("grp/alpha/SKILL.md").replace("line two", "my line"));
+  const run = w.sk("update", w.up, "--dry-run");
+  assert.match(run.stdout, /differs, with no record of which copy it came from \(2\): alpha, beta/);
+  assert.match(run.stdout, /--- alpha\n[\s\S]*-my line\n\+line two/);
+  assert.match(run.stdout, /--- beta\n[\s\S]*-3\n\+three/);
+});
