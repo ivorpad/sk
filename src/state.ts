@@ -4,8 +4,9 @@
 // sync from each new session), so every change reads the file, changes its own
 // section and swaps the file in under a short lock: no writer loses another's
 // section.
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { withFileLock } from "./file-lock.ts";
 import { stateDir } from "./paths.ts";
 
 export type StateSection = "setup" | "sync" | "hooks" | "launch" | "bases" | "cliConfirmation";
@@ -34,35 +35,9 @@ function save(file: string, state: StateFile) {
   renameSync(staged, file);
 }
 
-// A lock held longer than this belongs to a process that died holding it.
-const STALE_MS = 10_000;
-const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
 function locked<T>(file: string, work: () => T): T {
-  const lock = file + ".lock";
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  for (let attempt = 0; ; attempt++) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let age = 0;
-      try {
-        age = Date.now() - statSync(lock).mtimeMs;
-      } catch {
-        continue; // released between the two calls
-      }
-      if (age > STALE_MS) rmSync(lock, { force: true });
-      else if (attempt > 200) throw Error(`${lock} is held by another sk; try again in a moment`);
-      else pause(10);
-    }
-  }
-  try {
-    return work();
-  } finally {
-    rmSync(lock, { force: true });
-  }
+  return withFileLock(file + ".lock.db", 2_000, `${file} is held by another sk; try again in a moment`, work);
 }
 
 // One section as it is now, or undefined when sk has none.

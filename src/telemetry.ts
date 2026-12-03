@@ -20,6 +20,7 @@ import { canonical, classify, inputs, inventory, key, verdict } from "./classify
 import type { ToolInput } from "./classify.ts";
 import { reconcile } from "./transcript.ts";
 import type { Emit, Load, Observation, SessionState } from "./transcript.ts";
+import { withFileLock } from "./file-lock.ts";
 import { stateDir } from "./paths.ts";
 import { dispatch, place, sink } from "./ship.ts";
 import type { Memory, Placed, UsageRow } from "./ship.ts";
@@ -151,24 +152,7 @@ function withSession(agent: string, session: string | null, fn: (state: SessionS
   const root = join(stateDir(), "sessions");
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const file = join(root, key(agent + "\0" + session));
-  const lock = file + ".lock";
-  const deadline = Date.now() + 2200;
-  for (;;) {
-    try {
-      const fd = openSync(lock, "wx", 0o600);
-      closeSync(fd);
-      break;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 30000) {
-        rmSync(lock, { force: true });
-        continue;
-      }
-      if (Date.now() > deadline) throw Error("session busy");
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8);
-    }
-  }
-  try {
+  withFileLock(file + ".lock.db", 2200, "session busy", () => {
     const state: SessionState = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
     fn(state);
     // Completed call ids suppress late asynchronous deliveries. Retain this
@@ -181,9 +165,7 @@ function withSession(agent: string, session: string | null, fn: (state: SessionS
     const tmp = file + "." + process.pid;
     writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
     renameSync(tmp, file);
-  } finally {
-    rmSync(lock, { force: true });
-  }
+  });
 }
 
 function usage(e: HookEvent) {
@@ -226,10 +208,17 @@ function sweep() {
   for (const name of readdirSync(dir).filter((n) => /^[a-f0-9]{64}$/.test(n))) {
     const file = join(dir, name);
     const st = statSync(file, { throwIfNoEntry: false });
-    if (st && now - st.mtimeMs > day && !existsSync(file + ".lock")) {
-      const old: SessionState = JSON.parse(readFileSync(file, "utf8"));
-      if (old.endedAt) rmSync(file, { force: true });
-    }
+    if (!st || now - st.mtimeMs <= day) continue;
+    // A hook writing this session holds its lock: leave the session for the next sweep.
+    try {
+      withFileLock(file + ".lock.db", 0, "session busy", () => {
+        const old: SessionState = JSON.parse(readFileSync(file, "utf8"));
+        if (!old.endedAt) return;
+        rmSync(file, { force: true });
+        rmSync(file + ".lock.db", { force: true });
+        rmSync(file + ".lock", { force: true }); // the lock file sk 0.5.0 and earlier used
+      });
+    } catch {}
   }
 }
 
