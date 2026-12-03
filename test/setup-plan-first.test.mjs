@@ -193,3 +193,14 @@ test("doctor distinguishes a configured empty library from a missing agent", t =
   assert.match(doctor.stdout, /library is empty/);
   assert.doesNotMatch(doctor.stdout, /\/sk use <name>/);
 });
+
+test("with usage recording off, doctor checks that the hooks are installed and says it can't watch them run", t => {
+  const fixture = createSetupHome(t, { agents: ["cursor"] });
+  writeSkill(fixture.home, ".skills/notes/vault", "vault");
+  success(fixture.run(["setup", "empty"]));
+  const doctor = fixture.run(["doctor", "skill", "vault"]);
+  assert.equal(doctor.status, 0, doctor.output);
+  assert.match(doctor.stdout, /Cursor picker entry \/notes-vault installed; recording is off, so a pick can't be seen waiting for a pick · hook installed/);
+  assert.match(doctor.stdout, /Nothing failed\. Usage recording is off, so doctor can't watch the hooks run/);
+  assert.doesNotMatch(doctor.stdout, /run sk doctor skill vault again/);
+});

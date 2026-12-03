@@ -11,6 +11,9 @@ import { catalog } from "./sources.ts";
 import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.ts";
 import { discoveryReport } from "./mcp-inventory.ts";
+import { recording } from "./telemetry-config.ts";
+import { hasHooks, hookInstalled } from "./hook-install.ts";
+import type { AgentName } from "./paths.ts";
 
 // The library skill doctor checks, and the usage rows it reads.
 type DoctorSkill = { name: string; id: string; path: string; target: string; category?: string; bundle?: string };
@@ -226,7 +229,9 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
     pending: installed && !observed,
     detail: observed
       ? "Cursor slash invocation and installed picker entry"
-      : "open Cursor and select /" + folder(menuLabel(s)) + " to verify its picker",
+      : !recording()
+        ? "Cursor picker entry /" + folder(menuLabel(s)) + " installed; recording is off, so a pick can't be seen"
+        : "open Cursor and select /" + folder(menuLabel(s)) + " to verify its picker",
   };
 }
 export async function doctor(args: string[]) {
@@ -292,7 +297,8 @@ export async function doctor(args: string[]) {
         tested: tested[agent] === version,
         skill: s?.id ?? null,
         menu: route,
-        hook: { ok: !!hook, lastEvent: hook?.ts ?? null },
+        // With recording off no hook run leaves a record: what can be checked is that sk's hook is in place.
+        hook: { ok: !!hook, lastEvent: hook?.ts ?? null, ...(!recording() && { installed: hasHooks(agent as AgentName) && hookInstalled(agent as AgentName, agentHomes()[agent as AgentName]) }) },
         ...(!route.ok && s && { fallback: "/sk use " + s.target }),
       };
     }),
@@ -318,11 +324,13 @@ export async function doctor(args: string[]) {
           " " +
           (r.menu.ok ? "passed" : r.menu.pending ? "waiting for a pick" : "failed") +
           " · hook " +
-          (r.hook.lastEvent ?? "waiting for a new session") +
+          ("installed" in r.hook ? (r.hook.installed ? "installed" : "not installed") : r.hook.lastEvent ?? "waiting for a new session") +
           (r.fallback && !r.menu.pending ? " · " + r.fallback : ""),
       );
     const waiting = reports.filter((r) => (r.menu.ok || r.menu.pending) && !(r.menu.ok && r.hook.ok));
-    if (s && waiting.length && reports.every((r) => r.menu.ok || r.menu.pending))
+    if (!recording() && s && reports.every((r) => r.menu.ok || r.menu.pending))
+      console.log("Nothing failed. Usage recording is off, so doctor can't watch the hooks run or see a Cursor pick; it checked that they are installed. sk telemetry local lets it watch.");
+    else if (s && waiting.length && reports.every((r) => r.menu.ok || r.menu.pending))
       console.log(`Nothing failed. Next: open a new session in ${waiting.map((r) => r.agent).join(", ")}, pick ${s.name} from its menu, then run sk doctor skill ${s.name} again.`);
   }
   // Exit 1 only for a failure: a menu or hook that has not had its first session yet is waiting, not broken.
