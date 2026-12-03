@@ -1,6 +1,6 @@
 {
   "name": "@ivorpad/sk",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "One skill that loads every other skill on demand, and lists your whole library in the / and $ menus of Claude Code, Codex, OpenCode and Cursor without adding it to the model's context.",
   "license": "MIT",
   "author": "Ivor Padilla",
