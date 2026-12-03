@@ -154,13 +154,15 @@ For a Streamable HTTP registration with OAuth protected-resource metadata, use `
 
 ### Get a token from a credential helper
 
-When a server's token lives in a secret store, set `tokenCommand` in the manifest instead of signing in. It is the helper's argv, and the key can be bare or source-qualified, like the other `codeMode` settings:
+When a server takes a static token, such as a personal access token, set `tokenCommand` in the manifest instead of signing in. It is the argv of whatever command prints the token, so you pick where the token lives. The key can be bare or source-qualified, like the other `codeMode` settings:
 
 ```json
-{ "codeMode": { "directory": { "tokenCommand": ["op", "read", "op://API Keys/directory/token"] } } }
+{ "codeMode": { "directory": { "tokenCommand": ["<command>", "<arg>"] } } }
 ```
 
-sk runs the command without a shell, from the folder you ran sk in, once for each connection to that HTTP server, and stops it after 10 seconds. The trimmed output is sent as `Authorization: Bearer <token>`. It replaces a stored OAuth credential and any `Authorization` header in the registration. The token stays in sk's memory and environment for that run and is never written to `credentials.json`, result files, receipts or logs. A helper that exits non-zero, prints nothing, isn't found or runs out of time fails `sk check` and the run preflight before any step, with an error naming `tokenCommand`. `pass`, `bw`, `secret-tool` and `printenv` work the same way as `op`.
+sk runs the command without a shell, from the folder you ran sk in, once for each connection to that HTTP server, and stops it after 10 seconds. The trimmed output is sent as `Authorization: Bearer <token>`. It replaces a stored OAuth credential and any `Authorization` header in the registration. The token stays in sk's memory and environment for that run and is never written to `credentials.json`, result files, receipts or logs. A helper that exits non-zero, prints nothing, isn't found or runs out of time fails `sk check` and the run preflight before any step, with an error naming `tokenCommand`.
+
+A registration can also carry the token itself through a variable, as `"headers": { "Authorization": "Bearer ${DIRECTORY_TOKEN}" }`. sk expands `${NAME}` in the URL and headers from its own environment and fails with `missing environment variable NAME` when it is unset.
 
 ## Run a typed command before the model replies
 

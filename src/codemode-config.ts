@@ -20,7 +20,16 @@ export function hasPorter() {
 export function porter(args: string[], timeout = 45_000) {
   const path = porterPath();
   const run = spawnSync(path, args, { encoding: "utf8", timeout, maxBuffer: 32 * 1024 * 1024 });
-  if (run.error || run.status !== 0) throw Error("mcporter could not read the server configuration or schema");
+  if (run.error || run.status !== 0) {
+    // mcporter exits 1 on a 401 but still prints its JSON report; name the auth failure.
+    let report: { name?: unknown; issue?: { kind?: unknown; statusCode?: unknown } } | undefined;
+    try { report = run.error ? undefined : JSON.parse(run.stdout); } catch {}
+    if (report?.issue?.kind === "auth") {
+      const code = typeof report.issue.statusCode === "number" ? " (HTTP " + report.issue.statusCode + ")" : "";
+      throw Error("authentication failed for " + (typeof report.name === "string" ? report.name : "the MCP server") + code);
+    }
+    throw Error("mcporter could not read the server configuration or schema");
+  }
   if (args.includes("import") && run.stdout.trim() === "No entries found.") return { entries: [] };
   try { return JSON.parse(run.stdout); }
   catch { throw Error("mcporter returned invalid configuration or schema JSON"); }
