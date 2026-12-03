@@ -27,7 +27,7 @@ test("personal authoring saves grouped CLI and script tasks in the user manifest
     return result.stdout + result.stderr;
   };
   assert.doesNotMatch(run(["add", "betterdisplay:help", "--cli", "printf", "brightness help\\nvolume help\\n",
-    "--script", "filter.ts", "--bindings", '{"2":["input","step1"]}', "--yes"]), /--personal/);
+    "--confirmation", "ask", "--script", "filter.ts", "--bindings", '{"2":["input","step1"]}', "--yes"]), /--personal/);
   const saved = () => JSON.parse(readFileSync(manifest, "utf8"));
   assert.deepEqual(saved().custom, initial.custom);
   assert.deepEqual(saved().agents, initial.agents);
@@ -40,10 +40,10 @@ test("personal authoring saves grouped CLI and script tasks in the user manifest
   assert.match(run(["codemode", "add", "--personal"], project, 2), /Usage/);
   const before = readFileSync(manifest, "utf8");
   run(["codemode", "add", "betterdisplay:help", "--personal", "--cli", "printf", "brightness help\\nvolume help\\n",
-    "--script", "filter.ts", "--bindings", '{"2":["input","step1"]}', "--yes"]);
+    "--confirmation", "ask", "--script", "filter.ts", "--bindings", '{"2":["input","step1"]}', "--yes"]);
   assert.equal(readFileSync(manifest, "utf8"), before);
-  run(["codemode", "add", "another", "--cli", "echo", "hello", "--personal"]);
-  assert.deepEqual(saved().workflows.another.steps, [{ cli: ["echo", "hello"] }]);
+  run(["codemode", "add", "another", "--cli", "echo", "hello", "--confirmation", "ask", "--personal"]);
+  assert.deepEqual(saved().workflows.another.steps, [{ cli: ["echo", "hello"], confirmation: "ask" }]);
   assert.match(run(["codemode", "add", "group::invalid", "--cli", "echo"], project, 2), /Usage/);
   assert.match(run(["codemode", "add", "group:portable", "--skill", "--cli", "echo"], project, 2), /plain task name/);
   assert.match(run(["codemode", "add", "portable", "--skill", "--personal", "--cli", "echo"], project, 2), /cannot be combined/);

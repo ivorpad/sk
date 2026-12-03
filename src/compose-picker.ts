@@ -1,7 +1,8 @@
+import { cliRunsDirectly } from "./cli-confirmation.ts";
 import { isObject } from "./manifest-data.ts";
 import { callInputs, labeledValues, readCalls, StepError, type Call, type Source, type Trace } from "./composed-calls.ts";
 import { cliPath, installedClis } from "./cli-discovery.ts";
-import { describeSource, pickCli, showCli } from "./cli-picker.ts";
+import { chooseCliConfirmation, describeSource, pickCli, showCli } from "./cli-picker.ts";
 import type { McpTool } from "./codemode-worker.ts";
 import type { Composition } from "./composition.ts";
 import { PickerCancelled, shellArg, type Choice, type taskPicker } from "./task-picker.ts";
@@ -11,7 +12,7 @@ class TrialDeclined extends Error {}
 type Preview = (calls: Call[], input: string, confirmed: Set<string>, trace?: Trace) => Promise<unknown>;
 
 function summary(call: Call) {
-  if ("cli" in call) return showCli(call);
+  if ("cli" in call) return showCli(call) + (call.confirmation ? " [" + (call.confirmation === "ask" ? "ask every time" : "run directly") + "]" : "");
   const args = Object.entries(call.args).map(([k, v]) => k + "=" + describeSource(v)).join(", ");
   return call.as + " = " + call.tool + "(" + args + ")";
 }
@@ -25,7 +26,7 @@ export async function compose(
   name: string, ui: UI, sources: Choice[],
   inspect: (source: string) => Promise<McpTool[]>,
   preview: Preview,
-  save: (calls: Call[]) => void | Promise<void>,
+  save: (calls: Call[], approvedIndices: number[]) => void | Promise<void>,
   existing?: Composition, cwd = process.cwd(),
 ) {
   const cliChoice = (bin: string) => ({ value: "cli:" + bin, title: bin, label: "CLI" });
@@ -33,6 +34,7 @@ export async function compose(
   const preferred = rows.find(row => row.title === name);
   const options = [...(preferred ? [preferred] : []), ...sources, ...rows.filter(row => row !== preferred)];
   const calls = [...(existing?.calls ?? [])];
+  const chosen = new Set<Call>();
   const replacing = existing !== undefined && !existing.calls;
   if (replacing) {
     ui.start();
@@ -53,11 +55,25 @@ export async function compose(
 
   const tools = new Map<string, McpTool[]>();
   let sampleText = "";
+  async function decisions(prefix: Call[]) {
+    for (const call of prefix) {
+      if (!("cli" in call) || chosen.has(call)) continue;
+      const index = calls.indexOf(call);
+      const trusted = existing && index >= 0 && cliRunsDirectly(name, { ...existing, calls, steps: calls }, index);
+      if (call.confirmation !== undefined && (call.confirmation === "ask" || trusted)) continue;
+      call.confirmation = await chooseCliConfirmation(ui, showCli(call));
+      chosen.add(call);
+    }
+  }
   async function sample(prefix: Call[], trace?: Trace) {
+    await decisions(prefix);
     const needsText = prefix.flatMap(callInputs).some(b =>
       typeof b === "object" && ("param" in b || "rest" in b || ("from" in b && b.from === "input")));
     if (needsText) sampleText = await ui.ask("Type an example after /" + name, sampleText || undefined);
     const approved = new Set<string>();
+    prefix.forEach((call, index) => {
+      if ("cli" in call && call.confirmation === "direct" && chosen.has(call)) approved.add(name + ".step" + (index + 1));
+    });
     for (;;) {
       try { return await preview(prefix, sampleText, approved, trace); }
       catch (error) {
@@ -129,7 +145,8 @@ export async function compose(
       for (const field of fields) args[field] = await bind(field, before, schema.properties?.[field]);
       call = { as: method, tool: source + "." + method, args };
     }
-    if (calls[index]) return { ...call, as: calls[index].as };
+    if ("cli" in call) chosen.add(call);
+    if (calls[index]) { call.as = calls[index].as; return call; }
     const base = call.as.replace(/[^a-z0-9_-]/gi, "-").replace(/^[^a-z0-9]+/i, "").slice(0, 120) || "result";
     call.as = base;
     for (let n = 2; call.as === "input" || calls.some(c => c.as === call.as); n++) call.as = base + "-" + n;
@@ -153,7 +170,7 @@ export async function compose(
           ...(failed !== undefined ? [edit, trial, save] : tried ? [save, trial, edit] : [trial, save, edit]),
           {value:"add", title:"Add another step"},
         ]);
-        if (action === "save") return { calls };
+        if (action === "save") { await decisions(calls); return { calls }; }
         if (action === "try") {
           try {
             const result = await sample(calls, (i, ref, args, value) => {
@@ -179,17 +196,26 @@ export async function compose(
             const bin = current.cli[0];
             const mode = await ui.choose("Edit " + current.as, [
               {value:"args", title:"Edit arguments"},
+              {value:"confirmation", title:"Change confirmation"},
               {value:"replace", title:"Set up this step again", label:"Choose the CLI or MCP tool and its inputs"},
             ]);
-            if (mode === "replace") calls[index] = await makeStep(await pick(false), index);
-            else calls[index] = await pickCli(name, bin, ui, calls.slice(0, index), bind, current);
+            if (mode === "confirmation") {
+              current.confirmation = await chooseCliConfirmation(ui, showCli(current));
+              chosen.add(current);
+            }
+            else if (mode === "replace") calls[index] = await makeStep(await pick(false), index);
+            else {
+              calls[index] = await pickCli(name, bin, ui, calls.slice(0, index), bind, current);
+              chosen.add(calls[index]);
+            }
           } else calls[index] = await makeStep(await pick(false), index);
+          for (const later of calls.slice(index + 1)) chosen.delete(later);
         }
         tried = false; failed = undefined;
       }
     },
     actions: [async answers => {
-      await save(readCalls(answers.calls));
+      await save(readCalls(answers.calls), calls.flatMap((call, index) => chosen.has(call) ? [index] : []));
       return "Saved " + name;
     }],
   });

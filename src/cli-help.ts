@@ -1,5 +1,7 @@
 type Page = [description: string, operands?: string, details?: string];
 
+const cliConfirmation = "Before saving a CLI step, show the user the command and where their input goes (arguments or stdin). Ask whether to run it directly or ask for confirmation each time. Use their answer, including a preference they already gave for this step. In a script, put --confirmation direct or --confirmation ask after each --cli command.";
+
 const pages: Record<string, Page> = {
   help: ["Show help for one command", "[command...]", "Use sk help all for the full command list."],
   setup: ["Connect a library to your agents", "", "In a terminal, run sk setup and press Enter to use the detected profiles and an empty library. In a pipe, choose a library above. Use --agent PROFILE[,PROFILE] to select profiles. Use --telemetry off|local|<endpoint> to choose where usage records go; it asks in a terminal and records nothing by default. Setup writes the manifest, links sk into each agent, installs its hooks, registers sk's MCP server in Claude Code and lists the library in each agent's menu. sk uninstall undoes it."],
@@ -9,8 +11,8 @@ const pages: Record<string, Page> = {
   "setup repo": ["Use a Git repository as the library", "<url>", "Git is required for a repository library. Use --ref REF to select a branch or tag."],
   find: ["Search for a skill", "<words...>", "Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Ranking options are --keyword, --jev and --context TEXT."],
   use: ["Load a skill for this request", "<skill>", "Pass a name, category/name, folder or owner/repo@skill. Use --out to save the complete prompt and get its path. Read supporting files from the directory in the prompt."],
-  add: ["Install a skill or save a task", "<name>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nIn a terminal, sk add group:name opens the personal task editor. To supply steps directly, use sk add <task> with --tool, --cli, or --script. See sk codemode add --help for bindings and examples."],
-  run: ["Run a saved task or executable library skill", "<task> [args...]", "Project tasks run in their project. Personal tasks from ~/.sk/config.json run anywhere, including group:name tasks. Positional words become input text. Use -- before literal arguments or --args JSON for structured input. Repeat --confirm TOKEN for approvals. CLI tokens are task.step1, task.step2, and so on. MCP tokens are server.tool or source:server.tool. Use the exact token printed by the error."],
+  add: ["Install a skill or save a task", "<name>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nIn a terminal, sk add group:name opens the personal task editor. To supply steps directly, use sk add <task> with --tool, --cli, or --script. " + cliConfirmation + "\n\nTo run the single CLI step in an existing task directly, use sk add betterdisplay:displays --confirmation direct. Use --confirmation ask to ask on each run. See sk codemode add --help for bindings and examples."],
+  run: ["Run a saved task or executable library skill", "<task> [args...]", "Project tasks run in their project. Personal tasks from ~/.sk/config.json run anywhere, including group:name tasks. Positional words become input text. Use -- before literal arguments or --args JSON for structured input. A CLI step saved as direct runs without --confirm. For a step that asks, review the command and pass --confirm TOKEN for that run. CLI tokens are task.step1, task.step2, and so on. MCP tokens are server.tool or source:server.tool. Use the exact token printed by the error."],
   check: ["Verify an executable skill's MCP tools and command requirements", "<skill>", "Prints ready only when every requirement holds. Otherwise it names the requirement with SK_REQUIREMENT_MISSING or SK_REQUIREMENT_UNVERIFIED, or SK_SCHEMA_DRIFT server.tool when a used tool's input schema changed."],
   doctor: ["Check agent integration", "[command]", "With no subcommand, check native picker and hook status. Add --json for machine-readable results."],
   "doctor discover": ["List binaries, profiles and MCP registrations", "", "Use --json for the inventory. Discovery reads configurations without launching their MCP servers."],
@@ -27,13 +29,15 @@ A group:name task goes in ~/.sk/config.json (or SK_MANIFEST) and runs anywhere. 
 
 Repeat --tool SERVER.TOOL, --script FILE.ts#export, or --cli PROGRAM ARG... in execution order. CLI steps run argv directly. A script exports a default function or the named export after #. Scripts run without network, filesystem, environment, or host command access.
 
+${cliConfirmation}
+
 Use --bindings JSON to map one-based step numbers to inputs. Paths are input, step1, step2, and optional .field selectors. An array supplies separate script arguments. For example:
-  sk add betterdisplay:help --cli betterdisplaycli help --script ./filter.ts --bindings '{"2":["input","step1"]}'
+  sk add betterdisplay:help --cli betterdisplaycli help --confirmation ask --script ./filter.ts --bindings '{"2":["input","step1"]}'
 This calls filter.ts's default export as (query, help). A CLI binding supplies stdin. Without a binding, a step receives the previous result. CLI stdout is parsed as JSON when valid, otherwise a string.
 
 --cli arguments are fixed argv. For dynamic arguments, use named calls in the manifest, for example:
-  {"as":"set","cli":["echo","set"],"args":[{"prefix":"-brightness=","value":{"from":"input"}}]}
-See sk skill show for complete personal task and HTTP tokenCommand recipes.
+  {"as":"set","cli":["echo","set"],"confirmation":"ask","args":[{"prefix":"-brightness=","value":{"from":"input"}}]}
+A project’s direct choice applies in this checkout on this machine. A portable skill asks on each run. See sk skill show for personal task and HTTP tokenCommand recipes.
 
 Use --set FIELD=VALUE for fixed tool input or --append to extend a task. A docs task can use --library NAME and --choice /owner/library. The sk add <task> --tool shortcut also saves a task.`],
   "codemode list": ["List saved tasks and workflows", "[server]"],

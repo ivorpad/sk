@@ -495,7 +495,7 @@ switch (helpTopic === undefined ? command : "help") {
     break;
   case "add":
     try {
-      if ((rest.length === 1 && groupedTask(rest[0])) || rest.some(arg => ["--tool", "--script", "--cli"].includes(arg))) {
+      if ((rest.length === 1 && groupedTask(rest[0])) || rest.some(arg => ["--tool", "--script", "--cli", "--confirmation"].includes(arg))) {
         const { codeMode } = await import("./codemode.ts");
         process.exitCode = await codeMode("codemode", ["add", ...rest]);
       } else process.exitCode = await add(rest);

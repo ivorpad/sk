@@ -28,6 +28,15 @@ export function showCli(call: CliCall) {
     (call.stdin ? "  ← stdin: " + describeSource(call.stdin) : "");
 }
 
+export async function chooseCliConfirmation(ui: UI, command: string): Promise<"ask" | "direct"> {
+  ui.note(command, "Host command");
+  const answer = await ui.ask("Ask before each run? Type ask or direct", undefined,
+    "ask = ask every time, direct = run without asking", {
+      validate: value => ["ask", "direct"].includes(value.trim()) ? undefined : "Type ask or direct.",
+    });
+  return answer as "ask" | "direct";
+}
+
 async function fixedArguments(ui: UI, message: string, initial: string[] = []) {
   const line = await ui.ask(message, initial.map(shellArg).join(" ") || undefined,
     "For example, -w for wc. Press Enter to skip.", {
@@ -49,6 +58,10 @@ export async function pickCli(name: string, bin: string, ui: UI, before: Call[],
   const build = (): CliCall => ({
     as: edit?.as ?? basename(bin), cli, ...(args.length && { args }), ...(stdin && { stdin }),
   });
+  const finish = async () => {
+    const call = build();
+    return { ...call, confirmation: await chooseCliConfirmation(ui, showCli(call)) };
+  };
   for (;;) {
     const text = { value: "text", title: "Use the text after /" + name, label: "Pass it as one argument" };
     const done = { value: "done", title: args.length || stdin ? "Keep these inputs" : "Skip input" };
@@ -64,10 +77,10 @@ export async function pickCli(name: string, bin: string, ui: UI, before: Call[],
     if (args.length) choices.push({ value: "undo", title: "Remove the last argument" });
     if (stdin) choices.push({ value: "disconnect", title: "Disconnect standard input" });
     const selected = await ui.choose("Choose input for " + showCli(build()), choices, "", 12, true);
-    if (selected === "done") return build();
-    if (selected === "text") { args.push({ from: "input" }); return build(); }
-    if (selected === "rest") { args.push({ rest: true }); return build(); }
-    if (selected === "stdin") { stdin = await bind("stdin", before); return build(); }
+    if (selected === "done") return finish();
+    if (selected === "text") { args.push({ from: "input" }); return finish(); }
+    if (selected === "rest") { args.push({ rest: true }); return finish(); }
+    if (selected === "stdin") { stdin = await bind("stdin", before); return finish(); }
     if (selected === "bind") args.push(await bind("argument", before));
     if (selected === "disconnect") stdin = undefined;
     if (selected === "undo") args.pop();

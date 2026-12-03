@@ -91,6 +91,7 @@ export async function writeSkill(name: string, dest: string, task: Record<string
     mkdirSync(join(root, "references"));
     const copies = new Map<string, string>();
     for (const step of task.steps ?? []) {
+      if ("cli" in step && step.confirmation === "direct") step.confirmation = "ask";
       if (!("script" in step)) continue;
       const [module, member] = step.script.split("#");
       const source = realpathSync(resolve(dirname(flow.file), module));

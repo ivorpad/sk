@@ -233,7 +233,7 @@ for (const operation of ["add", "remove"]) {
       writeFileSync(join(bin, "git"), `#!/bin/sh
 export PATH="$TEST_PATH"
 if [ "$1" = clone ]; then
-  "$TEST_NODE" "$TEST_CLI" codemode add daily --cli cat > "$TEST_SAVED" || exit 73
+  "$TEST_NODE" "$TEST_CLI" codemode add daily --cli cat --confirmation ask > "$TEST_SAVED" || exit 73
 fi
 exec git "$@"
 `, { mode: 0o755 });

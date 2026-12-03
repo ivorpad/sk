@@ -1,3 +1,4 @@
+import { forgetCliConfirmation } from "./cli-confirmation.ts";
 import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -27,7 +28,8 @@ export function destination() {
   );
 }
 
-export function commitManifest(file: string, previous: string | undefined, value: object | undefined, cleanup?: PickerCleanup & { pruneTask?: () => void }) {
+type CommitOptions = { cleanup?: PickerCleanup & { pruneTask?: () => void }; afterWrite?: () => void };
+export function commitManifest(file: string, previous: string | undefined, value: object | undefined, { cleanup, afterWrite }: CommitOptions = {}) {
   return withManifestLock(file, (target) => {
     if (read(file) !== previous) throw Error(`manifest changed during the picker, retry: ${file}`);
     const layers = layerFiles()
@@ -51,6 +53,7 @@ export function commitManifest(file: string, previous: string | undefined, value
       prune?.();
       if (dropEmpty) rmSync(target);
     }
+    afterWrite?.();
     if (!cleanup) {
       try {
         applyWorkflowMenus(plans, false);
@@ -88,14 +91,15 @@ export function removeTask(id: string, file?: string) {
   const taskSkill = groupedTask(id) ? catalog().find(skill => skill.dir === resolve(taskSkillRoot(), ...id.split(":"))) : undefined;
   delete owner.workflows[name];
   if (!Object.keys(owner.workflows).length) delete owner.workflows;
-  commitManifest(target, previous, manifest, {
+  const cleanup = {
     root: scope === "user" ? "user" : dirname(target),
     names: alias === false ? [] : [alias.toLowerCase()],
     pruneTask: taskSkill && (() => {
       pruneTaskMenus(taskSkill, manifest.agents);
       removeTaskSkill(resolve(taskSkill.dir, "SKILL.md"));
     }),
-  });
+  };
+  commitManifest(target, previous, manifest, { cleanup, afterWrite: () => forgetCliConfirmation(id, target) });
   console.log(`Removed ${id} from ${target}`);
 }
 
@@ -103,7 +107,7 @@ export function cleanTasks() {
   let removed = 0;
   for (const [scope, file] of layerFiles()) {
     if (scope === "directory" || scope === "repository")
-      removed += commitManifest(file, read(file), undefined, { root: dirname(file) });
+      removed += commitManifest(file, read(file), undefined, { cleanup: { root: dirname(file) } });
   }
   console.log(removed ? `Cleaned ${removed} stale workflow picker file(s).` : "No stale workflow picker files.");
 }

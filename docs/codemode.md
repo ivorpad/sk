@@ -17,6 +17,7 @@ sk codemode add orly
 | Choose a CLI or MCP tool for /orly | `orly` |
 | Enter arguments for orly (optional) | `ask` |
 | Choose input for orly ask | **Use the text after /orly** |
+| Confirmation for the CLI step | Type `ask` to approve each run, or `direct` to run it directly. This example uses `ask`. |
 | Choose what to do | **Try /orly** |
 | Type an example after /orly | `how aws sqs works` |
 | Run orly ask 'how aws sqs works'? | **Yes** to run it and see the answer |
@@ -30,7 +31,7 @@ The first prompt checks the executable on your PATH. If it says `Command not fou
 | Claude Code, Cursor or OpenCode | `/orly how aws sqs works` |
 | Codex | `$orly how aws sqs works` |
 
-Open a fresh agent session in the project to see the saved name. In a terminal, `sk run` asks before executing the host command, then prints a result file path and a preview. When running noninteractively, approve the displayed command and pass its confirmation token for that run, for example `sk run orly "how aws sqs works" --confirm orly.step1`.
+Open a fresh agent session in the project to see the saved name. With `ask` selected, `sk run` asks before executing the host command in a terminal, then prints a result file path and a preview. When running noninteractively, approve the displayed command and pass its confirmation token for that run, for example `sk run orly "how aws sqs works" --confirm orly.step1`.
 
 ### Pick the input the CLI expects
 
@@ -187,7 +188,7 @@ A task in your own `~/.sk/config.json` can be named `group:name`. It then gets t
 
 ```json
 { "workflows": { "betterdisplay:brightness": { "description": "Main display brightness in percent.", "steps": [
-  { "cli": ["betterdisplaycli", "get", "-displayWithMainStatus", "-brightness"] },
+  { "cli": ["betterdisplaycli", "get", "-displayWithMainStatus", "-brightness"], "confirmation": "ask" },
   { "script": "./workflows/percent.ts#percent" } ] } } }
 ```
 
@@ -257,7 +258,7 @@ sk codemode add opensearch-docs --from mcporter:context7 --tool query-docs \
 
 ### Compose an ordered task
 
-With `sk codemode add <name>`, enter a CLI name or choose a registered MCP source. For a CLI, press Enter to check that the executable exists, then type the arguments to use on every run. For example, enter `wc`, type `-w`, and connect **Command text** to standard input. **Try /<name>** runs an example with your approval. **Save /<name>** records the command. In a terminal, `sk run` asks before starting a composed host command.
+With `sk codemode add <name>`, enter a CLI name or choose a registered MCP source. For a CLI, press Enter to check that the executable exists, then type the arguments to use on every run. For example, enter `wc`, type `-w`, and connect **Command text** to standard input. **Try /<name>** runs an example with your approval. **Save /<name>** records the command. When saving each CLI step, choose `ask` or `direct`. An agent authoring for someone else must show the command and its inputs and use that person’s choice.
 
 ```sh
 sk codemode add ticket-lookup --tool tickets.lookup
@@ -267,7 +268,7 @@ sk codemode add ticket-report --tool tickets.lookup --tool directory.lookup \
 
 In the ticket example, `tickets.lookup` receives the input ID, `directory.lookup` receives `step1.ownerId` as its `id`, and the formatter receives the two results. The terminal shows the proposed bindings before saving. Choose **edit** to change an input or **try** to run a sample. For a scripted registration, `--bindings '{"2":{"id":"step1.ownerId"},"3":["step1","step2"]}'` sets them directly.
 
-Add a step to an existing sequence with `sk codemode add TASK --append --script './format.ts#summarize'`. Append to a task's tool selection with `sk codemode add TASK --append --from mcporter:SERVER --tool TOOL`. TypeScript imports and installed module dependencies resolve from the script's directory. Scripts run in local workerd. For a host executable, use `--cli command arg...` as a step. It receives the bound input on stdin and returns stdout. sk asks for approval before running a host command, and stops one that runs longer than 25 seconds. In an executable skill the skill's whole-run deadline (`timeoutMs`, 30 seconds by default) bounds it instead.
+Add a step to an existing sequence with `sk codemode add TASK --append --script './format.ts#summarize'`. Append to a task's tool selection with `sk codemode add TASK --append --from mcporter:SERVER --tool TOOL`. TypeScript imports and installed module dependencies resolve from the script's directory. Scripts run in local workerd. For a host executable, use `--cli command arg... --confirmation ask` or `--cli command arg... --confirmation direct` according to the user’s choice. It receives the bound input on stdin and returns stdout. The `ask` policy requires approval on each run. Both policies stop a command that runs longer than 25 seconds. In an executable skill the skill's whole-run deadline (`timeoutMs`, 30 seconds by default) bounds it instead.
 
 Run `sk codemode remove <task>` to delete a project task and its generated harness commands. If you removed tasks by editing the manifest, run `sk codemode clean` to clear their stale commands.
 

@@ -1,3 +1,4 @@
+import { readConfirmation, type Confirmation } from "./cli-confirmation.ts";
 import { isObject } from "./manifest-data.ts";
 import { validMcpName } from "./manifest-layers.ts";
 import { splitArguments } from "./cli-arguments.ts";
@@ -7,7 +8,7 @@ export type Source =
   | { literal: unknown };
 export type CliValue = Source | { param: string };
 export type CliArgument = string | CliValue | { rest: true } | { prefix: string; value: CliValue };
-export type CliCall = { as: string; cli: string[]; args?: CliArgument[]; stdin?: Source };
+export type CliCall = { as: string; cli: string[]; confirmation?: Confirmation; args?: CliArgument[]; stdin?: Source };
 export type Call =
   | { as: string; tool: string; args: Record<string, Source> }
   | CliCall;
@@ -65,10 +66,11 @@ export function readCalls(rows: unknown[]): Call[] {
     if (Object.keys(row).length === 3 && typeof row.tool === "string" && isObject(row.args)) {
       const args = Object.fromEntries(Object.entries(row.args).map(([key, value]) => [key, readSource(value, available)]));
       call = { as: row.as, tool: row.tool, args };
-    } else if (Object.keys(row).every(k => ["as", "cli", "args", "stdin"].includes(k)) &&
+    } else if (Object.keys(row).every(k => ["as", "cli", "args", "stdin", "confirmation"].includes(k)) &&
         (row.args === undefined || Array.isArray(row.args)) && Array.isArray(row.cli) && row.cli.length && row.cli[0] &&
         row.cli.every(arg => typeof arg === "string" && !arg.includes("\0"))) {
-      call = { as: row.as, cli: [...row.cli] };
+      const confirmation = readConfirmation(row.confirmation);
+      call = { as: row.as, cli: [...row.cli], ...(confirmation && { confirmation }) };
       if (Array.isArray(row.args)) call.args = row.args.map(v => readCliArgument(v, available));
       if (row.stdin !== undefined) call.stdin = readSource(row.stdin, available);
     } else throw Error("a named step needs a tool with arguments or a CLI with valid arguments");

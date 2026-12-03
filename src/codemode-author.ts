@@ -27,6 +27,9 @@ import {
 import type { McpTool } from "./codemode-worker.ts";
 import type { Trace } from "./composed-calls.ts";
 import { manifestPath } from "./paths.ts";
+import { authorFlags as flags } from "./codemode-author-flags.ts";
+import { rememberCliConfirmation } from "./cli-confirmation.ts";
+import { chooseCliConfirmation } from "./cli-picker.ts";
 import { findTool, selectSource, sourceChoices, type Inspect } from "./codemode-source.ts";
 import { read, destination, commitManifest, removeTask, cleanTasks, update } from "./codemode-author-store.ts";
 
@@ -47,66 +50,6 @@ type Trial = (
   displayResult?: boolean,
   trace?: Trace,
 ) => Promise<unknown>;
-
-function flags(args: string[]) {
-  const steps: string[] = [],
-    defaults: Record<string, string> = Object.create(null);
-  let from: string | undefined,
-    bindings: string | undefined,
-    library: string | undefined,
-    choice: string | undefined,
-    executable: string | undefined,
-    confirm: string | undefined,
-    append = false,
-    yes = false;
-  for (let i = 0; i < args.length; i++) {
-    const k = args[i];
-    if (k === "--append") {
-      append = true;
-      continue;
-    }
-    if (k === "--yes") {
-      yes = true;
-      continue;
-    }
-    if (k === "--cli") {
-      steps.push(k);
-      while (
-        i + 1 < args.length &&
-        !["--tool", "--script", "--cli", "--from", "--set", "--bindings", "--yes", "--append"].includes(args[i + 1])
-      )
-        steps.push(args[++i]);
-      continue;
-    }
-    if (!["--from", "--set", "--bindings", "--library", "--choice", "--executable", "--confirm"].includes(k)) {
-      steps.push(k);
-      continue;
-    }
-    const v = args[++i];
-    if (!v || v.startsWith("--")) throw Error(k + " needs a value");
-    if (k === "--from") {
-      if (from) throw Error("supply --from once");
-      from = v;
-    }
-    if (k === "--bindings") bindings = v;
-    if (k === "--library") {
-      if (library || !v.trim()) throw Error("supply one library name");
-      library = v.trim();
-    }
-    if (k === "--choice") choice = v;
-    if (k === "--executable") executable = v;
-    if (k === "--confirm") confirm = v;
-    if (k === "--set") {
-      const at = v.indexOf("=");
-      if (at <= 0 || !validMcpName(v.slice(0, at))) throw Error("--set expects field=value");
-      defaults[v.slice(0, at)] = v.slice(at + 1);
-    }
-  }
-  if (choice && !library) throw Error("--choice needs --library during setup");
-  if (confirm && !library) throw Error("--confirm requires --library");
-  if (executable && !from) throw Error("--executable requires --from <package@version>");
-  return { steps, from, bindings, defaults, yes, append, library, choice, executable, confirm };
-}
 
 async function chooseLibrary(
   flow: Composition,
@@ -203,8 +146,24 @@ export async function author(
       file = grouped || personal ? manifestPath() : destination(),
       previous = read(file);
     const manifest = JSON.parse(previous ?? "{}");
+    const saveWithConfirmation = (chosen: number[]) => {
+      const scope = file === manifestPath() ? "user" : "directory";
+      const flow = compositions([{ name: scope, file, value: manifest }]).get(name)!;
+      commitManifest(file, previous, manifest, { afterWrite: () => rememberCliConfirmation(name, flow, chosen) });
+    };
     const existing = portable ? undefined : compositions().get(name);
     if (existing && existing.file !== file) throw Error(`edit ${name} from its manifest directory: ${existing.file}`);
+    if (existing && options.steps[0] === "--confirmation") {
+      if (args.length !== 4)
+        throw Error("to change confirmation, supply only the task name and --confirmation ask or --confirmation direct");
+      const settings = manifest.workflows[name];
+      const indices = settings.steps.flatMap((step: Step, i: number) => "cli" in step ? [i] : []);
+      if (indices.length !== 1) throw Error("changing confirmation by task name requires exactly one CLI step");
+      settings.steps[indices[0]].confirmation = options.steps[1];
+      saveWithConfirmation(indices);
+      console.log(`Saved confirmation ${options.steps[1]} for ${name} in ${file}`);
+      return 0;
+    }
     if (existing && !ui.tty && args.length === 2)
       throw Error(`task ${name} is saved in ${file}. Run ${edit} in a terminal to edit it.`);
     if (grouped && !ui.tty && args.length === 2) throw Error(`Run ${edit} in a terminal, or supply --cli, --script, or --tool.`);
@@ -220,8 +179,10 @@ export async function author(
         const tools = (await inspect(server, row.entry, !porterChosen(), policy)).filter(tool => allowed(policy, tool.name));
         for (const tool of tools) pickedTools.set(source + "." + tool.name, tool);
         return tools;
-      }, (calls, input, confirmed, trace) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false, trace), async calls => {
+      }, (calls, input, confirmed, trace) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false, trace), async (calls, chosen) => {
         if (portable) {
+          if (calls.some(call => "cli" in call && call.confirmation === "direct"))
+            throw Error("Portable CLI steps require confirmation. Choose ask every time before saving.");
           const schemas = new Map<string, McpTool>();
           for (const call of calls) if ("tool" in call) {
             const tool = pickedTools.get(call.tool);
@@ -232,7 +193,7 @@ export async function author(
           return;
         }
         manifest.workflows = { ...manifest.workflows, [name]: { ...workflowMetadata(manifest.workflows?.[name]), steps: calls } };
-        commitManifest(file, previous, manifest);
+        saveWithConfirmation(chosen);
       }, existing, dirname(file));
       if (saved === true) {
         ui.saved(`Saved ${name} in ${portable ? library : file}`, [name], true);
@@ -354,6 +315,19 @@ export async function author(
         throw Error("append tools with --from, or create a separate ordered sequence");
       steps = [...(base?.steps ?? []), ...registrationSteps(options.steps, file)];
     }
+    const firstNew = base?.steps.length ?? 0;
+    const bindings = options.bindings ? validateBindings(JSON.parse(options.bindings), steps.length) : undefined;
+    for (const [i, step] of steps.entries()) {
+      if (i < firstNew) continue;
+      if (!("cli" in step) || step.confirmation !== undefined) continue;
+      const stdin = bindings?.[String(i + 1)] ?? (i ? "step" + i : "input");
+      const command = step.cli.map(shellArg).join(" ") + "  ← stdin: " + (typeof stdin === "string" ? stdin : JSON.stringify(stdin));
+      if (ui.tty) {
+        step.confirmation = await chooseCliConfirmation(ui, command);
+        continue;
+      }
+      throw Error(`${command}\nAsk the user whether to run this command directly or ask for confirmation each time. Add --confirmation ask or --confirmation direct after this CLI step.`);
+    }
     const resolveTool = toolResolver(policies);
     for (const s of steps)
       if ("tool" in s && !catalog.has(s.tool)) {
@@ -407,7 +381,7 @@ export async function author(
     const bindingOptions = {
       ...(!editExisting && draft.bindings),
       ...base?.bindings,
-      ...(options.bindings && validateBindings(JSON.parse(options.bindings), steps.length)),
+      ...bindings,
     };
     if (Object.keys(bindingOptions).length) flow.bindings = bindingOptions;
     const problems = () => missingBindings(steps, catalog, flow.bindings ?? {}, editExisting ? [] : draft.unresolved);
@@ -436,7 +410,10 @@ export async function author(
         else if ("script" in step) {
           const [path, member] = step.script.split("#");
           replay.push("--script", relative(process.cwd(), resolve(dirname(file), path)) + (member ? "#" + member : ""));
-        } else if ("cli" in step) replay.push("--cli", ...step.cli);
+        } else if ("cli" in step) {
+          replay.push("--cli", ...step.cli);
+          if (step.confirmation) replay.push("--confirmation", step.confirmation);
+        }
       }
       if (flow.bindings) replay.push("--bindings", JSON.stringify(flow.bindings));
       if (steps.length > 1) replay.push("--yes");
@@ -463,6 +440,8 @@ export async function author(
     }
     const { file: unused, ...settings } = flow;
     if (portable) {
+      if (steps.some(step => "cli" in step && step.confirmation === "direct"))
+        throw Error("Portable CLI steps require --confirmation ask. Choose direct when saving a personal or project task.");
       console.log(await writeSkill(name, library, settings, flow, catalog));
       return 0;
     }
@@ -479,7 +458,7 @@ export async function author(
       if (action === "keep") return 0;
     }
     manifest.workflows = { ...manifest.workflows, [name]: definition };
-    commitManifest(file, previous, manifest);
+    saveWithConfirmation(steps.flatMap((step, i) => i >= firstNew && "cli" in step && step.confirmation === "direct" ? [i] : []));
     ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, editExisting ? [name] : replay, editExisting);
     return 0;
   } catch (err) {

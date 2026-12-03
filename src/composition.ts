@@ -1,3 +1,4 @@
+import { cliRunsDirectly, readConfirmation, type Confirmation } from "./cli-confirmation.ts";
 import type { RunBudget } from "./task-deadline.ts";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
@@ -8,7 +9,7 @@ import { isObject } from "./manifest-data.ts";
 import { manifestLayers, validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
 
-export type Step = { tool: string } | { script: string } | { cli: string[] } | { skill: string };
+export type Step = { tool: string } | { script: string } | { cli: string[]; confirmation?: Confirmation } | { skill: string };
 export type Argument = string | { literal: unknown };
 export type Binding = string | Argument[] | Record<string, Argument>;
 export type Composition = {
@@ -49,7 +50,8 @@ export function toolReference(ref: string) {
 }
 
 function step(value: unknown, portable = false): Step {
-  if (isObject(value) && Object.keys(value).length === 1) {
+  if (isObject(value) && (Object.keys(value).length === 1 ||
+      Array.isArray(value.cli) && Object.keys(value).every(key => ["cli", "confirmation"].includes(key)))) {
     if (portable && validMcpName(value.skill)) return { skill: value.skill };
     if (typeof value.tool === "string") {
       toolReference(value.tool);
@@ -62,8 +64,10 @@ function step(value: unknown, portable = false): Step {
       value.cli.length &&
       value.cli.every((v) => typeof v === "string" && !v.includes("\0")) &&
       value.cli[0]
-    )
-      return { cli: value.cli };
+    ) {
+      const confirmation = readConfirmation(value.confirmation);
+      return { cli: value.cli, ...(confirmation && { confirmation }) };
+    }
   }
   throw Error("expected a tool reference, a JS/TS script, or a CLI argv array");
 }
@@ -93,7 +97,7 @@ export function compositions(layers = manifestLayers(), portable = false) {
       if (calls && legacySettings.some(key => spec[key] !== undefined))
         throw Error("named calls specify their arguments beside each call");
       const steps = calls
-        ? calls.map(call => step("tool" in call ? { tool: call.tool } : { cli: call.cli }))
+        ? calls.map(call => step("tool" in call ? { tool: call.tool } : { cli: call.cli, ...(call.confirmation && { confirmation: call.confirmation }) }))
         : spec.steps.map(s => step(s, portable));
       if (spec.mode !== undefined && (spec.mode !== "tools" || steps.some((s) => !("tool" in s))))
         throw Error(`invalid tool selection for ${name}`);
@@ -138,9 +142,17 @@ export function compositions(layers = manifestLayers(), portable = false) {
 
 export function registrationSteps(args: string[], file: string) {
   const steps: Step[] = [];
-  const flags = ["--tool", "--script", "--cli"];
+  const flags = ["--tool", "--script", "--cli", "--confirmation"];
   for (let i = 0; i < args.length;) {
     const flag = args[i++];
+    if (flag === "--confirmation") {
+      const choice = args[i++], previous = steps.at(-1);
+      if (!previous || !("cli" in previous) || previous.confirmation !== undefined)
+        throw Error("--confirmation must follow one CLI step");
+      if (choice !== "ask" && choice !== "direct") throw Error("--confirmation expects ask or direct");
+      previous.confirmation = choice;
+      continue;
+    }
     if (!flags.includes(flag)) throw Error(`unexpected step ${flag}; use --tool, --script or --cli`);
     let end = i;
     while (end < args.length && !flags.includes(args[end])) end++;
@@ -246,7 +258,7 @@ export async function executeComposition(
   if (flow.calls) {
     for (const [i, step] of flow.calls.entries()) {
       const token = name + ".step" + (i + 1);
-      if ("cli" in step && !confirmed.has(token)) {
+      if ("cli" in step && !confirmed.has(token) && !cliRunsDirectly(name, flow, i)) {
         const argv = cliArgv(flow.calls, input, words)(step);
         if (!approveHost) throw Error(`confirm host command ${JSON.stringify(argv)} in ${name}, then pass --confirm ${token}`);
         if (!await approveHost(argv)) throw Error("Run cancelled");
@@ -301,8 +313,10 @@ export async function executeComposition(
       }
       lines.push(`{ ${result.outputFiles[0].text}\nvalue = await transformStep.default(${values}); }`);
     } else {
-      if ("cli" in s && !confirmed.has(name + "." + key))
-        throw Error(`confirm host command ${JSON.stringify(s.cli)} in ${name}, then pass --confirm ${name}.${key}`);
+      if ("cli" in s && !confirmed.has(name + "." + key) && !cliRunsDirectly(name, flow, i)) {
+        if (!approveHost) throw Error(`confirm host command ${JSON.stringify(s.cli)} in ${name}, then pass --confirm ${name}.${key}`);
+        if (!await approveHost(s.cli)) throw Error("Run cancelled");
+      }
       if ("skill" in s) {
         if (!runChild) throw Error("missing skill runner");
         handlers.set(key, value => runChild(s.skill, value));

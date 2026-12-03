@@ -78,7 +78,7 @@ test("bare add can cancel or replace a legacy task without disturbing its metada
     { cwd: root, env, encoding: "utf8" });
   assert.equal(nonInteractive.status, 2);
   assert.match(nonInteractive.stderr, /sk codemode add docs in a terminal/);
-  const differentCalls = spawnSync(process.execPath, [cli, "codemode", "add", "docs", "--cli", "cat"],
+  const differentCalls = spawnSync(process.execPath, [cli, "codemode", "add", "docs", "--cli", "cat", "--confirmation", "ask"],
     { cwd: root, env, encoding: "utf8" });
   assert.equal(differentCalls.status, 2);
   assert.match(differentCalls.stderr, /sk codemode add docs in a terminal to replace it/);
@@ -89,12 +89,13 @@ test("bare add can cancel or replace a legacy task without disturbing its metada
     ["Enter arguments for cat", ["\r"]],
     ["Choose input for cat", ["Connect standard input", "\r"]],
     ["Value for stdin", ["\r"]],
+    ["Ask before each run?", ["ask", "\r"]],
   ];
   await pick([...calls, ["Replace /docs", ["\x1b"]]]);
   assert.equal(readFileSync(manifest, "utf8"), original);
   await pick([...calls, ["Replace /docs", ["\x1b[B", "\r"]]]);
   assert.deepEqual(JSON.parse(readFileSync(manifest, "utf8")), { workflows: {
-    docs: { ...metadata, steps: [{ as: "cat", cli: ["cat"], stdin: { from: "input" } }] }, other: sibling,
+    docs: { ...metadata, steps: [{ as: "cat", cli: ["cat"], confirmation: "ask", stdin: { from: "input" } }] }, other: sibling,
   } });
 });
 
@@ -175,6 +176,7 @@ test("check the exact CLI name, enter fixed words, try the user's text and run t
     ["Enter arguments for quill", ['seek --in "team docs', "\r"]],
     ["Close the quoted argument.", ['"', "\r"]],
     ["Choose input for quill seek", ["\r"]],
+    ["Ask before each run?", ["ask", "\r"]],
     ["Try /lookup", ["\r"]],
     ["Type an example after /lookup", [question, "\r"]],
     ["Run quill seek", ["y"]],
@@ -182,7 +184,7 @@ test("check the exact CLI name, enter fixed words, try the user's text and run t
   ], () => assert.ok(!existsSync(manifest)));
   assert.match(transcript, /found it/);
   assert.deepEqual(JSON.parse(readFileSync(manifest, "utf8")).workflows.lookup.steps,
-    [{ as: "quill", cli: ["quill", "seek", "--in", "team docs"], args: [{ from: "input" }] }]);
+    [{ as: "quill", cli: ["quill", "seek", "--in", "team docs"], confirmation: "ask", args: [{ from: "input" }] }]);
   const events = () => readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s));
   const expected = { argv: ["seek", "--in", "team docs", question], stdin: "" };
   assert.deepEqual(events(), [expected]);
@@ -214,11 +216,12 @@ test("save and edit fixed arguments without launching the CLI or losing later in
     ["Choose a CLI or MCP tool", ["quill", "\x1b[B", "\r"]],
     ["Enter arguments for quill-helper", ['--label "two words" ""', "\r"]],
     ["Choose input for quill-helper", ["Skip input", "\r"]],
+    ["Ask before each run?", ["ask", "\r"]],
     ["Save /count", ["\x1b[B", "\r"]],
   ]);
   const saved = () => JSON.parse(readFileSync(manifest, "utf8")).workflows.count.steps;
   const cli = ["quill-helper", "--label", "two words", ""];
-  assert.deepEqual(saved(), [{as: "quill-helper", cli}]);
+  assert.deepEqual(saved(), [{as: "quill-helper", cli, confirmation: "ask"}]);
   assert.ok(!existsSync(log));
 
   const bindings = [{param: "file"}, "--", {rest: true}], stdin = {literal: "data"};
@@ -230,17 +233,19 @@ test("save and edit fixed arguments without launching the CLI or losing later in
     ["Edit arguments", ["\r"]],
     ["Enter arguments for quill-helper", [" --quiet", "\r"]],
     ["Keep these inputs", ["\r"]],
+    ["Ask before each run?", ["ask", "\r"]],
     ["Save /count", ["\x1b[B", "\r"]],
   ]);
-  assert.deepEqual(saved(), [{as: "quill-helper", cli: [...cli, "before", "--quiet"], args: bindings, stdin}]);
+  assert.deepEqual(saved(), [{as: "quill-helper", cli: [...cli, "before", "--quiet"], confirmation: "ask", args: bindings, stdin}]);
   await terminalRun(root, env, command, [
     ["Edit a step", ["\x1b[B", "\x1b[B", "\r"]],
-    ["Set up this step again", ["\x1b[B", "\r"]],
+    ["Set up this step again", ["\x1b[B", "\x1b[B", "\r"]],
     ["Choose a CLI or MCP tool", ["quill-helper", "\r"]],
     ["Enter arguments for quill-helper", ["ask", "\r"]],
     ["Use the text after /count", ["\r"]],
+    ["Ask before each run?", ["ask", "\r"]],
     ["Save /count", ["\x1b[B", "\r"]],
   ]);
-  assert.deepEqual(saved(), [{as: "quill-helper", cli: ["quill-helper", "ask"], args: [{from: "input"}]}]);
+  assert.deepEqual(saved(), [{as: "quill-helper", cli: ["quill-helper", "ask"], confirmation: "ask", args: [{from: "input"}]}]);
   assert.ok(!existsSync(log));
 });

@@ -108,6 +108,21 @@ In a terminal, `sk add betterdisplay:help` opens the editor for that personal ta
 
 A CLI step runs its argv directly, with no shell. Quote arguments that contain spaces. CLI stdout becomes the step result, parsed as JSON when valid, otherwise a string. A `.ts` step exports a default function, or the named function after `#`. Scripts run in an isolate with no network, filesystem, environment, or host command access. Use CLI steps for host commands and MCP tools for network operations.
 
+### Choose when a CLI step asks
+
+Before saving each CLI step, show the user the command, including where their text or a previous result goes in argv or stdin. Ask whether it should **run directly** or **ask for confirmation each time**. Use a choice the user already gave for that step. If they haven't chosen, ask before running the authoring command. A missing choice in a pipe stops the save.
+
+For example, if the user says `betterdisplaycli get -identifiers` should run directly:
+
+```sh
+sk add betterdisplay:displays --cli betterdisplaycli get -identifiers --confirmation direct
+sk run betterdisplay:displays
+```
+
+If that task already exists with one CLI step, use `sk add betterdisplay:displays --confirmation direct` to change its policy in place. To ask on every run, use `--confirmation ask`. Older tasks without a choice still ask. `--confirm TASK.step1` approves one run of a step that asks.
+
+For project tasks, sk records the user's direct choice on the machine where they save it. Running the task from a different checkout or with a changed command asks again. Exported skills ask on each run. MCP tool approvals follow the server’s policy.
+
 ### Bind a step's input
 
 Use `--bindings JSON` to map one-based step numbers to inputs. `input` is the user's text, or the value supplied with `sk run <task> --args JSON`. `step1` is the first result. Append `.field` to select a JSON field. `{"literal":value}` supplies a fixed value.
@@ -125,11 +140,11 @@ export default function filterHelp(query: string, help: string) {
 }
 ```
 
-Save the CLI and script together. Keep the script file in place. `codemode add` resolves the path from your current directory and saves a reference in the manifest.
+Here the user chose to confirm the help command on each run. Keep the script file in place. `codemode add` resolves the path from your current directory and saves a reference in the manifest.
 
 ```sh
 sk add betterdisplay:help \
-	--cli betterdisplaycli help --script ./filter-help.ts \
+	--cli betterdisplaycli help --confirmation ask --script ./filter-help.ts \
 	--bindings '{"2":["input","step1"]}'
 sk run betterdisplay:help brightness --confirm betterdisplay:help.step1
 ```
@@ -137,12 +152,12 @@ sk run betterdisplay:help brightness --confirm betterdisplay:help.step1
 If `betterdisplaycli` is unavailable, use this CLI step to print two sample entries. Searching for `brightness` returns the first entry.
 
 ```sh
---cli printf '%s\n' '- `brightness` - Set display brightness.' '- `contrast` - Set display contrast.'
+--cli printf '%s\n' '- `brightness` - Set display brightness.' '- `contrast` - Set display contrast.' --confirmation ask
 ```
 
 ### Put input in a CLI argument
 
-The manifest's named-call form puts each CLI argument beside its source. Merge this task into the `workflows` object in your personal config. Preserve existing config fields and tasks.
+The manifest's named-call form puts each CLI argument beside its source. This example records a user’s choice to ask before changing brightness. Merge the task into the `workflows` object in your personal config. Preserve existing config fields and tasks.
 
 ```json
 {
@@ -151,6 +166,7 @@ The manifest's named-call form puts each CLI argument beside its source. Merge t
 			"description": "Set the main display brightness.",
 			"steps": [{
 				"as": "setBrightness",
+				"confirmation": "ask",
 				"cli": ["betterdisplaycli", "set", "-displayWithMainStatus"],
 				"args": [{"prefix": "-brightness=", "value": {"from": "input"}}]
 			}]

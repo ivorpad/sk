@@ -67,6 +67,7 @@ test("bare grouped add opens the editor, saves personally, runs elsewhere and re
     ["Choose a CLI or MCP tool", ["quill", "\r"]],
     ["Enter arguments for quill", ["help", "\r"]],
     ["Choose input for quill", ["Skip input", "\r"]],
+    ["Ask before each run?", ["ask", "\r"]],
     ["Save /display:help", ["\x1b[B", "\r"]],
   ]);
   assert.ok(JSON.parse(readFileSync(w.personal, "utf8")).workflows["display:help"]);

@@ -126,7 +126,7 @@ export async function runComposition(
     if (required.some((k) => !input || typeof input !== "object" || !Object.hasOwn(input, k)))
       throw Error("required input: " + required.join(", "));
   }
-  const approve = displayResult && flow.calls && process.stdin.isTTY && process.stdout.isTTY
+  const approve = displayResult && process.stdin.isTTY && process.stdout.isTTY
     ? async (argv: string[]) => (await import("./task-picker.ts")).confirmHostRun(argv) : undefined;
   let result: unknown;
   const servers = flow.servers;

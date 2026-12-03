@@ -155,6 +155,7 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
     process.execPath,
     "-e",
     'let s="";process.stdin.on("data", x=>s+=x).on("end",()=>console.log(JSON.stringify({owner:JSON.parse(s).name})))',
+    "--confirmation", "ask",
   ];
   cliRun(register);
   const registeredFlow = JSON.parse(saved()).workflows["ticket-report"];
@@ -218,7 +219,7 @@ test("pick, run and update an npm tool without mcporter, preserving its pin when
   if (process.platform !== "win32") {
     symlinkSync(cli, join(bin, "sk"));
     const result = cliRun(["codemode", "add", "quoted", "--script", "../modules/report.ts#render", "--cli",
-      process.execPath, "-p", "process.argv[1]", "owner's $HOME costs `five`"], "", true, nested);
+      process.execPath, "-p", "process.argv[1]", "owner's $HOME costs `five`", "--confirmation", "ask"], "", true, nested);
     const command = result.split("\n").find(line => line.startsWith("sk codemode add quoted "))!;
     const shadow = join(root, "shadow"), subdir = join(shadow, "nested");
     mkdirSync(subdir, { recursive: true });
