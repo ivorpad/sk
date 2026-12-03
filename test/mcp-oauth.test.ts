@@ -51,6 +51,47 @@ test("overlapping 401 responses share one refresh and logout keeps the native ad
   assert.equal(usesNativeOAuth("unrelated"), false);
 });
 
+// TLC path (oauth/Refresh.tla): a connection refreshes once, the new token expires later, and the
+// next 401 on that connection reused the finished refresh and asked for a new login.
+test("a connection refreshes again when the token from its last refresh, or another connection's, expires", async t => {
+  const state = mkdtempSync(join(tmpdir(), "sk-oauth-"));
+  const previous = process.env.SK_STATE;
+  process.env.SK_STATE = state;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SK_STATE;
+    else process.env.SK_STATE = previous;
+    rmSync(state, { recursive: true, force: true });
+  });
+  let issued = 0, current = "";
+  const server = createServer((req, res) => {
+    if (req.url === "/token") {
+      current = "fixture-access-" + ++issued;
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        access_token: current, refresh_token: "fixture-refresh-" + issued, token_type: "Bearer",
+      }));
+    } else if (current && req.headers.authorization === "Bearer " + current) res.end("allowed");
+    else res.writeHead(401).end();
+  });
+  await new Promise<void>(ok => server.listen(0, "127.0.0.1", ok));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const issuer = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const url = new URL("/mcp", issuer);
+  writeFileSync(join(state, "credentials.json"), JSON.stringify({ nativeServers: ["directory"], entries: {
+    [JSON.stringify(["directory", url.href])]: { metadata: { issuer, token_endpoint: issuer + "/token", token_endpoint_auth_methods_supported: ["none"] },
+      client: { client_id: "fixture" }, tokens: { access_token: "fixture-expired", refresh_token: "fixture-refresh-0" } },
+  } }), { mode: 0o600 });
+  const stale = endpointFetch("directory", url, false, AbortSignal.timeout(5000)); // still holds the first token
+  const send = endpointFetch("directory", url, false, AbortSignal.timeout(5000));
+  assert.equal(await (await send(url)).text(), "allowed");
+  current = ""; // the token from that refresh expires
+  assert.equal(await (await send(url)).text(), "allowed");
+  assert.equal(issued, 2);
+  // TLC path 2: another connection refreshed, and the token it stored has expired since.
+  current = "";
+  assert.equal(await (await stale(url)).text(), "allowed");
+  assert.equal(issued, 3);
+});
+
 test("large tool outputs check escaped credentials across reads and preserve longer tokens", async t => {
   const { checkLargeToolOutput } = await import("../src/mcp-output.ts");
   const dir = mkdtempSync(join(tmpdir(), "sk-tool-result-"));

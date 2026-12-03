@@ -157,7 +157,8 @@ export function endpointFetch(server: string, url: URL, configured: boolean, sig
   const key = keyOf(server, url);
   let credential = configured ? undefined : readStore().entries[key];
   if (credential) secure(url);
-  let refresh: Promise<Credential | undefined> | undefined;
+  // 401s that sent the same access token share one refresh. A 401 on a newer token starts its own.
+  let refresh: { refused: string; renewed: Promise<Credential | undefined> } | undefined;
   async function renew(stale: Credential) {
     return update(server, key, async current => {
       if (!current || current.tokens.access_token !== stale.tokens.access_token) return current;
@@ -186,15 +187,19 @@ export function endpointFetch(server: string, url: URL, configured: boolean, sig
     let response = await request();
     if (response.status !== 401) return response;
     await response.body?.cancel();
-    if (sent) {
-      try { credential = await (refresh ??= renew(sent)); }
+    // renew() hands back the stored credential as it is when another process
+    // changed it, and that one may have expired too: a second 401 renews from it.
+    for (let refused = sent, round = 0; refused && round < 2; round++) {
+      const token = refused.tokens.access_token;
+      if (refresh?.refused !== token) refresh = { refused: token, renewed: renew(refused) };
+      try { credential = await refresh.renewed; }
       catch { throw Error("authentication failed; run sk codemode login " + server); }
-      if (credential && credential.tokens.access_token !== sent.tokens.access_token) {
-        authorize(credential);
-        response = await request();
-        if (response.status !== 401) return response;
-        await response.body?.cancel();
-      }
+      if (!credential || credential.tokens.access_token === token) break;
+      authorize(credential);
+      response = await request();
+      if (response.status !== 401) return response;
+      await response.body?.cancel();
+      refused = credential;
     }
     throw Error(configured ? "configured MCP credentials rejected for " + server : "authentication required; run sk codemode login " + server);
   };
