@@ -20,7 +20,7 @@ try {
     "--confirm", "tickets.lookup", "--confirm", "directory.lookup",
   ], {
     cwd: folder,
-    env: { ...process.env, SK_MANIFEST: join(root, ".sk.json"), SK_STATE: state, MCPORTER_CONFIG: config },
+    env: { ...process.env, SK_MANIFEST: join(root, ".sk.json"), SK_STATE: state, SK_TELEMETRY: "local", MCPORTER_CONFIG: config },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
   });
