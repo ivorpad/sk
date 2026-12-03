@@ -68,4 +68,13 @@ test("Pi gets a prompt template per library skill, only when \"agents\" names it
   w.write({ menu: false, agents: { pi: { default: piHome } } });
   assert.equal(w.sk("sync").status, 0);
   assert.deepEqual(readdirSync(prompts).sort(), ["cloud:odd.md", "review.md"]);
+  // Taking Pi out of "agents" takes the templates out too.
+  w.write({ menu: true, agents: { pi: { default: piHome } } });
+  assert.equal(w.sk("sync").status, 0);
+  assert.ok(existsSync(join(prompts, "security:vault.md")));
+  mkdirSync(join(w.home, ".codex"), { recursive: true });
+  w.write({ menu: true, agents: { codex: { default: join(w.home, ".codex") } } });
+  const dropped = w.sk("sync");
+  assert.equal(dropped.status, 0, dropped.stderr);
+  assert.deepEqual(readdirSync(prompts).sort(), ["cloud:odd.md", "review.md"]);
 });

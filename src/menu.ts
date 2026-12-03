@@ -458,7 +458,11 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
   const selected = targets ?? (manifest.agents && !Array.isArray(manifest.agents) ? manifest.agents : undefined);
   const options = { dry, unattended, sourceRoot };
   const grokOn = agents.includes("grok") && agentTargets(selected ?? manifest.agents).some(t => t.agent === "grok" && grokCursorSkills(t.dir) && (!!manifest.agents || !!selected || existsSync(t.dir)));
-  return sharedMenuTargets(selected).filter(target => menuAgents().includes(target.agent)).flatMap((profile) => {
+  // An agent "agents" no longer names keeps no pointer files sync wrote in its default home.
+  const targeted = sharedMenuTargets(selected).map(target => [target.agent, real(agentHomes(target)[target.agent as keyof ReturnType<typeof agentHomes>])].join(" "));
+  const dropped = [["opencode", openCodeCommands], ["pi", piPrompts]] as const;
+  const gone = dropped.filter(([agent]) => !targeted.includes(agent + " " + real(agentHomes()[agent]))).flatMap(([agent, clean]) => clean(agentHomes()[agent], [], false, options));
+  return [...gone, ...sharedMenuTargets(selected).filter(target => menuAgents().includes(target.agent)).flatMap((profile) => {
     const agent = profile.agent;
     const homes = agentHomes(profile);
     // "menu": true with no "agents" means the agents this machine has, not a folder for each.
@@ -479,7 +483,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     const files = agent === "copilot" ? copilotMenu(homes) : cursorMenu(homes);
     return on ? build(agent, files, skills, options) : clear(agent, files, options);
-  });
+  })];
 }
 
 export function pruneTaskMenus(skill: MenuSkill, selection?: AgentSelection) {
