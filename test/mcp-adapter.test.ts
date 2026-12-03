@@ -154,3 +154,59 @@ test("sk's own client negotiates 2026-07-28 and keeps union output schemas", asy
   assert.match(out.text, /error\?: string/);
   assert.doesNotMatch(out.text, /result\??:/);
 });
+
+// sk tool and sk run reuse a server's tool list for 10 minutes; sk tool list asks again,
+// and a different token is a different cache entry.
+test("direct tool calls reuse the tool list until the listing or the credentials change", async t => {
+  const { Server, createMcpHandler } = await import("@modelcontextprotocol/server");
+  let lists = 0;
+  const handler = createMcpHandler(() => {
+    const s = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
+    s.setRequestHandler("tools/list", async () => {
+      lists++;
+      return { tools: [{ name: "lookup", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] };
+    });
+    s.setRequestHandler("tools/call", async () => ({ content: [{ type: "text", text: "found" }] }));
+    return s;
+  });
+  const http = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c);
+    const r = await handler.fetch(new Request("http://127.0.0.1" + req.url, { method: req.method, headers: req.headers as Record<string, string>,
+      body: req.method === "GET" ? undefined : Buffer.concat(chunks) }));
+    res.writeHead(r.status, Object.fromEntries(r.headers));
+    res.end(Buffer.from(await r.arrayBuffer()));
+  });
+  await new Promise<void>(done => http.listen(0, "127.0.0.1", done));
+  const h = mkdtempSync(join(tmpdir(), "sk-cache-"));
+  t.after(() => { http.closeAllConnections(); http.close(); rmSync(h, { recursive: true, force: true }); });
+  mkdirSync(join(h, "state"));
+  writeFileSync(join(h, "config.json"), "{}");
+  writeFileSync(join(h, "mcporter.json"), JSON.stringify({ mcpServers: { cached: {
+    baseUrl: "http://127.0.0.1:" + (http.address() as AddressInfo).port + "/mcp", headers: { "X-Key": "${FIXTURE_KEY}" } } } }));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, HOME: h, USERPROFILE: h, SK_STATE: join(h, "state"), SK_MANIFEST: join(h, "config.json"),
+    SKILLS_HOME: join(h, "library"), CLAUDE_CONFIG_DIR: join(h, "claude"), CODEX_HOME: join(h, "codex"),
+    XDG_CONFIG_HOME: join(h, "xdg"), MCPORTER_CONFIG: join(h, "mcporter.json"), PATH: h + ":" + process.env.PATH, FIXTURE_KEY: "one",
+  };
+  delete env.OPENCODE_CONFIG;
+  delete env.SK_MCP_ADAPTER;
+  const run = (...args: string[]) => new Promise<{ status: number | null; text: string }>(done => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd: h, env });
+    let text = "";
+    child.stdout.on("data", d => text += d);
+    child.stderr.on("data", d => text += d);
+    child.on("close", status => done({ status, text }));
+  });
+  for (let i = 0; i < 2; i++) {
+    const r = await run("tool", "cached.lookup", "--args", "{}");
+    assert.equal(r.status, 0, r.text);
+    assert.match(r.text, /found/);
+  }
+  assert.equal(lists, 1);
+  assert.match((await run("tool", "list", "cached")).text, /cached: lookup/);
+  assert.equal(lists, 2);
+  env.FIXTURE_KEY = "two";
+  assert.equal((await run("tool", "cached.lookup", "--args", "{}")).status, 0);
+  assert.equal(lists, 3);
+});

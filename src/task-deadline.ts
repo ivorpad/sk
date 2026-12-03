@@ -27,6 +27,7 @@ export async function runWorker({ name, flow, input, confirmed, policies, dir, w
     if (ms <= 0) throw Error("task deadline exceeded");
     return Math.min(ms, 2 ** 31 - 1);
   } };
+  if (!checkOnly) (await import("./mcp-cache.ts")).toolListCache.enabled = true;
   const graph = new Map<string, { flow: Composition; gateways: Map<string, Gateway> }>();
   const { libraryTask } = await import("./portable-skill.ts");
   function visit(id: string, task: Composition, ancestors: Set<string>) {

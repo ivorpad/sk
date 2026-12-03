@@ -255,6 +255,7 @@ export async function codeMode(command: string, args: string[]) {
     const [operation, selector, scriptOrName] = rest;
     const listing = command === "tool" && ["list", "--list"].includes(operation);
     const direct = command === "tool" && !listing;
+    if (direct) (await import("./mcp-cache.ts")).toolListCache.enabled = true;
     const usage =
       "Use sk tool --help or sk codemode --help for commands and usage.";
     let names: string[];

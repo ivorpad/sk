@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -22,6 +22,11 @@ function readStore(): Store {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { nativeServers: [], entries: {} };
     throw Error("cannot read credentials.json");
   }
+}
+
+// When the stored sign-ins last changed, for caches that must not outlive a login or refresh.
+export function credentialStamp() {
+  try { return statSync(file()).mtimeMs; } catch { return 0; }
 }
 
 export function usesNativeOAuth(server: string) {

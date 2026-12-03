@@ -1,4 +1,5 @@
 import { checkToolOutput } from "./mcp-output.ts";
+import { cachedTools, cacheKey, storeTools } from "./mcp-cache.ts";
 import type { RunBudget } from "./task-deadline.ts";
 import { validMcpName } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
@@ -64,6 +65,15 @@ async function transport(entry: ServerEntry, server: string, secrets: Set<string
     cwd: typeof entry.cwd === "string" ? entry.cwd : undefined, env, stderr: "ignore" });
 }
 
+// The tool-list cache key: the connection, its headers or command, and the stored sign-in's
+// last change, so a new token, URL or login lists the tools again.
+async function toolsKey(entry: ServerEntry, server: string) {
+  const url = entry.baseUrl ?? entry.url;
+  const headers = url ? registrationHeaders(entry, new Set()) : strings(entry.env);
+  const { credentialStamp } = await import("./mcp-oauth.ts");
+  return cacheKey(server, url ? [registrationUrl(entry).href, credentialStamp()] : [entry.command, entry.args, entry.cwd], headers);
+}
+
 export async function openMcp(entry: ServerEntry, server: string, budget?: RunBudget) {
   const { Client, isCallToolResult } = await import("@modelcontextprotocol/client");
   // auto: probe with server/discover and speak 2026-07-28 when the server does, else the 2025 handshake.
@@ -72,10 +82,12 @@ export async function openMcp(entry: ServerEntry, server: string, budget?: RunBu
   const secrets = new Set<string>();
   try {
     await client.connect(await transport(entry, server, secrets, budget), { signal: budget?.signal, timeout: budget?.remaining() ?? 45_000 });
-    const tools: McpTool[] = [];
+    const key = await toolsKey(entry, server);
+    const cached = cachedTools(key);
+    const tools: McpTool[] = cached ?? [];
     const cursors = new Set<string>();
     let cursor: string | undefined;
-    do {
+    if (!cached) do {
       const page = await client.listTools({ cursor }, { signal: budget?.signal, timeout: budget?.remaining() });
       checkToolOutput(page.tools, secrets);
       for (const tool of page.tools) {
@@ -85,6 +97,7 @@ export async function openMcp(entry: ServerEntry, server: string, budget?: RunBu
       if (cursor && cursors.has(cursor)) throw Error("MCP server repeated a tools/list cursor");
       if (cursor) cursors.add(cursor);
     } while (cursor);
+    if (!cached) storeTools(key, tools);
     return {
       tools,
       close: () => client.close(),

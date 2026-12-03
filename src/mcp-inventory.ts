@@ -95,7 +95,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
   const agents = discoverAgents({ versions: options.versions ?? false });
   const warnings: DiscoveryWarning[] = [];
   const registrations: Registration[] = [];
-  const mcporter = mcporterState();
+  let mcporter: ReturnType<typeof mcporterState> | undefined; // looked up only when mcporter is chosen
   const files = new Map<string, Record<string, unknown> | undefined>();
   const withProject = options.project ?? false;
   const cwd = physical(process.cwd());
@@ -159,7 +159,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
       path.push("servers");
     }
     const native = object(table) ? table : {};
-    if (!options.nativeOnly && process.env.SK_MCP_ADAPTER === "mcporter" && kind !== "pi" && config && mcporter.canImport && mcporter.path && Object.keys(native).length) {
+    if (!options.nativeOnly && process.env.SK_MCP_ADAPTER === "mcporter" && kind !== "pi" && config && (mcporter ??= mcporterState()).canImport && mcporter.path && Object.keys(native).length) {
       const args = kind === "mcporter"
         ? ["--config", file, "config", "list", "--source", "local", "--json"]
         : ["config", "import", kind === "claude" ? "claude-code" : kind, "--path", file, "--json"];
@@ -266,7 +266,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
       if (piTrusts(homes.pi, project)) fileTable(join(project, ".pi", "mcp.json"), "pi", "pi", "pi@project", "project", project);
     }
   }
-  return { agents, registrations, warnings, mcporter };
+  return { agents, registrations, warnings, get mcporter() { return mcporter ??= mcporterState(); } };
 }
 
 export function discoveryReport(options: { project?: boolean; versions?: boolean } = {}) {
