@@ -31,22 +31,55 @@ export function parseRepositoryTarget(target: string): { repo: string; github: s
   // A link to a folder or file on GitHub: .../tree/<branch>/<path> or .../blob/<branch>/<path>/SKILL.md.
   // The branch is the first part after tree/; one with a "/" in its name needs --ref and the repository's URL.
   const page = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/(?:tree|blob)\/([^/?#]+)(?:\/([^?#]*?))?\/?(?:[?#].*)?$/.exec(value);
-  if (page) {
-    const path = decodeURIComponent(page[3] ?? "").replace(/(?:^|\/)SKILL\.md$/, "");
-    return { repo: `https://github.com/${page[1]}.git`, github: page[1], ref: decodeURIComponent(page[2]), ...(path && { path }) };
-  }
+  if (page) return { repo: `https://github.com/${page[1]}.git`, github: page[1], ...linked(page[2], page[3]) };
+  // A GitLab link, on gitlab.com or a host of its own: <project>/-/tree/<branch>/<path>. GitLab reserves "-" as a group
+  // or project name, so everything before /-/ is the project, however many subgroups deep.
+  const gitlab = /^(https?:\/\/[^/?#]+)\/((?:(?!-\/)[\w.-]+\/)+(?!-\/)[\w.-]+?)(?:\.git)?\/-\/(?:tree|blob)\/([^/?#]+)(?:\/([^?#]*?))?\/?(?:[?#].*)?$/i.exec(value);
+  if (gitlab) return { repo: `${gitlab[1].toLowerCase()}/${gitlab[2]}.git`, github: undefined, ...linked(gitlab[3], gitlab[4]) };
   return { repo: value.replace(/\/$/, ""), github: undefined };
 }
 
-function git(args: string[], cwd?: string, input?: string) {
+function linked(ref: string, folder = "") {
+  const decode = (part: string) => { try { return decodeURIComponent(part); } catch { throw Error("the link has a malformed %-escape: " + part); } };
+  const path = decode(folder).replace(/(?:^|\/)SKILL\.md$/, "");
+  return { ref: decode(ref), ...(path && { path }) };
+}
+
+// A ref reaches git fetch and ls-remote as an argument, where "-..." would be an option (--upload-pack runs a command).
+function safeRef(ref: string) {
+  if (ref.startsWith("-")) throw Error("invalid ref " + ref);
+  return ref;
+}
+
+function git(args: string[], cwd?: string, input?: string, env: NodeJS.ProcessEnv = {}) {
   const result = spawnSync("git", args, {
     cwd, input, encoding: "utf8", timeout: 45_000, maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    // English messages, so reach() can tell a login from other failures.
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env },
   });
-  // git's own last line says why (a repository that is not there, a ref it does not have).
-  const why = result.stderr?.trim().split("\n").at(-1)?.replace(/^(fatal|error): /, "");
+  // git's own last line says why (a repository that is not there, a ref it does not have). After an ssh failure git
+  // adds a fixed hint, so the line before it, ssh's own, is the reason.
+  const hint = /^(?:fatal: Could not read from remote repository\.|Please make sure you have the correct access rights|and the repository exists\.)$/;
+  const why = result.stderr?.trim().split("\n").map(line => line.trim()).filter(line => line && !hint.test(line)).at(-1)?.replace(/^(fatal|error): /, "");
   if (result.error || result.status !== 0) throw Error(`could not fetch repository (git ${(result.error as NodeJS.ErrnoException | undefined)?.code ?? `exited ${result.status}`}${why ? `: ${why}` : ""})`);
   return result.stdout;
+}
+
+// A private host may want a login over HTTPS that this user has no credential helper for, while their SSH key gets in.
+// So an HTTPS URL that hits a login gets one more try as git@host:path, the way go get tries each scheme in turn. The
+// HTTPS URL stays the one recorded, so an import keeps one origin whichever transport answered on a given day, and
+// every later fetch comes through here again. Nothing in the user's git or ssh settings changes.
+function reach<T>(repo: string, attempt: (url: string, env?: NodeJS.ProcessEnv) => T): T {
+  try { return attempt(repo); } catch (error) {
+    const https = /^https:\/\/([^/@:]+)\/(.+)$/.exec(repo);
+    if (!https || !/could not read Username|error: 40[13]\b|Authentication failed for|\bredirect: https?:\/\//.test((error as Error).message)) throw error;
+    const ssh = `git@${https[1]}:${https[2]}`;
+    // A host key or passphrase prompt would wait on a terminal sk does not show. The user's own ssh command still wins.
+    const own = process.env.GIT_SSH_COMMAND || process.env.GIT_SSH || spawnSync("git", ["config", "--get", "core.sshCommand"], { cwd: tmpdir(), encoding: "utf8", timeout: 5_000 }).stdout?.trim();
+    try { return attempt(ssh, own ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=10" }); } catch (second) {
+      throw Error(`${(error as Error).message}; over SSH as ${ssh}: ${(second as Error).message.replace(/^could not fetch repository /, "")}. The repository may not exist, or neither transport has your login`);
+    }
+  }
 }
 
 export function gitAvailable() {
@@ -81,7 +114,8 @@ async function githubCommit(repository: string, ref: string) {
 export async function repositoryHead(target: string, ref = "HEAD") {
   const { repo, github } = parseRepositoryTarget(target);
   if (gitAvailable()) {
-    const output = git(["ls-remote", repo, ref === "HEAD" ? "HEAD" : ref, ...(ref === "HEAD" ? [] : [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`])], tmpdir());
+    safeRef(ref);
+    const output = reach(repo, (url, env) => git(["ls-remote", url, ref === "HEAD" ? "HEAD" : ref, ...(ref === "HEAD" ? [] : [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`])], tmpdir(), undefined, env));
     const rows = output.trim().split("\n").filter(Boolean);
     const row = rows.find(line => line.endsWith("^{}")) ?? rows[0];
     const commit = row?.split(/\s/)[0];
@@ -187,17 +221,23 @@ async function batch<T>(values: T[], action: (value: T) => Promise<void>) {
 
 export async function openSkillRepository(target: string, options: RepositoryOptions = {}): Promise<SkillRepository> {
   const { repo, github, ref: linked, path: within } = parseRepositoryTarget(target);
-  const ref = options.ref ?? linked ?? "HEAD";
+  const ref = safeRef(options.ref ?? linked ?? "HEAD");
   const root = mkdtempSync(join(tmpdir(), "sk-fetch-"));
   const work = join(root, "repository");
   const content = new Map<string, Buffer>();
   const useGit = gitAvailable();
   let commit: string;
   let entries: TreeEntry[];
+  let remote: NodeJS.ProcessEnv | undefined;
   try {
     if (useGit) {
-      git(["clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout", "--", repo, work]);
-      if (ref !== "HEAD") git(["fetch", "--quiet", "--depth", "1", "origin", ref], work);
+      // The clone is partial, so checkout fetches file contents later over the same transport.
+      remote = reach(repo, (url, env) => {
+        rmSync(work, { force: true, recursive: true });
+        git(["clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout", "--", url, work], undefined, undefined, env);
+        return env;
+      });
+      if (ref !== "HEAD") git(["fetch", "--quiet", "--depth", "1", "origin", ref], work, undefined, remote);
       commit = git(["rev-parse", ref === "HEAD" ? "HEAD" : "FETCH_HEAD"], work).trim();
       entries = git(["ls-tree", "-r", "-z", commit], work).split("\0").filter(Boolean).map(row => {
         const tab = row.indexOf("\t");
@@ -216,7 +256,7 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
     const metadata = entries.filter(entry => entry.type === "blob" && entry.mode !== "120000" && /(?:^|\/)(?:SKILL\.md|plugin\.json|marketplace\.json)$/.test(entry.path));
     if (useGit && metadata.length) {
       git(["sparse-checkout", "set", "--no-cone", "--stdin"], work, metadata.map(entry => sparsePattern(entry.path)).join("\n") + "\n");
-      git(["checkout", "--quiet", "--detach", commit], work);
+      git(["checkout", "--quiet", "--detach", commit], work, undefined, remote);
     }
     async function read(entry: TreeEntry) {
       if (content.has(entry.path)) return content.get(entry.path)!;
@@ -243,7 +283,7 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
       if (useGit && wanted.length) {
         const patterns = new Set([...metadata.map(entry => sparsePattern(entry.path)), ...selected.map(skill => skill.path === "." ? "/*" : sparsePattern(skill.path) + "/")]);
         git(["sparse-checkout", "set", "--no-cone", "--stdin"], work, [...patterns].join("\n") + "\n");
-        git(["checkout", "--quiet", "--force", "--detach", commit], work);
+        git(["checkout", "--quiet", "--force", "--detach", commit], work, undefined, remote);
       }
       await batch(wanted, async entry => { await read(entry); });
       return selected.map((skill, index) => {

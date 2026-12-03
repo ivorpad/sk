@@ -12,7 +12,7 @@ import { catalog, layers, tilde, type CatalogSkill } from "./sources.ts";
 import { searchMultiselect } from "./vendor/skills-ui.ts";
 import { runSearchPrompt, searchSkills } from "./vendor/skills-find.ts";
 import { shellArg } from "./task-picker.ts";
-import { openSkillRepository, repositoryHead, type RepositorySkill, type SkillRepository } from "./skill-fetch.ts";
+import { openSkillRepository, parseRepositoryTarget, repositoryHead, type RepositorySkill, type SkillRepository } from "./skill-fetch.ts";
 
 // Where an imported skill came from, as .sk-origin.json beside it records it.
 type Origin = { version: 1; skill?: string; subpath?: string; digest?: string }
@@ -86,8 +86,10 @@ function withImportTransaction<T>(directory: string, work: (transaction: string)
 function safeTarget(target: string | undefined) {
   // A registry hit carries a source or a slug; one with neither names nothing to fetch.
   if (target === undefined) throw Error("the search result names no repository");
-  if (/^(?:https?|ssh):\/\//i.test(target)) {
-    const url = new URL(target);
+  // A page link's query and fragment are the page's (GitLab adds ?ref_type=heads); the URL git clones must have none.
+  const repo = parseRepositoryTarget(target).repo;
+  if (/^(?:https?|ssh):\/\//i.test(repo)) {
+    const url = new URL(repo);
     if ((url.protocol !== "ssh:" && url.username) || url.password || url.search || url.hash) throw Error("use a repository URL without credentials, query parameters, or fragments; configure Git authentication separately");
   }
   return target;
