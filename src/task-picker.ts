@@ -20,7 +20,7 @@ export async function confirmHostRun(argv: string[]) {
   return answer === true;
 }
 
-export function taskPicker(update = false) {
+export function taskPicker(update = false, title = update ? "sk codemode update" : "sk codemode add") {
   const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
   let started = false;
   let lines: ReturnType<typeof createInterface> | undefined;
@@ -30,7 +30,7 @@ export function taskPicker(update = false) {
     if (!tty || started) return;
     started = true;
     console.log();
-    prompts.intro(pc.bgCyan(pc.black(update ? " sk codemode update " : " sk codemode add ")));
+    prompts.intro(pc.bgCyan(pc.black(" " + title + " ")));
   }
   function cancel(): never {
     prompts.cancel("Cancelled");

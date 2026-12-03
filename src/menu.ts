@@ -41,7 +41,8 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { cliPath, nodePath, version } from "./distribution.ts";
 import { library } from "./library.ts";
-import { claudeCommands, openCodeCommands } from "./menu-commands.ts";
+import { pruneFileMenu } from "./task-menu-prune.ts";
+import { claudeCommands, openCodeCommands, pruneOpenCodeTask } from "./menu-commands.ts";
 import { entry, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
@@ -49,7 +50,7 @@ export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeComma
 export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
 
 type MenuManifest = { menu?: unknown; agents?: AgentSelection };
-type FileMenu = {
+export type FileMenu = {
   root: string;
   top: string;
   // The entry's name in this menu, unique within it.
@@ -473,4 +474,14 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     const files = agent === "copilot" ? copilotMenu(homes) : cursorMenu(homes);
     return on ? build(agent, files, skills, options) : clear(agent, files, options);
   });
+}
+
+export function pruneTaskMenus(skill: MenuSkill, selection?: AgentSelection) {
+  for (const profile of agentTargets(selection)) {
+    const homes = agentHomes(profile);
+    if (profile.agent === "opencode") pruneOpenCodeTask(homes.opencode, skill);
+    const target = profile.agent === "codex" ? codexMenu(homes, codexPlugin(skill, codexPluginsOf(join(homes.codex, "config.toml")))) :
+      profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : undefined;
+    if (target) pruneFileMenu(target, skill, readMark(target.root));
+  }
 }

@@ -123,7 +123,7 @@ test("a registry command failure keeps a nonzero exit and its diagnostic", t => 
 test("top-level help exits zero and teaches the six common actions", t => {
   const fixture = createSetupHome(t);
   const result = success(fixture.run(["--help"]));
-  for (const action of ["setup", "find", "use", "add", "codemode add", "run"]) assert.ok(result.stdout.includes(action), result.output);
+  for (const action of ["setup", "find", "use", "add", "run", "remove"]) assert.ok(result.stdout.includes("  sk " + action + " "), result.output);
   assert.equal(result.stderr, "");
   assert.equal(result.stdout.split("\n").filter(line => line.startsWith("  sk ")).length, 6);
   assert.doesNotMatch(result.stdout, /--dry-run|--agent|--tool/);

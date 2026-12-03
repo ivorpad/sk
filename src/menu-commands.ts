@@ -182,3 +182,12 @@ export function openCodeCommandId(home: string, name: string): string | undefine
   const id = text && ownedCommand(text) ? /^sk-library-id: (".*")$/m.exec(text)?.[1] : undefined;
   return id ? JSON.parse(id) : undefined;
 }
+
+export function pruneOpenCodeTask(home: string, skill: MenuSkill) {
+  const root = join(home, "commands");
+  const label = process.platform === "win32" ? folder(menuLabel(skill)) : menuLabel(skill);
+  const file = join(root, label + ".md");
+  const text = read(file);
+  if (!isFile(file) || !ownedCommand(text) || text !== openCodeText(skill, label)) return;
+  rmSync(file);
+}

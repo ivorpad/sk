@@ -57,8 +57,9 @@ import { hook, openCodeStream, readStdin } from "./hook.ts";
 import { index } from "./index.ts";
 import { AGENTS, launch } from "./launch.ts";
 import { lint } from "./lint.ts";
-import { add, init, outdated, remove } from "./manifest.ts";
+import { add, init, outdated } from "./manifest.ts";
 import { agentHomes } from "./paths.ts";
+import { groupedTask } from "./composition.ts";
 
 // sk <agent> [args...] starts that agent, and its arguments are the agent's, not sk's.
 if (Object.hasOwn(AGENTS, process.argv[2])) await launch(process.argv[2], process.argv.slice(3));
@@ -492,21 +493,19 @@ switch (helpTopic === undefined ? command : "help") {
   case "init":
     try { process.exitCode = init(rest); } catch (error) { fail((error as Error).message); }
     break;
-  case "add": {
-    if (rest.some(arg => ["--tool", "--script", "--cli"].includes(arg))) {
-      const { codeMode } = await import("./codemode.ts");
-      process.exitCode = await codeMode("codemode", ["add", ...rest]);
-      break;
-    }
-    try { process.exitCode = await add(rest); }
-    catch (error) { fail((error as Error).message, error instanceof Refusal ? 1 : 2); }
+  case "add":
+    try {
+      if ((rest.length === 1 && groupedTask(rest[0])) || rest.some(arg => ["--tool", "--script", "--cli"].includes(arg))) {
+        const { codeMode } = await import("./codemode.ts");
+        process.exitCode = await codeMode("codemode", ["add", ...rest]);
+      } else process.exitCode = await add(rest);
+    } catch (error) { fail((error as Error).message, error instanceof Refusal ? 1 : 2); }
     break;
-  }
   case "outdated":
     try { process.exitCode = await outdated(rest); } catch (error) { fail((error as Error).message); }
     break;
   case "remove":
-    process.exit(remove(rest));
+    process.exit(await (await import("./remove.ts")).remove(rest));
   case "lint":
     process.exit(lint(rest));
   case "eval":

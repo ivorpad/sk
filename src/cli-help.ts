@@ -9,7 +9,7 @@ const pages: Record<string, Page> = {
   "setup repo": ["Use a Git repository as the library", "<url>", "Git is required for a repository library. Use --ref REF to select a branch or tag."],
   find: ["Search for a skill", "<words...>", "Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Ranking options are --keyword, --jev and --context TEXT."],
   use: ["Load a skill for this request", "<skill>", "Pass a name, category/name, folder or owner/repo@skill. Use --out to save the complete prompt and get its path. Read supporting files from the directory in the prompt."],
-  add: ["Install a skill in your configured agents", "<skill>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nTo save a task, use sk add <task> with --tool, --cli, or --script. A group:name task is personal. See sk codemode add --help for bindings and examples."],
+  add: ["Install a skill or save a task", "<name>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nIn a terminal, sk add group:name opens the personal task editor. To supply steps directly, use sk add <task> with --tool, --cli, or --script. See sk codemode add --help for bindings and examples."],
   run: ["Run a saved task or executable library skill", "<task> [args...]", "Project tasks run in their project. Personal tasks from ~/.sk/config.json run anywhere, including group:name tasks. Positional words become input text. Use -- before literal arguments or --args JSON for structured input. Repeat --confirm TOKEN for approvals. CLI tokens are task.step1, task.step2, and so on. MCP tokens are server.tool or source:server.tool. Use the exact token printed by the error."],
   check: ["Verify an executable skill's MCP tools and command requirements", "<skill>", "Prints ready only when every requirement holds. Otherwise it names the requirement with SK_REQUIREMENT_MISSING or SK_REQUIREMENT_UNVERIFIED, or SK_SCHEMA_DRIFT server.tool when a used tool's input schema changed."],
   doctor: ["Check agent integration", "[command]", "With no subcommand, check native picker and hook status. Add --json for machine-readable results."],
@@ -53,7 +53,7 @@ Use --set FIELD=VALUE for fixed tool input or --append to extend a task. A docs 
   "tool list": ["List available MCP tools", "[server]"],
   init: ["Configure a library source", "", "Use --dir PATH or --repo URL (--ref REF for a branch or tag), with --name NAME for another source, and --hooks to install the usage hooks. sk setup does all of this for you."],
   sync: ["Install the skills selected in the manifest", "", "Use --dry-run for a preview, --json for a report, --frozen to require the locked revisions or --prune to also remove dangling links sync did not make."],
-  remove: ["Remove skills or bundles from the selection", "<name>..."],
+  remove: ["Remove a saved task, skill, or bundle", "<name>...", "Use sk remove group:name for a personal task. If a plain name identifies both a selected skill and a saved task, choose which to remove in a terminal."],
   outdated: ["Check imported skills for newer revisions", "[name...]", "Use --json for machine-readable results."],
   update: ["Refresh setup or an imported skill", "[skill]", "With no name, refresh setup. With a name, refresh that import. Use --force to replace local edits to the skill."],
   uninstall: ["Restore files managed by setup", "", "Use --profile NAME to remove one profile or --dry-run for a preview. sk uninstall --hooks, on its own, removes only the usage hooks."],
@@ -79,11 +79,11 @@ Use --set FIELD=VALUE for fixed tool input or --append to extend a task. A docs 
   prune: ["Clean expired session copies and temporary skill files", "", "Use --hours N to change their maximum age or --dry-run for a preview."],
 };
 
-const common = ["setup", "find", "use", "add", "codemode add", "run"];
+const common = ["setup", "find", "use", "add", "run", "remove"];
 const groups: Record<string, string[]> = {
   Library: ["find", "use", "add", "remove", "sync", "outdated", "index", "init"],
   Installation: ["setup", "doctor", "update", "uninstall", "skill", "service"],
-  "Project tasks": ["codemode", "check", "run", "tool"],
+  "Saved tasks": ["codemode", "check", "run", "tool"],
   "Agent launch": ["claude", "codex", "opencode", "cursor", "copilot"],
   Usage: ["stats", "telemetry"],
   Development: ["lint", "eval"],

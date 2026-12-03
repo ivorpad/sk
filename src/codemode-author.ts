@@ -184,7 +184,7 @@ export async function author(
     cleanTasks();
     return 0;
   }
-  const ui = picker(args[0] === "update");
+  const ui = picker(args[0] === "update", args[0] === "add" && groupedTask(args[1]) ? "sk add" : undefined);
   try {
     if (args[0] === "update") {
       await update(args.slice(1), ui, inspect, policies);
@@ -198,7 +198,7 @@ export async function author(
     if (grouped && portable) throw Error("--skill requires a plain task name. A group:name task is personal.");
     if (!(validMcpName(name) || grouped))
       throw Error("Usage: sk codemode add <task> [--from <source:server> | <package@version>] [--tool <name>]...");
-    const entry = [name, ...(personal && !grouped ? ["--personal"] : [])], edit = "sk codemode add " + entry.join(" ");
+    const entry = [name, ...(personal && !grouped ? ["--personal"] : [])], edit = (grouped ? "sk add " : "sk codemode add ") + entry.join(" ");
     const options = flags(args.slice(2)),
       file = grouped || personal ? manifestPath() : destination(),
       previous = read(file);
@@ -207,6 +207,7 @@ export async function author(
     if (existing && existing.file !== file) throw Error(`edit ${name} from its manifest directory: ${existing.file}`);
     if (existing && !ui.tty && args.length === 2)
       throw Error(`task ${name} is saved in ${file}. Run ${edit} in a terminal to edit it.`);
+    if (grouped && !ui.tty && args.length === 2) throw Error(`Run ${edit} in a terminal, or supply --cli, --script, or --tool.`);
     let editExisting = false, pickedScript = false;
     if (ui.tty && args.length <= 2) {
       const pickedTools = new Map<string, McpTool>();

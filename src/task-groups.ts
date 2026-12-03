@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fold } from "./menu-files.ts";
 import { compositions, groupedTask } from "./composition.ts";
 import { manifestLayers } from "./manifest-layers.ts";
 import { manifestPath, skHome } from "./paths.ts";
@@ -14,7 +15,10 @@ export const taskSkillRoot = () => join(skHome(), "task-skills");
 const MARK = "<!-- sk-task-skill -->";
 const sign = (body: string) => body + MARK + " " + createHash("sha256").update(body).digest("hex").slice(0, 16) + "\n";
 const ours = (file: string) => {
-  try { return readFileSync(file, "utf8").includes(MARK); } catch { return false; }
+  try {
+    const text = readFileSync(file, "utf8");
+    return text === sign(text.slice(0, text.lastIndexOf(MARK + " ")));
+  } catch { return false; }
 };
 
 function text(id: string, description: string | undefined) {
@@ -30,6 +34,15 @@ function text(id: string, description: string | undefined) {
     `Run \`sk run ${id}\` with the user's arguments. If sk requires confirmation, ask before passing the exact token it names with --confirm. Report the result.`,
     "",
   ].join("\n"));
+}
+
+export function removeTaskSkill(file: string, dry = false) {
+  if (!ours(file)) return false;
+  if (!dry) {
+    rmSync(file);
+    fold(dirname(file), dirname(dirname(file)));
+  }
+  return true;
 }
 
 // Write the folders the user manifest's grouped tasks need and remove ones sk wrote for tasks that are gone.
@@ -53,11 +66,9 @@ export function writeTaskSkills(dry: boolean): string[] {
   for (const group of existsSync(root) ? readdirSync(root) : []) {
     for (const name of existsSync(join(root, group)) ? readdirSync(join(root, group)) : []) {
       const file = join(root, group, name, "SKILL.md");
-      if (wanted.has(file) || !ours(file)) continue;
-      notes.push(`${dry ? "would remove" : "removed"} task menu ${group}:${name}`);
-      if (!dry) rmSync(join(root, group, name), { recursive: true, force: true });
+      if (!wanted.has(file) && removeTaskSkill(file, dry))
+        notes.push(`${dry ? "would remove" : "removed"} task menu ${group}:${name}`);
     }
-    if (!dry && existsSync(join(root, group)) && !readdirSync(join(root, group)).length) rmSync(join(root, group), { recursive: true });
   }
   return notes;
 }

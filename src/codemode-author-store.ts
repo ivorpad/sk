@@ -1,13 +1,16 @@
 import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { compositions, referencedTools, toolReference } from "./composition.ts";
+import { compositions, groupedTask, referencedTools, toolReference } from "./composition.ts";
 import { codePolicies, layerFiles, manifestLayers, validMcpName, type CodePolicy } from "./manifest-layers.ts";
 import { npmEntry } from "./mcp-registrations.ts";
 import { manifestPath } from "./paths.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { isObject } from "./manifest-data.ts";
 import { releases, type Inspect } from "./codemode-source.ts";
+import { taskSkillRoot, removeTaskSkill } from "./task-groups.ts";
+import { pruneTaskMenus } from "./menu.ts";
+import { catalog } from "./sources.ts";
 import { taskPicker } from "./task-picker.ts";
 import { applyWorkflowMenus, planWorkflowMenus, type PickerCleanup } from "./workflow-menus.ts";
 
@@ -24,7 +27,7 @@ export function destination() {
   );
 }
 
-export function commitManifest(file: string, previous: string | undefined, value: object | undefined, cleanup?: PickerCleanup) {
+export function commitManifest(file: string, previous: string | undefined, value: object | undefined, cleanup?: PickerCleanup & { pruneTask?: () => void }) {
   return withManifestLock(file, (target) => {
     if (read(file) !== previous) throw Error(`manifest changed during the picker, retry: ${file}`);
     const layers = layerFiles()
@@ -37,9 +40,12 @@ export function commitManifest(file: string, previous: string | undefined, value
     codePolicies(layers);
     const agents = layers.find((l) => l.name === "user")?.value.agents;
     const plans = planWorkflowMenus(manifestPath(), agents, false, layers, cleanup);
-    const dropEmpty = cleanup && value && !Object.keys(value).length && !lstatSync(file).isSymbolicLink();
+    const dropEmpty = cleanup && cleanup.root !== "user" && value && !Object.keys(value).length && !lstatSync(file).isSymbolicLink();
     // Keep the old definition available for retry until its picker files have been pruned.
-    const prune = cleanup ? () => applyWorkflowMenus(plans, false) : undefined;
+    const prune = cleanup ? () => {
+      applyWorkflowMenus(plans, false);
+      cleanup.pruneTask?.();
+    } : undefined;
     if (value && !dropEmpty) writeManifest(target, value, { beforeRename: prune });
     else {
       prune?.();
@@ -56,27 +62,41 @@ export function commitManifest(file: string, previous: string | undefined, value
   });
 }
 
-export function removeTask(id: string) {
+export function taskMatches(id: string) {
   const parts = id.split(".");
-  if (parts.length > 2 || !parts.every(validMcpName)) throw Error("usage: sk codemode remove <task>");
+  if (!groupedTask(id) && (parts.length > 2 || !parts.every(validMcpName))) return [];
   const name = parts.at(-1)!;
-  const matches = layerFiles().filter(([scope]) => scope !== "user").flatMap(([, file]) => {
+  return layerFiles().flatMap(([scope, file]) => {
+    if (groupedTask(id) && scope !== "user") return [];
     const previous = read(file);
     if (previous === undefined) return [];
     const manifest = JSON.parse(previous);
     const owner = parts.length === 2 ? manifest.codeMode?.[parts[0]] : manifest;
     if (!isObject(owner?.workflows) || !Object.hasOwn(owner.workflows, name)) return [];
-    return [{ file, previous, manifest, owner }];
+    const field = parts.length === 2 ? `codeMode.${parts[0]}.workflows.${name}` : `workflows.${name}`;
+    return [{ file, previous, manifest, owner, name, scope, field }];
   });
-  if (!matches.length) throw Error(`no saved task ${id} in this project`);
+}
+
+export function removeTask(id: string, file?: string) {
+  const matches = taskMatches(id).filter(match => !file || match.file === file);
+  if (!matches.length) throw Error(`no saved task ${id}`);
   if (matches.length > 1) throw Error(`task ${id} is declared in multiple manifests: ${matches.map(m => m.file).join(", ")}`);
-  const { file, previous, manifest, owner } = matches[0];
+  const { file: target, previous, manifest, owner, name, scope } = matches[0];
   const alias = owner.workflows[name]?.picker ?? name;
-  if (alias !== false && !validMcpName(alias)) throw Error(`invalid picker name for ${id}`);
+  if (alias !== false && !(validMcpName(alias) || groupedTask(alias))) throw Error(`invalid picker name for ${id}`);
+  const taskSkill = groupedTask(id) ? catalog().find(skill => skill.dir === resolve(taskSkillRoot(), ...id.split(":"))) : undefined;
   delete owner.workflows[name];
   if (!Object.keys(owner.workflows).length) delete owner.workflows;
-  commitManifest(file, previous, manifest, { root: dirname(file), names: alias === false ? [] : [alias.toLowerCase()] });
-  console.log(`Removed ${id} from ${file}`);
+  commitManifest(target, previous, manifest, {
+    root: scope === "user" ? "user" : dirname(target),
+    names: alias === false ? [] : [alias.toLowerCase()],
+    pruneTask: taskSkill && (() => {
+      pruneTaskMenus(taskSkill, manifest.agents);
+      removeTaskSkill(resolve(taskSkill.dir, "SKILL.md"));
+    }),
+  });
+  console.log(`Removed ${id} from ${target}`);
 }
 
 export function cleanTasks() {

@@ -36,7 +36,7 @@ test("personal authoring saves grouped CLI and script tasks in the user manifest
   const output = run(["run", "betterdisplay:help", "brightness", "--confirm", "betterdisplay:help.step1"], elsewhere);
   assert.match(output, /brightness help/);
   assert.doesNotMatch(output, /volume help/);
-  assert.match(run(["codemode", "add", "betterdisplay:help", "--personal"], project, 2), /sk codemode add betterdisplay:help in a terminal/);
+  assert.match(run(["codemode", "add", "betterdisplay:help", "--personal"], project, 2), /sk add betterdisplay:help in a terminal/);
   assert.match(run(["codemode", "add", "--personal"], project, 2), /Usage/);
   const before = readFileSync(manifest, "utf8");
   run(["codemode", "add", "betterdisplay:help", "--personal", "--cli", "printf", "brightness help\\nvolume help\\n",

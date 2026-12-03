@@ -1,6 +1,6 @@
 # Using sk from an agent
 
-Use `find` to search, `use` to load a skill for this request, and `add` when the user asks to install it. Save named tasks with `codemode add` and invoke them with `run`.
+Use `find` to search, `use` to load a skill for this request, and `add` when the user asks to install it. Create a personal task with `sk add group:name`, run it with `sk run group:name`, and remove it with `sk remove group:name`.
 
 Examples below use `node <sk>`, where `<sk>` is the absolute path to this skill’s `scripts/sk.mjs`. With the CLI installed, `sk` runs the same commands. Both require Node 24 or later.
 
@@ -104,7 +104,7 @@ sk codemode add ticket-lookup --tool tickets.lookup
 sk run ticket-lookup T-17
 ```
 
-In a terminal, `codemode add <name>` opens the task editor. In a pipe, repeat `--tool server.tool`, `--script file.ts#export`, or `--cli program arg...` in execution order. Use `source:server.tool` to select one registration when server names collide. `sk doctor discover --json` lists registrations. Use `--append` to extend a task.
+In a terminal, `sk add betterdisplay:help` opens the editor for that personal task. For a plain task name, use `sk codemode add <name>`. In a pipe, repeat `--tool server.tool`, `--script file.ts#export`, or `--cli program arg...` in execution order. Use `source:server.tool` to select one registration when server names collide. `sk doctor discover --json` lists registrations. Use `--append` to extend a task.
 
 A CLI step runs its argv directly, with no shell. Quote arguments that contain spaces. CLI stdout becomes the step result, parsed as JSON when valid, otherwise a string. A `.ts` step exports a default function, or the named function after `#`. Scripts run in an isolate with no network, filesystem, environment, or host command access. Use CLI steps for host commands and MCP tools for network operations.
 
@@ -203,7 +203,7 @@ CLI approval tokens identify a task step, such as `betterdisplay:help.step1`. MC
 
 To keep a task as a library skill, add `--skill` to `codemode add`. `sk codemode export ticket-lookup ./exports` creates `./exports/ticket-lookup`, including `SKILL.md`, its execution contract, and script steps. Export takes a plain task name. An ad-hoc `sk codemode save <name> <server> <script.ts> --args JSON` runs the script once and saves a draft skill. Edit its `Draft:` description.
 
-Use `sk codemode remove <task>` to remove a project task and its generated commands. After a manual manifest edit, use `sk codemode clean` to remove stale commands. Run `sk sync` to refresh personal grouped task menu entries. In a fresh session a grouped task appears as `$betterdisplay:help` in Codex and `/betterdisplay:help` in OpenCode.
+Use `sk remove <name>` to remove a saved task. If a skill and a task share a plain name, sk shows both paths and asks which to remove in a terminal. After a manual manifest edit, use `sk codemode clean` to remove stale commands. Run `sk sync` to refresh personal grouped task menu entries. In a fresh session a grouped task appears as `$betterdisplay:help` in Codex and `/betterdisplay:help` in OpenCode.
 
 ## Clean up
 
