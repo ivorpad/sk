@@ -259,3 +259,21 @@ test("records from a hook that fails part way are not sent, so the next hook can
   const sent = received.slice(before).map((s) => s.attributes["sk.event"]);
   assert.deepEqual(sent, ["session-start"]);
 });
+
+// TLC path (spans/Spans.tla): turn 1's interrupted call is reported at session end with its
+// verdict, while turn 2 is open. Both went into turn 2's trace and its summary.
+test("a row for a turn already closed goes to that turn's trace, not the open one's", async () => {
+  const { place } = await import("../src/ship.ts");
+  const memory = {};
+  const ts = new Date().toISOString();
+  const at = (event: string, prompt: string, extra = {}) => place({ ts, agent: "claude", session: "s", prompt, event, ...extra }, memory);
+  const p1 = at("prompt", "p1").at(-1)!.traceId;
+  at("skill", "p1", { skill: "sample" });
+  at("turn-end", "p1");
+  const p2 = at("prompt", "p2").at(-1)!.traceId;
+  const late = [...at("tool", "p1", { tool: "Bash", outcome: "unknown" }), ...at("verdict", "p1", { skill: "sample", verdict: "unused" })];
+  assert.deepEqual(late.map((p) => p.traceId), [p1, p1]);
+  const root = at("turn-end", "p2").find((p) => p.row.event === "turn")!;
+  assert.equal(root.traceId, p2);
+  assert.equal(root.row.summary, "no tool calls");
+});

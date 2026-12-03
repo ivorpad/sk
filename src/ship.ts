@@ -58,7 +58,9 @@ type OpenTurn = {
   verdicts?: string[];
 };
 /** What a session remembers between hook processes: its open turn, the turn's last skill load and running token totals. */
-export type Memory = { turn?: OpenTurn; skill?: { traceId: string; id: string }; totals?: Record<string, Tokens> };
+export type Memory = { turn?: OpenTurn; skill?: { traceId: string; id: string }; totals?: Record<string, Tokens>; earlier?: Record<string, { traceId: string; id: string }> };
+// Closed turns a late row can still name: a verdict that waited on a call, or a call reported at session end.
+const EARLIER = 8;
 /** A record with its place in a trace, ready to become a span in another process. */
 export type Placed = { row: UsageRow; traceId: string; spanId: string; parentId: string | null; tokens?: Tokens; start?: string };
 type Sink = Otlp;
@@ -157,6 +159,10 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
       parentId: null,
       start,
     });
+    if (open.prompt) {
+      const earlier = Object.entries({ ...memory.earlier, [open.prompt]: { traceId, id } }).slice(-EARLIER);
+      memory.earlier = Object.fromEntries(earlier);
+    }
     delete memory.turn;
     delete memory.skill;
   };
@@ -179,7 +185,12 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
       verdicts: [],
     };
   }
-  const open = SESSION_EVENTS.has(event) ? undefined : memory.turn;
+  // A row that names a turn already closed goes to that turn's trace, not the one open now.
+  const sessionRow = SESSION_EVENTS.has(event);
+  const own = sessionRow ? undefined : memory.turn;
+  const named = !sessionRow && row.prompt ? pseudonym(row.prompt) : null;
+  const past = named && own?.prompt !== named ? memory.earlier?.[named] : undefined;
+  const open = past ? undefined : own;
   const skill = event === "tool" && memory.skill?.traceId === open?.traceId ? memory.skill : undefined;
   if (event === "skill" && open) memory.skill = { traceId: open.traceId, id: spanId };
   if (open) {
@@ -194,9 +205,9 @@ export function place(row: UsageRow, memory: Memory): Placed[] {
   }
   placed.push({
     row: { ...row, event, session: pseudonym(row.session), prompt: pseudonym(row.prompt), call: pseudonym(row.call) },
-    traceId: open?.traceId ?? sessionTrace,
+    traceId: past?.traceId ?? open?.traceId ?? sessionTrace,
     spanId,
-    parentId: skill?.id ?? open?.id ?? null,
+    parentId: skill?.id ?? past?.id ?? open?.id ?? null,
     ...(event === "reading" && { tokens: stepTokens(row, sessionTrace, memory) }),
   });
   if (event === "turn-end") close();
