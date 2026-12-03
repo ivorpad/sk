@@ -169,6 +169,19 @@ test("cancelling the setup profile picker leaves the disposable home unchanged",
   assert.ok(!existsSync(npmLog));
 });
 
+test("choosing Jev in interactive setup saves it and prints the sk ranking command", async t => {
+  const fixture = twoProfiles(t);
+  const output = await terminalSetup(fixture, [
+    ["Which agents and profiles", ["\r"]],
+    ["Where should your skills live?", ["\r"]],
+    ["Record which skills", ["\r"]],
+    ["Rank sk find results", ["y", "\r"]],
+    ["Where sk finds the TypeSafe key", ["\r"]],
+  ]);
+  assert.match(output, /^sk ranking jev$/m);
+  assert.deepEqual(JSON.parse(readFileSync(join(fixture.home, ".sk/config.json"), "utf8")).search, { rank: "jev" });
+});
+
 test("interactive setup and its printed command produce the same native configurations", async t => {
   const interactive = twoProfiles(t), replay = twoProfiles(t);
   for (const fixture of [interactive, replay]) writeSkill(fixture.home, ".skills/pdf", "pdf", "PROFILE_REPLAY_BODY");
@@ -176,6 +189,7 @@ test("interactive setup and its printed command produce the same native configur
     ["Which agents and profiles", ["\r"]],
     ["Where should your skills live?", ["\r"]],
     ["Record which skills", ["\r"]],
+    ["Rank sk find results", ["\r"]],
   ]);
   const printed = output.split("\n").find(line => line.startsWith("sk setup empty --agent "));
   assert.equal(printed?.trim(), "sk setup empty --agent claude@default,claude@work --telemetry off");

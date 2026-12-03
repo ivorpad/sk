@@ -529,7 +529,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "uninstall":
   case "doctor":
   case "service":
-  case "telemetry": {
+  case "telemetry": case "ranking": {
     try {
       process.exitCode = await (await import("./cli-setup.ts")).setupCommand(command, rest);
     } catch (error) { fail((error as Error).message); }

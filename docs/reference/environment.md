@@ -41,4 +41,4 @@ sk finds each agent's profile the same way the agent does, so these are the agen
 | `SK_RUNNER_TIMEOUT` | milliseconds | Stops that runner after this long. Default 90000. |
 | `SK_FETCH_TIMEOUT` | milliseconds | Limit for updating a Git source during sync. Default 30000, or 5000 from a hook. |
 | `SKILLS_API_URL` | a URL | The registry `sk find` searches after your library. Default `https://skills.sh`. |
-| `TYPESAFE_API_KEY` | a key | Enables `sk find --jev` ranking. |
+| `TYPESAFE_API_KEY` | a key | The TypeSafe key `sk find` uses once `sk ranking jev` turns Jev ranking on, unless `--credential` names another place. |

@@ -27,9 +27,19 @@ You can run it yourself too: `node <sk folder>/scripts/sk.mjs find pdf`, where t
 
 ## Rank local skills with Jev
 
-`sk find --jev --local "shrink a photograph"` ranks skills with TypeSafe.ai Jev. Set `TYPESAFE_API_KEY` in the environment. To make ranked search the default, add `"search": {"rank": "jev"}` to your user manifest. Use `--context "text"` for a task constraint and `--keyword` for offline ranking. Without `--local`, ordinary text output also searches skills.sh. JSON output covers local results only.
+`sk find` ranks local skills by keyword. TypeSafe Jev ranks them by what each skill is for, but it sends your query and your skills' names and descriptions to TypeSafe, so it stays off until you turn it on. `sk setup` asks, or run `sk ranking`. The key is read from `TYPESAFE_API_KEY` unless you point sk elsewhere:
 
-Jev receives your query, explicit context and up to 128 candidate names and short descriptions. A second request scores up to eight candidates with their longer descriptions and available 28-day counts of loads, active days and tool outcomes. A poor match can return an empty list. Missing credentials or a failed provider request produce a warning and keyword results. Skill bodies, transcripts and filesystem paths stay on your machine.
+```sh
+sk ranking jev                                      # turn Jev on, key from TYPESAFE_API_KEY
+sk ranking                                          # what sk find uses now, and whether the key is there
+sk ranking jev --credential keychain:typesafe       # read the key from the macOS Keychain
+sk ranking jev --credential op://API\ Keys/TypeSafe/credential
+sk ranking keyword                                  # back to keyword only
+```
+
+`--credential` takes `env:NAME`, `keychain:SERVICE` or an `op://` reference, never the key itself. The choice is saved as `"search"` in your user manifest. For one search, `--jev` uses Jev and `--keyword` skips it. `--context "text"` adds a task constraint. Without `--local`, text output also searches skills.sh. JSON output covers local results only.
+
+Jev receives your query, any `--context` text, and every skill's name with the first 160 characters of its description, in groups of 150 sent in parallel (up to 1,200 skills, best keyword matches first). For each group it answers whether any skill fits and which fits best. Each group that has a fit offers up to three picks, and a second request asks, for up to eight of them, whether the longer description covers the request. sk shows the skills that clearly fit (above 0.7), or the unsettled ones (0.3 to 0.7) when none clearly does, so a poor match returns an empty list. With 724 skills a search took under a second and about 70,000 input tokens, roughly $0.003 at TypeSafe's December 2026 price. A missing key or a failed request prints a warning and shows the keyword results. Skill bodies, transcripts, usage records and filesystem paths stay on your machine.
 
 ## Why not just `npx skills use`
 

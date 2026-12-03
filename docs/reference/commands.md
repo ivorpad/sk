@@ -20,7 +20,17 @@ Search for a skill.
 sk find <words...>
 ```
 
-Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Ranking options are --keyword, --jev and --context TEXT.
+Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Local results are ranked by keyword, or with TypeSafe Jev once sk ranking jev turns it on. --jev uses Jev for one search, --keyword skips it, and --context TEXT adds a task constraint for Jev.
+
+### `sk ranking`
+
+Show or choose how sk find ranks local skills.
+
+```sh
+sk ranking [jev [--credential env:NAME|keychain:SERVICE|op://…] | keyword]
+```
+
+Keyword is the default. jev sends each search's query and your skills' names and descriptions to TypeSafe, and reads the key from env:TYPESAFE_API_KEY. --credential reads it from another variable, the macOS Keychain or 1Password instead. Without a key, sk find warns and ranks by keyword. sk setup asks about this too.
 
 ### `sk use`
 
@@ -106,7 +116,7 @@ Connect a library to your agents.
 sk setup
 ```
 
-In a terminal, run sk setup and press Enter to use the detected profiles and an empty library. In a pipe, choose a library above. Use --agent PROFILE[,PROFILE] to select profiles. Use --telemetry off|local|<endpoint> to choose where usage records go; it asks in a terminal and records nothing by default. Setup writes the manifest, links sk into each agent, installs its hooks, registers sk's MCP server in Claude Code and lists the library in each agent's menu. sk uninstall undoes it.
+In a terminal, run sk setup and press Enter to use the detected profiles and an empty library. In a pipe, choose a library above. Use --agent PROFILE[,PROFILE] to select profiles. Use --telemetry off|local|<endpoint> to choose where usage records go; it asks in a terminal and records nothing by default. In a terminal it also asks whether sk find should rank with TypeSafe Jev (sk ranking), which is off by default. Setup writes the manifest, links sk into each agent, installs its hooks, registers sk's MCP server in Claude Code and lists the library in each agent's menu. sk uninstall undoes it.
 
 ### `sk setup empty`
 

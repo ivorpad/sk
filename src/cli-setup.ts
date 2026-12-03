@@ -1,10 +1,11 @@
 import { installHooks } from "./hook-install.ts";
 
-// setup, update (with no skill name), uninstall, doctor, service and telemetry.
+// setup, update (with no skill name), uninstall, doctor, service, telemetry and ranking.
 export async function setupCommand(command: string, rest: string[]): Promise<number> {
   if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true, undefined));
   if (command === "doctor") return (await import("./doctor.ts")).doctor(rest);
   if (command === "telemetry") return (await import("./ship.ts")).telemetry(rest);
+  if (command === "ranking") return (await import("./find.ts")).setRanking(rest);
   if (command === "service") return (await import("./service.ts")).service(rest);
   if (command === "setup" || command === "update") {
     const code = (await import("./bootstrap.ts")).bootstrap(command, rest);

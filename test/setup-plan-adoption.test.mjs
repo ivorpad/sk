@@ -56,13 +56,15 @@ Object.assign(process.stdout,{isTTY:true,columns:120,rows:40});
 async function pick(f,args,cancel=false,prompt="Which agents and profiles") {
   const child=spawn(process.execPath,["--import",terminal,cli,...args],{cwd:f.project,env:{...f.env,TERM:"xterm-256color"},timeout:15000});
   const complete=once(child,"close");
-  let output="",error="",sent=false,recorded=false;
+  let output="",error="",sent=false,recorded=false,ranked=false;
   child.stderr.setEncoding("utf8").on("data",chunk=>{error+=chunk;});
   child.stdout.setEncoding("utf8").on("data",chunk=>{
     output+=stripVTControlCharacters(chunk);
     if(!sent && output.includes(prompt)){sent=true;child.stdin.write(cancel?"\x1b":"\r");}
     // Setup asks where usage records go; Enter keeps them off.
     if(sent && !cancel && !recorded && output.includes("Record which skills")){recorded=true;child.stdin.write("\r");}
+    // It then asks about Jev ranking; Enter keeps keyword search.
+    if(recorded && !ranked && output.includes("Rank sk find results")){ranked=true;child.stdin.write("\r");}
     if(output.includes("Restart open agent sessions")||output.includes("Setup cancelled"))child.stdin.end();
   });
   const [code]=await complete;

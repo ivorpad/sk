@@ -7,6 +7,7 @@ import { shellArg } from "./task-picker.ts";
 import type { AgentDiscovery } from "./profiles.ts";
 import type { AdoptionPlan, Resolutions } from "./setup-adoption.ts";
 import { telemetryValue } from "./telemetry-config.ts";
+import { CREDENTIAL } from "./credential.ts";
 
 // What sk setup was asked for, from its arguments or the picker.
 export type SetupOptions = {
@@ -14,6 +15,8 @@ export type SetupOptions = {
   agent?: string; profile?: string; "dry-run"?: boolean; yes?: boolean;
   // Where usage records go: "off", "local" or an OTLP endpoint (--telemetry), or the picker's full choice.
   telemetry?: string | false | Record<string, unknown>;
+  // How sk find ranks local skills, when the picker turned Jev on.
+  search?: { rank: "jev"; credential?: string };
 };
 export type CommandOptions = Partial<Omit<SetupOptions, "agent" | "resolve" | "repo">> & { agent?: string | string[]; resolve?: Resolutions; repo?: string | null };
 type Profile = { agent: string; id: string };
@@ -117,11 +120,22 @@ export async function chooseSetup({ agents, options, existing = false, windowsPr
       result.telemetry = telemetryValue(endpoint, { ...(credential && { credential }), ...(header ? { auth: "header:" + header } : auth === "basic" ? { auth } : {}), ...(read && { read: "phoenix" }) });
     }
   }
+  // Jev sends the query and skill names and descriptions to TypeSafe, so it is off until chosen.
+  if (!(existing && typeof existing === "object" && "search" in existing) && asking) {
+    const jev = selected(await prompts.confirm({ message: "Rank sk find results with TypeSafe Jev? It sends your query and your skills' names and descriptions to TypeSafe", initialValue: false }));
+    if (jev) {
+      const credential = selected(await prompts.text({ message: "Where sk finds the TypeSafe key", initialValue: "env:TYPESAFE_API_KEY", validate: (v: string | undefined) => CREDENTIAL.test(v ?? "") ? undefined : "env:NAME, keychain:SERVICE or an op:// reference, never the key itself" })).trim();
+      result.search = { rank: "jev", ...(credential !== "env:TYPESAFE_API_KEY" && { credential }) };
+    }
+  }
   return result;
 }
 
-// The manifest's "telemetry" for what setup was given; nothing when it was given nothing.
-export const setupTelemetry = (o: SetupOptions) => (o.telemetry === undefined ? {} : { telemetry: typeof o.telemetry === "string" ? telemetryValue(o.telemetry) : o.telemetry });
+// The manifest's "telemetry" and "search" for what setup was given; nothing when it was given nothing.
+export const setupChoices = (o: SetupOptions) => ({
+  ...(o.telemetry !== undefined && { telemetry: typeof o.telemetry === "string" ? telemetryValue(o.telemetry) : o.telemetry }),
+  ...(o.search && { search: o.search }),
+});
 
 export async function chooseAdoptionConflicts(plan: AdoptionPlan, { resolve = new Map() }: { resolve?: Resolutions } = {}) {
   const result = resolve instanceof Map ? new Map(resolve) : new Map(Object.entries(resolve));
@@ -162,6 +176,7 @@ export function printSetupCommand(options: CommandOptions) {
   console.log(command);
   // An endpoint takes flags setup does not: its own command, run after setup.
   const otlp = options.telemetry && typeof options.telemetry === "object" ? (options.telemetry.otlp as Record<string, string> | undefined) : undefined;
+  if (options.search) console.log(["sk", "ranking", "jev", ...(options.search.credential ? ["--credential", options.search.credential] : [])].map(shellArg).join(" "));
   if (otlp) console.log(["sk", "telemetry", "otlp", otlp.endpoint, ...(otlp.credential ? ["--credential", otlp.credential] : []), ...(otlp.auth ? ["--auth", otlp.auth] : []), ...(otlp.read ? ["--read", otlp.read] : [])].map(shellArg).join(" "));
   return command;
 }

@@ -3,10 +3,11 @@
 // failed send never holds up the session. stats and doctor read the records
 // back through Phoenix's REST API.
 import { authHeader, setTelemetry, telemetryConfig, type Otlp } from "./telemetry-config.ts";
-import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readCredential } from "./credential.ts";
 import { cliPath } from "./distribution.ts";
 import { encodeTraces } from "./otlp.ts";
 import { manifestPath, stateDir } from "./paths.ts";
@@ -82,20 +83,8 @@ function target(config: Sink) {
 }
 function auth(reference: string | undefined) {
   if (!reference) return;
-  let p: SpawnSyncReturns<string> | undefined;
-  if (/^env:[A-Z_][A-Z0-9_]*$/.test(reference)) {
-    const v = process.env[reference.slice(4)];
-    if (v) return v;
-  } else if (/^keychain:[\w.-]+$/.test(reference))
-    p = spawnSync("security", ["find-generic-password", "-s", reference.slice(9), "-w"], {
-      encoding: "utf8",
-      timeout: 5000,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  else if (/^op:\/\/[^\r\n]+$/.test(reference))
-    p = spawnSync("op", ["read", reference], { encoding: "utf8", timeout: 8000, stdio: ["ignore", "pipe", "ignore"] });
-  else throw Error("Use env:NAME, keychain:SERVICE or an op:// credential reference");
-  if (p?.status === 0 && p.stdout.trim()) return p.stdout.trim();
+  const value = readCredential(reference);
+  if (value) return value;
   throw Error("OTLP credential is unavailable");
 }
 
