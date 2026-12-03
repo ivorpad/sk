@@ -4,7 +4,7 @@ One skill that loads every other skill on demand.
 
 Agents put the description of every installed skill in context at the start of every session, used or not. On my machine that was 78 skills and about 23,000 characters, roughly 6k tokens, before I typed anything. With sk, `sk` is the only skill an agent has installed. The rest stay in a library folder. You load one by asking for it, or by picking it from the agent's own `/` or `$` menu, where `sk setup` lists every library skill without adding anything to the model's context.
 
-It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot CLI, and xAI’s Grok CLI on macOS and Linux.
+It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot CLI and xAI’s Grok CLI on macOS and Linux, and with Pi when you add `"pi"` to the manifest's agents.
 
 ## Install
 
@@ -82,6 +82,20 @@ In Codex, `$sk find pdf`. Saying "use the pdf skill" or "is there a skill for X"
 
 `sk use` and a menu pick load a skill for one request. `sk add pdf` installs it in every agent instead, so its description is back in every session: keep that for the few you use every day. `sk add owner/repo@pdf`, a GitHub folder link or a local folder only copies the skill into your library, where it is in every menu and in no session's context; add `--tier core` to install it in every agent too. `sk remove pdf` takes it out of the agents again while the library copy stays.
 
+## Tasks and tools
+
+Save a command you run often as a task, and call it from any agent's menu:
+
+```sh
+sk codemode add orly                        # in a terminal: pick a CLI and where its input goes
+sk run orly "how does aws sqs work"         # run it from a shell
+sk tool list context7                       # tools of an MCP server your agents already have
+sk tool context7.resolve-library-id --args '{"libraryName":"react","query":"hooks"}'
+sk codemode login linear                    # sign in to an OAuth MCP server once
+```
+
+A task lives in the project's `.sk.json`, or in your own `~/.sk/config.json` when you name it `group:name`, which also shows it as `/sk:group:name` in Claude Code and `$group:name` in Codex. A prompt that is exactly `/orly <text>` runs the task before the model answers. [Code Mode](https://github.com/ivorpad/sk/blob/main/docs/codemode.md) covers tasks, MCP tools, sign-in and scripts.
+
 ## When something doesn't work
 
 Run `sk doctor skill <name>` first. It starts each agent briefly to read its menu (`claude -p`, `codex app-server`, `opencode serve`, `grok inspect --json`), checks that skill is there, says when a hook last saw a session, and exits 1 only for a failure.
@@ -106,6 +120,7 @@ For the Claude Code plugin or an `npx skills add` copy, see [removing the loader
 
 ## More
 
+- [All documentation](https://github.com/ivorpad/sk/blob/main/docs/README.md), with the [command reference](https://github.com/ivorpad/sk/blob/main/docs/reference/commands.md) and [environment variables](https://github.com/ivorpad/sk/blob/main/docs/reference/environment.md).
 - [Library, manifest and sources](https://github.com/ivorpad/sk/blob/main/docs/library.md): team repositories, personal folders, versions, the lock file, bundles and project manifests, and every file sk keeps.
 - [The library in every agent's own menu](https://github.com/ivorpad/sk/blob/main/docs/menus.md)
 - [How sk loads a skill](https://github.com/ivorpad/sk/blob/main/docs/loading.md), and why not just `npx skills use`

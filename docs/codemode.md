@@ -151,6 +151,18 @@ Add an optional `requires` field to the skill contract to check tools and minimu
 
 `sk check report` prints `ready` after verification. Both check and run resolve tools against the caller's registrations and policy. A missing tool, executable or credential produces `SK_REQUIREMENT_MISSING`. A failed connection or ambiguous registration produces `SK_REQUIREMENT_UNVERIFIED`. Version checks invoke the executable with `--version`.
 
+## Call registered MCP servers
+
+sk reads the MCP servers your agents and mcporter already have registered and calls them with its own client. Nothing is added to an agent's context.
+
+```sh
+sk tool list directory                          # the server's tools
+sk codemode types directory                     # their input and output types
+sk tool directory.lookup --args '{"id":"T-1"}'  # call one
+```
+
+A call writes its result to a file under sk's state folder and prints the path and a preview. A tool the server doesn't mark read-only stops with `confirm directory.lookup with the user, then pass --confirm lookup`. Run it again with `--confirm lookup` once you've checked the call. A server that routes many actions through one tool, such as a `call` tool that takes a path, gets one approval for all of them, so read the arguments before you confirm. sk keeps a server's tool list for 10 minutes for repeat `sk tool` and `sk run` calls; `sk tool list` and `sk check` always ask the server.
+
 ### Sign in to an HTTP server
 
 A server that answers 401 with a `resource_metadata` link in `WWW-Authenticate` supports OAuth sign-in. Register it with any agent, or in mcporter's config, with its URL and no `Authorization` header:

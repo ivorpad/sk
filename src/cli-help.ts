@@ -78,7 +78,7 @@ Use --set FIELD=VALUE for fixed tool input or --append to extend a task. A docs 
   lint: ["Check skills against the authoring rules", "[folder|name]...", "Use --all to check the library, --strict for stricter checks or --json for a report."],
   eval: ["Run a skill's evaluation cases", "<skill>", "Choose an agent with --agent, a recording with --replay or an output folder with --record. Flags after -- go to the agent, such as -- --permission-mode acceptEdits."],
   mcp: ["Serve the library over stdio", "", "Use --resources to expose resources or --text for prompts with the full skill text."],
-  hook: ["Handle a native agent hook event on stdin", "<claude|codex|cursor|opencode>", "A prompt that is exactly /name args ($name in Codex) for an executable skill or task runs it once and returns the result as context. SK_DISPATCH=0 turns that off."],
+  hook: ["Handle a native agent hook event on stdin", "<claude|codex|cursor|opencode|grok>", "A prompt that is exactly /name args ($name in Codex) for an executable skill or task runs it once and returns the result as context. Grok gets it at the turn's first tool call, because it drops a prompt hook's reply. SK_DISPATCH=0 turns that off."],
   link: ["Load a skill through Claude Code's native Skill tool", "<skill>"],
   unlink: ["Remove a session skill from the picker", "<name>"],
   prune: ["Clean expired session copies and temporary skill files", "", "Use --hours N to change their maximum age or --dry-run for a preview."],
@@ -108,6 +108,12 @@ function rows(commands: string[], withArguments: boolean) {
 
 function childrenOf(path: string) {
   return Object.keys(pages).filter(key => key.startsWith(path + " "));
+}
+
+// The help table as data, for docs/reference/commands.md (scripts/command-reference.ts).
+export function helpReference() {
+  return Object.entries(groups).map(([group, commands]) => ({ group, commands: commands.flatMap(key => [key, ...childrenOf(key)])
+    .filter(key => Object.hasOwn(pages, key)).map(key => ({ key, usage: usage(key), description: pages[key][0], details: pages[key][2] ?? "" })) }));
 }
 
 export function subcommandRows(path: string) {

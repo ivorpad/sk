@@ -58,7 +58,7 @@ If a source named `team` already points to a folder, change its `dir` to `repo` 
 }
 ```
 
-`init --repo <url>` or `--dir <folder>` adds a source (`--name`, `--ref`). `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others. Without `"agents"`, sk serves Claude Code, Codex, OpenCode and Cursor. Pi is served only when named, as in `"agents": ["claude", "codex", "pi"]`: sk links skills into `$PI_CODING_AGENT_DIR/skills` or `~/.pi/agent/skills`, and writes Pi's [command extension](docs/codemode.md#run-a-typed-command-before-the-model-replies).
+`init --repo <url>` or `--dir <folder>` adds a source (`--name`, `--ref`). `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others. Without `"agents"`, sk serves Claude Code, Codex, OpenCode and Cursor. Pi is served only when named, as in `"agents": ["claude", "codex", "pi"]`: sk links skills into `$PI_CODING_AGENT_DIR/skills` or `~/.pi/agent/skills`, and writes Pi's [command extension](codemode.md#run-a-typed-command-before-the-model-replies).
 
 ## Sources are layers
 

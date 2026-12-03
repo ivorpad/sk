@@ -31,7 +31,8 @@
     "build": "node scripts/build.ts",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test \"test/*.test.{mjs,ts}\""
+    "test": "npm run build && node --test \"test/*.test.{mjs,ts}\"",
+    "docs": "node scripts/command-reference.ts"
   },
   "optionalDependencies": {
     "@cloudflare/codemode": "0.5.6",
