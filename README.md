@@ -79,7 +79,7 @@ For anything not in your menus, ask sk:
 
 In Codex, `$sk find pdf`. Saying "use the pdf skill" or "is there a skill for X" works too. A pasted skills.sh prompt (`Run npx skills use ...`) also goes through sk. [How sk loads a skill](https://github.com/ivorpad/sk/blob/main/docs/loading.md)
 
-`sk use` and a menu pick load a skill for one request. `sk add pdf` installs it in every agent instead, so its description is back in every session: keep that for the few you use every day. `sk add owner/repo@pdf` also copies the skill into your library, and `sk remove pdf` takes it out of the agents again while the library copy stays.
+`sk use` and a menu pick load a skill for one request. `sk add pdf` installs it in every agent instead, so its description is back in every session: keep that for the few you use every day. `sk add owner/repo@pdf`, a GitHub folder link or a local folder only copies the skill into your library, where it is in every menu and in no session's context; add `--tier core` to install it in every agent too. `sk remove pdf` takes it out of the agents again while the library copy stays.
 
 ## When something doesn't work
 

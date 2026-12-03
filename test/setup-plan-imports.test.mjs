@@ -44,10 +44,14 @@ test("path import creates the library and manifest before setup and survives syn
   assert.ok(added.split("\n").includes("sk add " + input));
   const manifest = JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8"));
   assert.equal(manifest.sources[0].name,"local");
-  assert.equal(manifest.skills.pdf.from,"local");
+  // Into the library and its menus only: nothing in an agent's own folder, which each session loads.
+  assert.equal(manifest.skills?.pdf, undefined);
   assert.equal(readFileSync(join(f.env.SKILLS_HOME,"pdf/references/note.txt"),"utf8"),"first");
   assert.match(f.run(["use","pdf"]),/first/);
   f.run(["sync"]);
+  assert.equal(existsSync(join(f.home,".claude/skills/pdf")),false);
+  assert.ok(f.run(["add",input,"--tier","core"]).split("\n").includes("sk add " + input + " --tier core"));
+  assert.deepEqual(JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8")).skills.pdf,{tier:"core",from:"local"});
   assert.equal(readFileSync(join(f.home,".claude/skills/pdf/references/note.txt"),"utf8"),"first");
   const second = f.run(["add",input]);
   assert.match(second,/Imported pdf/);
@@ -90,7 +94,7 @@ test("imports go into the selected local library even when it is versioned", t =
   const head = f.git(personal, "rev-parse", "HEAD");
   f.skill(input, "versioned library");
   f.run(["init", "--dir", personal, "--name", "personal"]);
-  f.run(["add", input]);
+  f.run(["add", input, "--tier", "core"]);
   f.run(["sync"]);
   assert.equal(JSON.parse(readFileSync(f.env.SK_MANIFEST)).skills.notes.from, "personal");
   assert.match(f.run(["use", "notes"]), /versioned library/);
@@ -105,7 +109,7 @@ test("a versioned SKILLS_HOME receives imports before setup through a symlink", 
   const f = fixture(t), personal = f.repository("personal"), input = join(f.root, "notes");
   symlinkSync(personal, f.env.SKILLS_HOME, "dir");
   f.skill(input);
-  f.run(["add", input]);
+  f.run(["add", input, "--tier", "core"]);
   f.run(["add", input]);
   assert.equal(JSON.parse(readFileSync(f.env.SK_MANIFEST)).skills.notes.from, "local");
   assert.ok(existsSync(join(personal, "notes/.sk-origin.json")));
@@ -135,7 +139,7 @@ test("repository import preserves a team source and checks outdated and local ed
   f.run(["add","pdf","--from","team"]);
   f.skill(join(personal,"skills/notes"),"personal");
   f.git(personal,"add","."); f.git(personal,"commit","-qm","add notes");
-  f.run(["add",personal,"--skill","notes","--ref","main","--from","local"]);
+  f.run(["add",personal,"--skill","notes","--ref","main","--from","local","--tier","core"]);
   const first = JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8"));
   assert.equal(first.sources[0].repo,team);
   assert.equal(first.sources[1].name,"local");

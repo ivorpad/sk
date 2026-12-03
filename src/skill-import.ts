@@ -341,19 +341,24 @@ export async function importSkill(args: string[]) {
         after.sources = into.sources;
         delete after.source;
         after.skills ??= {};
-        for (const item of planned) after.skills[item.name] = { ...after.skills[item.name], tier: options.tier ?? after.skills[item.name]?.tier ?? "core", from: into.source };
+        // An import goes into the library and its menus only. It is linked into the agents' own
+        // folders, where each session loads it, only when asked with --tier or listed already.
+        for (const item of planned) {
+          const tier = options.tier ?? after.skills[item.name]?.tier;
+          if (tier) after.skills[item.name] = { ...after.skills[item.name], tier, from: into.source };
+        }
         const code = now({ before, after });
         if (code !== 0) return code;
         installed = true;
         journal.committed = true;
         saveJournal();
         console.log("Imported " + planned.map(item => item.name).join(", ") + " into " + into.directory);
-        const tiers = new Set(planned.map(item => after.skills?.[item.name].tier));
+        const tiers = new Set(planned.map(item => after.skills?.[item.name]?.tier));
         for (const group of tiers.size === 1 ? [planned] : planned.map(item => [item])) {
           const names = origin.kind === "repo" ? group.map(item => item.skill.name) : [];
-          const tier = after.skills[group[0].name].tier;
+          const tier = after.skills[group[0].name]?.tier;
           const replay = ["sk", "add", ...selectionArgs(target, names), ...importFlags({
-            ...options, tier: options.tier ?? (tier === "core" ? undefined : tier), from: options.from && into.source,
+            ...options, tier: options.tier ?? tier, from: options.from && into.source,
           })];
           console.log(replay.map(shellArg).join(" "));
         }

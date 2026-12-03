@@ -18,7 +18,7 @@ sk claude                       # or: sk codex, sk opencode, sk cursor
 
 `sk setup` lets you pick agent profiles and prints the command that repeats your choices. Use `sk doctor discover --json` to see the executables, profiles and MCP registrations it found.
 
-`sk add ./my-skill` imports a directory and `sk add owner/repo@pdf` imports a skill from a repository. Both work before setup and alongside a team library. `sk outdated` lists imported skills and their status. `sk update pdf` refreshes a clean copy. If you have edited it, sk asks for `--force` before replacing it.
+`sk add ./my-skill` imports a directory and `sk add owner/repo@pdf` imports a skill from a repository, as does a GitHub folder link (`https://github.com/owner/repo/tree/main/pdf`). An import goes into the library and its menus only; `--tier core` (or another tier) also installs it in every agent's folder, which puts its description in every session. Both work before setup and alongside a team library. `sk outdated` lists imported skills and their status. `sk update pdf` refreshes a clean copy. If you have edited it, sk asks for `--force` before replacing it.
 
 ## A private team repo and personal skills
 

@@ -236,7 +236,7 @@ test("built CLI installs identical Git and GitHub imports including origin, mode
     return { home, installed: join(home, "library/pdf"), run };
   }
   const git = disposable("git", true), fallback = disposable("github", false);
-  const args = ["add", "example/skills", "--skill", "pdf", "--ref", commit];
+  const args = ["add", "example/skills", "--skill", "pdf", "--ref", commit, "--tier", "core"];
   assert.match(await git.run(args), /Imported pdf/);
   assert.equal(requests.length, 0, "Git route must use the Git repository");
   const prompt = await fallback.run(["use", "example/skills@pdf", "--out"]);
