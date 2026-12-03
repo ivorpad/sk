@@ -20,7 +20,7 @@ type Origin = { version: 1; skill?: string; subpath?: string; digest?: string }
 type Journal = { items: { name: string; digest: string | undefined; hadOriginal: boolean }[]; committed?: boolean };
 type ImportOptions = {
   targets: string[]; skills: string[]; allPaths: boolean; force: boolean; update: boolean;
-  yes?: boolean; dry?: boolean; as?: string; ref?: string | null; tier?: string; from?: string;
+  yes?: boolean; dry?: boolean; patches?: boolean; as?: string; ref?: string | null; tier?: string; from?: string;
 };
 type ImportManifest = { version?: number; skills?: Record<string, SkillEntry>; source?: unknown; sources?: ManifestSource[] };
 type Picked = { name: string; path: string; dir: string };
@@ -181,6 +181,7 @@ function parse(args: string[]) {
     else if (arg === "--update") options.update = true;
     else if (arg === "--yes" || arg === "-y") options.yes = true;
     else if (arg === "--dry-run") options.dry = true;
+    else if (arg === "--patches") options.patches = true;
     else if (arg.startsWith("--")) throw Error("unknown add option " + arg);
     else options.targets.push(arg);
   }

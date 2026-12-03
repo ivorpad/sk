@@ -5,8 +5,13 @@
 // model of this decision checked those over every order of upstream changes,
 // edits and runs, and test/skill-update.test.ts holds decide to its table.
 // The upstream commit each copy matches (its base) goes to sk's state.json,
-// "bases", by the copy's real path: the library gets no files of sk's.
+// "bases", by the copy's real path, and upstream's files at that commit to
+// <sk data>/bases: the library gets no files of sk's. Like a package's
+// upstream tarball beside its patch series, the snapshot is what a copy's own
+// changes are measured against, so an update needs no fetch of the old commit
+// and survives an upstream that rewrote its history.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -14,6 +19,7 @@ import * as prompts from "@clack/prompts";
 import { catalog } from "./sources.ts";
 import { openSkillRepository, type SkillRepository } from "./skill-fetch.ts";
 import { importedDigest } from "./skill-import.ts";
+import { dataDir } from "./paths.ts";
 import { readStateEntry, writeStateEntry } from "./state.ts";
 import { sync } from "./sync.ts";
 
@@ -23,12 +29,12 @@ const OWN = new Set([ORIGIN, ".DS_Store", ".git"]);
 
 type Files = Map<string, Buffer>;
 export type Decision = "extra" | "new" | "same" | "keep" | "take" | "merge" | "ask";
-type Origin = { kind?: string; repo?: string; commit?: string; subpath?: string };
+type Origin = { kind?: string; repo?: string; commit?: string; subpath?: string; snapshot?: string };
 type Spelling = (text: string, skillFile: boolean) => string;
 // back takes the group off; forward puts it back the way the copy has it, when that can be learned.
 type Namespace = { group: string; back: Spelling; forward?: Spelling };
 // upstream, plain, base and merged are without the namespace; local is the copy as it is.
-type Row = { name: string; decision: Decision; upstream?: Files; path?: string; dir?: string; local?: Files; plain?: Files; base?: Files; ns?: Namespace; merged?: Files; conflict?: boolean };
+type Row = { name: string; decision: Decision; upstream?: Files; raw?: Files; path?: string; dir?: string; local?: Files; plain?: Files; base?: Files; ns?: Namespace; merged?: Files; conflict?: boolean };
 
 // The model's Decide. Each argument is a digest of the files upstream has, in the copy's spelling.
 export function decide(upstream: string | undefined, local: string | undefined, base: string | undefined): Decision {
@@ -117,20 +123,24 @@ function mergeFile(ours: Buffer | undefined, base: Buffer | undefined, theirs: B
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-function diff(a: Files | undefined, b: Files, label: string) {
+function diff(a: Files | undefined, b: Files, label: string, all = false) {
   const dir = mkdtempSync(join(tmpdir(), "sk-diff-"));
   try {
     mkdirSync(join(dir, "library"));
     mkdirSync(join(dir, "upstream"));
     for (const [side, files] of [["library", a ?? new Map()], ["upstream", b]] as const)
-      for (const [path, data] of files) if (b.has(path)) { mkdirSync(dirname(join(dir, side, path)), { recursive: true }); writeFileSync(join(dir, side, path), data); }
+      for (const [path, data] of files) if (all || b.has(path)) { mkdirSync(dirname(join(dir, side, path)), { recursive: true }); writeFileSync(join(dir, side, path), data); }
     const r = spawnSync("git", ["diff", "--no-index", "--stat", "-p", process.stdout.isTTY ? "--color" : "--no-color", "library", "upstream"], { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     return `--- ${label}\n` + r.stdout;
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-function record(dir: string, repo: SkillRepository, path: string) {
-  writeStateEntry("bases", realpathSync(dir), { kind: "repo", repo: repo.repo, ref: repo.ref, commit: repo.commit, subpath: path });
+const snapshotDir = (id: string) => join(dataDir(), "bases", id);
+function record(dir: string, repo: SkillRepository, path: string, files: Files) {
+  const id = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 32), at = snapshotDir(id);
+  rmSync(at, { recursive: true, force: true });
+  for (const [p, d] of files) { mkdirSync(dirname(join(at, p)), { recursive: true }); writeFileSync(join(at, p), d); }
+  writeStateEntry("bases", realpathSync(dir), { kind: "repo", repo: repo.repo, ref: repo.ref, commit: repo.commit, subpath: path, snapshot: id });
 }
 // The base sk recorded, else the origin an import (sk add) wrote beside the skill.
 function baseOf(dir: string): Origin {
@@ -139,7 +149,7 @@ function baseOf(dir: string): Origin {
   return existsSync(join(dir, ORIGIN)) ? JSON.parse(readFileSync(join(dir, ORIGIN), "utf8")) : {};
 }
 // A skill's new files, plus every file only the copy has, staged beside it and swapped in.
-function write(dir: string, files: Files, keep: Files, repo: SkillRepository, path: string) {
+function write(dir: string, files: Files, keep: Files, repo: SkillRepository, path: string, raw: Files) {
   const stage = `${dir}.sk-update-${process.pid}`, old = `${dir}.sk-old-${process.pid}`;
   rmSync(stage, { recursive: true, force: true });
   for (const [p, d] of new Map([...keep, ...files])) { mkdirSync(dirname(join(stage, p)), { recursive: true }); writeFileSync(join(stage, p), d); }
@@ -151,7 +161,7 @@ function write(dir: string, files: Files, keep: Files, repo: SkillRepository, pa
   if (existsSync(dir)) renameSync(dir, old);
   renameSync(stage, dir);
   rmSync(old, { recursive: true, force: true });
-  record(dir, repo, path);
+  record(dir, repo, path, raw);
 }
 
 // Files without the namespace, spelled the way the copy spells them: by its
@@ -168,7 +178,7 @@ function respell(r: Row, files: Files): Files {
 
 const LABEL: Record<Decision, string> = { extra: "only in the library, left as it is", new: "new upstream", same: "the same", keep: "only your edits, kept", take: "changed upstream", merge: "changed upstream and by you", ask: "differs, with no record of which copy it came from" };
 
-export async function updateFromLink(link: string, { yes = false, dry = false }: { yes?: boolean; dry?: boolean }) {
+export async function updateFromLink(link: string, { yes = false, dry = false, patches = false }: { yes?: boolean; dry?: boolean; patches?: boolean }) {
   const repo = await openSkillRepository(link);
   const bases = new Map<string, SkillRepository>();
   try {
@@ -179,7 +189,7 @@ export async function updateFromLink(link: string, { yes = false, dry = false }:
     const rows: Row[] = [];
     for (const [i, s] of picked.entries()) {
       const name = names[i], dir = place.local.get(name), upstream = read(s.dir);
-      if (!dir) { rows.push({ name, decision: "new", upstream, path: s.path }); continue; }
+      if (!dir) { rows.push({ name, decision: "new", upstream, raw: upstream, path: s.path }); continue; }
       const local = read(dir);
       const ns = learnNamespace(name, local, names);
       // Everything compared without the namespace, so only real changes differ.
@@ -187,14 +197,18 @@ export async function updateFromLink(link: string, { yes = false, dry = false }:
       const plain = spell(local);
       const origin = baseOf(dir);
       let base: Files | undefined;
-      if (origin.kind === "repo" && origin.commit && origin.repo === repo.repo && origin.subpath === s.path) {
+      const kept = origin.snapshot && existsSync(snapshotDir(origin.snapshot)) ? read(snapshotDir(origin.snapshot)) : undefined;
+      if (kept && origin.repo === repo.repo && origin.subpath === s.path) base = spell(kept);
+      else if (origin.kind === "repo" && origin.commit && origin.repo === repo.repo && origin.subpath === s.path) {
         if (!bases.has(origin.commit)) bases.set(origin.commit, await openSkillRepository(repo.repo, { ref: origin.commit }));
         const [old] = await bases.get(origin.commit)!.checkout([s.path]).catch(() => [undefined]);
         if (old) base = spell(read(old.dir));
       }
       const theirs = spell(upstream);
       const decision = decide(digest(theirs, theirs), digest(plain, theirs), base && digest(base, theirs));
-      const row: Row = { name, decision, upstream: theirs, path: s.path, dir, local, plain, base, ns };
+      const row: Row = { name, decision, upstream: theirs, raw: upstream, path: s.path, dir, local, plain, base, ns };
+      // Your patch: this copy against upstream's files at its base, the namespace included.
+      if (patches && kept) console.log(diff(kept, local, `${name}: your changes to upstream ${origin.commit?.slice(0, 12)}`, true));
       if (decision === "merge" && base) {
         row.merged = new Map();
         row.conflict = false;
@@ -260,16 +274,16 @@ export async function updateFromLink(link: string, { yes = false, dry = false }:
     for (const [r, how] of chosen) {
       if (r.decision === "new") {
         const files = sibling ? map(r.upstream!, (t, skillFile) => { const out = sibling.forward ? sibling.forward(t, false) : t; return skillFile ? out.replace(NAME, `name: "${sibling.group}:${r.name}"`) : out; }) : r.upstream!;
-        write(join(place.folder, r.name), files, new Map(), repo, r.path!);
+        write(join(place.folder, r.name), files, new Map(), repo, r.path!, r.raw!);
       } else {
         // Files only the copy has stay, and so do files the copy has that upstream never did.
         const own = new Map([...read(r.dir!)].filter(([p]) => !r.upstream!.has(p) && !r.base?.has(p)));
-        write(r.dir!, respell(r, how === "take" && r.decision === "merge" ? r.merged! : r.upstream!), own, repo, r.path!);
+        write(r.dir!, respell(r, how === "take" && r.decision === "merge" ? r.merged! : r.upstream!), own, repo, r.path!, r.raw!);
       }
       console.log(`updated ${r.name}`);
     }
     // A copy that is already the same gets its base, so the next update can tell your edits from upstream's.
-    for (const r of rows.filter(r => r.decision === "same" && r.dir)) record(r.dir!, repo, r.path!);
+    for (const r of rows.filter(r => r.decision === "same" && r.dir)) record(r.dir!, repo, r.path!, r.raw!);
     return chosen.size ? sync([]) : 0;
   } finally {
     repo.cleanup();

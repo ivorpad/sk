@@ -35,7 +35,7 @@ function world(t: test.TestContext) {
   put(join(home, ".sk/config.json"), JSON.stringify({ version: 1, skills: {}, agents: [] }));
   const sk = (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, SK_STATE: join(root, "state") } });
   const read = (path: string) => readFileSync(join(lib, path), "utf8");
-  return { up, lib, put, commit, sk, read, state: () => JSON.parse(readFileSync(join(root, "state", "state.json"), "utf8")).bases ?? {} };
+  return { up, lib, home, git, put, commit, sk, read, state: () => JSON.parse(readFileSync(join(root, "state", "state.json"), "utf8")).bases ?? {} };
 }
 
 test("decide is the model's Decide for every combination of upstream, copy and base", () => {
@@ -115,4 +115,24 @@ test("skills asked about together still show their own diffs, since one answer a
   assert.match(run.stdout, /differs, with no record of which copy it came from \(2\): alpha, beta/);
   assert.match(run.stdout, /--- alpha\n[\s\S]*-my line\n\+line two/);
   assert.match(run.stdout, /--- beta\n[\s\S]*-3\n\+three/);
+});
+
+test("each copy's base is kept as a snapshot in sk's folder, so an upstream that rewrote its history still merges, and --patches shows the copy's own changes", t => {
+  const w = world(t);
+  assert.equal(w.sk("update", w.up, "--yes").status, 0);
+  // Snapshots live in sk's data folder, never in the library.
+  assert.ok(existsSync(join(w.home, ".sk", "bases")));
+  assert.equal(existsSync(join(w.lib, "grp/alpha/.sk-origin.json")), false);
+  // Upstream rewrites history: the recorded commit is gone from the repository.
+  w.put(join(w.up, "skills/alpha/SKILL.md"), "---\nname: alpha\ndescription: alpha skill\n---\nRun `beta` first.\nline two, rewritten\n");
+  w.git("add", "-A");
+  w.git("-c", "user.name=F", "-c", "user.email=f@example.invalid", "commit", "-q", "--amend", "-m", "rewritten");
+  w.git("reflog", "expire", "--expire=now", "--all");
+  w.git("gc", "-q", "--prune=now");
+  const run = w.sk("update", w.up, "--yes");
+  assert.match(run.stdout, /changed upstream \(1\): alpha/);
+  assert.equal(w.read("grp/alpha/SKILL.md"), '---\nname: "grp:alpha"\ndescription: alpha skill\n---\nRun `grp:beta` first.\nline two, rewritten\n');
+  // The copy's patch: its namespace rewrite against upstream's base.
+  const patches = w.sk("update", w.up, "--dry-run", "--patches");
+  assert.match(patches.stdout, /--- alpha: your changes to upstream [0-9a-f]{12}\n[\s\S]*-name: alpha\n\+name: "grp:alpha"[\s\S]*-Run `beta` first\.\n\+Run `grp:beta` first\./);
 });
