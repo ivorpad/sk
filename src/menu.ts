@@ -28,8 +28,11 @@
 //   <group>:<name>, each with disable-model-invocation: true, which keeps it in
 //   the / menu and out of the model's skill list (checked in 1.0.119).
 //   Copilot reads ~/.agents/skills too, and no other agent reads this.
+// - Pi: <pi home>/prompts/<group>:<name>.md, a prompt template pointing at
+//   the skill's SKILL.md, as for OpenCode: Pi fills $1 and $ARGUMENTS in a
+//   template's text. Pi is in a menu only when "agents" names it.
 //
-// The Claude and OpenCode commands are in menu-commands.ts. An entry here is
+// The Claude and OpenCode commands and the Pi templates are in menu-commands.ts. An entry here is
 // the skill's text under a frontmatter sync writes (menu-files.ts), so a
 // changed skill reaches the menu on the next sync, which Claude Code's and
 // Codex's SessionStart hooks run. .sk-menu.json in each folder lists the
@@ -43,7 +46,7 @@ import { cliPath, nodePath, version } from "./distribution.ts";
 import { grokCursorSkills, isGrokMenuHome, sharedMenuTargets } from "./grok.ts";
 import { library } from "./library.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
-import { claudeCommands, openCodeCommands, pruneOpenCodeTask } from "./menu-commands.ts";
+import { claudeCommands, openCodeCommands, piPrompts, pruneOpenCodeTask, prunePiTask } from "./menu-commands.ts";
 import { entry, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
@@ -185,7 +188,7 @@ const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   entry: (s) => ({ "SKILL.md": entry({ ...s, description: shorter(s.description) }, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
 });
 
-export const menuAgents = () => ["codex", "cursor", "claude", "opencode", "copilot", "grok"];
+export const menuAgents = () => ["codex", "cursor", "claude", "opencode", "copilot", "grok", "pi"];
 
 // What "menu" asks for, checked before anything is written.
 export function wanted(manifest: MenuManifest) {
@@ -472,6 +475,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
       return [...server.said, ...(server.ready || (!on && !unattended) ? claudeCommands(homes.claude, options, on) : []), ...extra];
     }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
+    if (agent === "pi") return piPrompts(homes.pi, skills, on, options);
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     const files = agent === "copilot" ? copilotMenu(homes) : cursorMenu(homes);
     return on ? build(agent, files, skills, options) : clear(agent, files, options);
@@ -482,6 +486,7 @@ export function pruneTaskMenus(skill: MenuSkill, selection?: AgentSelection) {
   for (const profile of sharedMenuTargets(selection)) {
     const homes = agentHomes(profile);
     if (profile.agent === "opencode") pruneOpenCodeTask(homes.opencode, skill);
+    if (profile.agent === "pi") prunePiTask(homes.pi, skill);
     const target = profile.agent === "codex" ? codexMenu(homes, codexPlugin(skill, codexPluginsOf(join(homes.codex, "config.toml")))) :
       profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : undefined;
     if (target) pruneFileMenu(target, skill, readMark(target.root));
