@@ -97,7 +97,7 @@ It saves the whole skill to a temp file and prints the path. Read all of it befo
 
 ## Save or run a task
 
-Save project tasks in `.sk.json`. Save personal tasks with `--personal` in `~/.sk/config.json` (`$SK_MANIFEST` when set). Personal tasks run from any directory. A personal task can use a `group:name`, such as `betterdisplay:help`. Each part starts with a letter or digit and accepts up to 64 letters, digits, underscores, or hyphens. Grouped names require a personal task.
+A name such as `betterdisplay:help` saves the task in `~/.sk/config.json` (`$SK_MANIFEST` when set). You can run it from any directory. A plain name saves to the project’s `.sk.json` by default. Use `--personal` to save a plain name in your personal config.
 
 ```sh
 sk codemode add ticket-lookup --tool tickets.lookup
@@ -128,7 +128,7 @@ export default function filterHelp(query: string, help: string) {
 Save the CLI and script together. Keep the script file in place. `codemode add` resolves the path from your current directory and saves a reference in the manifest.
 
 ```sh
-sk codemode add betterdisplay:help --personal \
+sk add betterdisplay:help \
 	--cli betterdisplaycli help --script ./filter-help.ts \
 	--bindings '{"2":["input","step1"]}'
 sk run betterdisplay:help brightness --confirm betterdisplay:help.step1
@@ -195,7 +195,7 @@ sk codemode types fixture
 sk tool fixture.echo --args '{"text":"hello"}' --confirm fixture.echo
 ```
 
-Use the tool name and argument schema printed by `types`. A task can save the call with `sk codemode add fixture-echo --personal --tool fixture.echo`. A server that uses OAuth signs in through `sk codemode login fixture`. `sk codemode logout fixture` removes the saved OAuth credential. A static bearer token uses `tokenCommand`.
+Use the tool name and argument schema printed by `types`. A task can save the call with `sk add fixture:echo --tool fixture.echo`. A server that uses OAuth signs in through `sk codemode login fixture`. `sk codemode logout fixture` removes the saved OAuth credential. A static bearer token uses `tokenCommand`.
 
 ### Approve, export, or remove a task
 

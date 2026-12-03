@@ -9,7 +9,7 @@ const pages: Record<string, Page> = {
   "setup repo": ["Use a Git repository as the library", "<url>", "Git is required for a repository library. Use --ref REF to select a branch or tag."],
   find: ["Search for a skill", "<words...>", "Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Ranking options are --keyword, --jev and --context TEXT."],
   use: ["Load a skill for this request", "<skill>", "Pass a name, category/name, folder or owner/repo@skill. Use --out to save the complete prompt and get its path. Read supporting files from the directory in the prompt."],
-  add: ["Install a skill in your configured agents", "<skill>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nTo save a task, use sk add <task> --tool [source:]server.tool. See sk codemode add --help for other step types."],
+  add: ["Install a skill in your configured agents", "<skill>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nTo save a task, use sk add <task> with --tool, --cli, or --script. A group:name task is personal. See sk codemode add --help for bindings and examples."],
   run: ["Run a saved task or executable library skill", "<task> [args...]", "Project tasks run in their project. Personal tasks from ~/.sk/config.json run anywhere, including group:name tasks. Positional words become input text. Use -- before literal arguments or --args JSON for structured input. Repeat --confirm TOKEN for approvals. CLI tokens are task.step1, task.step2, and so on. MCP tokens are server.tool or source:server.tool. Use the exact token printed by the error."],
   check: ["Verify an executable skill's MCP tools and command requirements", "<skill>", "Prints ready only when every requirement holds. Otherwise it names the requirement with SK_REQUIREMENT_MISSING or SK_REQUIREMENT_UNVERIFIED, or SK_SCHEMA_DRIFT server.tool when a used tool's input schema changed."],
   doctor: ["Check agent integration", "[command]", "With no subcommand, check native picker and hook status. Add --json for machine-readable results."],
@@ -23,12 +23,12 @@ const pages: Record<string, Page> = {
   sk codemode add person --tool codex:people.lookup
   sk codemode add <task> --from <source> --tool <name>
   sk codemode add <task> --from <package@version> --tool <name>
-Add --personal to write ~/.sk/config.json (or SK_MANIFEST). Personal tasks run anywhere and may use group:name. Otherwise, tasks go in the project's .sk.json. Add --skill to write an executable skill to your library.
+A group:name task goes in ~/.sk/config.json (or SK_MANIFEST) and runs anywhere. Plain names go in the project's .sk.json by default. Use --personal for a personal task with a plain name, or --skill to write an executable skill to your library.
 
 Repeat --tool SERVER.TOOL, --script FILE.ts#export, or --cli PROGRAM ARG... in execution order. CLI steps run argv directly. A script exports a default function or the named export after #. Scripts run without network, filesystem, environment, or host command access.
 
 Use --bindings JSON to map one-based step numbers to inputs. Paths are input, step1, step2, and optional .field selectors. An array supplies separate script arguments. For example:
-  sk codemode add betterdisplay:help --personal --cli betterdisplaycli help --script ./filter.ts --bindings '{"2":["input","step1"]}'
+  sk add betterdisplay:help --cli betterdisplaycli help --script ./filter.ts --bindings '{"2":["input","step1"]}'
 This calls filter.ts's default export as (query, help). A CLI binding supplies stdin. Without a binding, a step receives the previous result. CLI stdout is parsed as JSON when valid, otherwise a string.
 
 --cli arguments are fixed argv. For dynamic arguments, use named calls in the manifest, for example:

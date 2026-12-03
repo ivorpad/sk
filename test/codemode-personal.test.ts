@@ -26,7 +26,7 @@ test("personal authoring saves grouped CLI and script tasks in the user manifest
     assert.equal(result.status, status, result.stdout + result.stderr);
     return result.stdout + result.stderr;
   };
-  assert.match(run(["codemode", "add", "betterdisplay:help", "--personal", "--cli", "printf", "brightness help\\nvolume help\\n",
+  assert.doesNotMatch(run(["add", "betterdisplay:help", "--cli", "printf", "brightness help\\nvolume help\\n",
     "--script", "filter.ts", "--bindings", '{"2":["input","step1"]}', "--yes"]), /--personal/);
   const saved = () => JSON.parse(readFileSync(manifest, "utf8"));
   assert.deepEqual(saved().custom, initial.custom);
@@ -36,7 +36,7 @@ test("personal authoring saves grouped CLI and script tasks in the user manifest
   const output = run(["run", "betterdisplay:help", "brightness", "--confirm", "betterdisplay:help.step1"], elsewhere);
   assert.match(output, /brightness help/);
   assert.doesNotMatch(output, /volume help/);
-  assert.match(run(["codemode", "add", "betterdisplay:help", "--personal"], project, 2), /sk codemode add betterdisplay:help --personal in a terminal/);
+  assert.match(run(["codemode", "add", "betterdisplay:help", "--personal"], project, 2), /sk codemode add betterdisplay:help in a terminal/);
   assert.match(run(["codemode", "add", "--personal"], project, 2), /Usage/);
   const before = readFileSync(manifest, "utf8");
   run(["codemode", "add", "betterdisplay:help", "--personal", "--cli", "printf", "brightness help\\nvolume help\\n",
@@ -44,6 +44,7 @@ test("personal authoring saves grouped CLI and script tasks in the user manifest
   assert.equal(readFileSync(manifest, "utf8"), before);
   run(["codemode", "add", "another", "--cli", "echo", "hello", "--personal"]);
   assert.deepEqual(saved().workflows.another.steps, [{ cli: ["echo", "hello"] }]);
-  assert.match(run(["codemode", "add", "group:invalid", "--cli", "echo"], project, 2), /Usage/);
+  assert.match(run(["codemode", "add", "group::invalid", "--cli", "echo"], project, 2), /Usage/);
+  assert.match(run(["codemode", "add", "group:portable", "--skill", "--cli", "echo"], project, 2), /plain task name/);
   assert.match(run(["codemode", "add", "portable", "--skill", "--personal", "--cli", "echo"], project, 2), /cannot be combined/);
 });

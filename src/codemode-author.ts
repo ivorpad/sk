@@ -194,11 +194,13 @@ export async function author(
     if (portable && personal) throw Error("--personal cannot be combined with --skill");
     args = args.filter(arg => arg !== "--skill" && arg !== "--personal");
     const name = args[1] ?? (ui.tty ? await ui.ask("Name this command") : undefined);
-    if (!(validMcpName(name) || personal && groupedTask(name)))
+    const grouped = groupedTask(name);
+    if (grouped && portable) throw Error("--skill requires a plain task name. A group:name task is personal.");
+    if (!(validMcpName(name) || grouped))
       throw Error("Usage: sk codemode add <task> [--from <source:server> | <package@version>] [--tool <name>]...");
-    const entry = [name, ...(personal ? ["--personal"] : [])], edit = "sk codemode add " + entry.join(" ");
+    const entry = [name, ...(personal && !grouped ? ["--personal"] : [])], edit = "sk codemode add " + entry.join(" ");
     const options = flags(args.slice(2)),
-      file = personal ? manifestPath() : destination(),
+      file = grouped || personal ? manifestPath() : destination(),
       previous = read(file);
     const manifest = JSON.parse(previous ?? "{}");
     const existing = portable ? undefined : compositions().get(name);
@@ -232,7 +234,7 @@ export async function author(
         commitManifest(file, previous, manifest);
       }, existing, dirname(file));
       if (saved === true) {
-        ui.saved(`Saved ${name} in ${portable ? library : file}`, entry, true);
+        ui.saved(`Saved ${name} in ${portable ? library : file}`, [name], true);
         return 0;
       }
       editExisting = saved === "edit-bindings";
@@ -477,7 +479,7 @@ export async function author(
     }
     manifest.workflows = { ...manifest.workflows, [name]: definition };
     commitManifest(file, previous, manifest);
-    ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, editExisting ? entry : replay, editExisting);
+    ui.saved(`Saved ${name} in ${file}. Run with sk run ${name}`, editExisting ? [name] : replay, editExisting);
     return 0;
   } catch (err) {
     if (err instanceof PickerCancelled) return 0;
