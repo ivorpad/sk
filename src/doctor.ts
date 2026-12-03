@@ -9,7 +9,7 @@ import { stateDir, agentHomes, type AgentTarget } from "./paths.ts";
 import { readState } from "./state.ts";
 import { nativeName, real } from "./menu-files.ts";
 import { matches } from "./skill-names.ts";
-import { catalog } from "./sources.ts";
+import { catalog, type CatalogSkill } from "./sources.ts";
 import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.ts";
 import { discoveryReport } from "./mcp-inventory.ts";
@@ -17,8 +17,6 @@ import { recording } from "./telemetry-config.ts";
 import { hasHooks, hookInstalled } from "./hook-install.ts";
 import type { AgentName } from "./paths.ts";
 
-// The library skill doctor checks, and the usage rows it reads.
-type DoctorSkill = { file: string; name: string; id: string; path: string; target: string; category?: string; bundle?: string };
 type UsageRow = { event?: string; skill?: string; via?: string };
 type Send = (message: object) => boolean;
 type Conversation = (send: Send, msg?: { id?: unknown }) => boolean;
@@ -137,7 +135,7 @@ function deadCommands(targets: { agent: string; id: string; dir: string }[] | un
   }
   return [...gone];
 }
-async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows: UsageRow[]): Promise<{ ok: boolean; detail: string; pending?: boolean }> {
+async function menu(agent: string, bin: string, s: CatalogSkill | undefined, rows: UsageRow[]): Promise<{ ok: boolean; detail: string; pending?: boolean }> {
   if (!s) return { ok: false, detail: "library is empty" };
   if (agent === "claude") {
     const log = await native(bin, [
@@ -197,11 +195,15 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
         })
         .find((m) => m.id === 2)?.result?.data ?? [];
     const name = codexLabel(agentHomes().codex, s);
-    const nativeFile = real(join(agentHomes().codex, "skills", nativeName("codex", s.id), "SKILL.md"));
-    return {
-      ok: lists.some((l: { skills?: { name: string; path?: string }[] }) => l.skills?.some((k) => (k.name === s.id && k.path && real(k.path) === nativeFile) || [name, name.slice(name.indexOf(":") + 1)].includes(k.name) && k.path?.includes("/plugins/cache/sk/" + name.split(":")[0] + "/"))),
-      detail: "Codex skills/list $" + name,
-    };
+    const entries: { name: string; path?: string }[] = lists.flatMap((list: { skills?: { name: string; path?: string }[] }) => list.skills ?? []);
+    const plugin = name.split(":")[0];
+    const inPlugin = entries.some(k => [name, name.slice(plugin.length + 1)].includes(k.name) && k.path?.includes("/plugins/cache/sk/" + plugin + "/"));
+    if (inPlugin) return { ok: true, detail: "Codex skills/list $" + name };
+    const installed = nativeName("codex", s);
+    const file = real(join(agentHomes().codex, "skills", installed, "SKILL.md"));
+    const expected = s.personal ? s.title || installed : installed;
+    const found = entries.some(k => k.name === expected && k.path && real(k.path) === file);
+    return { ok: found, detail: "Codex skills/list $" + (found ? expected : name) };
   }
   if (agent === "opencode") {
     const name = process.platform === "win32" ? folder(menuLabel(s)) : menuLabel(s);
@@ -227,7 +229,7 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
   if (agent === "grok") {
     const name = folder(menuLabel(s));
     const entry = join(agentHomes().cursor, "skills", "sk-library", name, "SKILL.md");
-    const sources = [entry, s.file, join(agentHomes().grok, "skills", s.id, "SKILL.md")].filter(existsSync).map(realOf);
+    const sources = [entry, s.file, join(agentHomes().grok, "skills", nativeName("grok", s), "SKILL.md")].filter(existsSync).map(realOf);
     let found: string | undefined;
     try {
       const report = JSON.parse(await native(bin, ["inspect", "--json"], undefined, { ...process.env, GROK_DISABLE_AUTOUPDATER: "1" }));

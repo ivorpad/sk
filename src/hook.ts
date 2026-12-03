@@ -24,7 +24,7 @@ import { agentHomes, dataDir, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.ts";
 import type { HookEvent, SkillRecord } from "./telemetry.ts";
 import { inputs } from "./classify.ts";
-import { catalog } from "./sources.ts";
+import { catalog, type CatalogSkill } from "./sources.ts";
 import { stamp } from "./stamp.ts";
 import { dispatch } from "./dispatch.ts";
 import { clearForGrok, handOverToGrok, keepForGrok } from "./grok-dispatch.ts";
@@ -37,20 +37,24 @@ function real(path: string) {
   }
 }
 
+function adaptedSkill(at: string, skills: CatalogSkill[]) {
+  const agent = basename(dirname(at));
+  const parent = dirname(dirname(at));
+  const scoped = dirname(parent);
+  const mark = join(at, ".sk-adapted.json");
+  if (!existsSync(mark)) return;
+  const managed = parent === real(join(dataDir(), "adapted")) ||
+    basename(parent) === "adapted" && dirname(scoped) === real(join(stateFolder(), "scopes"));
+  if (!managed) return;
+  const saved = JSON.parse(readFileSync(mark, "utf8"));
+  if (saved.agent === agent) return skills.find(s => s.id === saved.skill && basename(at) === nativeName(agent, s));
+}
+
 // A skill folder as a record's identity: where it sits and which version it is.
 function identify(dir: string) {
   const at = real(dir);
   const skills = catalog(undefined, { includeSelf: true });
-  let known = skills.find(s => real(s.dir) === at);
-  if (!known && at && existsSync(join(at, ".sk-adapted.json"))) {
-    const mark = JSON.parse(readFileSync(join(at, ".sk-adapted.json"), "utf8"));
-    const parent = dirname(dirname(at));
-    const scoped = dirname(parent);
-    const managed = parent === real(join(dataDir(), "adapted")) ||
-      basename(parent) === "adapted" && dirname(scoped) === real(join(stateFolder(), "scopes"));
-    if (managed && mark.agent === basename(dirname(at)) && typeof mark.skill === "string" && basename(at) === nativeName(mark.agent, mark.skill))
-      known = skills.find(s => s.id === mark.skill);
-  }
+  const known = skills.find(s => real(s.dir) === at) ?? (at && adaptedSkill(at, skills));
   if (known) return { dir: at, skill: known.id, path: known.path, source: known.source, ...stamp(known.dir) };
   return { dir: at, skill: basename(at as string), path: null, source: "user", ...stamp(at as string) };
 }
@@ -239,6 +243,10 @@ function fromCodexMenu(codexHome: string, name: string) {
 // skill's own id or title. A skill tool's name is never a Cursor folder name.
 function picked(name: unknown, via: string): SkillRecord[] {
   if (!isName(name)) return [];
+  if (via === "skill-tool" || via === "activation") {
+    const installed = join(agentHomes().opencode, "skills", name);
+    if (existsSync(join(installed, "SKILL.md"))) return [{ ...identify(installed), trigger: "user", via }];
+  }
   const all = catalog();
   const s =
     all.find((s) => menuLabel(s) === name) ??
@@ -279,13 +287,24 @@ function fromFiles(agent: string, paths: string[], trigger: string) {
   const files = paths.filter((p) => basename(p) === "SKILL.md" && existsSync(p)).map(real).filter(Boolean);
   if (!files.length) return [];
   const homes = agentHomes();
+  const all = catalog();
   const nativeHome = homes[agent as keyof typeof homes];
-  return catalog().flatMap((s) => {
-    const entries = [s.file];
-    if (nativeHome) entries.push(join(nativeHome, "skills", nativeName(agent, s.id), "SKILL.md"));
+  const native = new Set<CatalogSkill>();
+  for (const file of files) {
+    if (!file) continue;
+    const known = all.find(s => real(s.file) === file) ?? adaptedSkill(dirname(file), all);
+    if (known) native.add(known);
+    else if (nativeHome) {
+      // An existing copy in a native folder can also supply the install.
+      const copies = all.filter(s => real(join(nativeHome, "skills", nativeName(agent, s), "SKILL.md")) === file);
+      if (copies.length === 1) native.add(copies[0]);
+    }
+  }
+  return all.flatMap((s) => {
+    const entries: string[] = [];
     if (agent === "codex") entries.push(codexEntry(homes.codex, s));
     if (agent === "cursor" || agent === "grok") entries.push(join(homes.cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
-    return entries.some((p) => files.includes(real(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];
+    return native.has(s) || entries.some((p) => files.includes(real(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];
   });
 }
 

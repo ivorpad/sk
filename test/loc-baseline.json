@@ -2,6 +2,5 @@
   "src/cli.ts": 554,
   "src/setup.ts": 577,
   "src/sync.ts": 720,
-  "test/menu.test.ts": 713,
-  "test/sync.test.mjs": 501
+  "test/menu.test.ts": 713
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -51,7 +51,7 @@ function fixture(t: TestContext) {
       }
     }
   };
-  return { home, employer, library, sources, homes, agents, manifest, read, skill, ok, run, links };
+  return { root, env, home, employer, library, sources, homes, agents, manifest, read, skill, ok, run, links };
 }
 
 test("all four prompts and commands retain their descriptions, including after installation", t => {
@@ -75,7 +75,7 @@ for (const [input, id, owner, path] of [
 ] as const) test("sk add " + input + " installs " + id, t => {
   const f = fixture(t);
   f.ok("add", input);
-  f.links(id, join(f[owner], path));
+  f.links(owner === "library" ? "reframe" : id, join(f[owner], path));
   if (owner === "employer") assert.deepEqual(Object.keys(f.read().skills), [id]);
 });
 
@@ -83,14 +83,14 @@ test("sync migrates an old source selection once and installs both reframes in b
   const f = fixture(t);
   f.manifest({ pstack: { from: "library" }, reframe: { from: "juniper", path: "qa/reframe" } });
   assert.match(f.ok("sync"), /reframe .*juniper:qa:reframe/);
-  f.links(mine, join(f.library, "pstack/skills/reframe"));
+  f.links("reframe", join(f.library, "pstack/skills/reframe"));
   f.links(theirs, join(f.employer, "qa/reframe"));
   assert.ok(Object.hasOwn(f.read().skills, theirs));
   assert.doesNotMatch(f.ok("sync"), /reframe .*juniper:qa:reframe/);
   assert.match(f.ok("use", "reframe"), /Personal copy/);
   assert.match(f.ok("use", theirs), /Independent QA skill/);
   f.ok("remove", theirs);
-  f.links(mine, join(f.library, "pstack/skills/reframe"));
+  f.links("reframe", join(f.library, "pstack/skills/reframe"));
 });
 
 test("only the personal library owns a declared frontmatter group", t => {
@@ -123,7 +123,7 @@ test("Cursor flattening conflicts fail before installing skills or menus", t => 
   const result = f.run(["sync"]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /juniper-qa-testing/);
-  assert.ok(!existsSync(join(f.homes[0], "skills", mine)));
+  assert.ok(!existsSync(join(f.homes[0], "skills", "reframe")));
   assert.ok(!existsSync(join(f.agents.opencode.default, "commands")));
 });
 
@@ -165,16 +165,97 @@ test("an incoming task cannot take a source alias before the first sync", t => {
   const result = f.run(["sync"]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /alias juniper/);
-  assert.ok(!existsSync(join(f.homes[0], "skills", mine)));
+  assert.ok(!existsSync(join(f.homes[0], "skills", "reframe")));
 });
 
 test("an implicit personal library wins over a configured source's bundle", t => {
   const f = fixture(t);
   f.manifest({}, f.sources.slice(0, 1));
   f.ok("add", "pstack");
-  f.links(mine, join(f.library, "pstack/skills/reframe"));
+  f.links("reframe", join(f.library, "pstack/skills/reframe"));
   f.ok("add", "juniper:pstack");
   f.links(copy, join(f.employer, "pstack/skills/reframe"));
-  f.links(mine, join(f.library, "pstack/skills/reframe"));
+  f.links("reframe", join(f.library, "pstack/skills/reframe"));
   assert.deepEqual(Object.keys(f.read().bundles).sort(), ["juniper:pstack", "pstack"]);
+});
+
+test("an upgrade sync preserves the stock journal and bundle member links", t => {
+  const f = fixture(t);
+  f.skill(f.library, "notes/journal", "journal", "Personal journal");
+  f.manifest({ pstack: {}, journal: {} }, f.sources.filter(s => s.name === "library"));
+  const folders = [...f.homes, f.agents.codex.default, f.agents.cursor.default, f.agents.opencode.default].map(h => join(h, "skills"));
+  const config = join(f.home, ".sk/config.json");
+  writeFileSync(config, JSON.stringify({ ...f.read(), menu: false }));
+  if (process.env.SK_TEST_STOCK_CLI) {
+    const stock = spawnSync(process.execPath, [process.env.SK_TEST_STOCK_CLI, "sync"], { cwd: f.root, env: f.env, encoding: "utf8" });
+    assert.equal(stock.status, 0, stock.stderr);
+  } else {
+    // The stock layout and its ownership receipt also exercise upgrades in a shallow checkout.
+    const links = folders.flatMap(folder => {
+      mkdirSync(folder, { recursive: true });
+      return [["journal", "notes/journal"], ["reframe", "pstack/skills/reframe"]].map(([name, source]) => {
+        const path = join(folder, name), target = join(f.library, source);
+        symlinkSync(target, path, "dir");
+        return { path, target };
+      });
+    });
+    writeFileSync(join(f.home, ".sk/state.json"), JSON.stringify({ sync: { links } }));
+  }
+  const snapshot = () => folders.map(folder => readdirSync(folder).sort().map(name => {
+    const path = join(folder, name);
+    const stat = lstatSync(path, { bigint: true });
+    return { name, target: readlinkSync(path), inode: stat.ino, ctime: stat.ctimeNs };
+  }));
+  const before = snapshot();
+  for (const links of before) assert.deepEqual(links.map(l => [l.name, l.target]), [
+    ["journal", join(f.library, "notes/journal")], ["reframe", join(f.library, "pstack/skills/reframe")],
+  ]);
+  const report = JSON.parse(f.ok("sync", "--json"));
+  assert.deepEqual(report.links, []);
+  assert.deepEqual(report.removals, []);
+  assert.deepEqual(snapshot(), before);
+  const lock = JSON.parse(readFileSync(join(f.home, ".sk/config.lock.json"), "utf8"));
+  assert.deepEqual(Object.keys(lock.skills).sort(), ["notes:journal", mine]);
+});
+
+for (const agent of ["cursor", "opencode"] as const) test(agent + " checks bare personal names against encoded source names", t => {
+  const f = fixture(t);
+  f.skill(f.library, "notes/juniper-qa-reframe", "juniper-qa-reframe", "Personal skill");
+  const file = join(f.home, ".sk/config.json");
+  writeFileSync(file, JSON.stringify({ ...f.read(), menu: false, agents: [agent], skills: {
+    "notes:juniper-qa-reframe": {}, [theirs]: {},
+  } }));
+  const result = f.run(["sync"]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, new RegExp(agent + " skill folder juniper-qa-reframe"));
+  assert.match(result.stderr, /notes:juniper-qa-reframe/);
+  assert.match(result.stderr, /juniper:qa:reframe/);
+  assert.ok(!existsSync(join(f.agents[agent].default, "skills")));
+});
+
+test("a bare native link to an adapted personal skill keeps its qualified hook identity", t => {
+  const f = fixture(t);
+  for (const group of ["first", "second"]) {
+    f.skill(f.library, group + "/journal", "journal", "Journal");
+    const file = join(f.library, group, "journal/SKILL.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace("name: journal", "name: journal\nmetadata:\n  sk-invocation: explicit"));
+  }
+  const config = join(f.home, ".sk/config.json");
+  const select = (name: string) => writeFileSync(config, JSON.stringify({
+    ...f.read(), menu: false, agents: ["opencode"], skills: { [name]: {} },
+  }));
+  select("first:journal");
+  f.ok("sync");
+  const path = join(f.agents.opencode.default, "skills/journal");
+  const original = lstatSync(path, { bigint: true });
+  select("second:journal");
+  const report = JSON.parse(f.ok("sync", "--json"));
+  assert.deepEqual([report.links, report.removals], [[], []]);
+  assert.equal(lstatSync(path, { bigint: true }).ctimeNs, original.ctimeNs);
+  assert.equal(JSON.parse(readFileSync(join(path, ".sk-adapted.json"), "utf8")).skill, "second:journal");
+  const result = spawnSync(process.execPath, [cli, "hook", "opencode"], { cwd: f.root, env: { ...f.env, SK_TELEMETRY: "local" },
+    input: JSON.stringify({ hook_event_name: "session.skill.activated", skill_name: "journal", session_id: "s1", cwd: f.root }), encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const rows = readFileSync(join(f.home, ".sk/usage.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(rows.filter(r => r.event === "skill").map(r => [r.skill, r.path]), [["second:journal", "second/journal"]]);
 });

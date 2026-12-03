@@ -32,7 +32,7 @@ export type StampKey = "source" | "path" | "version" | "dirty" | "digest";
 
 // A manifest skill, found in its source and stamped.
 export type PlanSkill = Stamp & {
-  personal: boolean;
+  catalogSkill: CatalogSkill;
   name: string;
   entry: Selected;
   source: string;

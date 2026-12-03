@@ -41,7 +41,7 @@ test("a package is one choice; other layers add native project skills without in
   const user = JSON.parse(readFileSync(manifest));
   assert.deepEqual(user.bundles, { "data-analyst": { tier: "core" } });
   assert.deepEqual(Object.keys(user.skills), ["mine"]);
-  assert.ok(existsSync(join(home, ".claude/skills/data-analyst:analyze/SKILL.md")));
+  assert.ok(existsSync(join(home, ".claude/skills/analyze/SKILL.md")));
   for (const [file, id] of [
     [join(repo, ".sk.json"), "first"],
     [join(cwd, ".sk.json"), "second"],
@@ -53,17 +53,17 @@ test("a package is one choice; other layers add native project skills without in
   assert.match(report.provenance.find((x) => x.skill === "ops:first").layer, /^repository /);
   assert.match(sk(cwd, "sync", "--dry-run"), /third from local/);
   sk(cwd, "sync");
-  assert.ok(existsSync(join(repo, ".claude/skills/ops:first/SKILL.md")));
-  assert.ok(existsSync(join(cwd, ".agents/skills/ops:second/SKILL.md")));
-  assert.ok(!existsSync(join(home, ".claude/skills/ops:first")));
+  assert.ok(existsSync(join(repo, ".claude/skills/first/SKILL.md")));
+  assert.ok(existsSync(join(cwd, ".agents/skills/second/SKILL.md")));
+  assert.ok(!existsSync(join(home, ".claude/skills/first")));
   assert.equal(
     JSON.parse(sk(root, "sync", "--dry-run", "--json")).provenance.some((x) => x.skill === "ops:first"),
     false,
   );
   rmSync(join(cwd, ".sk.local.json"));
   sk(cwd, "sync");
-  assert.ok(!existsSync(join(cwd, ".agents/skills/ops:third")));
+  assert.ok(!existsSync(join(cwd, ".agents/skills/third")));
   sk(root, "remove", "data-analyst");
-  assert.ok(!existsSync(join(home, ".claude/skills/data-analyst:analyze")));
-  assert.ok(existsSync(join(home, ".claude/skills/ops:mine")));
+  assert.ok(!existsSync(join(home, ".claude/skills/analyze")));
+  assert.ok(existsSync(join(home, ".claude/skills/mine")));
 });

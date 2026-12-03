@@ -195,13 +195,13 @@ test("links sync made into a plain library follow the skill when a source is add
   w.env = { SKILLS_HOME: lib };
   writeFileSync(w.manifest, JSON.stringify({ version: 1, skills: { vault: { tier: "core" } } }));
   w.sk("sync");
-  assert.equal(readlinkSync(join(w.home, ".claude", "skills", "security:vault")), join(lib, "security", "vault"));
+  assert.equal(readlinkSync(join(w.home, ".claude", "skills", "vault")), join(lib, "security", "vault"));
   w.write(["vault"]);
   assert.equal(w.sk("sync").status, 0);
-  assert.equal(readlinkSync(join(w.home, ".claude", "skills", "security:vault")), join(lib, "security", "vault"));
+  assert.equal(readlinkSync(join(w.home, ".claude", "skills", "vault")), join(lib, "security", "vault"));
   w.write(["team:security:vault"]);
   assert.equal(w.sk("sync").status, 0);
-  assert.equal(existsSync(join(w.home, ".claude", "skills", "security:vault")), false);
+  assert.equal(existsSync(join(w.home, ".claude", "skills", "vault")), false);
   claudeCopy(w, "team:security:vault", join(w.checkout, "security", "vault"));
 });
 

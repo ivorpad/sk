@@ -295,10 +295,10 @@ async function link(target: string | undefined, extra: string[]) {
   target = alias(target);
   if (!target) fail("link needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = await resolveDir(target, extra);
-  const id = catalog().find(s => s.dir === dir)?.id;
-  let name = folderName(nativeName("claude", id ?? dir.split(/[\\/]/).pop() ?? ""));
+  const skill = catalog().find(s => s.dir === dir);
+  let name = folderName(skill ? nativeName("claude", skill) : dir.split(/[\\/]/).pop() ?? "");
   const installed = real(join(claudeSkills, name));
-  if (installed === real(dir) || (id && installed === real(join(dataDir(), "adapted", "claude", nativeName("claude", id))))) name = "sk-link-" + name;
+  if (installed === real(dir) || (skill && installed === real(join(dataDir(), "adapted", "claude", nativeName("claude", skill))))) name = "sk-link-" + name;
   const path = join(claudeSkills, name);
   if (existsSync(path) && !isOurs(path)) {
     fail(`${path} already exists; not replacing it. Load that one, or use: ${skCommand()} use ${target} --out`);

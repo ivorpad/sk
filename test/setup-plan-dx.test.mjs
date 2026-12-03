@@ -54,15 +54,15 @@ test("existing bundle installs survive sync and remove their own selections", t 
   write(join(w.library, "data-analyst", "skills", "analyze", "references", "query.md"), "Referenced query instructions\n");
   w.run(["add", "data-analyst", "--from", "team"], w.home);
   assert.deepEqual(JSON.parse(readFileSync(w.manifest, "utf8")).bundles, { "data-analyst": { tier: "core", from: "team" } });
-  for (const [agentDir, nativeName] of [[".claude", "data-analyst:analyze"], [".codex", "data-analyst:analyze"], [".cursor", "data-analyst-analyze"], [".config/opencode", "data-analyst-analyze"]]) {
-    const entry = join(w.home, agentDir, "skills", nativeName, "SKILL.md");
+  for (const agentDir of [".claude", ".codex", ".cursor", ".config/opencode"]) {
+    const entry = join(w.home, agentDir, "skills", "analyze", "SKILL.md");
     assert.match(readFileSync(entry, "utf8"), /analyze bundle content/);
     assert.equal(readFileSync(join(dirname(entry), "references", "query.md"), "utf8"), "Referenced query instructions\n");
   }
   w.run(["sync"], w.home);
   assert.match(w.run(["use", "analyze"], w.home), /analyze bundle content/);
   w.run(["remove", "data-analyst"], w.home);
-  assert.ok(!existsSync(join(w.home, ".claude", "skills", "data-analyst:analyze")));
+  assert.ok(!existsSync(join(w.home, ".claude", "skills", "analyze")));
   assert.equal(readFileSync(join(w.library, "data-analyst", "skills", "analyze", "references", "query.md"), "utf8"), "Referenced query instructions\n");
 });
 

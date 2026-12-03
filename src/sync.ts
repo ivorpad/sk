@@ -142,7 +142,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
       return [];
     }
     const dir = join(layer.home, s.path);
-    return [{ name, personal: s.personal, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, alone: known.filter(k => k.leaf === s.leaf && k.source === s.source).length === 1, ...stamp(s.dir) }];
+    return [{ name, catalogSkill: s, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, alone: known.filter(k => k.leaf === s.leaf && k.source === s.source).length === 1, ...stamp(s.dir) }];
   });
   const exposes = exposure(manifest, sources);
   problems.push(...exposes.problems, ...menuWanted(manifest).problems);
@@ -154,7 +154,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   for (const agent of table) {
     const keys = new Map<string, string>();
     for (const skill of skills) {
-      const key = nativeName(agent.name, skill.name).toLowerCase();
+      const key = nativeName(agent.name, skill.catalogSkill).toLowerCase();
       if (keys.has(key)) throw new NameCollision(agent.name + " skill folder " + key + " is shared by " + keys.get(key) + " and " + skill.name);
       keys.set(key, skill.name);
     }
@@ -179,15 +179,15 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const target = new Map<string, Lead>();
   for (const agent of table) {
     for (const skill of skills) {
-      const name = agent.name === "claude" && skill.personal ? undefined : nativeName(agent.name, skill.name);
-      const change = adaptation(agent.name, skill.read, name);
+      const key = nativeName(agent.name, skill.catalogSkill);
+      const change = adaptation(agent.name, skill.read, skill.catalogSkill.personal ? undefined : key);
       if (!change) {
         target.set(`${agent.name}/${skill.name}`, { dir: skill.dir, real: skill.real });
         continue;
       }
-      const dir = join(adaptedRoot,agent.name,nativeName(agent.name, skill.name));
-      const made = readJson<{ digest?: string; change?: string }>(join(dir, ".sk-adapted.json"), {});
-      if (made.digest !== skill.digest || made.change !== change.id || change.current?.(dir) === false) copies.push({ agent: agent.name, skill: skill.name, from: skill.read, dir, change, digest: skill.digest });
+      const dir = join(adaptedRoot, agent.name, key);
+      const made = readJson<{ digest?: string; change?: string; skill?: string }>(join(dir, ".sk-adapted.json"), {});
+      if (made.skill !== skill.name || made.digest !== skill.digest || made.change !== change.id || change.current?.(dir) === false) copies.push({ agent: agent.name, skill: skill.name, from: skill.read, dir, change, digest: skill.digest });
       target.set(`${agent.name}/${skill.name}`, { dir, real: real(dir) ?? dir, adapted: change.id });
     }
   }
@@ -212,7 +212,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const exposed: string[] = [];
   for (const folder of new Set([...allAgents.map((a) => a.write), ...state.links.map(l => dirname(l.path))])) {
     const agent = active.get(folder);
-    const wantedHere = new Map(agent ? skills.map(s => [nativeName(agent.name, s.name), leads(agent, s).real]) : []);
+    const wantedHere = new Map(agent ? skills.map(s => [nativeName(agent.name, s.catalogSkill), leads(agent, s).real]) : []);
     for (const [name, leadsTo] of listing(folder)) {
       const path = join(folder, name);
       const text = linkText(path);
@@ -222,7 +222,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
       // An agent the manifest no longer lists keeps everything but sync's own links.
       if (!agent) reason = mine ? "that agent is not in the manifest" : undefined;
       else if (leadsTo === undefined) reason = mine || (prune && !unattended) ? "dangling" : undefined;
-      else if (mine && wantedHere.get(name) !== leadsTo) reason = skills.some((s) => s.name === name) ? "the skill moved" : "not in the manifest";
+      else if (mine && wantedHere.get(name) !== leadsTo) reason = wantedHere.has(name) ? "the skill moved" : "not in the manifest";
       else if (exposes.paths.some((e) => e.path === path)) continue; // the link "exposeLibrary" asks for
       else if (whole.has(leadsTo)) {
         if (manifest.exposeLibrary === false && !unattended) reason = "it exposes the whole library";
@@ -249,7 +249,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const clashes: Clash[] = [];
   for (const agent of table) {
     for (const skill of skills) {
-      const key = nativeName(agent.name, skill.name);
+      const key = nativeName(agent.name, skill.catalogSkill);
       // A different skill under this name in another folder the agent reads:
       // the agent would list it too. sync leaves it alone and reports it.
       for (const folder of agent.reads) {

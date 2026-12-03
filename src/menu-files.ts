@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import type { CatalogSkill } from "./sources.ts";
 import type { LibrarySkill } from "./library.ts";
 import type { AgentSelection, AgentTarget } from "./paths.ts";
 
@@ -31,7 +32,13 @@ export const folder = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "-");
 
 export class NameCollision extends Error {}
 
-export const nativeName = (agent: string, id: string) => agent === "cursor" || agent === "opencode" || process.platform === "win32" ? folder(id) : id;
+// Stock installs used the personal skill's own name, including any prefix it declares.
+export function nativeName(agent: string, skill: Pick<CatalogSkill, "personal" | "name" | "id">) {
+  const name = skill.personal ? skill.name : skill.id;
+  if (/[\\/]/.test(name) || name === "." || name === "..") throw Error("invalid native skill name: " + name);
+  if (skill.personal) return process.platform === "win32" ? name.replaceAll(":", "-") : name;
+  return agent === "cursor" || agent === "opencode" || process.platform === "win32" ? folder(name) : name;
+}
 
 type Named = { name: string; category?: string; bundle?: string; resolved?: { group: string; name: string } };
 // The group and name a skill goes by in every menu. A name that carries its
