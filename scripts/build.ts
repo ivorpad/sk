@@ -7,8 +7,6 @@ import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-// dist/ is written over, never emptied first: a test that packs the package
-// rebuilds while other tests run the CLI from it.
 const tsc = spawnSync(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")), "-p", "tsconfig.build.json"], { cwd: root, stdio: "inherit" });
 if (tsc.status !== 0) process.exit(tsc.status ?? 1);
 chmodSync(new URL("../dist/sk.js", import.meta.url), 0o755);

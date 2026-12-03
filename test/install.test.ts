@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -19,7 +19,13 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const prefix = join(root, "npm-global");
   mkdirSync(home);
   const npmEnv = { ...process.env, HOME: home, npm_config_cache: join(root, "npm-cache"), npm_config_update_notifier: "false" };
-  const tarball = execFileSync("npm", ["pack", "--silent", "--pack-destination", root], { cwd: REPO, env: npmEnv, encoding: "utf8" }).trim().split("\n").pop();
+  // prepack compiles dist while the other test files are starting sk from it.
+  const source = join(root, "package");
+  mkdirSync(source);
+  for (const name of ["package.json", "tsconfig.json", "tsconfig.build.json", "scripts", "src", "skills", "README.md", "LICENSE"])
+    cpSync(join(REPO, name), join(source, name), { recursive: true });
+  symlinkSync(join(REPO, "node_modules"), join(source, "node_modules"), "junction");
+  const tarball = execFileSync("npm", ["pack", "--silent", "--pack-destination", root], { cwd: source, env: npmEnv, encoding: "utf8" }).trim().split("\n").pop();
   assert.ok(tarball);
   execFileSync("npm", ["install", "--global", "--silent", "--prefix", prefix, join(root, tarball)], { env: npmEnv, stdio: "ignore" });
   const bin = join(prefix, "bin");
