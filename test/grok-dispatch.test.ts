@@ -38,6 +38,12 @@ test("Grok: a typed task runs at the prompt and its result reaches the model at 
   assert.equal(other.permissionDecision, undefined, "another tool keeps its permission flow");
   assert.match(other.additionalContext, /HELLO-RESULT/);
 
+  for (const end of [{ hook_event_name: "Stop", reason: "end_turn" }, { hook_event_name: "StopCancelled", reason: "user_interrupt" }, { hook_event_name: "UserPromptSubmit", prompt: "thanks" }]) {
+    hook({ hook_event_name: "UserPromptSubmit", session_id: "s5", prompt: "/hello" });
+    hook({ session_id: "s5", ...end });
+    assert.equal(reply(hook({ hook_event_name: "PreToolUse", session_id: "s5", tool_name: "run_terminal_command", tool_input: { command: "sk run hello" } })), undefined,
+      "an unused result ends with its turn: " + end.hook_event_name);
+  }
   assert.equal(reply(hook({ hook_event_name: "PreToolUse", session_id: "s3", tool_name: "run_terminal_command", tool_input: { command: "ls" } })), undefined, "nothing waiting, nothing said");
   hook({ hook_event_name: "UserPromptSubmit", session_id: "s4", prompt: "please /hello" });
   assert.equal(reply(hook({ hook_event_name: "PreToolUse", session_id: "s4", tool_name: "run_terminal_command", tool_input: { command: "sk run hello" } })), undefined, "only a prompt that is exactly the command runs it");

@@ -26,7 +26,7 @@ import { inputs } from "./classify.ts";
 import { catalog, libraries } from "./sources.ts";
 import { stamp } from "./stamp.ts";
 import { dispatch } from "./dispatch.ts";
-import { handOverToGrok, keepForGrok } from "./grok-dispatch.ts";
+import { clearForGrok, handOverToGrok, keepForGrok } from "./grok-dispatch.ts";
 
 function real(path: string) {
   try {
@@ -294,6 +294,7 @@ export function hook(agent: string, line?: HookEvent | string) {
   try {
     const event: HookEvent = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readStdin());
     if (agent === "grok") {
+      if (event.hook_event_name === "UserPromptSubmit" || /^Stop/.test(event.hook_event_name)) clearForGrok(event.session_id);
       if (event.hook_event_name === "Stop" && event.reason !== "end_turn") return 0;
       event.prompt_id ??= event.promptId;
     }

@@ -17,6 +17,12 @@ type Kept = { at: number; name: string; text: string };
 const file = (session: string) =>
   join(stateDir(), "grok-dispatch", createHash("sha256").update(session).digest("hex").slice(0, 32) + ".json");
 
+// A kept result belongs to one turn: the turn's end and the next prompt drop it, so an unused
+// result can't reach a later message or deny a real rerun there.
+export function clearForGrok(session: unknown) {
+  if (typeof session === "string" && session) rmSync(file(session), { force: true });
+}
+
 export function keepForGrok(session: unknown, prompt: unknown, text: string) {
   const command = typedCommand(prompt, "/");
   if (typeof session !== "string" || !session || !command) return;
