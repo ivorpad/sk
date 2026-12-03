@@ -25,6 +25,7 @@
 // --out writes the output to a temp file and prints the path instead.
 
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { alive } from "./session-pid.ts";
 import {
   cpSync,
   existsSync,
@@ -363,16 +364,6 @@ function readMark(path: string): { source?: string; pid?: number; session?: stri
   }
 }
 
-function alive(pid: number | undefined) {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 // The sk-* folder resolveDir fetched a registry skill into, if dir is one.
 function fetchedRoot(dir: string) {
   const parts = relative(tmpdir(), dir).split(sep);
@@ -431,7 +422,8 @@ function prune(flags: string[]) {
       if (!isOurs(path)) continue;
       const { pid, session } = readMark(path);
       const ended = ending !== undefined && session === ending;
-      if (!ended && (pid ? alive(pid) : statSync(join(path, MARK)).mtimeMs > cutoff)) {
+      const markedAt = statSync(join(path, MARK)).mtimeMs;
+      if (!ended && (pid ? alive(pid, markedAt) : markedAt > cutoff)) {
         say(`kept ${path}${pid ? ` (session ${pid} running)` : ""}`);
         continue;
       }

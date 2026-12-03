@@ -2,7 +2,7 @@
 // The library as an MCP server: over stdio and over HTTP, from a library in a temp folder.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -117,4 +117,26 @@ test("prune as a hook prints nothing, because an agent puts a SessionStart hook'
   const run = (...args) => spawnSync(process.execPath, [SK, "prune", ...args], { encoding: "utf8", env: { ...w.env, TMPDIR: w.root }, input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "s1" }) });
   assert.deepEqual([run("--hook").status, run("--hook").stdout], [0, ""]);
   assert.match(run("--dry-run").stdout, /would remove 0 temp folder/);
+});
+
+// TLC path (copies/Copies.tla): a session killed before its SessionEnd hook, then its pid reused.
+test("prune removes a copy whose pid now belongs to a process started after the copy, and keeps a running session's", async () => {
+  const w = world();
+  const skills = join(w.root, "home", ".claude", "skills");
+  const copy = (name, pid) => {
+    mkdirSync(join(skills, name), { recursive: true });
+    writeFileSync(join(skills, name, "SKILL.md"), "copy\n");
+    writeFileSync(join(skills, name, ".sk-link"), JSON.stringify({ source: "/x", pid, session: name }));
+    return join(skills, name, ".sk-link");
+  };
+  const later = spawn("sleep", ["30"]);
+  const hourAgo = (Date.now() - 3600_000) / 1000;
+  utimesSync(copy("killed-commit", later.pid), hourAgo, hourAgo);
+  copy("running-commit", process.pid);
+  try {
+    spawnSync(process.execPath, [SK, "prune"], { encoding: "utf8", env: { ...w.env, TMPDIR: w.root } });
+  } finally {
+    later.kill();
+  }
+  assert.deepEqual([existsSync(join(skills, "killed-commit")), existsSync(join(skills, "running-commit"))], [false, true]);
 });
