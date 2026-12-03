@@ -36,7 +36,7 @@ function world() {
       spawnSync(process.execPath, [SK, "hook", agent], {
         encoding: "utf8",
         input: typeof event === "string" ? event : JSON.stringify({ session_id: "s1", prompt_id: "p1", cwd: "/work/shop", transcript_path: `/t/${CANARY}`, ...event }),
-        env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib },
+        env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, SK_TELEMETRY: "local" },
       }),
     usage: () => (existsSync(join(state, "usage.jsonl")) ? readFileSync(join(state, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter(r=>r.event === "skill") : []),
   };

@@ -2,7 +2,7 @@ type Page = [description: string, operands?: string, details?: string];
 
 const pages: Record<string, Page> = {
   help: ["Show help for one command", "[command...]", "Use sk help all for the full command list."],
-  setup: ["Connect a library to your agents", "", "In a terminal, run sk setup and press Enter to use the detected profiles and an empty library. In a pipe, choose a library above. Use --agent PROFILE[,PROFILE] to select profiles. Setup writes the manifest, links sk into each agent, installs usage hooks, registers sk's MCP server in Claude Code and lists the library in each agent's menu. sk uninstall undoes it."],
+  setup: ["Connect a library to your agents", "", "In a terminal, run sk setup and press Enter to use the detected profiles and an empty library. In a pipe, choose a library above. Use --agent PROFILE[,PROFILE] to select profiles. Use --telemetry off|local|<endpoint> to choose where usage records go; it asks in a terminal and records nothing by default. Setup writes the manifest, links sk into each agent, installs its hooks, registers sk's MCP server in Claude Code and lists the library in each agent's menu. sk uninstall undoes it."],
   "setup empty": ["Start with an empty library", "", "Uses ~/.skills, or SKILLS_HOME. Existing agent skills stay in place."],
   "setup adopt": ["Move existing agent skills into the library", "", "Originals get private backups. For conflicting copies, choose in a terminal or pass --resolve NAME=both|newest|skip."],
   "setup dir": ["Use a local skills folder", "<path>"],
@@ -55,7 +55,7 @@ Add --skill to write an executable skill to your library. Use --script FILE or -
   "service install": ["Install the local MCP service", "", "Use --port PORT, --start to start it, or --dry-run for a preview."],
   "service remove": ["Remove the local MCP service", "", "Use --dry-run for a preview."],
   stats: ["Read skill usage", "[skill]", "Use --day YYYY-MM-DD or --json."],
-  telemetry: ["Manage usage export", "<command>"],
+  telemetry: ["Show or choose where usage records go", "[off | local | otlp <endpoint>]", "Recording is off until you choose. otlp takes --credential env:NAME|keychain:SERVICE|op://…, --auth bearer|basic|header:NAME, --read phoenix (sk stats reads Phoenix back) and --local (keep a copy for sk stats)."],
   "telemetry login": ["Store the export credential", "[keychain service]"],
   "telemetry send": ["Send usage spans supplied by the hook"],
   lint: ["Check skills against the authoring rules", "[folder|name]...", "Use --all to check the library, --strict for stricter checks or --json for a report."],

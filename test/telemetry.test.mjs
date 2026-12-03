@@ -58,6 +58,7 @@ const home = join(root, "home");
 for (const [k, v] of Object.entries({
   HOME: home,
   SKILLS_HOME: lib,
+  SK_TELEMETRY: "local",
   SK_MANIFEST: config,
   SK_STATE: state,
   CLAUDE_CONFIG_DIR: join(home, ".claude"),
@@ -140,7 +141,7 @@ test("seven script formats and six execution routes through all four hook adapte
 
 test("four hook installations survive a second run and restore exact bytes, including absent files", () => {
   const home = join(root, "install home");
-  const env = { HOME: home, PATH: process.env.PATH, SK_STATE: join(home, "state") };
+  const env = { HOME: home, PATH: process.env.PATH, SK_STATE: join(home, "state"), SK_TELEMETRY: "local" };
   const cliRun = (...args) => spawnSync(process.execPath, [cli, ...args], { env, encoding: "utf8" });
   const originals = new Map([
     [".claude/settings.json", '{ "custom": 1 }\r\n'],
@@ -251,7 +252,7 @@ test("a late tool completion after Stop supplies the verdict once", async () => 
 });
 test("uninstall after a settings edit and a launcher relocation keeps unrelated changes", () => {
   const home = join(root, "relocated");
-  const env = { HOME: home, PATH: process.env.PATH, SK_STATE: join(home, "state") };
+  const env = { HOME: home, PATH: process.env.PATH, SK_STATE: join(home, "state"), SK_TELEMETRY: "local" };
   const cf = join(home, ".claude/settings.json"),
     cursor = join(home, ".cursor/hooks.json");
   mkdirSync(dirname(cf), { recursive: true });

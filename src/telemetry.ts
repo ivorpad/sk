@@ -13,6 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { recording, telemetryConfig } from "./telemetry-config.ts";
 import { spawnSync } from "node:child_process";
 import { basename, join } from "node:path";
 import { canonical, classify, inputs, inventory, key, verdict } from "./classify.ts";
@@ -125,7 +126,9 @@ function commit(entries: Entry[]) {
   outbox.push(...placed);
 }
 function append(record: UsageRow, memory: Memory = {}) {
-  const entries: Entry[] = sink() ? place(record, memory) : [{ local: record }];
+  const { local, otlp } = telemetryConfig();
+  const entries: Entry[] = [...(otlp ? place(record, memory) : []), ...(local ? [{ local: record }] : [])];
+  if (!entries.length) return;
   if (staged) staged.push(...entries);
   else commit(entries);
 }
@@ -235,6 +238,8 @@ function projectOf(dir: string) {
 }
 
 export function record(agent: string, e: HookEvent, loads: SkillRecord[]) {
+  // Off unless the user chose where records go: no record and no session file.
+  if (!recording()) return;
   const name = e.hook_event_name;
   const kind = kinds.get(name);
   if (!kind) return;

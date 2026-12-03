@@ -2,7 +2,16 @@
 
 `sk setup` installs the hooks in every profile it sets up. With a manifest you wrote by hand, `sk init --hooks` does the same for the Claude Code, Codex, Cursor and OpenCode profiles on this machine. It merges entries into each existing hooks file and writes an event subscriber into OpenCode's `plugins` folder. Open `/hooks` in Codex to review the commands. Cursor also needs a trusted workspace. Restart existing sessions to pick up the configuration.
 
-The four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` ([where sk keeps things](library.md#where-sk-keeps-things)), or send them to an OTLP endpoint instead when the manifest names one ([below](#send-usage-to-phoenix-instead-of-a-local-log)). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
+Nothing is recorded until you choose where records go. `sk setup` asks once, and its answer defaults to no. Setup run only with flags records nothing unless it gets `--telemetry local` or `--telemetry <endpoint>`. Change it any time:
+
+```
+sk telemetry                      # where records go now
+sk telemetry off                  # record nothing (the hooks still sync and dispatch)
+sk telemetry local                # usage.jsonl on this machine, read by sk stats
+sk telemetry otlp <endpoint> [--credential env:NAME|keychain:SERVICE|op://…] [--auth bearer|basic|header:NAME] [--read phoenix] [--local]
+```
+
+`SK_TELEMETRY=off` or `SK_TELEMETRY=local` overrides the setting for one shell, a CI job for example. With a destination chosen, the four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` ([where sk keeps things](library.md#where-sk-keeps-things)), or send them to the OTLP endpoint ([below](#send-usage-to-an-otlp-backend)). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
 
 | Event | Recorded fields |
 |---|---|
@@ -29,26 +38,35 @@ Usage counts invocations and distinct sessions on this machine. Retention counts
 
 Cost and context are mean USD and mean input tokens per measured invocation. Each sample needs a reading on either side of the load in the same session. When the client supplies request increments, sk accumulates them first. It uses session totals when both streams are available. Claude, Cursor and OpenCode report cache tokens separately from ordinary input. Codex includes cached input in its input count. Cursor's counters are scoped to its generation, so loads without a comparable pair show `unknown`. Counts beside each measure show its coverage. Historical skill receipts still contribute usage, retention, versions and co-use.
 
-## Send usage to Phoenix instead of a local log
+## Send usage to an OTLP backend
 
-[Phoenix](https://github.com/Arize-ai/phoenix) is an open-source trace server. Sending works with any OTLP endpoint that takes a bearer key; `sk stats` and `sk doctor` read records back through Phoenix's own REST API, so reading back needs Phoenix.
+Any trace backend that takes OTLP over HTTP works: [Phoenix](https://github.com/Arize-ai/phoenix), Langfuse, Grafana Cloud, Honeycomb, or your own collector. `sk telemetry otlp` writes it to the **user manifest**, and every hook sends its records there as they happen. Nothing is written to `usage.jsonl` while it is set, unless you add `--local`.
 
-With a default manifest, the usage log stays in `usage.jsonl` in `~/.sk` (or `$SK_STATE`, or `$XDG_STATE_HOME/sk`). Add an OTLP endpoint to the **user manifest** and every hook sends its records there as they happen. Nothing is written to `usage.jsonl` while the sink is set:
+| Backend | Command |
+|---|---|
+| Phoenix | `sk telemetry otlp https://phoenix.example/v1/traces --credential keychain:sk-phoenix --read phoenix` |
+| Langfuse | `sk telemetry otlp https://cloud.langfuse.com/api/public/otel/v1/traces --credential env:LANGFUSE_KEYS --auth basic`, with `LANGFUSE_KEYS` holding `public-key:secret-key` |
+| A header key | `sk telemetry otlp <endpoint> --credential env:KEY --auth header:x-honeycomb-team` |
+
+`--auth` says how the key travels: `bearer` (the default) as `Authorization: Bearer`, `basic` as `Authorization: Basic` of `user:secret`, or `header:NAME` as it is in that header. The manifest holds where the key is, never the key:
 
 ```json
 {
   "telemetry": {
     "otlp": {
       "endpoint": "https://phoenix.example/v1/traces",
-      "credential": "keychain:sk-phoenix"
+      "credential": "keychain:sk-phoenix",
+      "read": "phoenix"
     }
   }
 }
 ```
 
+`sk stats`, `sk doctor` and find's ranking can read records back only from Phoenix, through its REST API, and only with `"read": "phoenix"`. With another backend, read the records there, or add `--local` to keep a copy for `sk stats`.
+
 On macOS, store the API key once with `printf %s "$PHOENIX_API_KEY" | sk telemetry login`. It goes into the login Keychain under `sk-phoenix`, passed to `security` on stdin rather than in argv, and each hook reads it in about 10 ms without a prompt. On Linux and Windows, use `env:NAME` (an environment variable) or an `op://` 1Password reference instead; but `op read` on every tool call can raise a 1Password prompt each time. Use a private HTTPS endpoint or a loopback address.
 
-Each hook starts a detached `sk telemetry send` and returns, so a slow or unreachable Phoenix never holds up the session. The cost is that an event is lost when Phoenix or the network is down. Spans go to the Phoenix project `sk`, one trace per session. A tool call in the same turn as a skill load is that load's child. Each span carries readable `sk.*` attributes and the whole record as `sk.row`, with the session, turn and call IDs replaced by pseudonyms. `sk stats`, `sk doctor` and Jev ranking read the records back through Phoenix's REST API (`/v1/projects/sk/spans`), so they need the same key.
+Each hook starts a detached `sk telemetry send` and returns, so a slow or unreachable backend never holds up the session. The cost is that an event is lost when the backend or the network is down. Spans carry the resource attributes `service.name: sk` and `openinference.project.name: sk` (Phoenix files them under the project `sk`), one trace per turn. A tool call in the same turn as a skill load is that load's child. Each span carries readable `sk.*` attributes and the whole record as `sk.row`, with the session, turn and call IDs replaced by pseudonyms. `sk stats`, `sk doctor` and Jev ranking read the records back through Phoenix's REST API (`/v1/projects/sk/spans`), so they need the same key.
 
 A record holds timestamps, harness and model, the working directory and its project (the git repository's folder name), skill version and library-relative path, tool names, classified file activity, outcomes, durations and any available token and cost counters. Prompts, command arguments, tool results and file contents are never recorded.
 

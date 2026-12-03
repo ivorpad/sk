@@ -45,7 +45,7 @@ function world() {
       spawnSync(process.execPath, [SK, ...args], {
         cwd: root,
         encoding: "utf8",
-        env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: join(root, "no-library"), ...w.env },
+        env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: join(root, "no-library"), SK_TELEMETRY: "local", ...w.env },
       }),
     write: (names, source = {}, extra = {}) =>
       writeFileSync(w.manifest, JSON.stringify({ version: 1, source: { repo: remote, branch: "main", ...source }, skills: Object.fromEntries(names.map((n) => [n, { tier: "core" }])), ...extra })),
@@ -239,12 +239,12 @@ test("the usage hook names a skill linked from the checkout by its path in the s
   w.write(["vault"]);
   w.sk("sync");
   const event = { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "vault" }, tool_response: { success: true }, session_id: "s", prompt_id: "p" };
-  const run = spawnSync(process.execPath, [SK, "hook", "claude"], { encoding: "utf8", input: JSON.stringify(event), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library") } });
+  const run = spawnSync(process.execPath, [SK, "hook", "claude"], { encoding: "utf8", input: JSON.stringify(event), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library"), SK_TELEMETRY: "local" } });
   assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
   const loads = () => readFileSync(join(w.state,"usage.jsonl"),"utf8").trim().split("\n").map(JSON.parse).filter(r=>r.event==="skill");
   const [r] = loads();
   assert.deepEqual([r.skill, r.path, r.source, r.version, r.dirty], ["vault", "security/vault", "library", w.first, false]);
-  const codex = spawnSync(process.execPath, [SK, "hook", "codex"], { encoding: "utf8", input: JSON.stringify({ hook_event_name: "UserPromptSubmit", turn_id: "t", prompt: "$commit go" }), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library") } });
+  const codex = spawnSync(process.execPath, [SK, "hook", "codex"], { encoding: "utf8", input: JSON.stringify({ hook_event_name: "UserPromptSubmit", turn_id: "t", prompt: "$commit go" }), env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: join(w.root, "no-library"), SK_TELEMETRY: "local" } });
   assert.equal(codex.status, 0);
   assert.equal(loads()[1].path, "git/commit");
 });

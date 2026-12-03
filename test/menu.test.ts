@@ -49,7 +49,7 @@ function world() {
     opencode: join(home, ".config", "opencode", "commands"),
     cursor: join(home, ".cursor", "skills", "sk-library"),
     write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".sk", "config.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
-    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, SK_CLAUDE_BIN: claude } }),
+    sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, SK_CLAUDE_BIN: claude, SK_TELEMETRY: "local" } }),
   };
   return w;
 }
@@ -564,7 +564,7 @@ test("Claude: sync writes no command files, removes the ones earlier versions wr
 
   // A pick from sk's server is the library skill behind it.
   const event = { hook_event_name: "UserPromptExpansion", command_name: "mcp__sk__pack:mode", expansion_type: "mcp_prompt", session_id: "mcp-test", cwd: w.root };
-  const hooked = spawnSync(process.execPath, [SK, "hook", "claude"], { input: JSON.stringify(event), encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
+  const hooked = spawnSync(process.execPath, [SK, "hook", "claude"], { input: JSON.stringify(event), encoding: "utf8", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib, SK_TELEMETRY: "local" } });
   assert.equal(hooked.status, 0);
   const usage = readFileSync(join(w.home, ".sk/usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.ok(usage.some((r) => r.path === "eng/pack/skills/mode" && r.trigger === "user" && r.via === "slash"));

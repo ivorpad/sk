@@ -69,6 +69,7 @@ test("native discovery, filtered generation, bounded result files, apply and byt
     manifest = join(h, "manifest.json");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    SK_TELEMETRY: "local",
     HOME: h,
     USERPROFILE: h,
     SK_STATE: state,

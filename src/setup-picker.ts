@@ -6,11 +6,14 @@ import { searchMultiselect, pc } from "./vendor/skills-ui.ts";
 import { shellArg } from "./task-picker.ts";
 import type { AgentDiscovery } from "./profiles.ts";
 import type { AdoptionPlan, Resolutions } from "./setup-adoption.ts";
+import { telemetryValue } from "./telemetry-config.ts";
 
 // What sk setup was asked for, from its arguments or the picker.
 export type SetupOptions = {
   resolve: Map<string, string>; adopt?: boolean; empty?: boolean; dir?: string; repo?: string; ref?: string;
   agent?: string; profile?: string; "dry-run"?: boolean; yes?: boolean;
+  // Where usage records go: "off", "local" or an OTLP endpoint (--telemetry), or the picker's full choice.
+  telemetry?: string | false | Record<string, unknown>;
 };
 export type CommandOptions = Partial<Omit<SetupOptions, "agent" | "resolve" | "repo">> & { agent?: string | string[]; resolve?: Resolutions; repo?: string | null };
 type Profile = { agent: string; id: string };
@@ -85,8 +88,40 @@ export async function chooseSetup({ agents, options, existing = false, windowsPr
       })).trim();
     } else result[kind] = true;
   }
+  // Recording is off unless the user picks a destination. Asked in a setup that
+  // is asking anyway; flags that chose everything else leave it off. A rerun keeps the manifest's choice.
+  const had = existing && typeof existing === "object" && "telemetry" in existing;
+  const asking = !options.agent || (!existing && !options.adopt && !options.empty && !options.dir && !options.repo);
+  if (result.telemetry === undefined && !had && asking) {
+    const where = selected(await prompts.select({
+      message: "Record which skills and tools your agents use?",
+      initialValue: "off",
+      options: [
+        { value: "off", label: "No", hint: "Nothing is recorded. sk telemetry turns it on later" },
+        { value: "local", label: "On this machine", hint: "usage.jsonl in ~/.sk, read with sk stats" },
+        { value: "otlp", label: "Send to an OTLP endpoint", hint: "Phoenix, Langfuse, Grafana, Honeycomb or any OTLP/HTTP trace backend" },
+      ],
+    }));
+    if (where !== "otlp") result.telemetry = where;
+    else {
+      const endpoint = selected(await prompts.text({ message: "OTLP traces endpoint", placeholder: "https://…/v1/traces", validate: (v: string | undefined) => { try { telemetryValue(v ?? ""); } catch (e) { return (e as Error).message; } } })).trim();
+      const auth = selected(await prompts.select({ message: "How does it take the key?", options: [
+        { value: "bearer", label: "Bearer token", hint: "Phoenix" },
+        { value: "basic", label: "Basic auth (user:secret)", hint: "Langfuse public:secret key, Grafana instance:token" },
+        { value: "header", label: "A named header", hint: "x-honeycomb-team and the like" },
+        { value: "none", label: "No key" },
+      ] }));
+      const header = auth === "header" ? selected(await prompts.text({ message: "Header name", validate: (v: string | undefined) => /^[A-Za-z0-9-]+$/.test(v ?? "") ? undefined : "letters, digits and dashes" })).trim() : "";
+      const credential = auth === "none" ? "" : selected(await prompts.text({ message: "Where sk finds the key", placeholder: "env:NAME, keychain:SERVICE or op://vault/item/field", validate: (v: string | undefined) => /^(env:[A-Z_][A-Z0-9_]*|keychain:[\w.-]+|op:\/\/\S+)$/.test(v ?? "") ? undefined : "env:NAME, keychain:SERVICE or an op:// reference, never the key itself" })).trim();
+      const read = selected(await prompts.confirm({ message: "Is it Phoenix? sk stats can read records back only from Phoenix", initialValue: false }));
+      result.telemetry = telemetryValue(endpoint, { ...(credential && { credential }), ...(header ? { auth: "header:" + header } : auth === "basic" ? { auth } : {}), ...(read && { read: "phoenix" }) });
+    }
+  }
   return result;
 }
+
+// The manifest's "telemetry" for what setup was given; nothing when it was given nothing.
+export const setupTelemetry = (o: SetupOptions) => (o.telemetry === undefined ? {} : { telemetry: typeof o.telemetry === "string" ? telemetryValue(o.telemetry) : o.telemetry });
 
 export async function chooseAdoptionConflicts(plan: AdoptionPlan, { resolve = new Map() }: { resolve?: Resolutions } = {}) {
   const result = resolve instanceof Map ? new Map(resolve) : new Map(Object.entries(resolve));
@@ -117,12 +152,17 @@ export function setupCommand(options: CommandOptions) {
   if (options.agent) args.push("--agent", Array.isArray(options.agent) ? options.agent.join(",") : options.agent);
   const resolutions = options.resolve instanceof Map ? options.resolve : new Map(Object.entries(options.resolve ?? {}));
   for (const [name, resolution] of resolutions) args.push("--resolve", name + "=" + resolution);
+  if (options.telemetry === false || typeof options.telemetry === "string") args.push("--telemetry", options.telemetry || "off");
+  else if (options.telemetry && "local" in options.telemetry && !("otlp" in options.telemetry)) args.push("--telemetry", "local");
   return args.map(shellArg).join(" ");
 }
 
 export function printSetupCommand(options: CommandOptions) {
   const command = setupCommand(options);
   console.log(command);
+  // An endpoint takes flags setup does not: its own command, run after setup.
+  const otlp = options.telemetry && typeof options.telemetry === "object" ? (options.telemetry.otlp as Record<string, string> | undefined) : undefined;
+  if (otlp) console.log(["sk", "telemetry", "otlp", otlp.endpoint, ...(otlp.credential ? ["--credential", otlp.credential] : []), ...(otlp.auth ? ["--auth", otlp.auth] : []), ...(otlp.read ? ["--read", otlp.read] : [])].map(shellArg).join(" "));
   return command;
 }
 

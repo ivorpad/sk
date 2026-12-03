@@ -44,7 +44,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const head = git("rev-parse", "HEAD");
 
   // Only the install's bin folder, node and the system tools: no variable of the developer's leaks in.
-  const env = { HOME: home, PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter) };
+  const env = { HOME: home, SK_TELEMETRY: "local", PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter) };
   const sk = (...args: string[]) => spawnSync("sk", args, { encoding: "utf8", env, cwd: home });
   const ok = (run: ReturnType<typeof sk>) => (assert.equal(run.status, 0, run.stderr + run.stdout), run.stdout);
 
@@ -99,7 +99,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   assert.match(ok(sk("init", "--hooks")), /sk's hooks are already in .*settings\.json/);
 
   // An agent started from a dock has almost nothing on its PATH: no sk, no node.
-  const fire = (cmd: string, event: Record<string, unknown>) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" }, input: JSON.stringify(event) });
+  const fire = (cmd: string, event: Record<string, unknown>) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin", SK_TELEMETRY: "local" }, input: JSON.stringify(event) });
   const chosen = fire(command(".claude/settings.json", "PostToolUse"), { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "tone" }, tool_response: { success: true }, session_id: "s1", prompt_id: "p1" });
   const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$deploy the thing" });
   for (const run of [chosen, typed]) assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);

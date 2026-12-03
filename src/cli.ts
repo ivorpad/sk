@@ -13,7 +13,7 @@
 //   node sk.mjs lint [<folder or name>...] [--all] [--json] [--strict]   check skills against the authoring rules
 //   node sk.mjs eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]   run the skill's eval cases
 //   node sk.mjs stats [skill] [--day YYYY-MM-DD] [--json]   local skill measurements
-//   node sk.mjs hook claude|codex|cursor|opencode               from an agent's hook: record usage (Phoenix when telemetry.otlp is set, else usage.jsonl)
+//   node sk.mjs hook claude|codex|cursor|opencode               from an agent's hook: record usage where "telemetry" says (nothing by default)
 //   node sk.mjs skill write <folder>            sk's own skill as a generated entry that runs the installed sk
 //   node sk.mjs mcp [--resources] [--text]      MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's and OpenCode's / menu

@@ -2,6 +2,7 @@
 // records as OTLP spans from a detached process and keeps no local copy, so a
 // failed send never holds up the session. stats and doctor read the records
 // back through Phoenix's REST API.
+import { authHeader, setTelemetry, telemetryConfig, type Otlp } from "./telemetry-config.ts";
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -60,7 +61,7 @@ type OpenTurn = {
 export type Memory = { turn?: OpenTurn; skill?: { traceId: string; id: string }; totals?: Record<string, Tokens> };
 /** A record with its place in a trace, ready to become a span in another process. */
 export type Placed = { row: UsageRow; traceId: string; spanId: string; parentId: string | null; tokens?: Tokens; start?: string };
-type Sink = { endpoint: string; credential?: string };
+type Sink = Otlp;
 
 const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const pseudonym = (v: string | null | undefined) => (v == null ? null : hash("id", v).slice(0, 32));
@@ -68,12 +69,7 @@ const safeName = (s: unknown): s is string => typeof s === "string" && /^[\w.:-]
 const clock = (ms: number): [number, number] => [Math.floor(ms / 1000), Math.round((ms % 1000) * 1e6)];
 const resource = { attributes: { "service.name": "sk", "openinference.project.name": PROJECT } };
 
-let cached: Sink | null | undefined;
-export function sink(): Sink | null {
-  if (cached === undefined)
-    cached = existsSync(manifestPath()) ? (JSON.parse(readFileSync(manifestPath(), "utf8")).telemetry?.otlp ?? null) : null;
-  return cached?.endpoint ? cached : null;
-}
+export const sink = (): Otlp | null => telemetryConfig().otlp;
 function target(config: Sink) {
   const url = new URL(config.endpoint);
   const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -345,7 +341,7 @@ async function post() {
     signal: AbortSignal.timeout(10000),
     headers: {
       "Content-Type": "application/x-protobuf",
-      ...(credential && { Authorization: "Bearer " + credential }),
+      ...authHeader(config, credential),
     },
     body: codec.serializeRequest(spans) as Uint8Array<ArrayBuffer>,
   });
@@ -374,7 +370,7 @@ function login(args: string[]) {
 export async function telemetry(args: string[]) {
   if (args[0] === "send" && args.length === 1) return send();
   if (args[0] === "login") return login(args.slice(1));
-  throw Error("usage: sk telemetry login [keychain service]");
+  return setTelemetry(args);
 }
 
 type PhoenixSpan = { attributes?: Record<string, unknown> };
@@ -383,7 +379,7 @@ type PhoenixSpan = { attributes?: Record<string, unknown> };
 // no sink is set, so callers read the local log instead.
 export async function remoteUsage(since?: Date): Promise<{ rows: UsageRow[]; skipped: number } | null> {
   const config = sink();
-  if (!config) return null;
+  if (!config?.read) return null;
   const base = target(config).href.replace(/\/v1\/traces\/?$/, "");
   const credential = auth(config.credential);
   const found: { row: UsageRow; seq: number }[] = [];
@@ -397,7 +393,7 @@ export async function remoteUsage(since?: Date): Promise<{ rows: UsageRow[]; ski
     const res = await fetch(page, {
       redirect: "error",
       signal: AbortSignal.timeout(20000),
-      headers: { Accept: "application/json", ...(credential && { Authorization: "Bearer " + credential }) },
+      headers: { Accept: "application/json", ...authHeader(config, credential) },
     });
     if (res.status === 404) {
       await res.body?.cancel();

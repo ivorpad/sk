@@ -1,5 +1,6 @@
 // Summarize the usage records, from Phoenix when a sink is set, else the local log. A missing counter, session or turn boundary
 // cannot establish a zero cost, a successful tool call or a wall time.
+import { describe, telemetryConfig } from "./telemetry-config.ts";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -456,6 +457,8 @@ export async function stats(args: string[]) {
     // The 28-day window ending on --day, with a day of margin for time zones.
     const since = new Date((day ? Date.parse(localWindow(day)) : Date.now() - 27 * 86400000) - 2 * 86400000);
     const { rows, skipped } = await readUsage(undefined, since);
+    const { local, otlp } = telemetryConfig();
+    if (!local && !otlp?.read) console.error(otlp ? `sk: records go to ${otlp.endpoint}, which sk stats can't read back; read them there, or add --local or --read phoenix with sk telemetry otlp` : "sk: " + describe());
     const report = skillStats(rows, { day, skill });
     if (skipped) console.error("sk: skipped " + skipped + " unreadable telemetry records");
     console.log(json ? JSON.stringify(report, null, 2) : formatStats(report));

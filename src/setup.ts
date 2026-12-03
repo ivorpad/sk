@@ -21,7 +21,7 @@ import { agentHomes, agentTargets, stateDir, manifestPath, type AgentName } from
 import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
 import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.ts";
 import { subcommandRows } from "./cli-help.ts";
-import { SetupCancelled, noAgentMessage, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands } from "./setup-picker.ts";
+import { SetupCancelled, noAgentMessage, chooseSetup, chooseAdoptionConflicts, printSetupCommand, summarizeSources, adoptionResolutionCommands, setupTelemetry } from "./setup-picker.ts";
 import { loadSetupReceipt, saveSetupReceipt, removeSetupReceipt, SETUP_RECEIPT } from "./setup-receipt.ts";
 import { checkoutPath, requireReachable, requireRepositoryGit } from "./source.ts";
 import { withManifestLock } from "./manifest-file.ts";
@@ -226,7 +226,7 @@ function options(command: string, args: string[]): SetupOptions {
     const key = args[index];
     if (key.startsWith("--") && sources.includes(key.slice(2)) && sources.some(source => flags[source]))
       throw Error("Choose one library source. Run sk help setup.");
-    if (["--dir", "--repo", "--ref", "--agent", "--profile", "--resolve"].includes(key)) {
+    if (["--dir", "--repo", "--ref", "--agent", "--profile", "--resolve", "--telemetry"].includes(key)) {
       const value = args[++index];
       if (!value || value.startsWith("--")) throw Error(key + " requires a value");
       if (key === "--resolve") {
@@ -491,7 +491,7 @@ async function setupWork(command: string, args: string[], onInstalled?: () => un
       const allTargets = [...(r?.targets ?? []), ...targets.filter((target) => !(r?.targets ?? []).some((old) => old.agent === target.agent && old.dir === target.dir))];
       const desired = { ...manifest, version: manifest.version ?? 1, skills: manifest.skills ?? {},
         // Folders, not names, whenever a name alone would mean another folder in a shell with other variables set.
-        agents: o.agent || allTargets.some((target) => target.id !== "default" || resolve(target.dir) !== resolve(agentHomes()[target.agent])) || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target) => target.agent))], menu: true };
+        agents: o.agent || allTargets.some((target) => target.id !== "default" || resolve(target.dir) !== resolve(agentHomes()[target.agent])) || !Array.isArray(manifest.agents ?? []) ? profileManifest(allTargets) : manifest.agents ?? [...new Set(allTargets.map((target) => target.agent))], menu: true, ...setupTelemetry(o) };
       if (o.dir || o.repo) {
         if (!savedSource) desired.sources = [{ name: "team", ...(o.dir ? { dir: resolve(o.dir) } : { repo: o.repo, ...(o.ref && { ref: o.ref }) }) }];
       }

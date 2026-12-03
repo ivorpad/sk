@@ -175,9 +175,10 @@ test("interactive setup and its printed command produce the same native configur
   const output = await terminalSetup(interactive, [
     ["Which agents and profiles", ["\r"]],
     ["Where should your skills live?", ["\r"]],
+    ["Record which skills", ["\r"]],
   ]);
   const printed = output.split("\n").find(line => line.startsWith("sk setup empty --agent "));
-  assert.equal(printed?.trim(), "sk setup empty --agent claude@default,claude@work");
+  assert.equal(printed?.trim(), "sk setup empty --agent claude@default,claude@work --telemetry off");
   run(replay, printed.trim().split(" ").slice(1));
   for (const path of [".claude.json", ".claude-work/.claude.json", ".claude/settings.json", ".claude-work/settings.json"]) {
     const normalize = fixture => {

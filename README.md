@@ -36,7 +36,7 @@ The tarball is the release: it holds the compiled `dist/` and the `sk` skill, an
 | `setup adopt` only | each skill already in an agent's folder moved into the library, with a backup |
 | Beside edited files | backups named `*.sk-setup-*.bak`, `<hooks file>.bak-sk` and `config.toml.bak-sk-menu`, removed by uninstall |
 
-The hooks keep the menus current (each session start runs `sk sync --hook`), clean up skill copies sk made for a session, and log which skills and tools each session used to `~/.sk/usage.jsonl`, and send nothing over the network unless you name an endpoint ([usage records](https://github.com/ivorpad/sk/blob/main/docs/usage.md)). Setup records each file's previous content in `~/.sk/state.json`, so uninstall can put it back. In Codex, open `/hooks` once and trust sk's entries. In Cursor, trust the workspace.
+The hooks keep the menus current (each session start runs `sk sync --hook`), clean up skill copies sk made for a session, and run a typed `/name args` for an executable skill. They record nothing unless you choose where records go: setup asks (the answer defaults to no), and `sk telemetry local` or `sk telemetry otlp <endpoint>` turns it on later ([usage records](https://github.com/ivorpad/sk/blob/main/docs/usage.md)). Setup records each file's previous content in `~/.sk/state.json`, so uninstall can put it back. In Codex, open `/hooks` once and trust sk's entries. In Cursor, trust the workspace.
 
 ## Your first pick
 

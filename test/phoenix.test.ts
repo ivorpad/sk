@@ -82,7 +82,7 @@ after(() => server.close());
 const endpoint = "http://127.0.0.1:" + (server.address() as { port: number }).port + "/v1/traces";
 writeFileSync(
   config,
-  JSON.stringify({ sources: [{ name: "test", dir: lib }], telemetry: { otlp: { endpoint, credential: "keychain:sk-test" } } }),
+  JSON.stringify({ sources: [{ name: "test", dir: lib }], telemetry: { otlp: { endpoint, credential: "keychain:sk-test", read: "phoenix" } } }),
 );
 const env = {
   ...process.env,
