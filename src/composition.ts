@@ -289,29 +289,21 @@ export async function executeComposition(
     if ("script" in s) {
       const [module, member = "default"] = s.script.split("#");
       const path = resolve(scriptRoot, module);
-      const { build } = await import("esbuild");
-      const result = await build({
-        stdin: {
-          contents: `import { ${member} as fn } from ${JSON.stringify(path)}; export default fn;`,
-          resolveDir: scriptRoot,
-        },
-        metafile: !!flow.skillRoot,
-        bundle: true,
-        write: false,
+      const { bundle } = await import("./bundler.ts");
+      const result = await bundle({
+        contents: `import { ${member} as fn } from ${JSON.stringify(path)}; export default fn;`,
+        resolveDir: scriptRoot,
         format: "iife",
-        globalName: "transformStep",
-        platform: "browser",
-        target: "es2022",
-        logLevel: "silent",
-        legalComments: "none",
+        name: "transformStep",
       });
+
       if (flow.skillRoot) {
         const { inside } = await import("./portable-skill.ts");
-        for (const file of Object.keys(result.metafile!.inputs)) {
-          if (file !== "<stdin>" && !inside(flow.skillRoot, resolve(file))) throw Error(`script import escapes skill: ${file}`);
+        for (const file of result.inputs) {
+          if (!inside(flow.skillRoot, file)) throw Error(`script import escapes skill: ${file}`);
         }
       }
-      lines.push(`{ ${result.outputFiles[0].text}\nvalue = await transformStep.default(${values}); }`);
+      lines.push(`{ ${result.code}\nvalue = await transformStep.default(${values}); }`);
     } else {
       if ("cli" in s && !confirmed.has(name + "." + key) && !cliRunsDirectly(name, flow, i)) {
         if (!approveHost) throw Error(`confirm host command ${JSON.stringify(s.cli)} in ${name}, then pass --confirm ${name}.${key}`);

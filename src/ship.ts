@@ -8,6 +8,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cliPath } from "./distribution.ts";
+import { encodeTraces } from "./otlp.ts";
 import { manifestPath, stateDir } from "./paths.ts";
 
 const PROJECT = "sk";
@@ -343,9 +344,8 @@ async function post() {
   if (!config) return 0;
   const placed: Placed[] = JSON.parse(process.env.SK_SPANS ?? "[]");
   if (!placed.length) return 0;
-  const { ProtobufTraceSerializer: codec } = await import("@opentelemetry/otlp-transformer");
   const credential = auth(config.credential);
-  const spans = placed.map((p, i) => spanFor(p, i)) as unknown as Parameters<typeof codec.serializeRequest>[0];
+  const spans = placed.map((p, i) => spanFor(p, i));
   const res = await fetch(target(config), {
     method: "POST",
     redirect: "error",
@@ -354,7 +354,7 @@ async function post() {
       "Content-Type": "application/x-protobuf",
       ...authHeader(config, credential),
     },
-    body: codec.serializeRequest(spans) as Uint8Array<ArrayBuffer>,
+    body: encodeTraces(spans) as Uint8Array<ArrayBuffer>,
   });
   await res.body?.cancel();
   if (res.ok) return 0;

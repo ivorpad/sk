@@ -1,9 +1,9 @@
 // npm run build: compile src/ to dist/ with tsc, one .js per source file, and
 // bundle the Code Mode worker, which workerd loads as one file.
 import { spawnSync } from "node:child_process";
-import { chmodSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { strip } from "../src/bundler.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -12,10 +12,4 @@ if (tsc.status !== 0) process.exit(tsc.status ?? 1);
 chmodSync(new URL("../dist/sk.js", import.meta.url), 0o755);
 
 // Code Mode bundles the Cloudflare imports for workerd when it starts.
-await build({
-  absWorkingDir: root,
-  entryPoints: ["src/codemode-worker.ts"],
-  outfile: "dist/codemode-worker.bundle.js",
-  format: "esm",
-  target: "es2022",
-});
+writeFileSync(new URL("../dist/codemode-worker.bundle.js", import.meta.url), await strip(readFileSync(new URL("../src/codemode-worker.ts", import.meta.url), "utf8")));

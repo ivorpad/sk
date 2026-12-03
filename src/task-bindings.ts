@@ -16,10 +16,8 @@ export function positionalField(tool?: McpTool) {
 
 async function parameters(script: string, file: string) {
   const [path, member = "default"] = script.split("#");
-  const { transform } = await import("esbuild");
-  const text = (
-    await transform(readFileSync(resolve(dirname(file), path), "utf8"), { loader: /ts$/.test(path) ? "ts" : "js" })
-  ).code;
+  const { strip } = await import("./bundler.ts");
+  const text = await strip(readFileSync(resolve(dirname(file), path), "utf8"), /ts$/.test(path) ? "ts" : "js");
   const id = member.replace(/\$/g, "\\$");
   const pattern =
     member === "default"

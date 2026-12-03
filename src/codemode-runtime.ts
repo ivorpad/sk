@@ -5,16 +5,12 @@ import type { ServerTools } from "./codemode-worker.ts";
 export async function scriptCode(bytes: Buffer, path: string) {
   const source = bytes.toString("utf8");
   const loader = /\.[cm]?ts$/.test(path) ? "ts" : "js";
-  const { build, transform } = await import("esbuild");
+  const { bundle, strip } = await import("./bundler.ts");
   if (/\bexport\b/.test(source)) {
-    const module = await build({ stdin: { contents: source, loader }, format: "esm", write: false,
-      metafile: true, logLevel: "silent", target: "es2022" });
-    if (Object.values(module.metafile.outputs).some(out => out.exports.includes("default"))) {
-      const wrapped = await transform(source, { loader, format: "iife", globalName: "skillModule", target: "es2022" });
-      return `async (input) => { ${wrapped.code}\nreturn await skillModule.default(input); }`;
-    }
+    const wrapped = await bundle({ contents: source, lang: loader, format: "iife", name: "skillModule", alone: true });
+    if (wrapped.exports.includes("default")) return `async (input) => { ${wrapped.code}\nreturn await skillModule.default(input); }`;
   }
-  return loader === "ts" ? (await transform(source, { loader, target: "es2022" })).code : source;
+  return loader === "ts" ? strip(source) : source;
 }
 
 export async function runIsolate(
@@ -23,21 +19,14 @@ export async function runIsolate(
   call?: (server: string, tool: string, args: unknown) => unknown,
   input: unknown = {},
 ): Promise<{ types?: string; result?: unknown }> {
-  const [{ Miniflare }, { build }] = await Promise.all([import("miniflare"), import("esbuild")]);
+  const [{ Miniflare }, { bundle }] = await Promise.all([import("miniflare"), import("./bundler.ts")]);
   // Built into dist/ by npm run build (from src/ or dist/, one folder up is the package root), with its Cloudflare imports bundled for workerd.
   const worker = fileURLToPath(new URL("../dist/codemode-worker.bundle.js", import.meta.url));
-  const bundle = await build({
-    entryPoints: [worker],
-    bundle: true,
-    format: "esm",
-    external: ["cloudflare:workers"],
-    write: false,
-    logLevel: "silent",
-  });
+  const worker_ = await bundle({ entry: worker, format: "esm", external: ["cloudflare:workers"] });
   const access = randomUUID();
   const runtime = new Miniflare({
     modules: true,
-    script: bundle.outputFiles[0].text,
+    script: worker_.code,
     compatibilityDate: "2026-07-01",
     host: "127.0.0.1",
     port: 0,

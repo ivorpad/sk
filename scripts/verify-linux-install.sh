@@ -36,8 +36,10 @@ vm 'npm install -g --prefix ~/.local @openai/codex >/dev/null 2>&1'
 
 if [ "${spec%.tgz}" != "$spec" ]; then
   orb push -m "$machine" "$spec" /home/"$(vm whoami)"/sk.tgz >/dev/null
+  pkg='~/sk.tgz'
   cmd='SK_INSTALL_SPEC=$HOME/sk.tgz npx -y --package ~/sk.tgz -- sk setup empty'
 else
+  pkg=$spec
   cmd="npx -y $spec setup empty"
 fi
 
@@ -62,6 +64,8 @@ check "a new login shell runs sk $version" '[ "$(vm "sk --version")" = "$version
 check "nothing points into the npx cache" '! vm "grep -rl _npx ~/.sk ~/.codex" >/dev/null 2>&1'
 check "Codex hooks call ~/.local/bin/sk" 'vm "grep -q /.local/bin/sk ~/.codex/hooks.json"'
 check "Code Mode runs with install scripts blocked" '[ "$(vm "node ~/codemode.mjs")" = 42 ]'
+plain=$(vm "npm install -g --prefix ~/plain $pkg 2>&1") || true
+check "plain npm install -g asks only about workerd's install script" '! printf %s "$plain" | grep "install-scripts   " | grep -v workerd@ | grep -q .'
 check "uninstall names the ~/.local prefix" 'vm "sk uninstall" | grep -q "npm uninstall -g --prefix ~/.local @ivorpad/sk"'
 
 [ "$fail" = 0 ] && echo "== Linux install of sk $version: all checks passed" || { echo "== Linux install of sk $version: FAILED" >&2; exit 1; }

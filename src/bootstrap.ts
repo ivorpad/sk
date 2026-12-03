@@ -4,10 +4,10 @@ import { homedir } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { cliPath, version } from "./distribution.ts";
 
-// The install scripts npm 11.16+ asks about. sk runs without them (each only
-// checks for or fetches a binary the platform package already has); allowing
-// them keeps npm's install-scripts warning out of setup's output.
-const SCRIPTS = "esbuild,protobufjs,workerd";
+// The one install script npm 11.16+ asks about, from Code Mode's miniflare.
+// sk runs without it (it only checks for the binary the platform package
+// already has); allowing it keeps npm's warning out of setup's output.
+const SCRIPTS = "workerd";
 const fromNpx = (path = cliPath) => path.split(sep).includes("_npx");
 
 // The prefix a permanent install goes to: npm's global prefix when this user

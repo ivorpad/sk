@@ -103,20 +103,17 @@ export async function writeSkill(name: string, dest: string, task: Record<string
           const [path, name = "default"] = other.script.split("#");
           if (realpathSync(resolve(dirname(flow.file), path)) === source) members.add(name);
         }
-        const { build } = await import("esbuild");
-        const bundle = await build({
-          stdin: { contents: `export { ${[...members].join(", ")} } from ${JSON.stringify(source)};`, resolveDir: dirname(source) },
-          bundle: true, write: false, metafile: true, format: "esm", platform: "browser", target: "es2022", logLevel: "silent",
-        });
-        // The synthetic re-export and its source are the only inputs for a standalone script.
-        const standalone = Object.keys(bundle.metafile.inputs).length === 2;
+        const { bundle: build } = await import("./bundler.ts");
+        const bundle = await build({ contents: `export { ${[...members].join(", ")} } from ${JSON.stringify(source)};`, resolveDir: dirname(source), format: "esm" });
+        // A standalone script is the only file the synthetic re-export pulls in.
+        const standalone = bundle.inputs.length === 1;
         const filename = standalone ? basename(source) : basename(source) + ".mjs";
         target = join("scripts", filename);
         let n = 1;
         while (existsSync(join(root, target))) target = join("scripts", String(++n), filename);
         mkdirSync(dirname(join(root, target)), { recursive: true });
         if (standalone) copyFileSync(source, join(root, target));
-        else writeFileSync(join(root, target), bundle.outputFiles[0].contents);
+        else writeFileSync(join(root, target), bundle.code);
         copies.set(source, target);
       }
       step.script = target.split(sep).join("/") + (member ? "#" + member : "");
