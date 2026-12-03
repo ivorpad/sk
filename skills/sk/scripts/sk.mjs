@@ -14,7 +14,7 @@ else {
   const folders = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter).filter(Boolean)];
   const found = process.env.SK_BIN || folders.flatMap((f) => names.map((n) => join(f, n))).find((p) => existsSync(p));
   const missing = () => {
-    console.error("sk is not installed. Install it with: npm install -g @ivorpad/sk");
+    console.error("sk is not installed. Install it with: npx -y @ivorpad/sk setup");
     process.exit(127);
   };
   if (!found || !existsSync(found)) missing();

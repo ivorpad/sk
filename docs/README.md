@@ -4,7 +4,7 @@ sk keeps your agent skills in one library and loads them only when you ask, so n
 
 ## Get started
 
-- [Install and set up](../README.md#install): Node.js 24, `npm install -g @ivorpad/sk`, `sk setup`, and what setup changes on your machine.
+- [Install and set up](../README.md#install): Node.js 24, `npx -y @ivorpad/sk setup`, and what setup changes on your machine.
 - [Your first pick](../README.md#your-first-pick): put a skill in the library and pick it from an agent's menu.
 - [Set up sk on a new machine](new-machine.md): the same library and agents on a second computer.
 - [Installation instructions for agents](../INSTALL.md): the steps an agent follows to set sk up for its user.

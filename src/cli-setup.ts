@@ -1,0 +1,19 @@
+import { installHooks } from "./hook-install.ts";
+
+// setup, update (with no skill name), uninstall, doctor, service and telemetry.
+export async function setupCommand(command: string, rest: string[]): Promise<number> {
+  if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true, undefined));
+  if (command === "doctor") return (await import("./doctor.ts")).doctor(rest);
+  if (command === "telemetry") return (await import("./ship.ts")).telemetry(rest);
+  if (command === "service") return (await import("./service.ts")).service(rest);
+  if (command === "setup" || command === "update") {
+    const code = (await import("./bootstrap.ts")).bootstrap(command, rest);
+    if (code !== undefined) return code;
+  }
+  const { setup } = await import("./setup.ts");
+  return setup(command, rest, async () => {
+    const { codePolicies } = await import("./manifest-layers.ts");
+    const { npmEntry } = await import("./npm-server.ts");
+    for (const policy of codePolicies().values()) if (policy.npm) npmEntry(policy.npm);
+  });
+}

@@ -5,7 +5,7 @@ Instructions for an agent setting up [sk](https://github.com/ivorpad/sk) for its
 ## Set it up
 
 1. Check `node --version` is 24 or later and `git --version` works. Stop and tell the user if not.
-2. If `sk --version` fails, install the CLI with `npm install -g @ivorpad/sk`. npm 11 warns that it skipped the install scripts of esbuild, workerd and protobufjs. That is expected and needs no action. On `EACCES`, ask the user whether to use `sudo` or a user prefix (`npm config set prefix ~/.npm-global`, then add `~/.npm-global/bin` to PATH).
+2. If `sk --version` fails, run `npx -y @ivorpad/sk setup`. It installs the CLI without sudo (in `~/.local` when npm's global folder needs root), then, with no terminal attached, prints the library choices and exits 2. That exit is expected. If it says its bin folder is not on PATH, run sk by the full path it printed for the rest of this task and tell the user the line it gave.
 3. Run `sk doctor discover --json` and show the user the agents and profiles it found. A second profile is a folder beside the first named for its id, one the agent has used (it holds `.claude.json` for Claude, `config.toml` for Codex): `~/.claude-work` is `claude@work`. Setting `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to a folder before `sk setup` sets up that folder too.
 4. Ask the user which library to use, and show them what setup changes ([What setup changes](https://github.com/ivorpad/sk/blob/main/README.md#what-setup-changes)):
    - `sk setup empty`: a new library at `~/.skills` (or `$SKILLS_HOME`).
@@ -17,7 +17,7 @@ Instructions for an agent setting up [sk](https://github.com/ivorpad/sk) for its
 7. Tell the user what to trust: Codex's `/hooks` entries for sk, and the workspace in Cursor and Grok. Tell them that the first pick in Claude Code may ask to run `sk` commands, and in OpenCode to read the library folder, depending on their permission settings.
 8. Report: the library, the agents and profiles set up, anything `sk setup` or `sk sync` said it left out, and which pickers you verified. Distinguish a working picker from verified catalog suppression.
 
-To undo everything: `sk uninstall --dry-run`, then `sk uninstall`, then `npm uninstall -g @ivorpad/sk`.
+To undo everything: `sk uninstall --dry-run`, then `sk uninstall`, then the `npm uninstall` command that `sk uninstall` prints.
 
 ## If an earlier install registered a `lib` server
 

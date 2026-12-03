@@ -11,11 +11,10 @@ It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot CLI and xAIâ€
 You need Node.js 24 or later and Git (sk fetches skills and Git libraries with it).
 
 ```sh
-npm install -g @ivorpad/sk
-sk setup
+npx -y @ivorpad/sk setup
 ```
 
-If npm stops with `EACCES` (a system Node, such as NodeSource's on Linux, installs globally under `/usr`), either use `sudo`, or run `npm config set prefix ~/.npm-global` once and add `~/.npm-global/bin` to your PATH. npm 11 skips the install scripts of esbuild, workerd and protobufjs and prints a warning. Code Mode runs without them, so ignore it.
+That installs the `sk` command and runs setup with it. No sudo needed: when npm's global folder isn't yours to write (a system Node on Linux puts it under `/usr`), sk goes in `~/.local` instead, and setup says if `~/.local/bin` still needs adding to PATH. `npm install -g @ivorpad/sk` then `sk setup` does the same where `npm install -g` works.
 
 `sk setup` finds the agents on the machine and asks which library to use: press Enter for a new one at `~/.skills`, or choose a folder you already have, including one you keep in Git. In a script, give the choice directly: `sk setup empty`, `sk setup dir ~/my-skills`, `sk setup repo <git-url>`, or `sk setup adopt` to move the skills already in your agents into the library. [Set up sk on a new machine](https://github.com/ivorpad/sk/blob/main/docs/new-machine.md)
 
@@ -109,11 +108,10 @@ Run `sk doctor skill <name>` first. It starts each agent briefly to read its men
 
 ```sh
 sk uninstall --dry-run     # what it would restore
-sk uninstall
-npm uninstall -g @ivorpad/sk
+sk uninstall               # prints the npm uninstall line for where sk is installed
 ```
 
-For the Claude Code plugin or an `npx skills add` copy, see [removing the loader](https://github.com/ivorpad/sk/blob/main/INSTALL.md#without-the-cli). Uninstall restores every file setup edited (byte for byte when you have not edited it since), removes sk's MCP server, links, hooks and menus, and moves adopted skills back. It keeps your library and the usage log, and says so. Run it before `npm uninstall`: the hooks call the installed `sk.js`. `sk uninstall --profile claude@work` removes one profile.
+For the Claude Code plugin or an `npx skills add` copy, see [removing the loader](https://github.com/ivorpad/sk/blob/main/INSTALL.md#without-the-cli). Uninstall restores every file setup edited (byte for byte when you have not edited it since), removes sk's MCP server, links, hooks and menus, and moves adopted skills back. It keeps your library and the usage log, and says so. Run it before that `npm uninstall`: the hooks call the installed `sk.js`. `sk uninstall --profile claude@work` removes one profile.
 
 ## More
 

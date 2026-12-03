@@ -439,7 +439,7 @@ async function uninstall(r: SetupReceipt | null, o: SetupOptions) {
       const checkout = checkoutPath({ repo: r.choice.repo, ...(r.choice.ref && { ref: r.choice.ref }) });
       if (existsSync(checkout)) console.log(`Kept sk's checkout of ${r.choice.repo} at ${checkout}. Delete it to free the space.`);
     }
-    console.log(`Kept usage records and sync's own state in ${stateDir()}. To remove the sk command too: npm uninstall -g @ivorpad/sk`);
+    console.log(`Kept usage records and sync's own state in ${stateDir()}. To remove the sk command too: ${(await import("./bootstrap.ts")).uninstallCommand()}`);
   }
   return 0;
 }

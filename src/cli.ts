@@ -52,7 +52,6 @@ import { gitAvailable, openSkillRepository, parseRepositoryTarget } from "./skil
 import { mcp } from "./mcp.ts";
 import { sync } from "./sync.ts";
 import { evaluate } from "./eval.ts";
-import { installHooks } from "./hook-install.ts";
 import { hook, openCodeStream, readStdin } from "./hook.ts";
 import { index } from "./index.ts";
 import { AGENTS, launch } from "./launch.ts";
@@ -532,18 +531,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "service":
   case "telemetry": {
     try {
-      if (command === "uninstall" && rest.length === 1 && rest[0] === "--hooks") process.exit(installHooks(true, undefined));
-      if (command === "doctor") process.exitCode = await (await import("./doctor.ts")).doctor(rest);
-      else if (command === "telemetry") process.exitCode = await (await import("./ship.ts")).telemetry(rest);
-      else if (command === "service") process.exitCode = await (await import("./service.ts")).service(rest);
-      else {
-        const { setup } = await import("./setup.ts");
-        process.exitCode = await setup(command, rest, async () => {
-          const { codePolicies } = await import("./manifest-layers.ts");
-          const { npmEntry } = await import("./npm-server.ts");
-          for (const policy of codePolicies().values()) if (policy.npm) npmEntry(policy.npm);
-        });
-      }
+      process.exitCode = await (await import("./cli-setup.ts")).setupCommand(command, rest);
     } catch (error) { fail((error as Error).message); }
     break;
   }
