@@ -1,3 +1,4 @@
+import { withFileLock } from "./file-lock.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, basename, join, resolve, relative, isAbsolute } from "node:path";
@@ -193,20 +194,6 @@ function restore(row: ReceiptFile, now: string, partial = false) {
   parse(after, kind, row.file);
   return after;
 }
-function lockDirectory(dir: string) {
-  try { mkdirSync(dir, { mode: 0o700 }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const owner = join(dir, "owner.json");
-    if (!existsSync(owner)) throw Error("Another MCP edit holds " + dir);
-    const { pid }: { pid: number } = JSON.parse(read(owner));
-    try { process.kill(pid, 0); throw Error("Another MCP edit holds " + dir); }
-    catch (failure) { if ((failure as NodeJS.ErrnoException).code !== "ESRCH") throw failure; }
-    rmSync(dir, { recursive: true });
-    mkdirSync(dir, { mode: 0o700 });
-  }
-  writeFileSync(join(dir, "owner.json"), JSON.stringify({ pid: process.pid }), { mode: 0o600 });
-}
 function applyOptions(args: string[]) {
   const flags = [...args], profileIndex = flags.indexOf("--profile");
   let profile: string | undefined;
@@ -223,9 +210,11 @@ const matchesProfile = (row: { source: string; profile?: string; aliases?: Alias
   || row.aliases?.some(alias => matchesProfile(alias, selected));
 export async function applyMode(args: string[], policies: Map<string, { mode?: string }>) {
   const { dry, undo, profile } = applyOptions(args);
-  const dir = dirname(ledger()), lock = join(dir, "edit.lock");
-  if (!dry) { mkdirSync(dir, { recursive: true, mode: 0o700 }); lockDirectory(lock); }
-  try {
+  const dir = dirname(ledger()), lock = join(dir, "edit.lock.db");
+  if (dry) return apply();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return withFileLock(lock, 0, () => { throw Error("Another MCP edit holds " + lock); }, apply);
+  async function apply() {
     const saved = readReceipt();
     if (undo) {
       const selected = saved.files.filter(row => row.registrations.some(registration => matchesProfile(registration, profile)) || !profile);
@@ -298,5 +287,5 @@ export async function applyMode(args: string[], policies: Map<string, { mode?: s
       atomic(edit.file, edit.after, statSync(edit.file).mode);
     }
     return 0;
-  } finally { if (!dry) rmSync(lock, { recursive: true, force: true }); }
+  }
 }

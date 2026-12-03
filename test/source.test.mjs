@@ -9,6 +9,22 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+
+// A running sync, as sk's SQLite lock sees one.
+const holdLock = (file) => {
+  const db = new DatabaseSync(file);
+  db.exec("BEGIN IMMEDIATE");
+  return db;
+};
+const held = (file) => {
+  try {
+    holdLock(file).close();
+    return false;
+  } catch {
+    return true;
+  }
+};
 
 const SK = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "sk.js");
 const sh = (dir, ...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).trim();
@@ -213,7 +229,7 @@ test("--hook brings in a new commit without a word, and leaves links it did not 
   assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
   assert.equal(existsSync(join(w.home, ".claude", "skills", "canary", "SKILL.md")), true);
   assert.deepEqual(readdirSync(cursor), ["canary", "thing", "vault"]);
-  assert.equal(existsSync(join(w.state, "sync.lock")), false);
+  assert.equal(held(join(w.state, "sync.lock.db")), false);
 });
 
 test("--hook stays quiet and exits 0 when it cannot run: no manifest, a dirty checkout, another sync running", () => {
@@ -229,9 +245,16 @@ test("--hook stays quiet and exits 0 when it cannot run: no manifest, a dirty ch
   w.push("canary", (dir) => skill(dir, "testing/canary"));
   w.write(["vault", "canary"]);
   execFileSync("touch", ["-t", "202001010000", join(w.checkout, ".git", "FETCH_HEAD")]);
-  mkdirSync(join(w.state, "sync.lock"));
+  const running = holdLock(join(w.state, "sync.lock.db"));
   quiet(w.sk("sync", "--hook"));
+  running.close();
   assert.equal(existsSync(join(w.home, ".claude", "skills", "canary")), false);
+  // A sync killed holding the lock: the next one runs at once, with no stale age to wait out.
+  const killed = spawnSync(process.execPath, ["--input-type=module", "-e",
+    `import { DatabaseSync } from "node:sqlite"; new DatabaseSync(${JSON.stringify(join(w.state, "sync.lock.db"))}).exec("BEGIN IMMEDIATE"); process.kill(process.pid, "SIGKILL");`]);
+  assert.equal(killed.signal, "SIGKILL");
+  quiet(w.sk("sync", "--hook"));
+  assert.equal(existsSync(join(w.home, ".claude", "skills", "canary", "SKILL.md")), true);
 });
 
 test("the usage hook names a skill linked from the checkout by its path in the source", () => {

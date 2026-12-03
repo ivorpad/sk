@@ -152,7 +152,7 @@ function withSession(agent: string, session: string | null, fn: (state: SessionS
   const root = join(stateDir(), "sessions");
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const file = join(root, key(agent + "\0" + session));
-  withFileLock(file + ".lock.db", 2200, "session busy", () => {
+  withFileLock(file + ".lock.db", 2200, () => { throw Error("session busy"); }, () => {
     const state: SessionState = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
     fn(state);
     // Completed call ids suppress late asynchronous deliveries. Retain this
@@ -211,7 +211,7 @@ function sweep() {
     if (!st || now - st.mtimeMs <= day) continue;
     // A hook writing this session holds its lock: leave the session for the next sweep.
     try {
-      withFileLock(file + ".lock.db", 0, "session busy", () => {
+      withFileLock(file + ".lock.db", 0, () => {}, () => {
         const old: SessionState = JSON.parse(readFileSync(file, "utf8"));
         if (!old.endedAt) return;
         rmSync(file, { force: true });

@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { cliPath, nodePath, scriptAsset } from "./distribution.ts";
+import { withFileLock } from "./file-lock.ts";
 import { agentHomes, agentTargets, manifestPath, stateDir } from "./paths.ts";
 import type { AgentName, AgentSelection } from "./paths.ts";
 import { readState, readStateEntry, writeStateEntry } from "./state.ts";
@@ -223,133 +224,113 @@ export function installHooks(remove = false, only?: AgentSelection) {
     exact: boolean;
   }[] = [];
   const root = stateDir();
-  const lock = join(root, "hooks.lock");
-  let acquired = false;
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      let running = true;
-      const owner = Number(read(lock));
-      if (Number.isInteger(owner) && owner > 0) {
-        try {
-          process.kill(owner, 0);
-        } catch (failure) {
-          running = (failure as NodeJS.ErrnoException).code !== "ESRCH";
+    return withFileLock(join(root, "hooks.lock.db"), 0, () => { throw Error("another hook setup is running"); }, () => {
+      const seen = new Set();
+      for (const { agent, dir } of targets) {
+        const lexical = join(dir, hookFiles[agent]);
+        if (lstatSync(lexical, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(lexical)) throw Error(lexical + " is a broken symlink");
+        const file = physical(lexical);
+        if (seen.has(file)) continue;
+        seen.add(file);
+        const receipt = hookReceipt(agent, dir);
+        // Records of the same file under another key: its unresolved path, or an earlier link layout.
+        const records = savedHooks();
+        const oldReceipts = Object.keys(records).filter(key => key !== receipt).filter(key => {
+          if (key === hash(lexical)) return true;
+          const value = records[key];
+          const source = value.file ?? value.backup?.replace(/\.bak-sk(?:-[a-f0-9-]+)?$/, "");
+          return source && physical(source) === file;
+        });
+        const candidates = [receipt, ...oldReceipts].filter(key => records[key] !== undefined).map((key): Receipt => records[key]);
+        const installed = new Set(candidates.map(value => value.installed));
+        const saved = candidates.find(value => !installed.has(value.original)) ?? candidates[0] ?? null;
+        if (!existsSync(dir) && !saved) {
+          if (!remove) console.log("Skipped " + agent + " (no profile at " + dir + ")");
+          continue;
         }
-      }
-      if (running) throw Error("another hook setup is running");
-      rmSync(lock);
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-    }
-    acquired = true;
-    const seen = new Set();
-    for (const { agent, dir } of targets) {
-      const lexical = join(dir, hookFiles[agent]);
-      if (lstatSync(lexical, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(lexical)) throw Error(lexical + " is a broken symlink");
-      const file = physical(lexical);
-      if (seen.has(file)) continue;
-      seen.add(file);
-      const receipt = hookReceipt(agent, dir);
-      // Records of the same file under another key: its unresolved path, or an earlier link layout.
-      const records = savedHooks();
-      const oldReceipts = Object.keys(records).filter(key => key !== receipt).filter(key => {
-        if (key === hash(lexical)) return true;
-        const value = records[key];
-        const source = value.file ?? value.backup?.replace(/\.bak-sk(?:-[a-f0-9-]+)?$/, "");
-        return source && physical(source) === file;
-      });
-      const candidates = [receipt, ...oldReceipts].filter(key => records[key] !== undefined).map((key): Receipt => records[key]);
-      const installed = new Set(candidates.map(value => value.installed));
-      const saved = candidates.find(value => !installed.has(value.original)) ?? candidates[0] ?? null;
-      if (!existsSync(dir) && !saved) {
-        if (!remove) console.log("Skipped " + agent + " (no profile at " + dir + ")");
-        continue;
-      }
-      const before = read(file);
-      if (remove && !saved) continue;
-      const priorBackup = file + ".bak-sk";
-      let original = saved?.backup ? read(saved.backup) : null;
-      if (saved && fingerprint(original) !== saved.original) throw Error(file + " backup is missing or changed");
-      if (
-        agent === "opencode" &&
-        before !== null &&
-        (!before.startsWith(generated) || (saved && ![saved.installed, saved.previous].includes(hash(before))))
-      )
-        throw Error(file + " contains a user-written plugin");
-      if (!saved && before !== null && agent !== "opencode") {
-        original = before;
-        const config = configJSON(before, file);
-        const legacy =
-          agent !== "cursor" &&
-          desiredHooks(agent).some(
-            ({ event, args }) =>
-              Array.isArray(config.hooks?.[event]) &&
-              config.hooks[event].some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => owned(h?.command, args))),
-          );
-        if (legacy) {
-          // P2 saved pre-install bytes beside existing JSON files. Preserve edits
-          // made since then when adopting that backup as our removal baseline.
-          const old = read(priorBackup);
-          const clean = rewrite(agent, before, argv, file, true, old);
-          original = clean === before ? before : clean;
-        }
-      }
-      let after: string | null;
-      if (!remove) after = rewrite(agent, before, argv, file);
-      else if (before === null || (fingerprint(before) === saved?.installed && saved.exact !== false) || agent === "opencode")
-        after = before === null ? null : original;
-      else after = rewrite(agent, before, argv, file, true, original);
-      const exact =
-        !saved ||
-        agent === "opencode" ||
-        (fingerprint(before) === saved.installed && saved.exact !== false) ||
-        rewrite(agent, before, argv, file, true, original) === original;
-      plans.push({ file, receipt, oldReceipts, saved, before, after, original, exact });
-    }
-    for (const { file, receipt, oldReceipts, saved, before, after, original, exact } of plans) {
-      if (before !== after || (!remove && (!saved || oldReceipts.length))) {
-        if (read(file) !== before) throw Error(file + " changed during hook setup");
-        if (!remove) {
-          let backup = saved?.backup ?? null;
-          if (!saved && original !== null) {
-            backup = file + ".bak-sk";
-            if (!existsSync(backup)) writeFileSync(backup, original, { mode: 0o600, flag: "wx" });
-            else if (read(backup) !== original) {
-              backup += "-" + randomUUID();
-              writeFileSync(backup, original, { mode: 0o600, flag: "wx" });
-            }
+        const before = read(file);
+        if (remove && !saved) continue;
+        const priorBackup = file + ".bak-sk";
+        let original = saved?.backup ? read(saved.backup) : null;
+        if (saved && fingerprint(original) !== saved.original) throw Error(file + " backup is missing or changed");
+        if (
+          agent === "opencode" &&
+          before !== null &&
+          (!before.startsWith(generated) || (saved && ![saved.installed, saved.previous].includes(hash(before))))
+        )
+          throw Error(file + " contains a user-written plugin");
+        if (!saved && before !== null && agent !== "opencode") {
+          original = before;
+          const config = configJSON(before, file);
+          const legacy =
+            agent !== "cursor" &&
+            desiredHooks(agent).some(
+              ({ event, args }) =>
+                Array.isArray(config.hooks?.[event]) &&
+                config.hooks[event].some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => owned(h?.command, args))),
+            );
+          if (legacy) {
+            // P2 saved pre-install bytes beside existing JSON files. Preserve edits
+            // made since then when adopting that backup as our removal baseline.
+            const old = read(priorBackup);
+            const clean = rewrite(agent, before, argv, file, true, old);
+            original = clean === before ? before : clean;
           }
-          if (backup) chmodSync(backup, 0o600);
-          writeStateEntry("hooks", receipt, {
-            file,
-            backup,
-            exact,
-            original: fingerprint(original),
-            previous: fingerprint(before),
-            installed: fingerprint(after),
-          });
+        }
+        let after: string | null;
+        if (!remove) after = rewrite(agent, before, argv, file);
+        else if (before === null || (fingerprint(before) === saved?.installed && saved.exact !== false) || agent === "opencode")
+          after = before === null ? null : original;
+        else after = rewrite(agent, before, argv, file, true, original);
+        const exact =
+          !saved ||
+          agent === "opencode" ||
+          (fingerprint(before) === saved.installed && saved.exact !== false) ||
+          rewrite(agent, before, argv, file, true, original) === original;
+        plans.push({ file, receipt, oldReceipts, saved, before, after, original, exact });
+      }
+      for (const { file, receipt, oldReceipts, saved, before, after, original, exact } of plans) {
+        if (before !== after || (!remove && (!saved || oldReceipts.length))) {
+          if (read(file) !== before) throw Error(file + " changed during hook setup");
+          if (!remove) {
+            let backup = saved?.backup ?? null;
+            if (!saved && original !== null) {
+              backup = file + ".bak-sk";
+              if (!existsSync(backup)) writeFileSync(backup, original, { mode: 0o600, flag: "wx" });
+              else if (read(backup) !== original) {
+                backup += "-" + randomUUID();
+                writeFileSync(backup, original, { mode: 0o600, flag: "wx" });
+              }
+            }
+            if (backup) chmodSync(backup, 0o600);
+            writeStateEntry("hooks", receipt, {
+              file,
+              backup,
+              exact,
+              original: fingerprint(original),
+              previous: fingerprint(before),
+              installed: fingerprint(after),
+            });
+            for (const old of oldReceipts) writeStateEntry("hooks", old, undefined);
+          }
+          if (before === after) continue;
+          if (after === null) rmSync(file);
+          else put(file, after, existsSync(file) ? statSync(file).mode & 0o777 : 0o600);
+        }
+        if (remove) {
+          if (saved?.backup) rmSync(saved.backup);
+          writeStateEntry("hooks", receipt, undefined);
           for (const old of oldReceipts) writeStateEntry("hooks", old, undefined);
         }
-        if (before === after) continue;
-        if (after === null) rmSync(file);
-        else put(file, after, existsSync(file) ? statSync(file).mode & 0o777 : 0o600);
+        console.log((remove ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
       }
-      if (remove) {
-        if (saved?.backup) rmSync(saved.backup);
-        writeStateEntry("hooks", receipt, undefined);
-        for (const old of oldReceipts) writeStateEntry("hooks", old, undefined);
-      }
-      console.log((remove ? "Restored " : before === after ? "sk's hooks are already in " : "Added sk's hooks to ") + file);
-    }
-    if (!remove && targets.some(t => t.agent === "codex" && existsSync(t.dir))) console.log("Open /hooks in Codex and trust the new entries.");
-    return 0;
+      if (!remove && targets.some(t => t.agent === "codex" && existsSync(t.dir))) console.log("Open /hooks in Codex and trust the new entries.");
+      return 0;
+    });
   } catch (error) {
     process.stderr.write("sk: " + (error as Error).message + "\n");
     return 2;
-  } finally {
-    if (acquired) rmSync(lock, { force: true });
   }
 }

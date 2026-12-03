@@ -63,7 +63,7 @@ function world(skills = { "security/vault": "Vault", "git/commit": "Commit" }) {
 function tree(dir) {
   const hash = createHash("sha256");
   const walk = (at) => {
-    for (const name of readdirSync(at).sort()) {
+    for (const name of readdirSync(at).filter((n) => n !== "sync.lock.db").sort()) { // sk's lock file stays by design
       const path = join(at, name);
       const st = lstatSync(path);
       if (st.isSymbolicLink()) hash.update(`L ${path} ${readlinkSync(path)}\n`);

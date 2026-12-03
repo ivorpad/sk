@@ -1,3 +1,4 @@
+import { withFileLock } from "./file-lock.ts";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -519,21 +520,9 @@ async function setupWork(command: string, args: string[], onInstalled?: () => un
     if (dry) return 0;
   }
   if (!r || (command === "uninstall" && dry)) return await uninstall(r, o);
-  const lock = join(stateDir(), "setup.lock");
+  const lock = join(stateDir(), "setup.lock.db");
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const pid = Number(read(lock));
-    try { if (!pid) throw Error(); process.kill(pid, 0); }
-    catch (problem) {
-      if ((problem as NodeJS.ErrnoException).code && (problem as NodeJS.ErrnoException).code !== "ESRCH") throw Error("Another setup holds " + lock);
-      rmSync(lock, { force: true });
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-    }
-    if (Number(read(lock)) !== process.pid) throw Error("Another setup holds " + lock);
-  }
-  try {
+  return withFileLock(lock, 0, () => { throw Error("Another setup holds " + lock); }, async () => {
     if (command === "uninstall") return await uninstall(r, o);
     save(r);
     if (command === "update" && r.skillDir !== skillDir) {
@@ -576,7 +565,7 @@ async function setupWork(command: string, args: string[], onInstalled?: () => un
     console.log("Restart open agent sessions.");
     console.log(nextCommand ?? "Try sk find pdf to search for your first skill.");
     return 0;
-  } finally { rmSync(lock, { force: true }); }
+  });
 }
 
 export async function setup(command: string, args: string[], onInstalled?: () => unknown) {

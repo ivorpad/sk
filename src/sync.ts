@@ -38,6 +38,7 @@
 // State (paths.ts): receipts.jsonl gets a line per skill and agent whenever a
 // skill arrives or its version changes, and sync.json lists the links sync
 // made, the only links it ever removes unless `--prune` is given.
+import { withFileLock } from "./file-lock.ts";
 import {
   accessSync,
   appendFileSync,
@@ -503,33 +504,30 @@ export function sync(flags: string[]) {
   return locked(dry, () => run({ ...options, dry, json: flags.includes("--json"), say: (line) => console.log(line) }));
 }
 
-// One sync writes at a time. A lock left by a run that died is taken over after two minutes.
+// One sync writes at a time. The OS drops the lock of a run that died.
 function locked(dry: boolean, work: () => number, held = (): number => (process.stderr.write("sk: another sync is running; try again in a moment\n"), 1)) {
   if (dry) return work();
-  const lock = join(stateFolder(), "sync.lock");
+  const lock = join(stateFolder(), "sync.lock.db");
   // The first folder this had to create, so a run that writes nothing can take it away again.
   const created = mkdirSync(stateFolder(), { recursive: true });
-  try {
-    mkdirSync(lock);
-  } catch {
-    if (Date.now() - statSync(lock).mtimeMs < 120_000) return held();
-  }
-  try {
-    return work();
-  } finally {
-    rmSync(lock, { recursive: true, force: true });
-    // A run that wrote nothing takes away the folders it made for the lock: each one only if it is empty.
-    if (created) {
-      for (let dir = stateFolder(); ; dir = dirname(dir)) {
-        try {
-          rmdirSync(dir);
-        } catch {
-          break;
+  return withFileLock(lock, 0, held, () => {
+    try {
+      return work();
+    } finally {
+      // A run that wrote nothing takes away the folders it made for the lock: each one only if it is empty.
+      if (created && readdirSync(stateFolder()).every((name) => name === "sync.lock.db")) {
+        rmSync(lock, { force: true });
+        for (let dir = stateFolder(); ; dir = dirname(dir)) {
+          try {
+            rmdirSync(dir);
+          } catch {
+            break;
+          }
+          if (dir === created) break;
         }
-        if (dir === created) break;
       }
     }
-  }
+  });
 }
 
 // A sync nobody is watching: an agent starting, or sk about to start one. It

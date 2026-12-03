@@ -37,7 +37,7 @@ function save(file: string, state: StateFile) {
 
 function locked<T>(file: string, work: () => T): T {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  return withFileLock(file + ".lock.db", 2_000, `${file} is held by another sk; try again in a moment`, work);
+  return withFileLock(file + ".lock.db", 2_000, () => { throw Error(`${file} is held by another sk; try again in a moment`); }, work);
 }
 
 // One section as it is now, or undefined when sk has none.
