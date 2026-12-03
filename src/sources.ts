@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { manifestSources } from "./manifest-data.ts";
 import type { LibrarySkill } from "./library.ts";
 import { library, skillsIn } from "./library.ts";
-import { manifestPath } from "./paths.ts";
+import { manifestPath, skHome } from "./paths.ts";
+import { join } from "node:path";
 import { checkoutPath, prepare, Refusal, type Checkout } from "./source.ts";
 
 // A source as sync reads it: a plain folder, or a git checkout at the wanted commit.
@@ -25,7 +26,7 @@ export function libraries() {
   try {
     roots = manifestSources(JSON.parse(readFileSync(manifestPath(), "utf8")), library).map((s) => (s.dir ? tilde(s.dir) : checkoutPath(s)));
   } catch {}
-  return unique([...roots, library]);
+  return unique([...roots, library, join(skHome(), "task-skills")]); // task-skills: see task-groups.ts
 }
 
 // One folder once, whatever it is called: ~/.skills is often a link to a source's folder.

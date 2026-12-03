@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compositions, toolReference } from "./composition.ts";
+import { compositions, groupedTask, toolReference } from "./composition.ts";
 import { library } from "./library.ts";
 import { stateDir } from "./paths.ts";
 import { appendUsage } from "./telemetry.ts";
@@ -178,7 +178,8 @@ export async function codeMode(command: string, args: string[]) {
       const i = rest.indexOf("--confirm"),
         value = rest[i + 1];
       const parts = value?.split(".");
-      if (value?.includes(":")) toolReference(value);
+      const step = /^(.+)\.([\w-]+)$/.exec(value ?? ""); // betterdisplay:brightness.step1 names a grouped task's step
+      if (value?.includes(":") && !(step && groupedTask(step[1]) && valid(step[2]))) toolReference(value);
       if (!parts || (!value.includes(":") && (parts.length > 2 || !parts.every(valid))))
         throw Error("--confirm needs a tool name or server.tool");
       confirmed.add(value);

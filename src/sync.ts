@@ -64,7 +64,7 @@ import { stamp } from "./stamp.ts";
 import { library, skillsIn } from "./library.ts";
 import { agentHomes, agentTargets, selectedAgentNames, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
 import { selections } from "./bundles.ts";
-import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
+import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts"; import { taskSkillRoot, writeTaskSkills } from "./task-groups.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { refresh } from "./skill.ts";
@@ -654,7 +654,7 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
   } catch (e) {
     if (menuManifest && !frozen) {
       try {
-        for (const note of menus(menuManifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library })) say(note);
+        for (const note of menus(menuManifest, catalog(unique([...sources.map((l) => l.home), library, taskSkillRoot()])), { dry, unattended, sourceRoot: sources[0]?.home ?? library })) say(note);
       } catch {}
     }
     done();
@@ -681,8 +681,8 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
     }
     for (const section of scopes) for (const key of ["skills","removals","links","skips","reach","stamps","clashes","copies","stale","refused","hidden"] satisfies PlanList[])
       pushAll(p, section, key);
-    p.notes = [...expose(p.manifest, sources, { dry }), ...applyWorkflowMenus(plans, dry)];
-    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }), ...piExtensions(agents(p.manifest.agents), p, !!dry));
+    p.notes = [...expose(p.manifest, sources, { dry }), ...applyWorkflowMenus(plans, dry), ...writeTaskSkills(!!dry)];
+    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library, taskSkillRoot()])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }), ...piExtensions(agents(p.manifest.agents), p, !!dry));
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {

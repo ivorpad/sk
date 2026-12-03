@@ -68,13 +68,20 @@ function step(value: unknown, portable = false): Step {
   throw Error("expected a tool reference, a JS/TS script, or a CLI argv array");
 }
 
+// group:name, such as betterdisplay:brightness. Only ~/.sk/config.json may use it, because the
+// name becomes a library menu entry in every project (see task-groups.ts).
+export const groupedTask = (id: unknown): id is string =>
+  typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}:[a-z0-9][a-z0-9_-]{0,63}$/i.test(id);
+
 export function compositions(layers = manifestLayers(), portable = false) {
   const result = new Map<string, Composition>();
-  for (const { file, value } of layers) {
+  for (const { file, value, name: scope } of layers) {
     if (!isObject(value) || value.workflows === undefined) continue;
     if (!isObject(value.workflows)) throw Error(`${file}: workflows must map names to compositions`);
     for (const [name, spec] of Object.entries(value.workflows)) {
-      if (!validMcpName(name) || !isObject(spec) || !Array.isArray(spec.steps) || !spec.steps.length)
+      if (groupedTask(name) && scope !== "user")
+        throw Error(`${file}: workflow ${name}: group:name tasks go in your own ~/.sk/config.json, not a project's`);
+      if (!(validMcpName(name) || groupedTask(name)) || !isObject(spec) || !Array.isArray(spec.steps) || !spec.steps.length)
         throw Error(`${file}: workflow ${name} needs ordered steps`);
       const { description, picker } = spec;
       if (description !== undefined && (typeof description !== "string" || !description.trim()))

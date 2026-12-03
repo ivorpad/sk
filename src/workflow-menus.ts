@@ -161,6 +161,7 @@ export function planWorkflowMenus(manifest: string, selection: AgentSelection = 
       });
     }
     for (const [id, spec] of compositions([layer])) {
+      if (id.includes(":")) continue; // group:name tasks become library menu entries (task-groups.ts)
       if ([...merged.values()].some(policy => policy.workflows?.has(id)))
         throw Error(`workflow name ${id} is already registered on an MCP server`);
       entries.push({ workflow: { id, spec }, picker: spec.picker });

@@ -181,6 +181,23 @@ sk runs the command without a shell, from the folder you ran sk in, once for eac
 
 A registration can also carry the token itself through a variable, as `"headers": { "Authorization": "Bearer ${DIRECTORY_TOKEN}" }`. sk expands `${NAME}` in the URL and headers from its own environment and fails with `missing environment variable NAME` when it is unset.
 
+## Group your own tasks
+
+A task in your own `~/.sk/config.json` can be named `group:name`. It then gets the same menu names as a library skill in that group: `/sk:betterdisplay:brightness` in Claude Code, `$betterdisplay:brightness` in Codex, `/betterdisplay:brightness` in OpenCode and `/betterdisplay-brightness` in Cursor and Copilot. It works in every project.
+
+```json
+{ "workflows": { "betterdisplay:brightness": { "description": "Main display brightness in percent.", "steps": [
+  { "cli": ["betterdisplaycli", "get", "-displayWithMainStatus", "-brightness"] },
+  { "script": "./workflows/percent.ts#percent" } ] } } }
+```
+
+```sh
+sk run betterdisplay:brightness --confirm betterdisplay:brightness.step1
+sk sync
+```
+
+`sk sync` writes a short `SKILL.md` for each grouped task to `~/.sk/task-skills/<group>/<name>/` and reads that folder as one more library. When you remove the task, sync removes the folder. Don't edit these files, because sync rewrites them. A project's `.sk.json` can't use `group:name`: its tasks only exist inside that project, and the menus are shared by all of them.
+
 ## Run a typed command before the model replies
 
 With sk's hooks installed (`sk init --hooks`), a prompt that is exactly a typed command runs it at once, before the model answers: `/report T-1` in Claude Code and Cursor, `$report T-1` in Codex. The name must be an executable skill or a saved task. The words after it are split like a shell would split them, with `'…'` and `"…"` quoting, and are passed to `sk run` as arguments. Nothing goes through a shell, so `$(...)`, backticks and `;` arrive as text. A mention later in the prompt, inside quotes or in a code block runs nothing.
