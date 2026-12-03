@@ -17,15 +17,6 @@ sk setup
 
 If npm stops with `EACCES` (a system Node, such as NodeSource's on Linux, installs globally under `/usr`), either use `sudo`, or run `npm config set prefix ~/.npm-global` once and add `~/.npm-global/bin` to your PATH. npm 11 skips the install scripts of esbuild, workerd and protobufjs and prints a warning. Code Mode runs without them, so ignore it.
 
-To install from source instead:
-
-```sh
-git clone https://github.com/ivorpad/sk && cd sk
-npm install                        # the build tools
-npm pack                           # builds dist/ and writes ivorpad-sk-<version>.tgz
-npm install -g ./ivorpad-sk-*.tgz
-```
-
 `sk setup` finds the agents on the machine and asks which library to use: press Enter for a new one at `~/.skills`, or choose a folder you already have, including one you keep in Git. In a script, give the choice directly: `sk setup empty`, `sk setup dir ~/my-skills`, `sk setup repo <git-url>`, or `sk setup adopt` to move the skills already in your agents into the library. [Set up sk on a new machine](https://github.com/ivorpad/sk/blob/main/docs/new-machine.md)
 
 ## What setup changes
