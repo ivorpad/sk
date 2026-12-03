@@ -49,7 +49,7 @@ test("Grok: a typed task runs at the prompt and its result reaches the model at 
   assert.equal(reply(hook({ hook_event_name: "PreToolUse", session_id: "s4", tool_name: "run_terminal_command", tool_input: { command: "sk run hello" } })), undefined, "only a prompt that is exactly the command runs it");
 });
 
-// TLC path (grok/Handover.tla, Parallel = TRUE): two PreToolUse hooks read the kept result
+// Two PreToolUse hooks read the kept result
 // before either deleted it, and both handed it over.
 test("Grok: parallel tool calls hand a kept result over once", async t => {
   const state = mkdtempSync(join(tmpdir(), "sk-grok-parallel-"));

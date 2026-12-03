@@ -51,7 +51,7 @@ test("overlapping 401 responses share one refresh and logout keeps the native ad
   assert.equal(usesNativeOAuth("unrelated"), false);
 });
 
-// TLC path (oauth/Refresh.tla): a connection refreshes once, the new token expires later, and the
+// A connection refreshes once, the new token expires later, and the
 // next 401 on that connection reused the finished refresh and asked for a new login.
 test("a connection refreshes again when the token from its last refresh, or another connection's, expires", async t => {
   const state = mkdtempSync(join(tmpdir(), "sk-oauth-"));
@@ -86,7 +86,7 @@ test("a connection refreshes again when the token from its last refresh, or anot
   current = ""; // the token from that refresh expires
   assert.equal(await (await send(url)).text(), "allowed");
   assert.equal(issued, 2);
-  // TLC path 2: another connection refreshed, and the token it stored has expired since.
+  // Another connection refreshed, and the token it stored has expired since.
   current = "";
   assert.equal(await (await stale(url)).text(), "allowed");
   assert.equal(issued, 3);

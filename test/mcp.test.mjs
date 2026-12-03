@@ -119,7 +119,7 @@ test("prune as a hook prints nothing, because an agent puts a SessionStart hook'
   assert.match(run("--dry-run").stdout, /would remove 0 temp folder/);
 });
 
-// TLC path (copies/Copies.tla): a session killed before its SessionEnd hook, then its pid reused.
+// A session killed before its SessionEnd hook, then its pid reused.
 test("prune removes a copy whose pid now belongs to a process started after the copy, and keeps a running session's", async () => {
   const w = world();
   const skills = join(w.root, "home", ".claude", "skills");

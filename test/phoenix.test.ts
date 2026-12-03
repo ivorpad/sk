@@ -260,7 +260,7 @@ test("records from a hook that fails part way are not sent, so the next hook can
   assert.deepEqual(sent, ["session-start"]);
 });
 
-// TLC path (spans/Spans.tla): turn 1's interrupted call is reported at session end with its
+// Turn 1's interrupted call is reported at session end with its
 // verdict, while turn 2 is open. Both went into turn 2's trace and its summary.
 test("a row for a turn already closed goes to that turn's trace, not the open one's", async () => {
   const { place } = await import("../src/ship.ts");
