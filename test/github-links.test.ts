@@ -42,7 +42,8 @@ test("a link to a folder lists only the skills in it, from that branch", async t
   const server = createServer((req, res) => {
     const path = decodeURIComponent(req.url ?? "");
     asked.push(path);
-    if (path === "/repos/acme/skills/commits/master") return res.end(JSON.stringify({ sha: commit }));
+    if (path === "/repos/acme/skills/git/matching-refs/heads/feature") return res.end(JSON.stringify([{ ref: "refs/heads/feature/x" }]));
+    if (["/repos/acme/skills/commits/master", "/repos/acme/skills/commits/feature/x"].includes(path)) return res.end(JSON.stringify({ sha: commit }));
     if (path === `/repos/acme/skills/git/trees/${commit}?recursive=1`) return res.end(JSON.stringify({ truncated: false, tree }));
     const prefix = `/acme/skills/${commit}/`;
     if (path.startsWith(prefix)) return res.end(execFileSync(gitBin, ["-C", root, "show", `${commit}:${path.slice(prefix.length)}`]));
@@ -63,6 +64,9 @@ test("a link to a folder lists only the skills in it, from that branch", async t
     t.after(one.cleanup);
     assert.deepEqual([one.ref, one.commit, one.skills.map((s) => s.path)], ["master", commit, ["teach/socratic-tutor"]]);
     assert.ok(asked.includes("/repos/acme/skills/commits/master"));
+    const slash = await openSkillRepository("https://github.com/acme/skills/tree/feature/x/teach/quiz");
+    t.after(slash.cleanup);
+    assert.deepEqual([slash.ref, slash.skills.map(s => s.path)], ["feature/x", ["teach/quiz"]]);
     const folder = await openSkillRepository("https://github.com/acme/skills/tree/master/teach");
     t.after(folder.cleanup);
     assert.deepEqual(folder.skills.map((s) => s.path).sort(), ["teach/quiz", "teach/socratic-tutor"]);

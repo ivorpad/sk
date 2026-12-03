@@ -156,7 +156,7 @@ function write(dir: string, files: Files, keep: Files, repo: SkillRepository, pa
   // An import's own record (sk add, sk outdated) moves to the new commit with it.
   if (existsSync(join(dir, ORIGIN))) {
     const origin = { ...JSON.parse(readFileSync(join(dir, ORIGIN), "utf8")), ref: repo.ref, commit: repo.commit };
-    writeFileSync(join(stage, ORIGIN), JSON.stringify({ ...origin, digest: importedDigest(stage) }, null, 2) + "\n");
+    writeFileSync(join(stage, ORIGIN), JSON.stringify({ ...origin, digest: importedDigest(stage), digestVersion: 2 }, null, 2) + "\n");
   }
   if (existsSync(dir)) renameSync(dir, old);
   renameSync(stage, dir);
