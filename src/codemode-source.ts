@@ -12,7 +12,7 @@ import { validMcpName, validPackage, validVersion, type CodePolicy, type NpmPin 
 import type { McpTool } from "./codemode-worker.ts";
 import type { ServerEntry } from "./mcp-client.ts";
 
-export type Inspect = (name: string, entry: ServerEntry, native: boolean) => Promise<McpTool[]>;
+export type Inspect = (name: string, entry: ServerEntry, native: boolean, policy?: CodePolicy) => Promise<McpTool[]>;
 type Options = ReturnType<typeof taskPicker>;
 
 export function releases(pkg: string) {
@@ -68,7 +68,7 @@ export async function findTool(
       if (!validMcpName(server)) continue;
       const policy = registrationPolicy(policies, row);
       try {
-        const tools = await inspect(server, row.entry, native);
+        const tools = await inspect(server, row.entry, native, policy);
         for (const tool of tools) {
           if (!allowed(policy, tool.name)) continue;
           if (exact ? tool.name !== query : !tool.name.toLowerCase().includes(query.toLowerCase())) continue;

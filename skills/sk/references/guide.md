@@ -97,18 +97,113 @@ It saves the whole skill to a temp file and prints the path. Read all of it befo
 
 ## Save or run a task
 
-When the user asks to build their own command, open `node <sk> codemode add <name>` in their project. They enter the CLI name, type any fixed arguments, and choose how to pass their input. **Try** runs an example before saving. For a known server and tool, pass the names they supplied. For a scripted registration, repeat `--tool`, `--script file.ts#export`, or `--cli command arg...` in execution order. Use `--append` to extend a scripted registration.
+Save project tasks in `.sk.json`. Save personal tasks with `--personal` in `~/.sk/config.json` (`$SK_MANIFEST` when set). Personal tasks run from any directory. A personal task can use a `group:name`, such as `betterdisplay:help`. Each part starts with a letter or digit and accepts up to 64 letters, digits, underscores, or hyphens. Grouped names require a personal task.
 
 ```sh
-node <sk> codemode add ticket-lookup --tool tickets.lookup
-node <sk> run ticket-lookup T-17
+sk codemode add ticket-lookup --tool tickets.lookup
+sk run ticket-lookup T-17
 ```
 
-In a fresh project session the task is available as `/ticket-lookup` in Claude Code, Cursor and OpenCode and `$ticket-lookup` in Codex.
+In a terminal, `codemode add <name>` opens the task editor. In a pipe, repeat `--tool server.tool`, `--script file.ts#export`, or `--cli program arg...` in execution order. Use `source:server.tool` to select one registration when server names collide. `sk doctor discover --json` lists registrations. Use `--append` to extend a task.
 
-To keep a task as a library skill that runs from any project, add `--skill` to `codemode add`. When an ad-hoc script works, `node <sk> codemode save <name> <server> <script.ts> --args JSON` runs it once and saves it as a draft skill; tell the user to edit its `Draft:` description.
+A CLI step runs its argv directly, with no shell. Quote arguments that contain spaces. CLI stdout becomes the step result, parsed as JSON when valid, otherwise a string. A `.ts` step exports a default function, or the named function after `#`. Scripts run in an isolate with no network, filesystem, environment, or host command access. Use CLI steps for host commands and MCP tools for network operations.
 
-Use `node <sk> codemode remove <task>` to remove a project task and its generated commands. After a manual manifest edit, use `node <sk> codemode clean` to remove stale commands.
+### Bind a step's input
+
+Use `--bindings JSON` to map one-based step numbers to inputs. `input` is the user's text, or the value supplied with `sk run <task> --args JSON`. `step1` is the first result. Append `.field` to select a JSON field. `{"literal":value}` supplies a fixed value.
+
+Without a binding, each step receives the previous result. A script also receives the original input and the array of results as its second and third arguments. An array binding replaces those defaults with separate positional arguments. `{"2":["input","step1"]}` calls step 2 as `(query, help)`. An object binding such as `{"2":{"query":"input","help":"step1"}}` supplies that object as the script's first argument. A binding on a CLI step supplies stdin.
+
+For example, write `filter-help.ts` in your current directory.
+
+```ts
+export default function filterHelp(query: string, help: string) {
+	const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+	return help.split(/\r?\n/).filter(line =>
+		line.startsWith("- `") && words.every(word => line.toLowerCase().includes(word))
+	).join("\n");
+}
+```
+
+Save the CLI and script together. Keep the script file in place. `codemode add` resolves the path from your current directory and saves a reference in the manifest.
+
+```sh
+sk codemode add betterdisplay:help --personal \
+	--cli betterdisplaycli help --script ./filter-help.ts \
+	--bindings '{"2":["input","step1"]}'
+sk run betterdisplay:help brightness --confirm betterdisplay:help.step1
+```
+
+If `betterdisplaycli` is unavailable, use this CLI step to print two sample entries. Searching for `brightness` returns the first entry.
+
+```sh
+--cli printf '%s\n' '- `brightness` - Set display brightness.' '- `contrast` - Set display contrast.'
+```
+
+### Put input in a CLI argument
+
+The manifest's named-call form puts each CLI argument beside its source. Merge this task into the `workflows` object in your personal config. Preserve existing config fields and tasks.
+
+```json
+{
+	"workflows": {
+		"betterdisplay:set-brightness": {
+			"description": "Set the main display brightness.",
+			"steps": [{
+				"as": "setBrightness",
+				"cli": ["betterdisplaycli", "set", "-displayWithMainStatus"],
+				"args": [{"prefix": "-brightness=", "value": {"from": "input"}}]
+			}]
+		}
+	}
+}
+```
+
+```sh
+sk run betterdisplay:set-brightness 50% --confirm betterdisplay:set-brightness.step1
+```
+
+The argv ends with `-brightness=50%`. To try it without BetterDisplay, change the first element of `cli` to `echo`. A named CLI call can also use `{"from":"input"}` as a whole argument, `{"param":"value"}` for one input word, or `{"rest":true}` for the remaining words. `{"from":"earlierName"}` takes an earlier named result. Named calls use `as`, `args`, and optional `stdin` beside each call. A task using named calls accepts CLI and tool calls and has no top-level `bindings`.
+
+### Call an HTTP MCP server with a token command
+
+Register the server in a native agent's MCP config, or save this standalone registration as `mcp.json` in your current directory. sk reads this file itself. Replace the URL with your server's URL.
+
+```json
+{
+	"mcpServers": {
+		"fixture": {"url": "http://127.0.0.1:8787/mcp"}
+	}
+}
+```
+
+Merge this policy into your personal config. `tokenCommand` is an argv array. sk runs it once per connection, without a shell, in the current directory and environment. Its stdout must contain one nonempty token line. sk sends that token as `Authorization: Bearer <token>`.
+
+```json
+{
+	"codeMode": {
+		"fixture": {"tokenCommand": ["/absolute/path/to/token-helper"]}
+	}
+}
+```
+
+For a local fixture, a helper can print a fixed test token. Use a credential helper for a real service. Keep the token out of the config and scripts you share.
+
+```sh
+export MCPORTER_CONFIG="$PWD/mcp.json"  # for the standalone registration
+sk codemode types fixture
+sk tool fixture.echo --args '{"text":"hello"}' --confirm fixture.echo
+```
+
+Use the tool name and argument schema printed by `types`. A task can save the call with `sk codemode add fixture-echo --personal --tool fixture.echo`. A server that uses OAuth signs in through `sk codemode login fixture`. `sk codemode logout fixture` removes the saved OAuth credential. A static bearer token uses `tokenCommand`.
+
+### Approve, export, or remove a task
+
+CLI approval tokens identify a task step, such as `betterdisplay:help.step1`. MCP approval tokens identify a server and tool. A direct call can request `fixture.echo`. A task saved from the standalone registration can request `mcporter:fixture.echo`. Read the requested command or tool before approving it, then repeat `--confirm TOKEN` for each requested approval. The error prints the exact token, including a registration source when needed.
+
+To keep a task as a library skill, add `--skill` to `codemode add`. `sk codemode export ticket-lookup ./exports` creates `./exports/ticket-lookup`, including `SKILL.md`, its execution contract, and script steps. Export takes a plain task name. An ad-hoc `sk codemode save <name> <server> <script.ts> --args JSON` runs the script once and saves a draft skill. Edit its `Draft:` description.
+
+Use `sk codemode remove <task>` to remove a project task and its generated commands. After a manual manifest edit, use `sk codemode clean` to remove stale commands. Run `sk sync` to refresh personal grouped task menu entries. In a fresh session a grouped task appears as `$betterdisplay:help` in Codex and `/betterdisplay:help` in OpenCode.
 
 ## Clean up
 

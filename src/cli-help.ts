@@ -10,7 +10,7 @@ const pages: Record<string, Page> = {
   find: ["Search for a skill", "<words...>", "Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Ranking options are --keyword, --jev and --context TEXT."],
   use: ["Load a skill for this request", "<skill>", "Pass a name, category/name, folder or owner/repo@skill. Use --out to save the complete prompt and get its path. Read supporting files from the directory in the prompt."],
   add: ["Install a skill in your configured agents", "<skill>...", "Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.\n\nTo save a task, use sk add <task> --tool [source:]server.tool. See sk codemode add --help for other step types."],
-  run: ["Run a saved task or executable library skill", "<task> [args...]", "Run in the project that owns the task. Use -- before literal arguments, --args JSON for structured input, and --confirm TOKEN when a task requests approval."],
+  run: ["Run a saved task or executable library skill", "<task> [args...]", "Project tasks run in their project. Personal tasks from ~/.sk/config.json run anywhere, including group:name tasks. Positional words become input text. Use -- before literal arguments or --args JSON for structured input. Repeat --confirm TOKEN for approvals. CLI tokens are task.step1, task.step2, and so on. MCP tokens are server.tool or source:server.tool. Use the exact token printed by the error."],
   check: ["Verify an executable skill's MCP tools and command requirements", "<skill>", "Prints ready only when every requirement holds. Otherwise it names the requirement with SK_REQUIREMENT_MISSING or SK_REQUIREMENT_UNVERIFIED, or SK_SCHEMA_DRIFT server.tool when a used tool's input schema changed."],
   doctor: ["Check agent integration", "[command]", "With no subcommand, check native picker and hook status. Add --json for machine-readable results."],
   "doctor discover": ["List binaries, profiles and MCP registrations", "", "Use --json for the inventory. Discovery reads configurations without launching their MCP servers."],
@@ -18,26 +18,38 @@ const pages: Record<string, Page> = {
   skill: ["Read or install the guide for coding agents", "[command]"],
   "skill show": ["Print the agent guide from this installation"],
   "skill write": ["Write the loader skill into a folder", "<folder>", "An edited or foreign entry requires --force to replace."],
-  codemode: ["Manage saved project tasks and MCP tools", "<command>"],
+  codemode: ["Manage saved tasks and MCP tools", "<command>"],
   "codemode add": ["Create or edit a saved task", "<task>", `Open the task editor in a terminal. In a pipe, specify the steps.
   sk codemode add person --tool codex:people.lookup
   sk codemode add <task> --from <source> --tool <name>
   sk codemode add <task> --from <package@version> --tool <name>
-Add --skill to write an executable skill to your library. Use --script FILE or --cli PROGRAM for other step types, --set FIELD=VALUE for fixed input, or --append to extend a task. A docs task can use --library NAME and --choice /owner/library. The sk add <task> --tool shortcut also saves a task.`],
-  "codemode list": ["List project tasks and workflows", "[server]"],
-  "codemode login": ["Sign in to a registered HTTP MCP server", "<server>", "Opens the sign-in page with $BROWSER, or prints its URL, and waits up to 3 minutes for the browser to return. The registered URL must be the resource the server's OAuth metadata names. Tokens go into credentials.json in sk's state folder and refresh on their own. Check with sk codemode types <server>."],
+Add --personal to write ~/.sk/config.json (or SK_MANIFEST). Personal tasks run anywhere and may use group:name. Otherwise, tasks go in the project's .sk.json. Add --skill to write an executable skill to your library.
+
+Repeat --tool SERVER.TOOL, --script FILE.ts#export, or --cli PROGRAM ARG... in execution order. CLI steps run argv directly. A script exports a default function or the named export after #. Scripts run without network, filesystem, environment, or host command access.
+
+Use --bindings JSON to map one-based step numbers to inputs. Paths are input, step1, step2, and optional .field selectors. An array supplies separate script arguments. For example:
+  sk codemode add betterdisplay:help --personal --cli betterdisplaycli help --script ./filter.ts --bindings '{"2":["input","step1"]}'
+This calls filter.ts's default export as (query, help). A CLI binding supplies stdin. Without a binding, a step receives the previous result. CLI stdout is parsed as JSON when valid, otherwise a string.
+
+--cli arguments are fixed argv. For dynamic arguments, use named calls in the manifest, for example:
+  {"as":"set","cli":["echo","set"],"args":[{"prefix":"-brightness=","value":{"from":"input"}}]}
+See sk skill show for complete personal task and HTTP tokenCommand recipes.
+
+Use --set FIELD=VALUE for fixed tool input or --append to extend a task. A docs task can use --library NAME and --choice /owner/library. The sk add <task> --tool shortcut also saves a task.`],
+  "codemode list": ["List saved tasks and workflows", "[server]"],
+  "codemode login": ["Sign in to a registered HTTP MCP server", "<server>", "For OAuth, opens the sign-in page with $BROWSER, or prints its URL, and waits up to 3 minutes for the browser to return. The registered URL must match the resource in the server's OAuth metadata. Tokens go into credentials.json in sk's state folder and refresh on their own. Check with sk codemode types <server>.\n\nFor a static bearer token, set codeMode.SERVER.tokenCommand in the personal manifest to an argv array such as [\"/path/to/helper\"]. The helper prints one token line. See sk skill show for a working registration."],
   "codemode logout": ["Remove the credential for this registration and URL", "<server>"],
-  "codemode export": ["Export a project task as a portable skill", "<task> <dir>", "Creates <dir>/<task> with SKILL.md, its execution contract and any script steps."],
+  "codemode export": ["Export a saved task as a portable skill", "<task> <dir>", "Use a plain task name. Creates <dir>/<task> with SKILL.md, its execution contract and any script steps."],
   "codemode remove": ["Remove a saved task and its native entries", "<task>"],
   "codemode clean": ["Remove stale native task entries"],
   "codemode update": ["Update a saved npm tool version", "[package|workflow]", "Use --check to compare saved versions with the registry."],
   "codemode apply": ["Remove native registrations managed by Code Mode", "", "Use --profile NAME to select a profile or --dry-run to preview changes. Restore registrations with sk codemode undo."],
   "codemode undo": ["Restore registrations removed by apply", "", "Use --profile NAME for a partial restore or --dry-run to preview."],
-  "codemode types": ["Print types for tools on the selected servers", "<server[,server...]>"],
+  "codemode types": ["Print types for tools on the selected servers", "<server[,server...]>", "Reads registered MCP servers, connects, and prints their tool input schemas. HTTP authentication uses native headers, OAuth via sk codemode login, or codeMode.SERVER.tokenCommand. See sk skill show for a standalone MCPORTER_CONFIG registration example."],
   "codemode gen": ["Generate tool bindings for a server", "<server> [folder]"],
   "codemode save": ["Run a script once and save it as a draft skill", "<name> <server> <script.ts> [--args JSON]", "Records the tools the script calls. Run the saved skill with sk run <name>."],
   "codemode run": ["Run a saved workflow or a script against selected servers", "<workflow> | <servers> <script|workflow>", "Use --args JSON for input and --confirm TOKEN for an approval requested by the workflow."],
-  tool: ["Inspect or invoke an MCP tool", "<server.tool> [--args JSON]"],
+  tool: ["Inspect or invoke an MCP tool", "<server.tool> [--args JSON]", "Use sk codemode types SERVER for tool names and argument schemas. Pass --confirm server.tool when requested. A source:server.tool reference selects one registration. HTTP bearer tokens can come from codeMode.SERVER.tokenCommand in ~/.sk/config.json. See sk skill show for the config shape."],
   "tool list": ["List available MCP tools", "[server]"],
   init: ["Configure a library source", "", "Use --dir PATH or --repo URL (--ref REF for a branch or tag), with --name NAME for another source, and --hooks to install the usage hooks. sk setup does all of this for you."],
   sync: ["Install the skills selected in the manifest", "", "Use --dry-run for a preview, --json for a report, --frozen to require the locked revisions or --prune to also remove dangling links sync did not make."],

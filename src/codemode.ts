@@ -102,10 +102,11 @@ export async function codeMode(command: string, args: string[]) {
       return await author(
         args,
         policies,
-        async (server, entry, native) => {
+        async (server, entry, native, policy) => {
           mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
           dir ??= mkdtempSync(join(stateDir(), "cm-"));
-          const g = await gateway(dir, server, entry, undefined, new Set(), false, native);
+          const auth = policy?.tokenCommand ? { tokenCommand: policy.tokenCommand, deny: [], output: "file" as const } : undefined;
+          const g = await gateway(dir, server, entry, auth, new Set(), false, native);
           try {
             return g.tools;
           } finally {
