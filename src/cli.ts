@@ -43,9 +43,10 @@ import { join, relative, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { exitOnMissingArguments, helpPage, helpRequest } from "./cli-help.ts";
 import { cliPath, skCommand, version } from "./distribution.ts";
-import { library, type LibrarySkill } from "./library.ts";
-import { menuLabel } from "./menu-files.ts";
-import { catalog } from "./sources.ts";
+import { library } from "./library.ts";
+import { chooseName, matches } from "./skill-names.ts";
+import { nativeName, real } from "./menu-files.ts";
+import { catalog, ownsPrefix } from "./sources.ts";
 import { Refusal } from "./source.ts";
 import { skill } from "./skill.ts";
 import { gitAvailable, openSkillRepository, parseRepositoryTarget } from "./skill-fetch.ts";
@@ -57,7 +58,7 @@ import { index } from "./index.ts";
 import { AGENTS, launch } from "./launch.ts";
 import { lint } from "./lint.ts";
 import { add, init, outdated } from "./manifest.ts";
-import { agentHomes } from "./paths.ts";
+import { agentHomes, dataDir } from "./paths.ts";
 import { groupedTask } from "./composition.ts";
 
 // sk <agent> [args...] starts that agent, and its arguments are the agent's, not sk's.
@@ -180,7 +181,7 @@ async function use(target: string | undefined, extra: string[]) {
   target = alias(target);
   if (!target) fail("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = resolve(target.replace(/^~(?=$|[\/\\])/, homedir()));
-  const fromLibrary = named(target);
+  const fromLibrary = await named(target, "use");
   if (fromLibrary && /^[\w.-]+\/[\w.-]+$/.test(target) && !target.startsWith(".")) {
     console.error(`Using the library skill ${target}. For the repository, use https://github.com/${target}.`);
   }
@@ -234,16 +235,10 @@ function alias(target: string | undefined) {
 // A library path (security/vault), a bare name or a menu's <group>:<name>: the library first, then a skill
 // installed in this project's or the user's .claude/skills. An installed skill the Skill tool won't take
 // (disable-model-invocation) still loads here when the user asks for it.
-function named(name: string) {
-  const all = catalog(undefined, { includeSelf: true });
-  if (name.includes("/")) return all.find((skill: LibrarySkill) => skill.path === name)?.dir;
-  let hits = all.filter((s: LibrarySkill) => s.name === name);
-  // A folder name beats a frontmatter name or the menus' security:vault; those are the fallback.
-  if (hits.length === 0) hits = all.filter((s: LibrarySkill) => s.title === name || menuLabel(s) === name);
-  if (hits.length > 1) {
-    fail(`${hits.length} skills named ${name}: ${hits.map((s: LibrarySkill) => s.path).join(", ")}. Pick one by path`);
-  }
-  if (hits.length === 1) return hits[0].dir;
+async function named(name: string, verb: string) {
+  const hit = await chooseName(verb, name, matches(catalog(undefined, { includeSelf: true }), name, undefined, undefined, false));
+  if (hit) return hit.skill.dir;
+  if (ownsPrefix(name)) throw Error("no skill named " + name);
   const dirs = [join(process.cwd(), ".claude", "skills"), claudeSkills];
   return dirs.map((d) => join(d, name)).find((d) => existsSync(join(d, "SKILL.md")));
 }
@@ -262,10 +257,10 @@ function remote(target: string, extra: string[]): { source: string; skill: strin
 
 // The skill's folder on disk: the library copy, or a registry skill fetched
 // into a temp project with `skills add --copy`, which never touches real skill folders.
-function resolveDir(target: string, extra: string[]) {
+async function resolveDir(target: string, extra: string[]) {
   // A folder on disk: path/to/skill
   if (existsSync(join(resolve(target), "SKILL.md"))) return resolve(target);
-  const local = named(target);
+  const local = await named(target, "link");
   if (local) return local;
   if (!target.includes("/")) {
     fail(`no skill named ${target} in ${library} or .claude/skills; run: ${skCommand()} find ${target}`);
@@ -296,11 +291,14 @@ function resolveDir(target: string, extra: string[]) {
 // under claudeSkills/<name>, and a copy keeps them working after unlink with
 // nothing to dangle. The copy's SKILL.md drops disable-model-invocation, since
 // sk only loads a skill the user asked for.
-function link(target: string | undefined, extra: string[]) {
+async function link(target: string | undefined, extra: string[]) {
   target = alias(target);
   if (!target) fail("link needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const dir = resolveDir(target, extra);
-  const name = folderName(dir.split(/[\\/]/).pop() ?? "");
+  const dir = await resolveDir(target, extra);
+  const id = catalog().find(s => s.dir === dir)?.id;
+  let name = folderName(nativeName("claude", id ?? dir.split(/[\\/]/).pop() ?? ""));
+  const installed = real(join(claudeSkills, name));
+  if (installed === real(dir) || (id && installed === real(join(dataDir(), "adapted", "claude", nativeName("claude", id))))) name = "sk-link-" + name;
   const path = join(claudeSkills, name);
   if (existsSync(path) && !isOurs(path)) {
     fail(`${path} already exists; not replacing it. Load that one, or use: ${skCommand()} use ${target} --out`);
@@ -473,7 +471,8 @@ switch (helpTopic === undefined ? command : "help") {
     try { process.exitCode = await use(rest[0], rest.slice(1)); } catch (error) { fail((error as Error).message); }
     break;
   case "link":
-    process.exit(link(rest[0], rest.slice(1)));
+    try { process.exitCode = await link(rest[0], rest.slice(1)); } catch (error) { fail((error as Error).message); }
+    break;
   case "unlink":
     process.exit(unlink(rest[0]));
   case "prune":
@@ -485,7 +484,7 @@ switch (helpTopic === undefined ? command : "help") {
     break;
   case "add":
     try {
-      if ((rest.length === 1 && groupedTask(rest[0])) || rest.some(arg => ["--tool", "--script", "--cli", "--confirmation"].includes(arg))) {
+      if (!ownsPrefix(rest[0] ?? "") && ((rest.length === 1 && groupedTask(rest[0]) && !catalog(undefined, { tasks: false }).some(s => s.id === rest[0])) || rest.some(arg => ["--tool", "--script", "--cli", "--confirmation"].includes(arg)))) {
         const { codeMode } = await import("./codemode.ts");
         process.exitCode = await codeMode("codemode", ["add", ...rest]);
       } else process.exitCode = await add(rest);

@@ -4,7 +4,6 @@
 // after `npm pack`: sk runs from where npm installed it, with its own HOME.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -67,20 +66,19 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   assert.match(first, /Reachable: claude 2, codex 2, opencode 2, cursor 2, copilot 2, grok 2\. Every agent gets the same skills/);
 
   // All four agent folders hold the same skills with the same files.
-  const fingerprint = (folder: string) => {
-    const hash = createHash("sha256");
-    const names = readdirSync(folder).sort();
-    for (const name of names) {
-      for (const file of ["SKILL.md", "references/notes.md"]) hash.update(`${name}/${file}\0`).update(readFileSync(join(folder, name, file)));
+  const folders = [".claude/skills", ".codex/skills", ".config/opencode/skills", ".cursor/skills"].map(f => join(home, f));
+  const native = (folder: string, id: string) => /cursor|opencode/.test(folder) ? id.replaceAll(":", "-") : id;
+  for (const folder of folders) {
+    const ids = ["team:ops:deploy", "team:writing:tone"];
+    assert.deepEqual(readdirSync(folder).sort(), ids.map(id => native(folder, id)));
+    for (const id of ids) {
+      const leaf = id.split(":").at(-1)!;
+      const dir = join(folder, native(folder, id));
+      assert.equal(readFileSync(join(dir, "references/notes.md"), "utf8"), leaf[0].toUpperCase() + leaf.slice(1) + " notes\n");
     }
-    return `${names.join(",")} ${hash.digest("hex")}`;
-  };
-  const folders = [".claude/skills", ".codex/skills", ".config/opencode/skills", ".cursor/skills"].map((f) => join(home, f));
-  const prints = folders.map(fingerprint);
-  assert.match(prints[0], /^deploy,tone /);
-  assert.deepEqual(prints, [prints[0], prints[0], prints[0], prints[0]]);
+  }
   const manifest = JSON.parse(readFileSync(join(home, ".sk", "config.lock.json"), "utf8"));
-  assert.deepEqual([manifest.skills.tone.version, manifest.skills.tone.dirty, manifest.skills.deploy.path], [head, false, "ops/deploy"]);
+  assert.deepEqual([manifest.skills["team:writing:tone"].version, manifest.skills["team:writing:tone"].dirty, manifest.skills["team:ops:deploy"].path], [head, false, "ops/deploy"]);
   assert.match(ok(sk("sync")), /: 0 change\(s\)/);
 
   // The hooks: what init wrote names this node and the installed `sk` in npm's bin
@@ -106,16 +104,16 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
 
   // An agent started from a dock has almost nothing on its PATH: no sk, no node.
   const fire = (cmd: string, event: Record<string, unknown>) => spawnSync("/bin/sh", ["-c", cmd], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin", SK_TELEMETRY: "local" }, input: JSON.stringify(event) });
-  const chosen = fire(command(".claude/settings.json", "PostToolUse"), { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "tone" }, tool_response: { success: true }, session_id: "s1", prompt_id: "p1" });
-  const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$deploy the thing" });
+  const chosen = fire(command(".claude/settings.json", "PostToolUse"), { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "team:writing:tone" }, tool_response: { success: true }, session_id: "s1", prompt_id: "p1" });
+  const typed = fire(command(".codex/hooks.json", "UserPromptSubmit"), { hook_event_name: "UserPromptSubmit", turn_id: "t1", session_id: "s2", prompt: "$team:ops:deploy the thing" });
   for (const run of [chosen, typed]) assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""]);
   const usage = readFileSync(join(home, ".sk", "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(usage.filter(r => r.event === "install").map(r => [r.action, r.skill]), [
-    ["add", "tone"], ["add", "deploy"], ["add", "rollback"], ["remove", "rollback"],
+    ["add", "team:writing:tone"], ["add", "team:ops:deploy"], ["add", "team:ops:rollback"], ["remove", "team:ops:rollback"],
   ]);
   assert.deepEqual(usage.filter(r => r.event === "skill").map((r) => [r.agent, r.skill, r.path, r.version, r.trigger]), [
-    ["claude", "tone", "writing/tone", head, "agent"],
-    ["codex", "deploy", "ops/deploy", head, "user"],
+    ["claude", "team:writing:tone", "writing/tone", head, "agent"],
+    ["codex", "team:ops:deploy", "ops/deploy", head, "user"],
   ]);
 
   // A push from the author's machine arrives through the SessionStart hook, without a word.
@@ -127,7 +125,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   execFileSync("touch", ["-t", "202001010000", join(home, ".sk", "sources", readdirSync(join(home, ".sk", "sources"))[0], ".git", "FETCH_HEAD")]);
   const start = fire(command(".claude/settings.json", "SessionStart", 1), { hook_event_name: "SessionStart", session_id: "s3" });
   assert.deepEqual([start.status, start.stdout, start.stderr], [0, "", ""]);
-  for (const folder of folders) assert.match(readFileSync(join(folder, "tone", "SKILL.md"), "utf8"), /Tone, revised/);
+  for (const folder of folders) assert.match(readFileSync(join(folder, native(folder, "team:writing:tone"), "SKILL.md"), "utf8"), /Tone, revised/);
 
   // sk claude and sk codex: the usual way to start an agent. Stand-ins for the
   // two programs record their arguments and what Codex's skill folder held.
@@ -148,8 +146,8 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const claude = spawnSync("sk", ["claude", "--resume", "two words"], { encoding: "utf8", env: launchEnv, cwd: home });
   assert.deepEqual([claude.status, claude.stdout, claude.stderr], [3, "", ""]);
   assert.equal(readFileSync(join(root, "claude.args"), "utf8"), "--resume\ntwo words\n");
-  assert.equal(readFileSync(join(root, "claude.saw"), "utf8"), "deploy\nrollback\ntone\n");
-  assert.equal(readFileSync(join(home, ".cursor", "skills", "rollback", "extra", "more.md"), "utf8"), "more\n");
+  assert.equal(readFileSync(join(root, "claude.saw"), "utf8"), "team:ops:deploy\nteam:ops:rollback\nteam:writing:tone\n");
+  assert.equal(readFileSync(join(home, ".cursor", "skills", "team-ops-rollback", "extra", "more.md"), "utf8"), "more\n");
   assert.equal(JSON.parse(readFileSync(join(home, ".sk", "config.lock.json"), "utf8")).sources.team.commit, pushed);
   const codex = spawnSync("sk", ["codex", "exec", "--json"], { encoding: "utf8", env: launchEnv, cwd: home });
   assert.equal(codex.status, 3);

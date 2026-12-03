@@ -39,7 +39,7 @@ export function manifestSources(manifest: unknown, defaultLibrary: string): Mani
   }
   if (!Array.isArray(list)) throw new Error('the manifest needs a "sources" list');
   if (!list.every(isSource)) throw new Error('every source needs a "name" and either a "repo" or a "dir" with string source fields');
-  const names = list.map((source) => source.name);
+  const names = list.map((source) => source.name.toLowerCase());
   if (new Set(names).size !== names.length) throw new Error(`two sources share a name: ${names.join(", ")}`);
   return list;
 }

@@ -111,7 +111,7 @@ test("Grok records shared Cursor menu skill selections under its own harness", t
   writeFileSync(join(skill, "SKILL.md"), "---\nname: vault\ndescription: Read secrets.\n---\n# Vault\n");
   w.event("grok", { hook_event_name: "UserPromptSubmit", prompt: "/security-vault" });
   const loads = w.rows().filter(row => row.event === "skill");
-  assert.deepEqual(loads.map(row => [row.agent, row.skill, row.trigger, row.via]), [["grok", "vault", "user", "slash"]]);
+  assert.deepEqual(loads.map(row => [row.agent, row.skill, row.trigger, row.via]), [["grok", "security:vault", "user", "slash"]]);
 });
 
 test("Grok correlates promptId turns and recognises its native shell tool's skill usage", t => {

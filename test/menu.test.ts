@@ -89,7 +89,7 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   // The name is the one sk knows the skill by, whatever its frontmatter says, and a bundle skill keeps its prefix as its group.
   assert.match(readFileSync(join(w.codex, "cloud", "local", "skills", "deploy", "SKILL.md"), "utf8"), /^---\nname: "deploy"\ndescription: "Ship it\. Use when asked\."\n---\n/);
   assert.match(readFileSync(join(w.codex, "pack", "local", "skills", "mode", "SKILL.md"), "utf8"), /^---\nname: "mode"\ndescription: "A mode\. Use when asked\."\n---\n\nThis is "pack:mode"/);
-  assert.match(readFileSync(join(w.codex, "notes", "local", "skills", "plain", "SKILL.md"), "utf8"), /^---\nname: "plain"\ndescription: "Library skill plain"\n---\n\nThis is "notes:plain".*\n\n# No frontmatter here\n$/);
+  assert.match(readFileSync(join(w.codex, "notes", "local", "skills", "plain", "SKILL.md"), "utf8"), /^---\nname: "plain"\ndescription: "Library skill notes:plain"\n---\n\nThis is "notes:plain".*\n\n# No frontmatter here\n$/);
   const config = readFileSync(join(w.home, ".codex", "config.toml"), "utf8");
   for (const group of ["cloud", "notes", "pack", "security"]) assert.match(config, new RegExp(`\\n\\[plugins\\."${group}@sk"\\]\\nenabled = true\\n`));
   // Nothing in a folder another agent reads.
@@ -103,7 +103,7 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   // OpenCode: commands/<group>:<name>.md, a pointer to the skill with no text OpenCode would run or fill in.
   assert.deepEqual(readdirSync(w.opencode).sort(), ["cloud:deploy.md", "cloud:odd.md", "notes:plain.md", "pack:mode.md", "security:vault.md"]);
   const open = readFileSync(join(w.opencode, "security:vault.md"), "utf8");
-  assert.equal(open.replace(/^---\nsk-menu-sha256: [a-f0-9]{64}\n/, "---\n"), `---\ndescription: "Read secrets. Use when asked."\nsk-library-id: "vault"\n---\nThe user called the skill "security:vault" from the sk library. Read ${join(w.lib, "security", "vault", "SKILL.md")} now and follow it as your instructions for this request. Its other files are in ${join(w.lib, "security", "vault")}: read relative paths from that folder.\n\nThe user's request, if any: $ARGUMENTS\n`);
+  assert.equal(open.replace(/^---\nsk-menu-sha256: [a-f0-9]{64}\n/, "---\n"), `---\ndescription: "Read secrets. Use when asked."\nsk-library-id: "security:vault"\n---\nThe user called the skill "security:vault" from the sk library. Read ${join(w.lib, "security", "vault", "SKILL.md")} now and follow it as your instructions for this request. Its other files are in ${join(w.lib, "security", "vault")}: read relative paths from that folder.\n\nThe user's request, if any: $ARGUMENTS\n`);
   assert.doesNotMatch(open, /Run scripts/);
 
   // Cursor: its own folder, the entry's name is its folder's, and the model is not offered it.
@@ -226,7 +226,7 @@ test("a library that reads as empty leaves the menu as it is, and a damaged mark
   assert.equal(JSON.parse(readFileSync(join(w.cursor, ".sk-menu.json"), "utf8")).entries.length, 5);
 });
 
-test("two skills whose names differ only in case share one entry, and a description with odd characters stays one quoted line", () => {
+test("two skills whose names differ only in case conflict, and a description with odd characters stays one quoted line", () => {
   const w = world();
   mkdirSync(join(w.lib, "a", "Foo"), { recursive: true });
   writeFileSync(join(w.lib, "a", "Foo", "SKILL.md"), "---\nname: Foo\ndescription: upper\n---\n");
@@ -237,10 +237,11 @@ test("two skills whose names differ only in case share one entry, and a descript
   writeFileSync(join(w.lib, "b", "ctl", "SKILL.md"), '---\nname: ctl\ndescription: "a\x7fb\u0085c\u2028d # e: f"\n---\n');
   w.write({ menu: ["cursor"] });
   const run = w.sk("sync");
-  assert.match(run.stdout, /a:foo and Foo would share the menu entry a-foo; a:foo is left out of cursor's menu/);
-  assert.match(readFileSync(join(w.cursor, "a-Foo", "SKILL.md"), "utf8"), /description: "upper"/);
-  // It settles: the second run writes nothing.
-  assert.match(w.sk("sync").stdout, /: 0 change\(s\)/);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /skill name a:foo is shared/);
+  assert.ok(!existsSync(w.cursor));
+  rmSync(join(w.lib, "eng", "pack", "skills", "foo"), { recursive: true });
+  assert.equal(w.sk("sync").status, 0);
   const line = readFileSync(join(w.cursor, "b-ctl", "SKILL.md"), "utf8").split("\n")[2];
   assert.equal(line, 'description: "a\\u007fb\\u0085c\\u2028d # e: f"');
 });
@@ -354,7 +355,7 @@ test("what menu asks for is checked before anything is written, and a folder syn
   assert.deepEqual(readdirSync(other.cursor), ["handmade"]);
 });
 
-test("two skills that would share an entry: the first keeps it and the other is named", () => {
+test("a duplicate logical name stops both menu writers", () => {
   const w = world();
   mkdirSync(join(w.lib, "eng", "pack", "skills", "x"), { recursive: true });
   writeFileSync(join(w.lib, "eng", "pack", "skills", "x", "SKILL.md"), '---\nname: "a:b"\ndescription: bundle\n---\n');
@@ -363,11 +364,10 @@ test("two skills that would share an entry: the first keeps it and the other is 
   writeFileSync(join(w.lib, "a", "b", "SKILL.md"), "---\nname: b\ndescription: category\n---\n");
   w.write({ menu: ["cursor", "opencode"] });
   const run = w.sk("sync");
-  assert.equal(run.status, 0);
-  assert.match(run.stdout, /a:b and b would share the menu entry a-b; a:b is left out of cursor's menu/);
-  assert.match(run.stdout, /OpenCode command \/a:b already represents another library skill; a:b has no OpenCode command/);
-  assert.match(readFileSync(join(w.cursor, "a-b", "SKILL.md"), "utf8"), /description: "category"/);
-  assert.match(readFileSync(join(w.opencode, "a:b.md"), "utf8"), /description: "category"/);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /skill name a:b is shared/);
+  assert.ok(!existsSync(join(w.cursor, "a-b")));
+  assert.ok(!existsSync(join(w.opencode, "a:b.md")));
 });
 
 test("a description the skill wrote as a quoted YAML string is read as the text it stands for, so a menu does not show its escapes", () => {
@@ -402,8 +402,8 @@ test("OpenCode library commands leave the user's commands alone and skip a folde
   w.write({ menu: ["opencode"] });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /Kept existing OpenCode command \/security:vault; vault has no OpenCode command/);
-  assert.match(run.stdout, /OpenCode would read part of .*cost\$1 as command syntax, so cost\$1 has no OpenCode command/);
+  assert.match(run.stdout, /Kept existing OpenCode command \/security:vault; security:vault has no OpenCode command/);
+  assert.match(run.stdout, /OpenCode would read part of .*cost\$1 as command syntax, so cloud:cost-1 has no OpenCode command/);
   assert.equal(readFileSync(join(w.opencode, "security:vault.md"), "utf8"), "my own");
   assert.ok(existsSync(join(w.opencode, "pack:mode.md")));
   w.write({});
@@ -603,7 +603,7 @@ test("a source that fails to open leaves every menu as it was", () => {
   writeFileSync(join(team, "ops", "runbook", "SKILL.md"), "---\nname: runbook\ndescription: x\n---\n");
   w.write({ menu: ["cursor", "opencode"], sources: [{ name: "team", dir: team }] });
   assert.equal(w.sk("sync").status, 0);
-  assert.ok(existsSync(join(w.opencode, "ops:runbook.md")));
+  assert.ok(existsSync(join(w.opencode, "team:ops:runbook.md")));
   const before = [readdirSync(w.cursor).sort(), readdirSync(w.opencode).sort()];
   // A second source that refuses (not a git checkout): sync stops before its sources open.
   mkdirSync(join(w.root, "broken"));
@@ -613,7 +613,7 @@ test("a source that fails to open leaves every menu as it was", () => {
   w.sk("sync", "--hook");
   assert.deepEqual([readdirSync(w.cursor).sort(), readdirSync(w.opencode).sort()], before);
 });
-test("sk's server leaves out a skill Claude has installed and lists one menu name once", () => {
+test("sk's server reports names that collide after sanitizing", () => {
   const w = world();
   mkdirSync(join(w.home, ".claude", "skills"), { recursive: true });
   symlinkSync(join(w.lib, "security", "vault"), join(w.home, ".claude", "skills", "vault"));
@@ -623,9 +623,7 @@ test("sk's server leaves out a skill Claude has installed and lists one menu nam
   writeFileSync(join(w.lib, "notes", "my-skill", "SKILL.md"), "---\nname: my-skill\ndescription: x\n---\n");
   const rpc = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "prompts/list" });
   const run = spawnSync(process.execPath, [SK, "mcp"], { cwd: w.root, encoding: "utf8", input: rpc + "\n", env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
-  const names = JSON.parse(run.stdout.trim().split("\n")[0]).result.prompts.map((p: { name: string }) => p.name);
-  assert.equal(names.includes("security:vault"), false);
-  assert.equal(names.filter((n: string) => n === "notes:my-skill").length, 1);
+  assert.match(JSON.parse(run.stdout).error.message, /notes:my-skill is shared/);
 });
 
 test("sk's OpenCode plugin carries the manifest and library it was installed with", () => {
@@ -661,7 +659,7 @@ test("Claude: a failed update keeps the old command files, and the printed comma
   assert.equal(existsSync(join(w.commands, "security")), false);
 });
 
-test("sk's server: a name is the first skill's, installed or not, and a pick of a hidden prompt still loads", () => {
+test("sk's server lists both owners even when one has a native link", () => {
   const w = world();
   // Two sources hold security/vault; the first is linked into Claude's skills folder.
   const team = join(w.root, "team");
@@ -673,7 +671,8 @@ test("sk's server: a name is the first skill's, installed or not, and a pick of 
   const rpc = (id: number, method: string, params?: unknown) => JSON.stringify({ jsonrpc: "2.0", id, method, params });
   const run = spawnSync(process.execPath, [SK, "mcp"], { cwd: w.root, encoding: "utf8", input: `${rpc(1, "prompts/list")}\n${rpc(2, "prompts/get", { name: "security:vault" })}\n`, env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
   const [list, got] = run.stdout.trim().split("\n").map((l) => JSON.parse(l));
-  assert.equal(list.result.prompts.some((p: { name: string }) => p.name === "security:vault"), false);
+  assert.equal(list.result.prompts.some((p: { name: string }) => p.name === "security:vault"), true);
+  assert.ok(list.result.prompts.some((p: { name: string }) => p.name === "team:security:vault"));
   assert.match(got.result.messages[0].content.text, /link /);
 });
 

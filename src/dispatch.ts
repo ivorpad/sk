@@ -7,9 +7,10 @@ import { readFileSync } from "node:fs";
 import { contractPointer } from "./skill-frontmatter.ts";
 import { compositions } from "./composition.ts";
 import { codePolicies } from "./manifest-layers.ts";
+import { matches as skillMatches } from "./skill-names.ts";
 import { catalog } from "./sources.ts";
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 export const PREVIEW = 2048;
 
 // Words with '…' and "…" quoting. Undefined for an unclosed quote, so the
@@ -64,7 +65,7 @@ export function executable(name: string) {
     if (compositions().has(name)) return true;
     for (const policy of codePolicies().values()) if (policy.workflows?.has(name)) return true;
   } catch {}
-  const matches = catalog(undefined, { includeSelf: true }).filter((s: { id: string }) => s.id === name);
+  const matches = skillMatches(catalog(undefined, { includeSelf: true, tasks: false }), name, undefined, undefined, false).map(hit => hit.skill);
   if (matches.length !== 1) return false;
   try { return contractPointer(readFileSync(matches[0].file, "utf8")) === "references/sk.json"; } catch { return false; }
 }

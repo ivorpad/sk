@@ -1,5 +1,5 @@
 // `sk mcp`: the library as an MCP server, for autocomplete in Claude Code.
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,7 +7,7 @@ import { skCommand, version } from "./distribution.ts";
 import { join } from "node:path";
 import { folders } from "./library.ts";
 import { menuLabel } from "./menu-files.ts";
-import { agentHomes } from "./paths.ts";
+import { matches } from "./skill-names.ts";
 import { catalog, libraries } from "./sources.ts";
 import type { CatalogSkill } from "./sources.ts";
 
@@ -50,37 +50,11 @@ type Watch = (onChange: () => void) => void;
 //   claude mcp add -s user --transport http lib http://127.0.0.1:<port>/mcp
 export function mcp(flags: string[]) {
   const brief = (s: CatalogSkill) => (s.description.length > 200 ? `${s.description.slice(0, 199)}…` : s.description);
-  // A skill Claude already has in its own skills folder (the manifest's
-  // "skills" links it there) is listed there, not again here; and one menu
-  // name is one prompt, the first skill to take it, as in the file menus.
-  const real = (path: string) => {
-    try {
-      return realpathSync(path);
-    } catch {
-      return path;
-    }
-  };
-  const listed = () => {
-    const root = join(agentHomes().claude, "skills");
-    let installed = new Set();
-    try {
-      installed = new Set(readdirSync(root).map((name) => real(join(root, name))));
-    } catch {}
-    const seen = new Set();
-    // The name is taken by the first skill to have it, installed or not, as
-    // sync and link resolve it, so a second copy never shows under it.
-    return catalog().filter((s) => {
-      const key = menuLabel(s).toLowerCase();
-      const first = !seen.has(key);
-      seen.add(key);
-      return first && !installed.has(real(s.dir));
-    });
-  };
-  // A prompt is the skill's menu name; a client holding an older list may still ask by id.
-  // A pick from a list a session fetched earlier may name a skill the list now leaves out: the whole catalog answers it.
+  const listed = () => catalog();
   const find = (name: unknown) => {
     const all = catalog();
-    return all.find((s) => menuLabel(s) === name) ?? all.find((s) => s.id === name);
+    const hits = typeof name === "string" ? matches(all, name, undefined, undefined, false) : [];
+    return hits.length === 1 ? hits[0].skill : undefined;
   };
 
   // The skill as the message a pick puts in front of the model.
@@ -90,7 +64,7 @@ export function mcp(flags: string[]) {
       dir = realpathSync(s.dir);
     } catch {}
     return [
-      `The user called the skill "${s.id}" from the sk library. It is not installed in this agent: sk hands it over for this request.`,
+      `The user called the skill "${s.id}" from the sk library. sk hands it over for this request.`,
       `Follow the SKILL.md below as your instructions. Its other files are in ${dir}; read relative paths from there.`,
       "The user's request for it is what they typed with this command, or their next message. With no request yet, say the skill is loaded and wait for one.",
       "",

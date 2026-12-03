@@ -5,10 +5,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { dirname, join } from "node:path";
 
 import type { LibrarySkill } from "./library.ts";
-import type { AgentSelection } from "./paths.ts";
+import type { AgentSelection, AgentTarget } from "./paths.ts";
 
 export type MenuSkill = LibrarySkill & { id: string };
-export type MenuOptions = { dry: boolean; unattended: boolean; sourceRoot?: string; targets?: AgentSelection };
+export type MenuOptions = { dry: boolean; unattended: boolean; sourceRoot?: string; targets?: AgentSelection; nativeCodex?: Set<string> };
 
 export const real = (path: string) => {
   try {
@@ -29,11 +29,16 @@ export const read = (file: string) => {
 // A menu entry's folder name: the skill's id, with what a file name cannot hold swapped out.
 export const folder = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "-");
 
-type Named = { name: string; category?: string; bundle?: string };
+export class NameCollision extends Error {}
+
+export const nativeName = (agent: string, id: string) => agent === "cursor" || agent === "opencode" || process.platform === "win32" ? folder(id) : id;
+
+type Named = { name: string; category?: string; bundle?: string; resolved?: { group: string; name: string } };
 // The group and name a skill goes by in every menu. A name that carries its
 // own prefix (pstack:poteto-mode) keeps it; otherwise the bundle or the
 // category folder is the group. Each part is a plain file name.
 export function menuName(s: Named) {
+  if (s.resolved) return s.resolved;
   const at = s.name.indexOf(":");
   const [group, name] = at > 0 ? [s.name.slice(0, at), s.name.slice(at + 1)] : [s.bundle || s.category || "", s.name];
   return { group: group ? folder(group) : "", name: folder(name) };
@@ -95,4 +100,19 @@ export function rewrite(link: string, text: string) {
   writeFileSync(staged, text, { mode });
   chmodSync(staged, mode);
   renameSync(staged, file);
+}
+
+export function checkMenuKeys(profiles: AgentTarget[], skills: MenuSkill[], codexNames: (home: string) => (skill: MenuSkill) => string) {
+  for (const profile of profiles) {
+    const codexLabel = profile.agent === "codex" ? codexNames(profile.dir) : undefined;
+    const keys = new Map<string, MenuSkill>();
+    for (const skill of skills) {
+      let key = menuLabel(skill);
+      if (codexLabel) key = codexLabel(skill);
+      else if (["cursor", "copilot", "grok"].includes(profile.agent) || process.platform === "win32") key = folder(key);
+      const old = keys.get(key.toLowerCase());
+      if (old) throw new NameCollision(profile.agent + " menu entry " + key + " is shared by " + old.id + " and " + skill.id);
+      keys.set(key.toLowerCase(), skill);
+    }
+  }
 }

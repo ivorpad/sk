@@ -1,13 +1,13 @@
 // Types for sync.ts, which is over the line limit and may not grow.
 import type { Materialize } from "./adapt.ts";
 import type { Selected, SelectionManifest } from "./bundles.ts";
-import type { LibrarySkill } from "./library.ts";
+import type { CatalogSkill } from "./sources.ts";
 import type { AgentName, AgentSelection } from "./paths.ts";
 import type { Stamp } from "./stamp.ts";
 import type { planWorkflowMenus } from "./workflow-menus.ts";
 
 export type { Layer, LockFile } from "./sources.ts";
-export type { Materialize, Selected, SelectionManifest, LibrarySkill, AgentName, AgentSelection };
+export type { Materialize, Selected, SelectionManifest, AgentName, AgentSelection };
 
 // The manifest as sync reads it. Fields sync does not know are carried as they are.
 export type Manifest = SelectionManifest & {
@@ -32,6 +32,7 @@ export type StampKey = "source" | "path" | "version" | "dirty" | "digest";
 
 // A manifest skill, found in its source and stamped.
 export type PlanSkill = Stamp & {
+  personal: boolean;
   name: string;
   entry: Selected;
   source: string;
@@ -51,13 +52,13 @@ export type Skip = { agent: string; skill: string; path: string; reason: string 
 export type Reach = { agent: string; skill: string; via: string; copy?: boolean; fresh?: boolean; adapted?: string };
 export type Clash = { agent: string; skill: string; path: string };
 export type StampChange = { skill: string; from: unknown; to: string | null; dirty: boolean; digest: string };
-export type LockedSource = { repo: string; ref: string; kind: string; commit: string };
+export type LockedSource = { dir: string } | { repo: string; ref: string; kind: string; commit: string };
 export type Locked = { version: number; sources: Record<string, LockedSource>; skills: Record<string, Record<string, unknown>> };
 
 // A project's own selection, installed into that project's agent folders.
 export type Scope = { stateDir: string; lockFile: string; agents: Agent[]; selected: Map<string, Selected> };
 
-export type PlanOptions = { unattended?: boolean; prune?: boolean; scope?: Scope; known?: Map<string, LibrarySkill[]> };
+export type PlanOptions = { unattended?: boolean; prune?: boolean; scope?: Scope; known: CatalogSkill[] };
 
 export type Plan = {
   manifest: Manifest;

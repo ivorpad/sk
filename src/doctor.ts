@@ -7,6 +7,8 @@ import { createInterface } from "node:readline";
 import { detected, tested } from "./setup.ts";
 import { stateDir, agentHomes, type AgentTarget } from "./paths.ts";
 import { readState } from "./state.ts";
+import { nativeName, real } from "./menu-files.ts";
+import { matches } from "./skill-names.ts";
 import { catalog } from "./sources.ts";
 import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
 import { readUsage } from "./stats.ts";
@@ -195,8 +197,9 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
         })
         .find((m) => m.id === 2)?.result?.data ?? [];
     const name = codexLabel(agentHomes().codex, s);
+    const nativeFile = real(join(agentHomes().codex, "skills", nativeName("codex", s.id), "SKILL.md"));
     return {
-      ok: lists.some((l: { skills?: { name: string; path?: string }[] }) => l.skills?.some((k) => [name, name.split(":")[1]].includes(k.name) && k.path?.includes("/plugins/cache/sk/" + name.split(":")[0] + "/"))),
+      ok: lists.some((l: { skills?: { name: string; path?: string }[] }) => l.skills?.some((k) => (k.name === s.id && k.path && real(k.path) === nativeFile) || [name, name.slice(name.indexOf(":") + 1)].includes(k.name) && k.path?.includes("/plugins/cache/sk/" + name.split(":")[0] + "/"))),
       detail: "Codex skills/list $" + name,
     };
   }
@@ -224,7 +227,7 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
   if (agent === "grok") {
     const name = folder(menuLabel(s));
     const entry = join(agentHomes().cursor, "skills", "sk-library", name, "SKILL.md");
-    const sources = [entry, s.file].filter(existsSync).map(realOf);
+    const sources = [entry, s.file, join(agentHomes().grok, "skills", s.id, "SKILL.md")].filter(existsSync).map(realOf);
     let found: string | undefined;
     try {
       const report = JSON.parse(await native(bin, ["inspect", "--json"], undefined, { ...process.env, GROK_DISABLE_AUTOUPDATER: "1" }));
@@ -236,7 +239,7 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
     return { ok: !!found, detail: "Grok inspect /" + (found ?? name) + (found ? " available" : " unavailable in Grok's discovered skills") };
   }
   const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
-  const observed = rows.some((r: UsageRow) => r.event === "skill" && r.skill === s.name && r.via === "slash");
+  const observed = rows.some((r: UsageRow) => r.event === "skill" && r.skill === s.id && r.via === "slash");
   return {
     ok: installed && observed,
     // Written and waiting for its first pick: not a fault.
@@ -277,7 +280,7 @@ export async function doctor(args: string[]) {
   // The agents setup was given; an agent installed but left out has no menu to check.
   const setUp = Array.isArray(setupReceipt?.names) ? setupReceipt.names : null;
   const all = catalog(),
-    s = name ? all.find((x: DoctorSkill) => [x.name, x.id, x.path].includes(name)) : all[0];
+    s = name ? matches(all, name, undefined, undefined, false)[0]?.skill : all[0];
   if (name && !s) throw Error("No local library skill named " + name);
   const { rows } = await readUsage(undefined, new Date(Date.now() - 86400000));
   const reports = await Promise.all(

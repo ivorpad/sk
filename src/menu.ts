@@ -4,11 +4,7 @@
 //   "menu": true                  every agent below that the manifest's "agents" allows
 //   "menu": ["codex", "cursor"]   only these
 //
-// A skill goes by one name in every menu, <group>:<name>. The group is the
-// bundle it came in (pstack:poteto-mode) or the category folder it sits in
-// (security:vault). A loose skill at the library's top has no group. Each
-// agent gets that name the way it lists its own commands, and nothing else:
-//
+// Each writer renders the name the catalog assigned to the skill.
 // - Claude Code: sk's MCP server, registered as sk, one prompt per skill
 //   (/sk:<group>:<name>). No files: Cursor imports every file under
 //   <claude home>/commands as a command of its own.
@@ -47,7 +43,8 @@ import { grokCursorSkills, isGrokMenuHome, sharedMenuTargets } from "./grok.ts";
 import { library } from "./library.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
 import { claudeCommands, openCodeCommands, piPrompts, pruneOpenCodeTask, prunePiTask } from "./menu-commands.ts";
-import { entry, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { codexFolder, codexRoot, codexPluginsOf, codexPlugin, escape } from "./codex-names.ts";
+import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
 export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeCommandId } from "./menu-commands.ts";
@@ -68,27 +65,12 @@ export type FileMenu = {
   limit?: (names: string[]) => string | undefined;
 };
 type MenuMark = { entries: string[] };
-type Named = Parameters<typeof menuName>[0];
+export { codexEntry, codexLabel } from "./codex-names.ts";
 
 const MARK = ".sk-menu.json";
 // Codex stops listing a skills root after this many folders, two per entry here.
 const CODEX_FOLDERS = 2000;
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const codexRoot = (codexHome: string) => join(codexHome, "plugins", "cache", "sk");
-// The plugins a Codex config already turns on, by name: the bundled browser
-// plugin is browser@openai-bundled. Those names are the user's and Codex's.
-function codexPluginsOf(config: string) {
-  const tables = (read(config) ?? "").matchAll(/^[ \t]*\[[ \t]*plugins[ \t]*\.[ \t]*(["'])([^"'@]+)@([^"']+)\1[ \t]*\]/gm);
-  return new Set([...tables].filter((m) => m[3] !== "sk").map((m) => m[2]));
-}
-// The Codex plugin a skill's entry sits in: its group, or skills@sk for every
-// loose skill together, with sk- in front when another plugin of that name is
-// turned on, or for lib, the single plugin of earlier versions.
-function codexPlugin(s: Named, taken: Set<string>) {
-  const plugin = menuName(s).group || "skills";
-  return taken.has(plugin) || plugin === "lib" ? "sk-" + plugin : plugin;
-}
 // Is <plugin>@sk turned on in Codex's config: its table there, not switched off?
 export function codexPluginOn(codexHome: string, plugin: string) {
   const text = read(join(codexHome, "config.toml")) ?? "";
@@ -102,23 +84,13 @@ export function codexPluginOn(codexHome: string, plugin: string) {
   const line = text.split("\n").find((l) => new RegExp(`(?<![\\w.-])${id}`).test(l) && !/^\s*#/.test(l));
   return !!line && !/enabled[ \t]*=[ \t]*false/.test(line);
 }
-// Where sync puts Codex's entry for a library skill, for the hook to look.
-export function codexEntry(codexHome: string, s: Named) {
-  const plugin = codexPlugin(s, codexPluginsOf(join(codexHome, "config.toml")));
-  return join(codexRoot(codexHome), plugin, "local", "skills", menuName(s).name, "SKILL.md");
-}
-// What Codex's $ picker shows for a library skill: $security:vault.
-export function codexLabel(codexHome: string, s: Named) {
-  return `${codexPlugin(s, codexPluginsOf(join(codexHome, "config.toml")))}:${menuName(s).name}`;
-}
-
 // One of sync's Codex plugins, named <plugin>@sk in config.toml.
 function codexMenu(homes: ReturnType<typeof agentHomes>, plugin: string): FileMenu {
   const id = escape(`${plugin}@sk`);
   return {
     root: join(codexRoot(homes.codex), plugin, "local"),
     key: (s) => menuName(s).name,
-    place: (name) => join("skills", name),
+    place: (name) => join("skills", codexFolder(name)),
     extra: (names, sourceRoot) => {
       const commit = sourceRoot ? spawnSync("git", ["-C", sourceRoot, "rev-parse", "--verify", "HEAD"], { encoding: "utf8", timeout: 3000 }) : undefined;
       const manifest = {
@@ -204,7 +176,7 @@ export function wanted(manifest: MenuManifest) {
 
 // An entry the mark may name: a path of plain folder names below the menu's
 // root. Anything else in a damaged or edited mark is ignored, never removed.
-const plain = (path: unknown) => typeof path === "string" && path.length > 0 && path.split(/[\\/]/).every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== "." && part !== "..");
+const plain = (path: unknown) => typeof path === "string" && path.length > 0 && path.split(/[\\/]/).every((part) => /^[A-Za-z0-9._:-]+$/.test(part) && (process.platform !== "win32" || !part.includes(":")) && part !== "." && part !== "..");
 
 function readMark(root: string): MenuMark | undefined {
   try {
@@ -339,6 +311,7 @@ function codexMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], e
   const groups = new Map<string, MenuSkill[]>();
   for (const s of enabled ? skills : []) {
     const plugin = codexPlugin(s, taken);
+    if (plugin + ":" + menuName(s).name === s.id && options.nativeCodex?.has(join(real(join(homes.codex, "skills")), s.id))) continue;
     groups.set(plugin, [...(groups.get(plugin) ?? []), s]);
   }
   const root = codexRoot(homes.codex);
@@ -452,23 +425,41 @@ function claudeServer(home: string, on: boolean, { dry, unattended }: MenuOption
   return { ready: !dry || !!current, said: [`${verb} ${current ? "update" : "add"} sk's MCP server in ${file} (claude mcp add-json): Claude lists the library as /sk:<group>:<name> in a new session`] };
 }
 
-// Called by sync once the sources are in place. `skills` is the catalog.
-export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unattended, sourceRoot, targets }: MenuOptions) {
+function menuProfiles(manifest: MenuManifest, targets?: AgentSelection) {
   const { agents } = wanted(manifest);
   const selected = targets ?? (manifest.agents && !Array.isArray(manifest.agents) ? manifest.agents : undefined);
-  const options = { dry, unattended, sourceRoot };
-  const grokOn = agents.includes("grok") && agentTargets(selected ?? manifest.agents).some(t => t.agent === "grok" && grokCursorSkills(t.dir) && (!!manifest.agents || !!selected || existsSync(t.dir)));
-  // An agent "agents" no longer names keeps no pointer files sync wrote in its default home.
-  const targeted = sharedMenuTargets(selected).map(target => [target.agent, real(agentHomes(target)[target.agent as keyof ReturnType<typeof agentHomes>])].join(" "));
+  const grokOn = agents.includes("grok") && agentTargets(selected ?? manifest.agents).some(t =>
+    t.agent === "grok" && grokCursorSkills(t.dir) && (!!manifest.agents || !!selected || existsSync(t.dir)));
+  const profiles = sharedMenuTargets(selected).map(profile => {
+    const home = profile.dir;
+    const shared = profile.agent === "cursor" && grokOn && isGrokMenuHome(home);
+    const enabled = agents.includes(profile.agent) || shared;
+    const absent = !selected && !manifest.agents && manifest.menu === true && !existsSync(home) && !shared;
+    return { profile, enabled, absent };
+  });
+  return profiles;
+}
+
+export function validateMenuNames(manifest: MenuManifest, skills: MenuSkill[], targets?: AgentSelection) {
+  const enabled = menuProfiles(manifest, targets).filter(p => p.enabled).map(p => p.profile);
+  checkMenuKeys(enabled, skills, home => {
+    const taken = codexPluginsOf(join(home, "config.toml"));
+    return s => codexPlugin(s, taken) + ":" + codexFolder(menuName(s).name);
+  });
+}
+// Called by sync once the sources are in place. `skills` is the catalog.
+export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unattended, sourceRoot, targets, nativeCodex }: MenuOptions) {
+  validateMenuNames(manifest, skills, targets);
+  const profiles = menuProfiles(manifest, targets);
+  const options = { dry, unattended, sourceRoot, nativeCodex };
+  const targeted = profiles.map(({ profile }) => profile.agent + " " + real(profile.dir));
   const dropped = [["opencode", openCodeCommands], ["pi", piPrompts]] as const;
   const gone = dropped.filter(([agent]) => !targeted.includes(agent + " " + real(agentHomes()[agent]))).flatMap(([agent, clean]) => clean(agentHomes()[agent], [], false, options));
-  return [...gone, ...sharedMenuTargets(selected).filter(target => menuAgents().includes(target.agent)).flatMap((profile) => {
+  return [...gone, ...profiles.flatMap(({ profile, enabled, absent }) => {
     const agent = profile.agent;
     const homes = agentHomes(profile);
-    // "menu": true with no "agents" means the agents this machine has, not a folder for each.
-    const home = homes[agent as keyof typeof homes];
-    const absent = !selected && !manifest.agents && manifest.menu === true && !existsSync(home) && !(agent === "cursor" && grokOn && isGrokMenuHome(home));
-    const on = (agents.includes(agent) || agent === "cursor" && grokOn && isGrokMenuHome(home)) && !absent;
+    const home = profile.dir;
+    const on = enabled && !absent;
     if (absent && !options.unattended && !(agent === "claude" && readJsonc(join(homedir(), ".claude.json"))?.mcpServers?.sk))
       return [`${agent} gets no menu: ${home} does not exist. "agents" in the manifest chooses the agents.`];
     const extra = on ? libServer(agent, homes, options) : [];

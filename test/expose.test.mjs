@@ -53,10 +53,11 @@ test("exposeLibrary keeps one library path and points the agent's path at it, an
   assert.equal(w.sk("sync").status, 0);
   assert.equal(readlinkSync(join(w.data, "library", "team")), w.lib);
   assert.equal(existsSync(join(path, "mine", "notes", "journal", "SKILL.md")), true);
-  // One source again: back to a single link, and the second source's link is gone with it.
+  // The implicit personal library stays available alongside the configured folder.
   w.write({ exposeLibrary: { codex: path }, sources: [{ name: "mine", dir: join(w.root, "extra") }] });
   assert.equal(w.sk("sync").status, 0);
-  assert.equal(readlinkSync(join(w.data, "library")), join(w.root, "extra"));
+  assert.equal(readlinkSync(join(w.data, "library", "mine")), join(w.root, "extra"));
+  assert.equal(readlinkSync(join(w.data, "library", "library")), w.lib);
 
   // What it asks for is checked before anything is written.
   for (const [bad, said] of [[{ emacs: path }, /"exposeLibrary" names emacs/], [{ codex: "rel/library" }, /must be an absolute path/], [{ codex: 5 }, /must be an absolute path/], [true, /is false, or an object/]]) {

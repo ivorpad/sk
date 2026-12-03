@@ -53,7 +53,7 @@ test("Grok links manifest skills natively and shares one library and workflow me
   const config = (agents: string[]) => ({ agents, menu: true, skills: { vault: { tier: "core" } }, codeMode: { tickets: { workflows: { report: "./report.ts" } } } });
   w.write(config(["grok"]));
   w.run("sync");
-  assert.equal(realpathSync(join(w.home, ".grok", "skills", "vault")), join(w.lib, "security", "vault"));
+  assert.match(readFileSync(join(w.home, ".grok/skills/security:vault/SKILL.md"), "utf8"), /name: "security:vault"/);
   assert.deepEqual(readdirSync(w.menu).filter(name => !name.startsWith(".")), ["security-vault"]);
   assert.match(readFileSync(join(w.menu, "security-vault", "SKILL.md"), "utf8"), /disable-model-invocation: true/);
   assert.ok(existsSync(join(w.home, ".cursor", "skills", "report", "SKILL.md")));
@@ -102,10 +102,10 @@ test("Grok doctor accepts a native manifest skill when its library menu is off",
   const w = world(t);
   w.write({ agents: ["grok"], skills: { vault: { tier: "core" } } });
   w.run("sync");
-  w.inspect([{ name: "vault", userInvocable: true, source: { path: join(w.env.GROK_HOME, "skills", "vault", "SKILL.md") } }]);
+  w.inspect([{ name: "security:vault", userInvocable: true, source: { path: join(w.env.GROK_HOME, "skills", "security:vault", "SKILL.md") } }]);
   const grok = JSON.parse(w.run("doctor", "skill", "vault", "--json")).find((agent: { agent: string }) => agent.agent === "grok");
   assert.equal(grok.menu.ok, true);
-  assert.match(grok.menu.detail, /Grok inspect \/vault available/);
+  assert.match(grok.menu.detail, /Grok inspect \/security:vault available/);
 });
 
 test("personal Codex and Grok workflows share a body through Cursor's visible entry", t => {

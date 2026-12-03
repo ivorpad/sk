@@ -50,9 +50,9 @@ Install a skill or save a task.
 sk add <name>...
 ```
 
-Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. Use --skill NAME for multiple entries, --as NAME for a collision, or --from SOURCE and --tier TIER for placement. Refresh an import with sk update NAME.
+Pass a library skill, bundle, ./folder or owner/repo@skill. A repository alone opens a picker in a terminal and lists choices in a pipe. A bare name prefers your library. Use a full name such as juniper:qa:reframe for a configured source. Use --skill NAME for multiple repository entries and --tier TIER for placement. Refresh an import with sk update NAME.
 
-In a terminal, sk add group:name opens the personal task editor. To supply steps directly, use sk add <task> with --tool, --cli, or --script. Before saving a CLI step, show the user the command and where their input goes (arguments or stdin). Ask whether to run it directly or ask for confirmation each time. Use their answer, including a preference they already gave for this step. In a script, put --confirmation direct or --confirmation ask after each --cli command.
+In a terminal, an unused group:name opens the personal task editor. To supply steps directly, use sk add <task> with --tool, --cli, or --script. Before saving a CLI step, show the user the command and where their input goes (arguments or stdin). Ask whether to run it directly or ask for confirmation each time. Use their answer, including a preference they already gave for this step. In a script, put --confirmation direct or --confirmation ask after each --cli command.
 
 To run the single CLI step in an existing task directly, use sk add betterdisplay:displays --confirmation direct. Use --confirmation ask to ask on each run. See sk codemode add --help for bindings and examples.
 

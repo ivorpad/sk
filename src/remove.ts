@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import { catalog, ownsPrefix } from "./sources.ts";
+import { matches, chooseName } from "./skill-names.ts";
 import { manifestPath } from "./paths.ts";
 import { remove as removeSkills } from "./manifest.ts";
 import { removeTask, taskMatches } from "./codemode-author-store.ts";
@@ -12,8 +14,16 @@ export async function remove(args: string[]) {
     const previous = existsSync(file) ? readFileSync(file, "utf8") : undefined;
     const manifest = JSON.parse(previous ?? "{}");
     const selections = [];
-    for (const name of new Set(args)) {
-      const tasks = taskMatches(name);
+    const available = catalog(undefined, { includeSelf: true, tasks: false });
+    for (const input of new Set(args)) {
+      const hit = await chooseName("remove", input, matches(available, input));
+      const legacy = hit && Object.entries({ ...manifest.skills, ...manifest.bundles }).find(([key, value]) => {
+        const entry = value as { from?: string; path?: string };
+        const candidates = matches(available, key, entry.from, entry.path);
+        return candidates.length === 1 && candidates[0].name === hit.name;
+      });
+      const name = legacy?.[0] ?? hit?.name ?? input;
+      const tasks = ownsPrefix(input) ? [] : taskMatches(input);
       const skill = Object.hasOwn(manifest.skills ?? {}, name);
       const bundle = Object.hasOwn(manifest.bundles ?? {}, name);
       const choices = tasks.map(task => ({
@@ -25,13 +35,13 @@ export async function remove(args: string[]) {
         title: `${bundle ? "Bundle" : "Skill"} ${name}  ${file} [${bundle ? "bundles" : "skills"}.${name}]`,
       });
       if (!choices.length) {
-        if (name.includes(":")) throw Error(`no saved task ${name}`);
+        if (!hit && !ownsPrefix(name) && name.includes(":")) throw Error(`no saved task ${name}`);
         throw Error(`${name} not in your manifest; a skill a source lists for everyone is removed in that source`);
       }
       if (choices.length > 1 && !ui.tty)
         throw Error([...choices.map(c => c.title), `Run sk remove ${name} in a terminal to choose.`].join("\n"));
       const selected = choices.length === 1 ? choices[0].value : await ui.choose(`Remove which ${name}?`, choices);
-      selections.push({ name, selected, previous: tasks.find(task => task.file === selected)?.previous });
+      selections.push({ name: selected === "skill" ? name : input, selected, previous: tasks.find(task => task.file === selected)?.previous });
     }
     for (const item of selections) {
       const target = item.selected === "skill" ? file : item.selected;

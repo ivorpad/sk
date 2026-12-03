@@ -41,7 +41,7 @@ test("a package is one choice; other layers add native project skills without in
   const user = JSON.parse(readFileSync(manifest));
   assert.deepEqual(user.bundles, { "data-analyst": { tier: "core" } });
   assert.deepEqual(Object.keys(user.skills), ["mine"]);
-  assert.ok(existsSync(join(home, ".claude/skills/analyze/SKILL.md")));
+  assert.ok(existsSync(join(home, ".claude/skills/data-analyst:analyze/SKILL.md")));
   for (const [file, id] of [
     [join(repo, ".sk.json"), "first"],
     [join(cwd, ".sk.json"), "second"],
@@ -49,21 +49,21 @@ test("a package is one choice; other layers add native project skills without in
   ])
     write(file, JSON.stringify({ skills: { [id]: { tier: "core" } } }));
   const report = JSON.parse(sk(cwd, "sync", "--dry-run", "--json"));
-  assert.deepEqual(report.provenance.map((x) => x.skill).sort(), ["analyze", "first", "mine", "run-query", "second", "third"]);
-  assert.match(report.provenance.find((x) => x.skill === "first").layer, /^repository /);
+  assert.deepEqual(report.provenance.map((x) => x.skill).sort(), ["data-analyst:analyze", "data-analyst:run-query", "ops:first", "ops:mine", "ops:second", "ops:third"]);
+  assert.match(report.provenance.find((x) => x.skill === "ops:first").layer, /^repository /);
   assert.match(sk(cwd, "sync", "--dry-run"), /third from local/);
   sk(cwd, "sync");
-  assert.ok(existsSync(join(repo, ".claude/skills/first/SKILL.md")));
-  assert.ok(existsSync(join(cwd, ".agents/skills/second/SKILL.md")));
-  assert.ok(!existsSync(join(home, ".claude/skills/first")));
+  assert.ok(existsSync(join(repo, ".claude/skills/ops:first/SKILL.md")));
+  assert.ok(existsSync(join(cwd, ".agents/skills/ops:second/SKILL.md")));
+  assert.ok(!existsSync(join(home, ".claude/skills/ops:first")));
   assert.equal(
-    JSON.parse(sk(root, "sync", "--dry-run", "--json")).provenance.some((x) => x.skill === "first"),
+    JSON.parse(sk(root, "sync", "--dry-run", "--json")).provenance.some((x) => x.skill === "ops:first"),
     false,
   );
   rmSync(join(cwd, ".sk.local.json"));
   sk(cwd, "sync");
-  assert.ok(!existsSync(join(cwd, ".agents/skills/third")));
+  assert.ok(!existsSync(join(cwd, ".agents/skills/ops:third")));
   sk(root, "remove", "data-analyst");
-  assert.ok(!existsSync(join(home, ".claude/skills/analyze")));
-  assert.ok(existsSync(join(home, ".claude/skills/mine")));
+  assert.ok(!existsSync(join(home, ".claude/skills/data-analyst:analyze")));
+  assert.ok(existsSync(join(home, ".claude/skills/ops:mine")));
 });

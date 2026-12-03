@@ -17,13 +17,14 @@ export function readStdin() {
     chunks.push(Buffer.from(chunk.subarray(0, n)));
   }
 }
-import { skillsIn } from "./library.ts";
+import { nativeName } from "./menu-files.ts";
+import { matches } from "./skill-names.ts";
 import { claudeCommandId, codexEntry, codexLabel, codexPluginOn, folder, menuLabel } from "./menu.ts";
-import { agentHomes, stateDir as stateFolder } from "./paths.ts";
+import { agentHomes, dataDir, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.ts";
 import type { HookEvent, SkillRecord } from "./telemetry.ts";
 import { inputs } from "./classify.ts";
-import { catalog, libraries } from "./sources.ts";
+import { catalog } from "./sources.ts";
 import { stamp } from "./stamp.ts";
 import { dispatch } from "./dispatch.ts";
 import { clearForGrok, handOverToGrok, keepForGrok } from "./grok-dispatch.ts";
@@ -39,28 +40,26 @@ function real(path: string) {
 // A skill folder as a record's identity: where it sits and which version it is.
 function identify(dir: string) {
   const at = real(dir);
-  for (const root of libraries().map(real).filter((root): root is string => Boolean(root))) {
-    if (at && (at + sep).startsWith(root + sep)) {
-      return { dir: at, skill: basename(at), path: relative(root, at).split(sep).join("/"), source: "library", ...stamp(at) };
-    }
-    // A library skill that links to another checkout resolves outside the library.
-    const known = skillsIn(root).find((s) => real(s.dir) === at);
-    // An unresolvable folder leaves `at` undefined, and stamp and basename then throw: hook() logs the event as an error.
-    if (known) return { dir: at, skill: known.name, path: known.path, source: "library", ...stamp(at as string) };
+  const skills = catalog(undefined, { includeSelf: true });
+  let known = skills.find(s => real(s.dir) === at);
+  if (!known && at && existsSync(join(at, ".sk-adapted.json"))) {
+    const mark = JSON.parse(readFileSync(join(at, ".sk-adapted.json"), "utf8"));
+    const parent = dirname(dirname(at));
+    const scoped = dirname(parent);
+    const managed = parent === real(join(dataDir(), "adapted")) ||
+      basename(parent) === "adapted" && dirname(scoped) === real(join(stateFolder(), "scopes"));
+    if (managed && mark.agent === basename(dirname(at)) && typeof mark.skill === "string" && basename(at) === nativeName(mark.agent, mark.skill))
+      known = skills.find(s => s.id === mark.skill);
   }
+  if (known) return { dir: at, skill: known.id, path: known.path, source: known.source, ...stamp(known.dir) };
   return { dir: at, skill: basename(at as string), path: null, source: "user", ...stamp(at as string) };
 }
 
 // A library skill by its folder name, else by the name in its frontmatter,
 // which is what an agent lists when the two differ.
 function inLibrary(name: string) {
-  for (const root of libraries()) {
-    const all = skillsIn(root);
-    let hits = all.filter((s) => s.name === name);
-    if (hits.length === 0) hits = all.filter((s) => s.title === name);
-    if (hits.length === 1) return hits[0].dir;
-  }
-  return undefined;
+  const hits = matches(catalog(undefined, {includeSelf: true}), name, undefined, undefined, false);
+  return hits.length === 1 ? hits[0].skill.dir : undefined;
 }
 
 // What an agent can call a skill or an id. Anything else in a hook event is
@@ -124,7 +123,7 @@ function claude(event: HookEvent): SkillRecord[] {
       // versions (mcp__plugin_sk_lib__vault from the plugin).
       const [, server, picked] = /^mcp__(?:plugin_[^_]+_)?(sk|lib)__(.+)$/.exec(name) ?? [];
       const all = picked ? catalog() : [];
-      const dir = (all.find((s) => menuLabel(s) === picked) ?? all.find((s) => s.id === picked))?.dir;
+      const dir = (all.find((s) => menuLabel(s) === picked) ?? all.find((s) => s.id === picked))?.dir ?? (picked && inLibrary(picked));
       return dir ? [{ ...identify(dir), trigger: "user", via: server === "sk" ? "slash" : "lib" }] : [];
     }
     if (event.command_source === "plugin") return [unresolved(name, "user", "slash")];
@@ -219,14 +218,15 @@ function fromCodexMenu(codexHome: string, name: string) {
   if (at < 1) return;
   const [plugin, rest] = [name.slice(0, at), name.slice(at + 1)];
   const legacy = plugin === "lib";
-  const entry = legacy ? folder(rest) : rest;
-  if (![plugin, entry].every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== "." && p !== "..")) return;
+  const entry = legacy || process.platform === "win32" ? folder(rest) : rest;
+  if (![plugin, entry].every((p) => /^[A-Za-z0-9._:-]+$/.test(p) && p !== "." && p !== "..")) return;
   if (!codexPluginOn(codexHome, plugin)) return;
   const shard = /^[a-z0-9]/i.test(entry) ? entry[0].toLowerCase() : "_";
   const file = join(codexHome, "plugins", "cache", "sk", plugin, "local", "skills", ...(legacy ? [shard, entry] : [entry]), "SKILL.md");
   if (!existsSync(file)) return;
   if (legacy) {
-    const skill = catalog().find((s) => s.id === rest);
+    const hits = matches(catalog(), rest, undefined, undefined, false);
+    const skill = hits.length === 1 ? hits[0].skill : undefined;
     return skill && { skill, legacy };
   }
   const label = /\n\nThis is "([^"]+)" from the sk skill library/.exec(readFileSync(file, "utf8"))?.[1];
@@ -243,7 +243,7 @@ function picked(name: unknown, via: string): SkillRecord[] {
   const s =
     all.find((s) => menuLabel(s) === name) ??
     (via === "slash" ? all.find((s) => folder(menuLabel(s)) === name) : undefined) ??
-    all.find((s) => [s.id, s.title, folder(s.id)].includes(name));
+    all.find(s => s.id === name || folder(s.id) === name || (s.personal && [s.name, s.title].includes(name)));
   return s ? [{ ...identify(s.dir), trigger: "user", via: via === "slash-label" ? "slash" : via }] : [];
 }
 
@@ -279,8 +279,10 @@ function fromFiles(agent: string, paths: string[], trigger: string) {
   const files = paths.filter((p) => basename(p) === "SKILL.md" && existsSync(p)).map(real).filter(Boolean);
   if (!files.length) return [];
   const homes = agentHomes();
+  const nativeHome = homes[agent as keyof typeof homes];
   return catalog().flatMap((s) => {
     const entries = [s.file];
+    if (nativeHome) entries.push(join(nativeHome, "skills", nativeName(agent, s.id), "SKILL.md"));
     if (agent === "codex") entries.push(codexEntry(homes.codex, s));
     if (agent === "cursor" || agent === "grok") entries.push(join(homes.cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
     return entries.some((p) => files.includes(real(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];

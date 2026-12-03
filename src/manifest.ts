@@ -1,7 +1,8 @@
 // sk init, add and remove: the manifest and the agents' hooks, without editing JSON by hand.
 import { existsSync, readFileSync } from "node:fs";
-import { bundleNames, type SkillEntry } from "./bundles.ts";
-import { catalog } from "./sources.ts";
+import type { SkillEntry } from "./bundles.ts";
+import { chooseName, matches, type NameMatch } from "./skill-names.ts";
+import { catalog, ownsPrefix } from "./sources.ts";
 import { manifestPath } from "./paths.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { installHooks } from "./hook-install.ts";
@@ -42,7 +43,6 @@ function take(args: string[], flag: string) {
 
 // init [--repo <git url> | --dir <folder>] [--ref <branch or tag>] [--name <source name>] [--hooks]
 // With --repo or --dir it adds that source, or updates the one of that name.
-// The first source is the team's; later ones only add.
 export function init(args: string[]) {
   args = [...args];
   const repo = take(args, "--repo");
@@ -93,8 +93,6 @@ function edit(change: Change, { create = false } = {}) {
   const before: EditableManifest | undefined = text === undefined ? undefined : JSON.parse(text);
   const manifest: EditableManifest = structuredClone(before ?? { version: 1, skills: {} });
   manifest.skills ??= {};
-  const previous = new Set(Object.keys(manifest.skills));
-  const beforeBundles = new Set(Object.keys(manifest.bundles ?? {}));
   const said = change(manifest.skills, manifest);
   if (typeof said === "number") return said;
   const code = now({ before, after: manifest });
@@ -104,10 +102,15 @@ function edit(change: Change, { create = false } = {}) {
       : "sk: the requested skill changes were not saved\n");
     return code;
   }
-  for (const name of Object.keys(manifest.skills)) if (!previous.has(name)) installRecord(name, "add");
-  for (const name of previous) if (!Object.hasOwn(manifest.skills, name)) installRecord(name, "remove");
-  for (const name of Object.keys(manifest.bundles ?? {})) if (!beforeBundles.has(name)) installRecord(name, "add");
-  for (const name of beforeBundles) if (!Object.hasOwn(manifest.bundles ?? {}, name)) installRecord(name, "remove");
+  const available = catalog(undefined, { includeSelf: true, tasks: false });
+  const selected = (value?: EditableManifest) => new Set([value?.skills, value?.bundles].flatMap(table =>
+    Object.entries(table ?? {}).map(([key, entry]) => {
+      const hits = matches(available, key, entry.from, entry.path);
+      return hits.length === 1 ? hits[0].name : key;
+    })));
+  const previous = selected(before), current = selected(manifest);
+  for (const id of current) if (!previous.has(id)) installRecord(id, "add");
+  for (const id of previous) if (!current.has(id)) installRecord(id, "remove");
   console.log(said);
   if (!before) console.log("Run sk setup to put the library in your agents.");
   return 0;
@@ -115,24 +118,39 @@ function edit(change: Change, { create = false } = {}) {
 
 // add <name>... [--tier always-on|core|domain] [--from <source>]
 export async function add(args: string[]) {
-  const bundles = bundleNames();
-  const available = catalog(undefined, { includeSelf: true });
-  if (needsImport(args, bundles, available)) return importSkill(args);
+  const available = catalog(undefined, { includeSelf: true, tasks: false });
+  if (needsImport(args, available)) return importSkill(args);
   args = [...args];
   const tier = take(args, "--tier") ?? "core";
   const from = take(args, "--from");
   if (!isTier(tier) || from === null || args.length === 0 || args.some((a) => a.startsWith("--"))) {
     return fail(`usage: add <skill name>... [--tier ${tiers.join("|")}] [--from <source>]`);
   }
+  const choices: { input: string; hit?: NameMatch }[] = [];
+  for (const input of args) {
+    const hit = await chooseName("add", input, matches(available, input, from ?? undefined));
+    if (!hit && ownsPrefix(input))
+      return fail("no skill or bundle named " + input);
+    choices.push({ input, hit });
+  }
   return edit((skills, manifest) => {
-    for (const target of args) {
-      const local = target.includes("/") ? available.find(skill => skill.path === target) : undefined;
-      const name = local?.name ?? target;
-      const table = bundles.has(name) ? (manifest.bundles ??= {}) : skills;
-      Object.defineProperty(table, name, {value:{ ...table[name], tier, ...(local && { path: local.path }), ...(from && { from }) }, writable:true, configurable:true, enumerable:true});
-      if (local) console.log("Using local " + target + "; for the repository use https://github.com/" + target);
+    for (const { input, hit } of choices) {
+      const name = hit?.name ?? input;
+      const table = hit?.bundle ? (manifest.bundles ??= {}) : skills;
+      const path = input.includes("/") ? hit?.skill.path : undefined;
+      if (path) console.log("Using local " + input + "; for the repository use https://github.com/" + input);
+      const legacy = hit && Object.keys(table).find(k => {
+        if (k === name) return false;
+        const entry = table[k];
+        const candidates = matches(available, k, entry.from, entry.path);
+        return candidates.length === 1 && candidates[0].name === name;
+      });
+      const old = Object.hasOwn(table, name) ? table[name] : legacy ? table[legacy] : {};
+      if (legacy) delete table[legacy];
+      if (from && input !== name && Object.hasOwn(table, input) && !table[input].from && matches(available, input).length > 1) delete table[input];
+      Object.defineProperty(table, name, { value: { ...old, tier, ...(path && {path}), ...(from && {from}) }, enumerable: true, configurable: true, writable: true });
     }
-    return `Added ${args.join(", ")} as ${tier}${from ? ` from ${from}` : ""}`;
+    return "Added " + choices.map(c => c.hit?.name ?? c.input).join(", ") + " as " + tier;
   }, { create: true });
 }
 

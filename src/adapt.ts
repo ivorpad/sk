@@ -124,10 +124,11 @@ const SPELLINGS: Record<string, Spellings | undefined> = {
 };
 
 // What `agent` needs changed in the skill at `dir`, or undefined when the base serves as it is.
-export function adaptation(agent: string, dir: string): Adaptation | undefined {
+export function adaptation(agent: string, dir: string, name?: string): Adaptation | undefined {
   const file = join(dir, "SKILL.md");
   if (!existsSync(file)) return undefined;
-  const asks = requests(readFileSync(file, "utf8"));
+  const source = readFileSync(file, "utf8");
+  const asks = requests(source);
   const table = SPELLINGS[agent] ?? {};
   const steps: [string, Step][] = [];
   // Wording for one model family never reaches an agent's folder: every one
@@ -146,6 +147,20 @@ export function adaptation(agent: string, dir: string): Adaptation | undefined {
   }
   if (asks.explicit && table.explicit) steps.push(["explicit", table.explicit]);
   if (asks.paths && table.paths) steps.push(["paths", table.paths(asks.paths)]);
+  if (name) {
+    const fm = frontmatter(source);
+    const line = /^name:[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*/m;
+    const field = "name: " + JSON.stringify(name);
+    if (![name, JSON.stringify(name), "'" + name + "'"].includes(line.exec(fm)?.[0].slice(5).trim() ?? "")) {
+      steps.push(["name=" + name, copy => {
+        const path = join(copy, "SKILL.md");
+        const text = readFileSync(path, "utf8");
+        const header = /^---\r?\n[\s\S]*?\r?\n---(?=\r?\n|$)/.exec(text)?.[0];
+        const updated = header ? (line.test(header) ? header.replace(line, field) : header.replace(/^---/, "---\n" + field)) : "---\n" + field + "\n---\n";
+        writeFileSync(path, updated + text.slice(header?.length ?? 0));
+      }]);
+    }
+  }
   return steps.length > 0 ? { id: steps.map(([name]) => name).join("+"), steps: steps.map(([, run]) => run), current } : undefined;
 }
 

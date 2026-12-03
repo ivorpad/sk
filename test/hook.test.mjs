@@ -51,7 +51,7 @@ test("a skill the agent chose is logged once with its version", () => {
   assert.equal(rest.length, 0);
   assert.deepEqual(
     [r.agent, r.skill, r.path, r.source, r.version, r.dirty, r.trigger, r.via, r.session, r.prompt],
-    ["claude", "vault", "security/vault", "library", w.head, false, "agent", "skill-tool", "s1", "p1"],
+    ["claude", "security:vault", "security/vault", "library", w.head, false, "agent", "skill-tool", "s1", "p1"],
   );
   assert.match(r.digest, /^[0-9a-f]{16}$/);
 });
@@ -61,7 +61,7 @@ test("a skill the user typed is logged as theirs, and a slash command that is no
   const typed = { hook_event_name: "UserPromptExpansion", expansion_type: "slash_command", command_source: "userSettings", command_args: CANARY, prompt: `/vault ${CANARY}` };
   quiet(w.hook("claude", { ...typed, command_name: "vault" }));
   quiet(w.hook("claude", { ...typed, command_name: "my-command", prompt_id: "p2" }));
-  assert.deepEqual(w.usage().map((r) => [r.skill, r.trigger, r.via]), [["vault", "user", "slash"]]);
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.trigger, r.via]), [["security:vault", "user", "slash"]]);
 });
 
 test("a skill loaded through sk is the user's, named for its library folder, and counted once with the lib menu pick", () => {
@@ -72,7 +72,7 @@ test("a skill loaded through sk is the user's, named for its library folder, and
   writeFileSync(join(copy, ".sk-link"), JSON.stringify({ source: join(w.lib, "git", "commit"), session: "s1" }));
   quiet(w.hook("claude", { hook_event_name: "UserPromptExpansion", expansion_type: "mcp_prompt", command_name: "mcp__lib__commit", command_source: "mcp" }));
   quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "0831ddb9-commit" }, tool_response: { success: true } }));
-  assert.deepEqual(w.usage().map((r) => [r.skill, r.path, r.trigger, r.via, r.version]), [["commit", "git/commit", "user", "lib", w.head]]);
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.path, r.trigger, r.via, r.version]), [["git:commit", "git/commit", "user", "lib", w.head]]);
   quiet(w.hook("claude", { hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: { skill: "0831ddb9-commit" }, tool_response: { success: true }, prompt_id: "p2" }));
   assert.deepEqual(w.usage().map((r) => r.via), ["lib", "sk"]);
 });
@@ -90,8 +90,8 @@ test("Codex: each $name that is a skill is logged, and other $words are not", ()
   symlinkSync(w.lib, join(w.home, ".codex", "skills", "library"));
   quiet(w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, model: "m", prompt: `$vault print $HOME and $nothing then ${CANARY} $commit` }));
   assert.deepEqual(w.usage().map((r) => [r.agent, r.skill, r.path, r.trigger, r.via, r.prompt, r.version]), [
-    ["codex", "vault", "security/vault", "user", "dollar", "t1", w.head],
-    ["codex", "commit", "git/commit", "user", "dollar", "t1", w.head],
+    ["codex", "security:vault", "security/vault", "user", "dollar", "t1", w.head],
+    ["codex", "git:commit", "git/commit", "user", "dollar", "t1", w.head],
   ]);
 });
 
@@ -129,9 +129,9 @@ test("Codex: a skill is found by its frontmatter name too, and inside quotes or 
   writeFileSync(join(w.lib, "qa", "web-qa-explain", "SKILL.md"), "---\nname: web-qa\ndescription: x\n---\n");
   w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt_id: undefined, prompt: 'use $web-qa, then ($vault) and "$commit".' });
   assert.deepEqual(w.usage().map((r) => [r.skill, r.path]), [
-    ["web-qa-explain", "qa/web-qa-explain"],
-    ["vault", "security/vault"],
-    ["commit", "git/commit"],
+    ["qa:web-qa-explain", "qa/web-qa-explain"],
+    ["security:vault", "security/vault"],
+    ["git:commit", "git/commit"],
   ]);
 });
 
@@ -165,7 +165,7 @@ test("a skill sk cannot find is labelled unknown, and values that are not names 
   quiet(call("vault", { session_id: { x: CANARY }, prompt_id: `two words ${CANARY}` }));
   assert.deepEqual(w.usage().map((r) => [r.skill, r.source, r.session, r.prompt]), [
     ["code-review", "unknown", "s1", "p2"],
-    ["vault", "library", null, null],
+    ["security:vault", "library", null, null],
   ]);
   assert.equal(readFileSync(join(w.state, "usage.jsonl"), "utf8").includes(CANARY), false);
 });
@@ -200,7 +200,7 @@ test("Codex: a $name for a library skill Codex does not hold is handed to the mo
   assert.match(two.stdout, /<name>pack:mode<\/name>/);
   assert.deepEqual(
     w.usage().map((r) => [r.skill, r.via]),
-    [["commit", "dollar"], ["vault", "sk-inject"], ["long", "sk-inject"], ["mode", "sk-inject"]],
+    [["git:commit", "dollar"], ["security:vault", "sk-inject"], ["big:long", "sk-inject"], ["pack:mode", "sk-inject"]],
   );
   // Nothing was put in any agent's folder.
   assert.deepEqual(readdirSync(join(w.home, ".codex", "skills")), ["commit"]);
@@ -248,7 +248,7 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
   quiet(submit("$security:vault and $pack:mode please"));
   assert.deepEqual(
     w.usage().slice(before).map((r) => [r.skill, r.path, r.via, r.trigger]),
-    [["vault", "security/vault", "dollar", "user"], ["mode", "eng/pack/skills/mode", "dollar", "user"]],
+    [["security:vault", "security/vault", "dollar", "user"], ["pack:mode", "eng/pack/skills/mode", "dollar", "user"]],
   );
   // The lib plugin of earlier versions, while it is still there and on.
   for (const name of ["v/vault", "p/pack-mode"]) {
@@ -258,7 +258,7 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
   writeFileSync(config, '[plugins."lib@sk"]\nenabled = true\n');
   const old = w.usage().length;
   quiet(submit("$lib:vault and $lib:pack:mode please"));
-  assert.deepEqual(w.usage().slice(old).map((r) => [r.skill, r.via]), [["vault", "lib"], ["mode", "lib"]]);
+  assert.deepEqual(w.usage().slice(old).map((r) => [r.skill, r.via]), [["security:vault", "lib"], ["pack:mode", "lib"]]);
   // The bare name still reaches the model through the hook.
   assert.match(submit("$vault now").stdout, /^<skill>\n<name>vault<\/name>/);
 });

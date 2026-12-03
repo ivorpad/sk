@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
+import { skillsIn } from "./library.ts";
 import { fold } from "./menu-files.ts";
 import { compositions, groupedTask } from "./composition.ts";
 import { manifestLayers } from "./manifest-layers.ts";
@@ -45,13 +46,33 @@ export function removeTaskSkill(file: string, dry = false) {
   return true;
 }
 
-// Write the folders the user manifest's grouped tasks need and remove ones sk wrote for tasks that are gone.
-export function writeTaskSkills(dry: boolean): string[] {
+function desiredFiles() {
   const user = manifestLayers(manifestPath()).filter(layer => layer.name === "user");
   const wanted = new Map<string, string>();
   for (const [id, task] of compositions(user)) {
     if (groupedTask(id)) wanted.set(join(taskSkillRoot(), ...id.split(":"), "SKILL.md"), text(id, task.description));
   }
+  return wanted;
+}
+
+// Include new tasks in name validation before sync writes any agent files.
+export function projectedTasks() {
+  const wanted = desiredFiles();
+  const root = taskSkillRoot();
+  const rows = skillsIn(root).filter(s => wanted.has(s.file) || !ours(s.file));
+  const existing = new Set(rows.map(s => s.file));
+  for (const file of wanted.keys()) {
+    if (existing.has(file)) continue;
+    const dir = dirname(file);
+    const path = relative(root, dir);
+    const [category, name] = path.split(sep);
+    rows.push({ name, category, dir, file, path, title: name, description: "" });
+  }
+  return rows;
+}
+
+export function writeTaskSkills(dry: boolean): string[] {
+  const wanted = desiredFiles();
   const notes: string[] = [];
   for (const [file, body] of wanted) {
     if (existsSync(file) && readFileSync(file, "utf8") === body) continue;

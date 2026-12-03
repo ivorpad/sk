@@ -1,9 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { contractPointer } from "./skill-frontmatter.ts";
-import type { LibrarySkill } from "./library.ts";
 import { compositions, type Composition } from "./composition.ts";
 import { readRequirements } from "./task-requirements.ts";
+import { matches as skillMatches } from "./skill-names.ts";
 import { catalog } from "./sources.ts";
 
 import { validMcpName } from "./manifest-layers.ts";
@@ -26,7 +26,7 @@ export function inside(root: string, file: string) {
 }
 
 export function libraryTask(name: string, hasTask: boolean) {
-  const matches = catalog(undefined, { includeSelf: true }).filter((s: LibrarySkill & { id: string }) => s.id === name);
+  const matches = skillMatches(catalog(undefined, { includeSelf: true, tasks: false }), name, undefined, undefined, false).map(hit => hit.skill);
   if (!matches.length) return;
   if (hasTask || matches.length > 1) throw Error(`ambiguous task or skill: ${name}`);
   const skill = matches[0];
@@ -51,7 +51,7 @@ export function libraryTask(name: string, hasTask: boolean) {
           (task.inputType !== undefined && typeof task.inputType !== "string"))
         throw Error("invalid code task");
       flow = { file, steps: [], code: task.code, servers: task.servers, inputKey: task.inputKey, inputType: task.inputType };
-    } else flow = compositions([{ file, name: "directory", value: { workflows: { [name]: task } } }], true).get(name)!;
+    } else flow = compositions([{ file, name: "directory", value: { workflows: { skill: task } } }], true).get("skill")!;
     for (const step of flow.steps) {
       if (!("script" in step)) continue;
       const module = step.script.split("#")[0];

@@ -53,12 +53,12 @@ test("Pi gets a prompt template per library skill, only when \"agents\" names it
   w.write({ menu: true, agents: { pi: { default: piHome } } });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /Kept existing Pi prompt template \/cloud:odd; odd has no Pi prompt template/);
+  assert.match(run.stdout, /Kept existing Pi prompt template \/cloud:odd; cloud:odd has no Pi prompt template/);
   assert.match(run.stdout, /Pi's own \/model would run instead, so model has no Pi prompt template/);
   assert.match(run.stdout, /Pi's own \/skill:x would run instead/);
   assert.match(run.stdout, /Pi would read part of .*cost\$1 as prompt template syntax/);
   const vault = readFileSync(join(prompts, "security:vault.md"), "utf8");
-  assert.match(vault, /^---\nsk-menu-sha256: [a-f0-9]{64}\ndescription: "Read secrets\. Use when asked\."\nsk-library-id: "vault"\n---\n/);
+  assert.match(vault, /^---\nsk-menu-sha256: [a-f0-9]{64}\ndescription: "Read secrets\. Use when asked\."\nsk-library-id: "security:vault"\n---\n/);
   assert.match(vault, new RegExp(`Read ${join(w.lib, "security", "vault", "SKILL.md").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} now`));
   assert.match(vault, /The user's request, if any: \$ARGUMENTS\n$/);
   assert.ok(existsSync(join(prompts, "pack:mode.md")));

@@ -78,7 +78,7 @@ test("Copilot CLI: a manifest skill is linked into its skills folder", () => {
   w.write({ agents: ["copilot"], skills: { vault: { tier: "core" } } });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.equal(realpathSync(join(w.home, ".copilot", "skills", "vault")), join(w.lib, "security", "vault"));
+  assert.match(readFileSync(join(w.home, ".copilot/skills/security:vault/SKILL.md"), "utf8"), /name: "security:vault"/);
   assert.match(run.stdout, /Reachable: copilot 1\. Every agent gets the same skills/);
 });
 

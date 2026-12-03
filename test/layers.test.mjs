@@ -52,6 +52,7 @@ function world() {
   return w;
 }
 
+const native = (agent, id) => ["cursor", "opencode"].includes(agent) ? id.replaceAll(":", "-") : id;
 const AGENTS = ["claude", "codex", "opencode", "cursor", "copilot", "grok"];
 
 test("the team source's own list is installed for everyone, and the user's manifest only adds to it", () => {
@@ -65,13 +66,13 @@ test("the team source's own list is installed for everyone, and the user's manif
   assert.match(w.sk("sync").stdout, /1 skills .*Reachable: claude 1, codex 1, opencode 1, cursor 1, copilot 1, grok 1/);
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: { rollback: { tier: "core" } } });
   w.sk("sync");
-  for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["deploy", "rollback"], agent);
-  assert.deepEqual(Object.fromEntries(Object.entries(w.lock().skills).map(([k, v]) => [k, v.source])), { deploy: "team", rollback: "team" });
+  for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["team:ops:deploy", "team:ops:rollback"].map(id => native(agent, id)), agent);
+  assert.deepEqual(Object.fromEntries(Object.entries(w.lock().skills).map(([k, v]) => [k, v.source])), { "team:ops:deploy": "team", "team:ops:rollback": "team" });
   // The team's skill cannot be taken out from the user's side.
   const removed = w.sk("remove", "deploy");
   assert.equal(removed.status, 2);
-  assert.match(removed.stderr, /deploy not in your manifest; a skill a source lists for everyone is removed in that source/);
-  assert.equal(existsSync(join(w.folder("claude"), "deploy")), true);
+  assert.match(removed.stderr, /team:ops:deploy not in your manifest; a skill a source lists for everyone is removed in that source/);
+  assert.equal(existsSync(join(w.folder("claude"), "team:ops:deploy")), true);
 });
 
 test("a personal git source and a local folder add skills, and nothing is ever pushed to the team source", () => {
@@ -81,13 +82,15 @@ test("a personal git source and a local folder add skills, and nothing is ever p
   const local = join(w.root, "local-skills");
   skill(local, "scratch");
   const before = sh(team.remote, "rev-parse", "main");
-  w.write({ sources: [{ name: "team", repo: team.remote }, { name: "mine", repo: mine.remote }, { name: "local", dir: local }], skills: { deploy: { tier: "core" }, journal: { tier: "domain" }, scratch: { tier: "domain" } } });
+  w.write({ sources: [{ name: "team", repo: team.remote }, { name: "library", repo: mine.remote }, { name: "local", dir: local }], skills: { deploy: { tier: "core" }, journal: { tier: "domain" }, scratch: { tier: "domain" } } });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /3 skills .* from team main@[0-9a-f]{12}, mine main@[0-9a-f]{12}: .*Every agent gets the same skills/);
-  assert.equal(readlinkSync(join(w.folder("codex"), "scratch")), join(local, "scratch"));
-  assert.deepEqual(Object.values(w.lock().skills).map((s) => s.source).sort(), ["local", "mine", "team"]);
-  assert.deepEqual(Object.keys(w.lock().sources), ["team", "mine"]);
+  assert.match(run.stdout, /3 skills .* from team main@[0-9a-f]{12}, library main@[0-9a-f]{12}: .*Every agent gets the same skills/);
+  assert.equal(readlinkSync(join(w.folder("claude"), "local:scratch")), join(w.home, ".sk/adapted/claude/local:scratch"));
+  assert.deepEqual(Object.values(w.lock().skills).map((s) => s.source).sort(), ["library", "local", "team"]);
+  assert.deepEqual(Object.keys(w.lock().sources), ["team", "library", "local"]);
+  assert.equal(w.lock().skills["notes:journal"].source, "library");
+  assert.equal(w.lock().sources.local.dir, realpathSync(local));
   assert.equal(sh(team.remote, "rev-parse", "main"), before);
   assert.deepEqual(sh(team.remote, "for-each-ref", "--format=%(refname)").split("\n"), ["refs/heads/main"]);
 });
@@ -107,18 +110,19 @@ test("a name two sources both have is never chosen silently, and the team's list
   w.write({ sources, skills: { deploy: { tier: "core" } } });
   const clash = w.sk("sync");
   assert.equal(clash.status, 2);
-  assert.match(clash.stderr, /deploy: both team and mine have a skill of that name; choose one with: sk add deploy --from <source>/);
+  assert.match(clash.stderr, /sk add team:ops:deploy/);
+  assert.match(clash.stderr, /sk add mine:deploy/);
   assert.equal(existsSync(w.folder("claude")), false);
 
   assert.equal(w.sk("add", "deploy", "--from", "mine").status, 0);
-  assert.match(readFileSync(join(w.folder("cursor"), "deploy", "SKILL.md"), "utf8"), /my deploy/);
-  assert.match(readFileSync(join(w.folder("cursor"), "review", "SKILL.md"), "utf8"), /team review/);
+  assert.match(readFileSync(join(w.folder("cursor"), "mine-deploy", "SKILL.md"), "utf8"), /my deploy/);
+  assert.match(readFileSync(join(w.folder("cursor"), "team-ops-review", "SKILL.md"), "utf8"), /team review/);
 
   w.write({ sources, skills: { review: { tier: "core", from: "mine" } } });
   const shadow = w.sk("sync");
-  assert.equal(shadow.status, 2);
-  assert.match(shadow.stderr, /review: team lists it for everyone, so the one in mine cannot take its name/);
-  assert.match(readFileSync(join(w.folder("cursor"), "review", "SKILL.md"), "utf8"), /team review/);
+  assert.equal(shadow.status, 0, shadow.stderr);
+  assert.match(readFileSync(join(w.folder("cursor"), "mine-review", "SKILL.md"), "utf8"), /my review/);
+  assert.match(readFileSync(join(w.folder("cursor"), "team-ops-review", "SKILL.md"), "utf8"), /team review/);
 });
 
 test("a tag stays put, a channel moves, and the lock file says which commit each resolved to", () => {
@@ -130,8 +134,8 @@ test("a tag stays put, a channel moves, and the lock file says which commit each
 
   w.write({ sources: [{ name: "team", repo: team.remote, ref: "v1.0.0" }], skills: { deploy: { tier: "core" } } });
   assert.equal(w.sk("sync").status, 0);
-  assert.deepEqual([w.lock().sources.team.kind, w.lock().sources.team.commit, w.lock().skills.deploy.version], ["tag", team.first, team.first]);
-  assert.match(readFileSync(join(w.folder("claude"), "deploy", "SKILL.md"), "utf8"), /description: v1/);
+  assert.deepEqual([w.lock().sources.team.kind, w.lock().sources.team.commit, w.lock().skills["team:ops:deploy"].version], ["tag", team.first, team.first]);
+  assert.match(readFileSync(join(w.folder("claude"), "team:ops:deploy", "SKILL.md"), "utf8"), /description: v1/);
 
   w.write({ sources: [{ name: "team", repo: team.remote, ref: "stable" }], skills: { deploy: { tier: "core" } } });
   w.sk("sync");
@@ -139,8 +143,8 @@ test("a tag stays put, a channel moves, and the lock file says which commit each
   sh(team.work, "push", "-q", "origin", "HEAD:refs/heads/stable");
   const moved = w.sk("sync");
   assert.match(moved.stdout, new RegExp(`did move .* to ${second.slice(0, 12)}`));
-  assert.deepEqual([w.lock().sources.team.commit, w.lock().skills.deploy.version], [second, second]);
-  assert.match(readFileSync(join(w.folder("codex"), "deploy", "SKILL.md"), "utf8"), /description: v2/);
+  assert.deepEqual([w.lock().sources.team.commit, w.lock().skills["team:ops:deploy"].version], [second, second]);
+  assert.match(readFileSync(join(w.folder("codex"), "team:ops:deploy", "SKILL.md"), "utf8"), /description: v2/);
 });
 
 test("--frozen installs the commit in the lock file, whatever the branch has done since", () => {
@@ -155,7 +159,7 @@ test("--frozen installs the commit in the lock file, whatever the branch has don
   team.push("v2", (dir) => skill(dir, "ops/deploy", "v2"));
   assert.match(w.sk("sync", "--frozen").stdout, /: 0 change\(s\)/);
   assert.equal(readFileSync(w.manifest.replace(".json", ".lock.json"), "utf8"), lock);
-  assert.match(readFileSync(join(w.folder("claude"), "deploy", "SKILL.md"), "utf8"), /description: v1/);
+  assert.match(readFileSync(join(w.folder("claude"), "team:ops:deploy", "SKILL.md"), "utf8"), /description: v1/);
 });
 
 test("a skill that asks to be loaded only by name gets each harness's own spelling, and nothing else differs", () => {
@@ -170,22 +174,22 @@ test("a skill that asks to be loaded only by name gets each harness's own spelli
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /Reachable: claude 2, codex 2, opencode 2, cursor 2, copilot 2, grok 2\. Every agent gets the same skills/);
-  const md = (agent) => readFileSync(join(w.folder(agent), "deploy", "SKILL.md"), "utf8");
+  const md = (agent) => readFileSync(join(w.folder(agent), native(agent, "team:ops:deploy"), "SKILL.md"), "utf8");
   const base = readFileSync(join(team.work, "ops", "deploy", "SKILL.md"), "utf8");
-  for (const agent of ["claude", "opencode", "copilot", "grok"]) assert.equal(md(agent), base.replace("---\n", "---\ndisable-model-invocation: true\n"), agent);
-  assert.equal(md("cursor"), base.replace("---\n", '---\npaths: "infra/**"\ndisable-model-invocation: true\n'));
-  assert.equal(md("codex"), base);
-  assert.equal(readFileSync(join(w.folder("codex"), "deploy", "agents", "openai.yaml"), "utf8"), "policy:\n  allow_implicit_invocation: false\n");
-  for (const agent of AGENTS) assert.equal(readFileSync(join(w.folder(agent), "deploy", "references", "steps.md"), "utf8"), "steps\n", agent);
-  // A skill that asks for nothing is the same link everywhere.
-  assert.equal(new Set(AGENTS.map((a) => realpathSync(join(w.folder(a), "plain")))).size, 1);
+  const labeled = (agent, text) => text.replace("name: deploy", 'name: "' + native(agent, "team:ops:deploy") + '"');
+  for (const agent of ["claude", "opencode", "copilot", "grok"]) assert.equal(md(agent), labeled(agent, base.replace("---\n", "---\ndisable-model-invocation: true\n")), agent);
+  assert.equal(md("cursor"), labeled("cursor", base.replace("---\n", '---\npaths: "infra/**"\ndisable-model-invocation: true\n')));
+  assert.equal(md("codex"), labeled("codex", base));
+  assert.equal(readFileSync(join(w.folder("codex"), "team:ops:deploy", "agents", "openai.yaml"), "utf8"), "policy:\n  allow_implicit_invocation: false\n");
+  for (const agent of AGENTS) assert.equal(readFileSync(join(w.folder(agent), native(agent, "team:ops:deploy"), "references", "steps.md"), "utf8"), "steps\n", agent);
+  assert.equal(realpathSync(join(w.folder("claude"), "team:ops:plain")), join(w.home, ".sk/adapted/claude/team:ops:plain"));
   assert.match(w.sk("sync").stdout, /: 0 change\(s\), 0 skipped, 0 receipt\(s\)/);
 
   // A change to the skill reaches every harness's copy on the next sync.
   team.push("edit", (dir) => writeFileSync(join(dir, "ops", "deploy", "references", "steps.md"), "new steps\n"));
   const again = w.sk("sync");
-  assert.match(again.stdout, /did write .*adapted\/codex\/deploy \(deploy for codex: explicit\)/);
-  for (const agent of AGENTS) assert.equal(readFileSync(join(w.folder(agent), "deploy", "references", "steps.md"), "utf8"), "new steps\n", agent);
+  assert.match(again.stdout, /did write .*adapted\/codex\/team:ops:deploy \(team:ops:deploy for codex: explicit\+name=team:ops:deploy\)/);
+  for (const agent of AGENTS) assert.equal(readFileSync(join(w.folder(agent), native(agent, "team:ops:deploy"), "references", "steps.md"), "utf8"), "new steps\n", agent);
 });
 
 test("add and remove install in every agent's folder at once, and a skill that cannot be installed leaves the manifest as it was", () => {
@@ -198,14 +202,14 @@ test("add and remove install in every agent's folder at once, and a skill that c
   assert.deepEqual(w.read().sources, [{ name: "team", repo: team.remote }]);
   const added = w.sk("add", "deploy", "rollback", "--tier", "always-on");
   assert.equal(added.status, 0, added.stderr);
-  for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["deploy", "rollback"], agent);
+  for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["team:ops:deploy", "team:ops:rollback"].map(id => native(agent, id)), agent);
   const before = readFileSync(w.manifest, "utf8");
   const bad = w.sk("add", "no-such-skill", "--from", "team");
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /no-such-skill: 0 skills match[\s\S]*the manifest is back as it was/);
   assert.equal(readFileSync(w.manifest, "utf8"), before);
   assert.equal(w.sk("remove", "rollback").status, 0);
-  for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), ["deploy"], agent);
+  for (const agent of AGENTS) assert.deepEqual(readdirSync(w.folder(agent)), [native(agent, "team:ops:deploy")], agent);
   assert.equal(w.sk("remove", "never-added").status, 2);
 });
 
@@ -245,8 +249,8 @@ exec git "$@"
       assert.equal(job.status, 0, job.stderr);
       const resultFile = job.stdout.split("\n")[0].replace(/ \(\d+ bytes\)$/, "");
       assert.equal(JSON.parse(readFileSync(resultFile, "utf8")), "two words");
-      const expected = cloneSucceeds ? { known: { tier: "core" } } : { ...skills };
-      if (cloneSucceeds && operation === "add") expected.sample = sample;
+      const expected = cloneSucceeds ? { "team:known": { tier: "core" } } : { ...skills };
+      if (cloneSucceeds && operation === "add") expected["team:sample"] = sample;
       assert.deepEqual(w.read().skills, expected);
       if (operation === "remove") assert.ok(lstatSync(projectFile).isSymbolicLink());
       assert.match(readFileSync(join(w.root, ".claude", "commands", "daily", "SKILL.md"), "utf8"), /sk run daily/);
@@ -279,7 +283,7 @@ test("sk claude brings the skills up to date, then starts the agent with its arg
   assert.deepEqual([run.status, run.stdout, run.stderr], [7, "", ""]);
   assert.equal(readFileSync(join(w.root, "claude.args"), "utf8"), "-p\nhello there\n--out\n--runner\nx\n");
   // The skill pushed since the last sync was in place before the agent started.
-  assert.equal(readFileSync(join(w.root, "claude.skills"), "utf8"), "deploy\nrollback\n");
+  assert.equal(readFileSync(join(w.root, "claude.skills"), "utf8"), "team:ops:deploy\nteam:ops:rollback\n");
 });
 
 test("the launcher skips the sync when nothing changed, names another program from the manifest, and says when the program is missing", () => {
@@ -353,8 +357,8 @@ test("per-model overlays never reach an agent's folder: the skill is installed a
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /deploy has overlays\/: per-model wording is left out of every agent's copy/);
   for (const agent of AGENTS) {
-    assert.equal(readFileSync(join(w.folder(agent), "deploy", "SKILL.md"), "utf8"), readFileSync(join(team.work, "ops", "deploy", "SKILL.md"), "utf8"), agent);
-    assert.equal(existsSync(join(w.folder(agent), "deploy", "overlays")), false, agent);
+    assert.equal(readFileSync(join(w.folder(agent), native(agent, "team:ops:deploy"), "SKILL.md"), "utf8"), readFileSync(join(team.work, "ops", "deploy", "SKILL.md"), "utf8").replace("name: deploy", 'name: "' + native(agent, "team:ops:deploy") + '"'), agent);
+    assert.equal(existsSync(join(w.folder(agent), native(agent, "team:ops:deploy"), "overlays")), false, agent);
   }
 });
 
@@ -372,16 +376,16 @@ test("--frozen stops on any difference from the lock file and never writes it", 
   w.write({ sources, skills: { deploy: { tier: "core" }, rollback: { tier: "core" } } });
   const extra = w.sk("sync", "--frozen");
   assert.equal(extra.status, 1);
-  assert.match(extra.stderr, /--frozen: the lock file does not match what would be installed for rollback/);
+  assert.match(extra.stderr, /--frozen: the lock file does not match what would be installed for team:ops:rollback/);
   assert.equal(readFileSync(file, "utf8"), lock);
-  assert.equal(existsSync(join(w.folder("claude"), "rollback")), false);
+  assert.equal(existsSync(join(w.folder("claude"), "team:ops:rollback")), false);
 
   w.write({ sources, skills: { deploy: { tier: "core" } } });
   writeFileSync(file, lock.replace(/"digest": "[0-9a-f]{4}/, '"digest": "0000'));
   const tampered = readFileSync(file, "utf8");
   const edited = w.sk("sync", "--frozen");
   assert.equal(edited.status, 1);
-  assert.match(edited.stderr, /does not match what would be installed for deploy/);
+  assert.match(edited.stderr, /does not match what would be installed for team:ops:deploy/);
   assert.equal(readFileSync(file, "utf8"), tampered);
 
   // The same commit under another ref name is still a difference: the lock says which ref.
@@ -407,7 +411,7 @@ test("a ref that is both a branch and a tag is refused, so a tag pin cannot turn
   const run = w.sk("sync");
   assert.equal(run.status, 1);
   assert.match(run.stderr, /has both a branch and a tag named v1; pin "commit", or rename one/);
-  assert.match(readFileSync(join(w.folder("claude"), "deploy", "SKILL.md"), "utf8"), /description: v1/);
+  assert.match(readFileSync(join(w.folder("claude"), "team:ops:deploy", "SKILL.md"), "utf8"), /description: v1/);
   assert.equal(w.lock().sources.team.commit, team.first);
 });
 
@@ -422,20 +426,20 @@ test("a harness copy follows the skill: a comment after the value, an existing p
   });
   w.write({ sources: [{ name: "team", repo: team.remote }], skills: { deploy: { tier: "core" } } });
   assert.equal(w.sk("sync").status, 0);
-  assert.match(readFileSync(join(w.folder("claude"), "deploy", "SKILL.md"), "utf8"), /^---\ndisable-model-invocation: true\n/);
-  assert.equal(readFileSync(join(w.folder("codex"), "deploy", "agents", "openai.yaml"), "utf8"), "interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: false\n  other: 1\n");
-  assert.equal(existsSync(join(w.folder("cursor"), "deploy", "node_modules", "dep", "index.js")), true);
+  assert.match(readFileSync(join(w.folder("claude"), "team:ops:deploy", "SKILL.md"), "utf8"), /^---\ndisable-model-invocation: true\n/);
+  assert.equal(readFileSync(join(w.folder("codex"), "team:ops:deploy", "agents", "openai.yaml"), "utf8"), "interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: false\n  other: 1\n");
+  assert.equal(existsSync(join(w.folder("cursor"), "team-ops-deploy", "node_modules", "dep", "index.js")), true);
   const copies = join(w.home, ".sk", "adapted");
-  assert.deepEqual(readdirSync(join(copies, "codex")), ["deploy"]);
+  assert.deepEqual(readdirSync(join(copies, "codex")), ["team:ops:deploy"]);
 
   team.push("no longer explicit", (dir) => skill(dir, "ops/deploy", "Deploys. Use when asked."));
   const run = w.sk("sync");
-  assert.match(run.stdout, /did remove .*adapted\/codex\/deploy \(a copy nothing uses now\)/);
-  assert.deepEqual(readdirSync(join(copies, "codex")), []);
-  assert.equal(realpathSync(join(w.folder("codex"), "deploy")), realpathSync(join(w.folder("claude"), "deploy")));
+  assert.match(run.stdout, /team:ops:deploy for codex: name=team:ops:deploy/);
+  assert.doesNotMatch(readFileSync(join(w.folder("codex"), "team:ops:deploy", "agents", "openai.yaml"), "utf8"), /allow_implicit_invocation/);
+  assert.equal(realpathSync(join(w.folder("claude"), "team:ops:deploy")), join(w.home, ".sk/adapted/claude/team:ops:deploy"));
 });
 
-test("a skill the team lists hides a same-named one in a later source, and sync says so", () => {
+test("a source default installs only its own copy of a shared leaf", () => {
   const w = world();
   const team = repo(w.root, "team", (dir) => {
     skill(dir, "ops/review", "team review");
@@ -446,6 +450,6 @@ test("a skill the team lists hides a same-named one in a later source, and sync 
   w.write({ sources: [{ name: "team", repo: team.remote }, { name: "local", dir: local }], skills: {} });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /review: team lists it for everyone, so the review in local is not installed; rename it to use it/);
-  assert.match(readFileSync(join(w.folder("claude"), "review", "SKILL.md"), "utf8"), /team review/);
+  assert.match(run.stdout, /1 skills in/);
+  assert.match(readFileSync(join(w.folder("claude"), "team:ops:review", "SKILL.md"), "utf8"), /team review/);
 });

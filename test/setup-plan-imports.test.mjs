@@ -60,7 +60,7 @@ test("path import creates the library and manifest before setup and survives syn
   assert.equal(readFileSync(join(f.env.SKILLS_HOME,"pdf/references/note.txt"),"utf8"),"my edit");
   f.run(["add",input,"--force"]);
   const collision = join(f.root,"different/pdf"); f.skill(collision,"other");
-  assert.match(f.run(["add",collision],2),/different origin.*--as/);
+  assert.match(f.run(["add",collision],2),/different origin/);
   f.run(["add",collision,"--as","other-pdf"]);
   assert.equal(readFileSync(join(f.env.SKILLS_HOME,"other-pdf/references/note.txt"),"utf8"),"other");
   rmSync(input,{recursive:true});
@@ -85,7 +85,7 @@ test("a local import replay retains its explicit destination and tier", t => {
   assert.match(output,/--tier domain --from personal/);
   f.run(["add",input,"--from","personal","--tier","domain"]);
   const manifest = JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8"));
-  assert.deepEqual(manifest.skills.pdf,{tier:"domain",from:"personal"});
+  assert.deepEqual(manifest.skills["personal:pdf"],{tier:"domain",from:"personal"});
   assert.equal(readFileSync(join(destination,"pdf/references/note.txt"),"utf8"),"first");
 });
 
@@ -96,7 +96,7 @@ test("imports go into the selected local library even when it is versioned", t =
   f.run(["init", "--dir", personal, "--name", "personal"]);
   f.run(["add", input, "--tier", "core"]);
   f.run(["sync"]);
-  assert.equal(JSON.parse(readFileSync(f.env.SK_MANIFEST)).skills.notes.from, "personal");
+  assert.equal(JSON.parse(readFileSync(f.env.SK_MANIFEST)).skills["personal:notes"].from, "personal");
   assert.match(f.run(["use", "notes"]), /versioned library/);
   assert.ok(existsSync(join(personal, "notes/.sk-origin.json")));
   assert.equal(existsSync(join(f.env.SKILLS_HOME, "notes")), false);
@@ -206,7 +206,7 @@ test("category spelling installs the local skill and prints the explicit reposit
   f.run(["init","--dir",f.env.SKILLS_HOME]);
   assert.match(f.run(["add","security/vault"]),/Using local security\/vault.*https:\/\/github.com\/security\/vault/);
   const manifest = JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8"));
-  assert.equal(manifest.skills.vault.path,"security/vault");
+  assert.equal(manifest.skills["security:vault"].path,"security/vault");
   assert.match(f.run(["use","security/vault"]),/local vault/);
 });
 
@@ -216,9 +216,9 @@ test("existing personal skills and categories can be selected before setup", t =
   f.skill(join(f.env.SKILLS_HOME,"finish-task"),"finish body");
   assert.match(f.run(["add","security/vault","finish-task","--from","library"]),/Run sk setup/);
   const manifest = JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8"));
-  assert.deepEqual(Object.keys(manifest.skills).sort(),["finish-task","vault"]);
-  assert.equal(manifest.skills.vault.path,"security/vault");
-  assert.equal(manifest.skills.vault.from,"library");
+  assert.deepEqual(Object.keys(manifest.skills).sort(),["finish-task","security:vault"]);
+  assert.equal(manifest.skills["security:vault"].path,"security/vault");
+  assert.equal(manifest.skills["security:vault"].from,"library");
   const input = join(f.root,"pdf"); f.skill(input);
   f.run(["add",input]);
   assert.equal(JSON.parse(readFileSync(f.env.SK_MANIFEST,"utf8")).sources[0].name,"library");
@@ -231,10 +231,11 @@ test("an import cannot silently shadow another configured source", t => {
   f.run(["init","--repo",team,"--ref","main"]);
   f.run(["add","pdf","--from","team"]);
   f.skill(input,"personal");
-  assert.match(f.run(["add",input],2),/another source.*--as/);
+  f.run(["add",input]);
   f.run(["add",input,"--as","personal-pdf"]);
   f.run(["sync"]);
-  assert.match(f.run(["use","pdf"]),/first/);
+  assert.match(f.run(["use","team:skills:pdf"]),/first/);
+  assert.match(f.run(["use","pdf"]),/personal/);
   assert.match(f.run(["use","personal-pdf"]),/personal/);
 });
 

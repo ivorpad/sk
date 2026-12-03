@@ -1,10 +1,11 @@
 // The manifest's sources, and the folders they put skills in.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { manifestSources } from "./manifest-data.ts";
+import { menuLabel, menuName, folder } from "./menu-files.ts";
 import type { LibrarySkill } from "./library.ts";
 import { library, skillsIn } from "./library.ts";
-import { manifestPath, skHome } from "./paths.ts";
+import { manifestPath, physicalPath, skHome } from "./paths.ts";
 import { join } from "node:path";
 import { checkoutPath, prepare, Refusal, type Checkout } from "./source.ts";
 
@@ -13,43 +14,86 @@ export type FolderLayer = { name: string; root: string; home: string; notes: str
 export type GitLayer = Checkout & { name: string; repo: string; home: string; target: string };
 export type Layer = FolderLayer | GitLayer;
 export const isGitLayer = (layer: Layer): layer is GitLayer => Boolean(layer.repo);
-export type CatalogSkill = LibrarySkill & { id: string; target: string };
-export type LockFile = { version?: number; sources?: Record<string, { repo?: string; ref?: string; kind?: string; commit?: string | null } | undefined>; skills?: Record<string, Record<string, unknown> | undefined> };
+export type QualifiedName = string & { readonly __qualifiedName: unique symbol };
+export type CatalogSkill = LibrarySkill & {
+  id: QualifiedName; target: QualifiedName; source: string; personal: boolean;
+  leaf: string; resolved: { group: string; name: string }; bundleId?: string;
+};
+type CatalogRoot = { name: string; root: string; home: string; skills?: LibrarySkill[] };
+
+export type LockFile = { version?: number; sources?: Record<string, { repo?: string; dir?: string; ref?: string; kind?: string; commit?: string | null } | undefined>; skills?: Record<string, Record<string, unknown> | undefined> };
 export type LayerOptions = { dry?: boolean; unattended?: boolean; frozen?: boolean; timeout: number };
 
 export const tilde = (path: string) => path.replace(/^~(?=$|[\\/])/, homedir());
 
-// Every folder skills are installed from, first source first: each git
-// source's checkout, each plain folder, and $SKILLS_HOME last.
-export function libraries() {
-  let roots: string[] = [];
-  try {
-    roots = manifestSources(JSON.parse(readFileSync(manifestPath(), "utf8")), library).map((s) => (s.dir ? tilde(s.dir) : checkoutPath(s)));
-  } catch {}
-  return unique([...roots, library, join(skHome(), "task-skills")]); // task-skills: see task-groups.ts
+function configured(manifest: unknown) {
+  const sources = [...manifestSources(manifest, library)];
+  const local = physicalPath(library);
+  if (existsSync(library) && !sources.some(s => s.name === "library" || physicalPath(s.dir ? tilde(s.dir) : checkoutPath(s)) === local))
+    sources.push({ name: "library", dir: library });
+  return sources;
 }
 
-// One folder once, whatever it is called: ~/.skills is often a link to a source's folder.
+function sourceRoots(): CatalogRoot[] {
+  const config = existsSync(manifestPath()) ? JSON.parse(readFileSync(manifestPath(), "utf8")) : {};
+  return configured(config).map(s => {
+    const home = s.dir ? tilde(s.dir) : checkoutPath(s);
+    return { name: s.name, home, root: home };
+  });
+}
+const taskRoot = () => join(skHome(), "task-skills");
+export const isPersonal = (s: CatalogRoot) => s.name === "library" || physicalPath(s.home) === physicalPath(library);
+export function ownsPrefix(name: string) {
+  return name.includes(":") && sourceRoots().some(s => !isPersonal(s) && name.startsWith(s.name + ":"));
+}
+
+export function libraries() {
+  return unique([...sourceRoots().map(s => s.home), library, taskRoot()]);
+}
 export function unique(roots: string[]) {
   const seen = new Set<string>();
-  return roots.filter((root) => {
-    let key = root;
-    try {
-      key = realpathSync(root);
-    } catch {}
+  return roots.filter(root => {
+    const key = physicalPath(root);
     return !seen.has(key) && seen.add(key);
   });
 }
 
-// Every library skill once, under the id a menu shows for it: its name, or
-// <category>-<name> when two categories hold a skill of that name. `target` is
-// what `use` and `link` take for it. sk's own skill is left out, since /sk is
-// already the way in.
-export function catalog(roots: string[] = libraries(), { includeSelf = false } = {}): CatalogSkill[] {
-  const all = roots.flatMap((root) => skillsIn(root)).filter((s) => includeSelf || s.name !== "sk");
-  const count = new Map<string, number>();
-  for (const s of all) count.set(s.name, (count.get(s.name) ?? 0) + 1);
-  return all.map((s) => ((count.get(s.name) ?? 0) > 1 ? { ...s, id: s.category ? `${s.category}-${s.name}` : s.name, target: s.path } : { ...s, id: s.name, target: s.name }));
+export function catalog(roots = sourceRoots(), { includeSelf = false, tasks = true }: { includeSelf?: boolean; tasks?: boolean | LibrarySkill[] } = {}): CatalogSkill[] {
+  const inputs = [...roots];
+  if (tasks) inputs.push({ name: "library", root: taskRoot(), home: taskRoot(), skills: Array.isArray(tasks) ? tasks : undefined });
+  const result: CatalogSkill[] = [];
+  const aliases = new Set<string>(), groups = new Set<string>(), ids = new Map<string, CatalogSkill>();
+  for (const root of inputs) {
+    const personal = isPersonal(root);
+    const alias = root.name;
+    if (!personal) {
+      if (!/^[a-z0-9][a-z0-9._-]*$/i.test(alias)) throw Error("invalid source alias " + alias);
+      if (aliases.has(alias.toLowerCase())) throw Error("two sources share alias " + alias);
+      aliases.add(alias.toLowerCase());
+    }
+    for (const s of root.skills ?? skillsIn(root.root)) {
+      if (!includeSelf && personal && s.name === "sk") continue;
+      const leaf = s.name.split(":").at(-1)!;
+      const own = personal ? menuName(s) : menuName({ ...s, name: leaf });
+      const local = menuLabel({ ...s, resolved: own });
+      const resolved = personal ? own : { group: alias, name: local };
+      if ([own.group, own.name].some(v => v === "." || v === "..") || !own.name) throw Error("invalid skill name in " + s.dir);
+      const id = menuLabel({ ...s, resolved }) as QualifiedName;
+      const bundle = s.bundle ? folder(s.bundle) : personal && s.name.includes(":") ? own.group : undefined;
+      if (personal) for (const group of [own.group, bundle, s.category]) if (group) groups.add(group.toLowerCase());
+      const skill = { ...s, id, target: id, resolved, leaf, source: alias, personal,
+        bundleId: bundle ? (personal ? bundle : alias + ":" + bundle) : undefined };
+      const previous = ids.get(id.toLowerCase());
+      if (previous) throw Error("skill name " + id + " is shared by " + previous.dir + " and " + s.dir);
+      ids.set(id.toLowerCase(), skill);
+      result.push(skill);
+    }
+  }
+  for (const alias of aliases) if (groups.has(alias)) throw Error("source alias " + alias + " clashes with a personal group or bundle");
+  for (const s of result) {
+    if (s.bundleId && ids.has(s.bundleId.toLowerCase())) throw Error("bundle and skill share the name " + s.bundleId);
+  }
+  return result;
 }
 
 // Each source as a layer: `root` is the folder to read skills from for this
@@ -58,7 +102,7 @@ export function catalog(roots: string[] = libraries(), { includeSelf = false } =
 export function layers(manifest: unknown, lock: LockFile, { dry, unattended, frozen, timeout }: LayerOptions): Layer[] {
   const opened: Layer[] = [];
   try {
-    for (const source of manifestSources(manifest, library)) {
+    for (const source of configured(manifest)) {
       if (source.dir) {
         const dir = tilde(source.dir);
         opened.push({ name: source.name, root: dir, home: dir, notes: existsSync(dir) ? [] : [`${dir} does not exist`], done: () => {}, move: () => {} });

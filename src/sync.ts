@@ -1,26 +1,9 @@
 // sk sync: install the skills a manifest lists into each agent's own skill
 // folder, from one or more sources, and record exactly what was installed.
 //
-// Manifest (paths.ts says where it lives):
-//   { "version": 1,
-//     "sources": [
-//       { "name": "team", "repo": "https://example.com/team/skills.git", "ref": "stable" },
-//       { "name": "mine", "repo": "https://example.com/me/skills.git" },
-//       { "name": "local", "dir": "~/skills" } ],
-//     "skills": { "vault": { "tier": "core" }, "notes": { "tier": "domain", "from": "mine" } },
-//     "agents": ["claude", "codex"], "keep": ["terminal-browser"],
-//     "exposeLibrary": { "codex": "/etc/codex/skills/library" },
-//     "menu": true,
-//     "launch": { "cursor": "cursor-agent" } }
-//
-// Sources are layers, in order. A git source (source.mjs) is kept as a checkout
-// at `ref`, a branch that moves (a channel) or a tag that does not, or at a
-// pinned `commit`. A `dir` source is a plain folder used as it stands. With no
-// sources the one layer is the folder $SKILLS_HOME points at. A source may
-// carry an `sk.json` at its root, { "skills": { name: { tier } } }: the skills
-// everyone using that source gets. The manifest's own list only adds to those.
-// A name two sources both have is never picked silently: the manifest entry
-// must say `from`.
+// A source's sk.json selects defaults for everyone who installs that source.
+// User and project manifests add their own selections. The catalog supplies
+// the name used in links, the lock file and install receipts.
 //
 // Each skill is a symlink in each agent's folder. A skill whose metadata asks
 // for something a harness spells its own way (adapt.mjs) gets a copy with that
@@ -65,15 +48,17 @@ import { stamp } from "./stamp.ts";
 import { grokSkillRoots } from "./grok.ts";
 import { library, skillsIn } from "./library.ts";
 import { agentHomes, agentTargets, selectedAgentNames, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
-import { selections } from "./bundles.ts";
-import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts"; import { taskSkillRoot, writeTaskSkills } from "./task-groups.ts";
+import { resolveSelections, renamedSources } from "./bundles.ts";
+import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
+import { projectedTasks, writeTaskSkills } from "./task-groups.ts";
 import { layerFiles } from "./manifest-layers.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { refresh } from "./skill.ts";
 import { Refusal } from "./source.ts";
-import { catalog, isGitLayer, layers, tilde, unique } from "./sources.ts";
-import { menus, wanted as menuWanted } from "./menu.ts";
+import { catalog, isGitLayer, layers, tilde, isPersonal } from "./sources.ts";
+import { menus, validateMenuNames, wanted as menuWanted } from "./menu.ts";
 import { errorCode, messageOf, must, pushAll, readLinks, writeLinks, USER_SYNC_STATE, type Agent, type AgentSelection, type ExposePath, type Layer, type Lead, type LockFile, type Locked, type Manifest, type Materialize, type MenuPlans, type Plan, type PlanList, type PlanOptions, type PlanSkill, type QuietOptions, type Reach, type Removal, type Link, type Skip, type Clash, type RunOptions, type Selected, type Selection, type SelectionManifest, type StampKey, type StateLink, type SyncState } from "./sync-types.ts";
+import { NameCollision, nativeName } from "./menu-files.ts";
 import { piExtensions } from "./pi-extension.ts";
 import { tiers, isTier } from "./manifest-data.ts";
 const STAMP: StampKey[] = ["source", "path", "version", "dirty", "digest"];
@@ -132,52 +117,32 @@ function writeJson(file: string, value: unknown) {
 export const lockPath = (manifestFile: string) => manifestFile.replace(/(\.json)?$/, ".lock.json");
 
 // Everything sync would do, as data: nothing here writes.
-function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Layer[], { unattended, prune, scope, known = new Map(sources.map(layer => [layer.name, skillsIn(layer.root)])) }: PlanOptions): Plan {
-  // What is wanted: each source's own list first, then the manifest's, which only adds.
+function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Layer[], { unattended, prune, scope, known }: PlanOptions): Plan {
   const problems: string[] = [];
   const wanted = new Map<string, Selected>();
+  const user = resolveSelections(manifest, known, "user", renamedSources(lock, sources));
+  if (user.migrations.length || !isDeepStrictEqual(manifest.bundles, user.normalized.bundles)) manifest = { ...manifest, ...user.normalized };
+  const hidden = user.migrations;
   for (const layer of scope ? [] : sources) {
     const defaults = readJson<SelectionManifest>(join(layer.root, "sk.json"), {});
-    const listed = defaults.skills ?? {};
-    for (const [name, entry] of Object.entries(listed)) {
-      if (wanted.has(name)) problems.push(`${name}: listed by both ${must(wanted.get(name), name).from} and ${layer.name}`);
-      else wanted.set(name, { ...entry, tier: entry.tier ?? "always-on", from: layer.name, listed: layer.name, origin:"source "+layer.name });
-    }
+    const listed = Object.fromEntries(Object.entries(defaults.skills ?? {}).map(([n, e]) =>
+      [n, { ...e, from: layer.name, tier: e.tier ?? "always-on" }]));
+    for (const [id, entry] of resolveSelections({ skills: listed }, known.filter(s => s.source === layer.name), "source " + layer.name).picked)
+      wanted.set(id, { ...entry, listed: layer.name });
   }
-  for (const [name, entry] of scope?.selected ?? selections(manifest, known, "user")) {
-    const team = wanted.get(name);
-    if (team && entry.from && entry.from !== team.from) {
-      problems.push(`${name}: ${team.from} lists it for everyone, so the one in ${entry.from} cannot take its name; rename yours`);
-    } else if (!team) wanted.set(name, entry);
-  }
-
-  // A skill a source lists for everyone wins its name. Say so when a later source has one too.
-  const hidden = [...wanted].filter(([, e]) => e.listed).flatMap(([name, e]) => sources.filter((l) => l.name !== e.listed && must(known.get(l.name), l.name).some((s) => s.name === name)).map((l) => `${name}: ${e.listed} lists it for everyone, so the ${name} in ${l.name} is not installed; rename it to use it`));
+  for (const [id, entry] of scope?.selected ?? user.picked) if (!wanted.has(id)) wanted.set(id, entry);
   const skills = [...wanted].flatMap(([name, entry]) => {
-    if ([".", ".."].includes(name) || /[\\/]/.test(name)) { problems.push(`invalid skill name: ${name}`); return []; }
-    if (!isTier(entry.tier)) problems.push(`${name}: tier must be one of ${tiers.join(", ")}`);
-    if (entry.from && !known.has(entry.from)) {
-      problems.push(`${name}: no source named ${entry.from}; sources are ${[...known.keys()].join(", ")}`);
+    if ([".", ".."].includes(name) || name.includes("/") || name.includes("\\")) { problems.push("invalid skill name: " + name); return []; }
+    if (!isTier(entry.tier)) problems.push(name + ": tier must be one of " + tiers.join(", "));
+    const layer = sources.find(l => l.name === entry.from);
+    const s = known.find(s => s.id === name && s.source === entry.from && s.path === entry.path);
+    if (!s || !layer) {
+      problems.push(entry.from && !layer ? name + ": no source named " + entry.from :
+        name + ": 0 skills match in " + (entry.from ?? sources.map(l => l.name).join(", ")));
       return [];
     }
-    const hits = sources
-      .filter((layer) => !entry.from || layer.name === entry.from)
-      .flatMap((layer) => must(known.get(layer.name), layer.name).filter((s) => (entry.path ? s.path === entry.path : s.name === name)).map((s) => ({ layer, s })));
-    const from = [...new Set(hits.map((h) => h.layer.name))];
-    if (from.length > 1) {
-      problems.push(`${name}: both ${from.join(" and ")} have a skill of that name; choose one with: sk add ${name} --from <source>`);
-      return [];
-    }
-    if (hits.length !== 1) {
-      const where = entry.from ?? sources.map((l) => l.name).join(", ");
-      problems.push(`${name}: ${hits.length} skills match in ${where}${hits.length ? `: ${hits.map((h) => h.s.path).join(", ")}; set "path"` : ""}`);
-      return [];
-    }
-    const { layer, s } = hits[0];
     const dir = join(layer.home, s.path);
-    // Whether the name alone finds this skill, or the manifest's "path" is what tells two apart.
-    const alone = sources.flatMap((l) => must(known.get(l.name), l.name).filter((k) => k.name === name)).length === 1;
-    return [{ name, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, alone, ...stamp(s.dir) }];
+    return [{ name, personal: s.personal, entry, source: layer.name, read: s.dir, dir, real: real(dir) ?? dir, path: s.path, alone: known.filter(k => k.leaf === s.leaf && k.source === s.source).length === 1, ...stamp(s.dir) }];
   });
   const exposes = exposure(manifest, sources);
   problems.push(...exposes.problems, ...menuWanted(manifest).problems);
@@ -186,6 +151,14 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const allAgents = scope?.agents ?? [...agents(), ...agents(manifest.agents)];
   const allowed = selectedAgentNames(manifest.agents);
   const table = scope?.agents ? allAgents.filter(a => allowed.includes(a.name)) : agents(manifest.agents);
+  for (const agent of table) {
+    const keys = new Map<string, string>();
+    for (const skill of skills) {
+      const key = nativeName(agent.name, skill.name).toLowerCase();
+      if (keys.has(key)) throw new NameCollision(agent.name + " skill folder " + key + " is shared by " + keys.get(key) + " and " + skill.name);
+      keys.set(key, skill.name);
+    }
+  }
   const adaptedRoot = join(scope?.stateDir ?? dataDir(),"adapted");
   const active = new Map(table.map((a) => [a.write, a]));
   // What each folder holds once the removals below are done: name -> where it
@@ -206,12 +179,13 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const target = new Map<string, Lead>();
   for (const agent of table) {
     for (const skill of skills) {
-      const change = adaptation(agent.name, skill.read);
+      const name = agent.name === "claude" && skill.personal ? undefined : nativeName(agent.name, skill.name);
+      const change = adaptation(agent.name, skill.read, name);
       if (!change) {
         target.set(`${agent.name}/${skill.name}`, { dir: skill.dir, real: skill.real });
         continue;
       }
-      const dir = join(adaptedRoot,agent.name,skill.name);
+      const dir = join(adaptedRoot,agent.name,nativeName(agent.name, skill.name));
       const made = readJson<{ digest?: string; change?: string }>(join(dir, ".sk-adapted.json"), {});
       if (made.digest !== skill.digest || made.change !== change.id || change.current?.(dir) === false) copies.push({ agent: agent.name, skill: skill.name, from: skill.read, dir, change, digest: skill.digest });
       target.set(`${agent.name}/${skill.name}`, { dir, real: real(dir) ?? dir, adapted: change.id });
@@ -238,7 +212,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const exposed: string[] = [];
   for (const folder of new Set([...allAgents.map((a) => a.write), ...state.links.map(l => dirname(l.path))])) {
     const agent = active.get(folder);
-    const wantedHere = new Set(agent ? skills.map((s) => leads(agent, s).real) : []);
+    const wantedHere = new Map(agent ? skills.map(s => [nativeName(agent.name, s.name), leads(agent, s).real]) : []);
     for (const [name, leadsTo] of listing(folder)) {
       const path = join(folder, name);
       const text = linkText(path);
@@ -248,7 +222,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
       // An agent the manifest no longer lists keeps everything but sync's own links.
       if (!agent) reason = mine ? "that agent is not in the manifest" : undefined;
       else if (leadsTo === undefined) reason = mine || (prune && !unattended) ? "dangling" : undefined;
-      else if (mine && !wantedHere.has(leadsTo)) reason = skills.some((s) => s.name === name) ? "the skill moved" : "not in the manifest";
+      else if (mine && wantedHere.get(name) !== leadsTo) reason = skills.some((s) => s.name === name) ? "the skill moved" : "not in the manifest";
       else if (exposes.paths.some((e) => e.path === path)) continue; // the link "exposeLibrary" asks for
       else if (whole.has(leadsTo)) {
         if (manifest.exposeLibrary === false && !unattended) reason = "it exposes the whole library";
@@ -275,29 +249,31 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const clashes: Clash[] = [];
   for (const agent of table) {
     for (const skill of skills) {
+      const key = nativeName(agent.name, skill.name);
       // A different skill under this name in another folder the agent reads:
       // the agent would list it too. sync leaves it alone and reports it.
       for (const folder of agent.reads) {
-        if (listing(folder).has(skill.name) && !same(listing(folder).get(skill.name), skill)) {
-          clashes.push({ agent: agent.name, skill: skill.name, path: join(folder, skill.name) });
+        const other = listing(folder).has(key) ? key : skill.name;
+        if (listing(folder).has(other) && !same(listing(folder).get(other), skill)) {
+          clashes.push({ agent: agent.name, skill: skill.name, path: join(folder, other) });
         }
       }
       // In the agent's own folder: sync's link under any name, or the skill's
       // name already holding the same files.
       const lead = leads(agent, skill);
       const own = listing(agent.write);
-      const linked = [...own].find(([, t]) => t === lead.real)?.[0];
-      if (linked ?? (own.has(skill.name) && same(own.get(skill.name), skill))) {
-        reach.push({ agent: agent.name, skill: skill.name, via: join(agent.write, linked ?? skill.name), ...(!linked && { copy: true }) });
+      const linked = own.get(key) === lead.real ? key : undefined;
+      if (linked ?? (own.has(key) && same(own.get(key), skill))) {
+        reach.push({ agent: agent.name, skill: skill.name, via: join(agent.write, linked ?? key), ...(!linked && { copy: true }) });
         continue;
       }
-      const path = join(agent.write, skill.name);
-      if (own.has(skill.name)) {
+      const path = join(agent.write, key);
+      if (own.has(key)) {
         skips.push({ agent: agent.name, skill: skill.name, path, reason: "name taken by a different skill sync did not make" });
         continue;
       }
       links.push({ path, target: lead.dir, skill: skill.name });
-      own.set(skill.name, lead.real);
+      own.set(key, lead.real);
       reach.push({ agent: agent.name, skill: skill.name, via: path, fresh: true, ...(lead.adapted && { adapted: lead.adapted }) });
     }
   }
@@ -305,7 +281,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   // The lock: which commit each source is at, and what each skill is.
   const locked: Locked = {
     version: 1,
-    sources: Object.fromEntries(sources.filter(isGitLayer).map((l) => [l.name, { repo: l.repo, ref: l.ref, kind: l.kind, commit: l.target }])),
+    sources: Object.fromEntries(sources.filter(l => isGitLayer(l) || !isPersonal(l)).map(l => [l.name, isGitLayer(l) ? { repo: l.repo, ref: l.ref, kind: l.kind, commit: l.target } : { dir: canonicalFolder(l.home) }])),
     skills: Object.fromEntries(skills.map((s) => [s.name, Object.fromEntries(STAMP.map((k) => [k, s[k]]))])),
   };
   // Manifests sync stamped before the lock file existed carry the stamp themselves.
@@ -313,7 +289,7 @@ function plan(manifest: Manifest, state: SyncState, lock: LockFile, sources: Lay
   const stamps = skills
     .filter((s) => STAMP.some((k) => before(s)[k] !== s[k]))
     .map((s) => ({ skill: s.name, from: before(s).version ?? null, to: s.version, dirty: s.dirty, digest: s.digest }));
-  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, stale, refused, hidden, locked, agents: table.map((a) => a.name) };
+  return { manifest, state, skills, removals, links, skips, reach, stamps, exposed, clashes, copies, stale, refused, hidden, locked, agents: [...new Set(table.map(a => a.name))] };
 }
 
 // What "exposeLibrary" asks for, checked before anything is written: an object
@@ -424,7 +400,7 @@ function commitSelections(p: Plan, file: string, original: Manifest, workflowMen
   if (Object.values(desired.skills ?? {}).some((entry) => "digest" in entry)) {
     const skills = Object.fromEntries(Object.entries(desired.skills ?? {}).map(([name, entry]) => {
       const drop = ["version", "dirty", "digest"];
-      if (p.skills.find((s) => s.name === name)?.alone) drop.push("path");
+      if (p.skills.find(s => s.name === name || (entry.path && s.path === entry.path && (!entry.from || entry.from === s.source)))?.alone) drop.push("path");
       return [name, Object.fromEntries(Object.entries(entry).filter(([key]) => !drop.includes(key)))];
     }));
     desired = { ...desired, skills };
@@ -439,7 +415,7 @@ function commitSelections(p: Plan, file: string, original: Manifest, workflowMen
   });
 }
 
-function apply(p: Plan, manifestFile: string, stateFile: string, stateDir: string) {
+function apply(p: Plan, manifestFile: string, stateFile: string, stateDir: string, frozen = false) {
   // The state file is written even when a step fails, so a link made before
   // the failure is still known to be sync's.
   const gone = new Set<string>();
@@ -461,7 +437,7 @@ function apply(p: Plan, manifestFile: string, stateFile: string, stateDir: strin
     if (added.length > 0 || links.length !== p.state.links.length) writeLinks(stateFile, { links });
   }
   const lockFile = p.scope?.lockFile ?? lockPath(real(manifestFile) ?? manifestFile);
-  if (JSON.stringify(readJson(lockFile, null)) !== JSON.stringify(p.locked)) writeJson(lockFile, p.locked);
+  if (!frozen && JSON.stringify(readJson(lockFile, null)) !== JSON.stringify(p.locked)) writeJson(lockFile, p.locked);
 
   const changed = new Set([...p.stamps.map((s) => s.skill), ...p.copies.map((c) => c.skill)]);
   const ts = new Date().toISOString();
@@ -595,8 +571,10 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
     const timeout = Number(process.env.SK_FETCH_TIMEOUT) || (unattended ? 5_000 : 30_000);
     sources = layers(manifest, lock, { dry, unattended, frozen, timeout });
     // From here the menus have every source to read, even if the plan fails.
+    const preview = catalog(sources, { includeSelf: true, tasks: projectedTasks() });
+    validateMenuNames(manifest, preview.filter(s => !(s.personal && s.name === "sk")));
     menuManifest = manifest;
-    const known = new Map(sources.map(layer => [layer.name,skillsIn(layer.root)]));
+    const known = preview.filter(s => sources.some(l => l.name === s.source && join(l.root, s.path) === s.dir));
     p = plan(manifest, state, lock, sources, { unattended, prune, known });
     const inherited = new Map(p.skills.map(s => [s.name,s.entry]));
     const groups = new Map<string, { name: string; file: string; value: Manifest }[]>();
@@ -616,7 +594,7 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
       if (!configs.length && !existsSync(localState)) continue;
       const selected = new Map<string, Selected>();
       for (const {name,file,value} of configs) {
-        for (const [id,entry] of selections(value,known,`${name} ${file}`)) {
+        for (const [id,entry] of resolveSelections(value,known,`${name} ${file}`).picked) {
           const previous = inherited.get(id);
           if (!previous) { selected.set(id,entry); inherited.set(id,entry); }
           else {
@@ -646,13 +624,13 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
     // difference stops it, and the lock file is never written.
     if (frozen) {
       const differs = [...new Set([...Object.keys(p.locked.skills), ...Object.keys(lock.skills ?? {})])].filter((n) => JSON.stringify(p.locked.skills[n]) !== JSON.stringify(lock.skills?.[n]));
-      for (const name of Object.keys(p.locked.sources)) if (JSON.stringify(p.locked.sources[name]) !== JSON.stringify(lock.sources?.[name])) differs.push(`source ${name}`);
+      for (const [name, source] of Object.entries(p.locked.sources)) if ("repo" in source && !isDeepStrictEqual(source, lock.sources?.[name])) differs.push("source " + name);
       if (differs.length > 0) throw new Refusal(`--frozen: the lock file does not match what would be installed for ${differs.join(", ")}; run sync without --frozen to update it`);
     }
   } catch (e) {
-    if (menuManifest && !frozen) {
+    if (menuManifest && !frozen && !(e instanceof NameCollision)) {
       try {
-        for (const note of menus(menuManifest, catalog(unique([...sources.map((l) => l.home), library, taskSkillRoot()])), { dry, unattended, sourceRoot: sources[0]?.home ?? library })) say(note);
+        for (const note of menus(menuManifest, catalog(sources.map(l => ({ ...l, root: l.home }))), { dry, unattended, sourceRoot: sources[0]?.home ?? library })) say(note);
       } catch {}
     }
     done();
@@ -674,13 +652,14 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
   }
   function install(plans: MenuPlans) {
     if (!dry) {
-      receipts = apply(p, manifestFile, stateFile, stateDir);
-      for (const section of scopes) receipts += apply(section,manifestFile,must(section.stateFile, "a project's state file"),stateDir);
+      receipts = apply(p, manifestFile, stateFile, stateDir, frozen);
+      for (const section of scopes) receipts += apply(section,manifestFile,must(section.stateFile, "a project's state file"),stateDir,frozen);
     }
     for (const section of scopes) for (const key of ["skills","removals","links","skips","reach","stamps","clashes","copies","stale","refused","hidden"] satisfies PlanList[])
       pushAll(p, section, key);
     p.notes = [...expose(p.manifest, sources, { dry }), ...applyWorkflowMenus(plans, dry), ...writeTaskSkills(!!dry)];
-    p.notes.push(...menus(p.manifest, catalog(unique([...sources.map((l) => l.home), library, taskSkillRoot()])), { dry, unattended, sourceRoot: sources[0]?.home ?? library }), ...piExtensions(agents(p.manifest.agents), p, !!dry));
+    const nativeCodex = new Set(p.reach.filter(r => r.agent === "codex").map(r => r.via));
+    p.notes.push(...menus(p.manifest, catalog(sources.map(l => ({ ...l, root: l.home }))), { dry, unattended, nativeCodex, sourceRoot: sources[0]?.home ?? library }), ...piExtensions(agents(p.manifest.agents), p, !!dry));
     // A generated sk entry in a plain-folder source follows the installed sk.
     for (const layer of sources.filter((l) => !l.repo)) {
       for (const s of skillsIn(layer.home).filter((k) => k.name === "sk")) {
@@ -727,7 +706,7 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
     say(`${verb} stamp ${s.skill} ${s.to?.slice(0, 12) ?? "no commit"}${s.dirty ? " dirty" : ""} ${s.digest}`);
   }
   const changes = moved.length + p.copies.length + p.removals.length + p.links.length + p.stamps.length + (p.notes ?? []).filter((n) => /^(did|would) /.test(n)).length;
-  const reached = (a: string) => p.reach.filter((r) => r.agent === a).length;
+  const reached = (a: string) => p.reach.filter(r => r.agent === a).length;
   const at = git.length > 0 ? ` from ${git.map((l) => `${l.name} ${l.ref}@${l.target.slice(0, 12)}`).join(", ")}` : "";
   say(
     `${p.skills.length} skills in ${manifestFile}${at}: ${changes} change(s)${dry ? " pending (dry run, nothing written)" : ""}, ` +

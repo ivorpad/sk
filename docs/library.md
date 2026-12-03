@@ -34,10 +34,10 @@ sk use code-review
 Personal imports go into `~/.skills` by default. To use an existing personal folder alongside the team source, place a skill at `~/my-skills/debug-api/SKILL.md` and register the folder once.
 
 ```sh
-sk init --name local --dir "$HOME/my-skills"
+sk init --name library --dir "$HOME/my-skills"
 sk sync
 sk find --local debug
-sk add debug-api --from local
+sk add debug-api
 ```
 
 `sk remove debug-api` removes the installation. The personal copy is still available through `sk use debug-api`. To select skills for one project, use its `.sk.local.json` and run `sk sync` there. [Project manifests](#bundles-and-project-manifests)
@@ -54,7 +54,7 @@ If a source named `team` already points to a folder, change its `dir` to `repo` 
     { "name": "mine", "repo": "https://github.com/you/skills.git" },
     { "name": "local", "dir": "~/skills" }
   ],
-  "skills": { "vault": { "tier": "core" }, "journal": { "tier": "domain", "from": "mine" } }
+  "skills": { "vault": { "tier": "core" }, "mine:notes:journal": { "tier": "domain" } }
 }
 ```
 
@@ -62,10 +62,11 @@ If a source named `team` already points to a folder, change its `dir` to `repo` 
 
 ## Sources are layers
 
-The first source is the team's. Later ones, a personal repository or a plain folder, only add.
+The source named `library` and a source pointing at `$SKILLS_HOME` are personal. Every other source takes its alias from its manifest `name`. Source order does not affect ownership.
 
 - A source can carry `sk.json` at its root, `{ "skills": { "deploy": { "tier": "always-on" } } }`: the skills everyone using that source gets, without listing them. Your manifest adds to those and can't remove them.
-- A name two sources both have is never picked for you. sync stops and asks for `sk add <name> --from <source>`. A skill the team lists can't be replaced by one of yours with the same name, and sync says when yours is being left out for that reason.
+- A bare skill or bundle name selects your copy first. If only one source has it, sk selects that copy. For multiple matches, the terminal shows the full names and a pipe prints the commands.
+- Use `sk add juniper:pstack` for a sourced bundle or `sk add juniper:qa:reframe` for one skill. The same names work with `sk remove`. Load one skill with `sk use juniper:qa:reframe`. An alias must be distinct from every personal group and bundle. An explicit prefix in sourced frontmatter cannot set its group.
 - Imports go to a directory source, a folder of yours rather than one sk checks out from a repository. With only a team repository configured, sk adds a personal source at `$SKILLS_HOME` or `~/.skills`.
 - With no sources, the one layer is the folder `SKILLS_HOME` points at, as it stands.
 
@@ -73,7 +74,7 @@ The first source is the team's. Later ones, a personal repository or a plain fol
 
 `ref` is a branch or a tag. A branch moves, so `"ref": "stable"` is a channel: every sync follows it. A tag doesn't, so `"ref": "v1.4.0"` stays put. A name that is both a branch and a tag is refused, so a tag pin can't quietly become a channel. `"commit": "<sha>"` pins harder still. `"path": "~/my/checkout"` makes sk use a checkout of yours, which it will only ever fast-forward.
 
-Beside the manifest, `manifest.lock.json` records what each source resolved to (repo, ref, branch or tag, commit) and what each skill is: its source, path, `version` (the last commit that touched it), `dirty` and `digest` (a hash of its files). Your manifest is never rewritten. `sk sync --frozen` installs exactly what the lock file says, which is how a second machine reproduces the first: any difference stops it, and it never writes the lock file. The usage log records the same version for every load.
+Beside the manifest, `manifest.lock.json` records what each source resolved to (repo, ref, branch or tag, commit) and what each skill is: its source, path, `version` (the last commit that touched it), `dirty` and `digest` (a hash of its files). Sync upgrades a legacy sourced selection to its full name and reports the change. Renaming a source also updates saved skill and bundle selections when the lock identifies one matching directory or repository and ref. `sk sync --frozen` installs exactly what the lock file says, which is how a second machine reproduces the first: any difference stops it, and it never writes the lock file. The usage log records the same version for every load.
 
 - A checkout with uncommitted changes is left exactly as it is, and sync stops and says so. It never resets, cleans or forces.
 - The checkout moves only after the whole manifest has been checked against the new commit. A manifest skill the new commit lacks stops sync, naming every one, and the agents stay on the commit they had.

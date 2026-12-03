@@ -10,9 +10,11 @@
 //   --json, --strict
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
-import { library, skillsIn } from "./library.ts";
+import { skillsIn } from "./library.ts";
 import { manifestPath } from "./paths.ts";
-import { libraries } from "./sources.ts";
+import { resolveSelections } from "./bundles.ts";
+import { matches } from "./skill-names.ts";
+import { catalog } from "./sources.ts";
 
 // Frontmatter the Agent Skills spec defines. Anything else belongs to one
 // harness, and sync's adapters write it from `metadata` (adapt.mjs).
@@ -214,8 +216,9 @@ function expand(target: string): string[] {
   if (existsSync(join(dir, "SKILL.md"))) return [dir];
   const inside = skillsIn(dir).map((s) => s.dir);
   if (inside.length > 0) return inside;
-  const named = libraries().flatMap((root) => skillsIn(root).filter((s) => s.name === target || s.path === target)).map((s) => s.dir);
-  return named.slice(0, 1);
+  return matches(catalog(undefined, { includeSelf: true }), target, undefined, undefined, false)
+    .filter(({ skill }) => !skill.personal || [skill.id, skill.name, skill.path].includes(target))
+    .map(hit => hit.skill.dir);
 }
 
 export function lint(args: string[]) {
@@ -235,16 +238,16 @@ export function lint(args: string[]) {
     });
     if (dirs.length === 0) return 2;
   } else if (flags.includes("--all")) {
-    dirs = libraries().flatMap((root) => skillsIn(root).map((s) => s.dir));
+    dirs = catalog(undefined, { includeSelf: true }).map(s => s.dir);
   } else {
     const file = manifestPath();
     if (!existsSync(file)) {
       process.stderr.write(`sk: no manifest at ${file}; name a folder, or use --all for the whole library\n`);
       return 2;
     }
-    const wanted = Object.entries<{ path?: string }>(JSON.parse(readFileSync(file, "utf8")).skills ?? {});
-    const known = libraries().flatMap((root) => skillsIn(root));
-    dirs = wanted.flatMap(([name, entry]) => known.filter((s) => (entry.path ? s.path === entry.path : s.name === name)).slice(0, 1).map((s) => s.dir));
+    const known = catalog(undefined, { includeSelf: true });
+    const wanted = resolveSelections(JSON.parse(readFileSync(file, "utf8")), known, file).picked;
+    dirs = known.filter(s => wanted.has(s.id)).map(s => s.dir);
   }
   const results = dirs.map((dir) => ({ skill: basename(dir), dir, findings: check(dir) }));
   const count = (level: string) => results.reduce((n, r) => n + r.findings.filter((f) => f.level === level).length, 0);

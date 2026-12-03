@@ -25,8 +25,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { skillsIn } from "./library.ts";
-import { libraries } from "./sources.ts";
+import { ambiguity, matches } from "./skill-names.ts";
+import { catalog } from "./sources.ts";
 
 // A transcript line, a content part of one, and what grading reads from them.
 type Part = { type?: string; name?: string; id?: string; tool_use_id?: string; content?: unknown; is_error?: boolean; text?: unknown; input?: { skill?: unknown; command?: string; file_path?: string; pattern?: string } };
@@ -166,9 +166,14 @@ export function evaluate(args: string[]) {
     process.stderr.write(`sk: usage: eval <skill folder or name> [--agent ${Object.keys(RUNNERS).join("|")}] [--replay <folder>] [--record <folder>] [--json] [-- <agent flags>]\n`);
     return 2;
   }
-  const dir = existsSync(join(resolve(targets[0]), "SKILL.md"))
-    ? resolve(targets[0])
-    : libraries().flatMap((root) => skillsIn(root)).find((s: { name: string; path: string; dir: string }) => s.name === targets[0] || s.path === targets[0])?.dir;
+  const local = resolve(targets[0]);
+  const onDisk = existsSync(join(local, "SKILL.md"));
+  const hits = onDisk ? [] : matches(catalog(undefined, { includeSelf: true }), targets[0], undefined, undefined, false);
+  if (hits.length > 1) {
+    process.stderr.write(ambiguity("eval", targets[0], hits) + "\n");
+    return 2;
+  }
+  const dir = onDisk ? local : hits[0]?.skill.dir;
   if (!dir) {
     process.stderr.write(`sk: no skill at or named ${targets[0]}\n`);
     return 2;

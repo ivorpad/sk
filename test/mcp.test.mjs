@@ -56,7 +56,7 @@ test("over HTTP: /mcp serves prompts, /mcp/resources adds resources, and a forei
     assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
     assert.equal((await (await post("/mcp", rpc(2, "resources/list"))).json()).error.code, -32601);
     const resources = await (await post("/mcp/resources", rpc(3, "resources/list"))).json();
-    assert.deepEqual(resources.result.resources.map((r) => r.uri).sort(), ["pack:mode", "vault"]);
+    assert.deepEqual(resources.result.resources.map((r) => r.uri).sort(), ["pack:mode", "security:vault"]);
     assert.equal((await post("/mcp", rpc(4, "ping"), { origin: "https://example.com" })).status, 403);
     assert.equal((await post("/elsewhere", rpc(5, "ping"))).status, 404);
     // Requests that must not end the server or reach something that is not a method.
@@ -74,7 +74,7 @@ test("--text and /mcp/text answer a pick with the skill itself: its SKILL.md in 
   const w = world();
   writeFileSync(join(w.root, "library", "security", "vault", "SKILL.md"), "---\nname: vault\ndescription: vault skill. Use when asked.\n---\n\n# Vault\n\nRead scripts/vault.sh first.\n");
   const dir = join(w.root, "library", "security", "vault");
-  const expected = new RegExp(`^The user called the skill "vault" from the sk library\\..*\\nFollow the SKILL\\.md below as your instructions\\. Its other files are in ${dir}; read relative paths from there\\.\\n[^\\n]*\\n\\n<SKILL\\.md path="${dir}/SKILL\\.md">\\n---\\nname: vault\\n[\\s\\S]*Read scripts/vault\\.sh first\\.\\n</SKILL\\.md>$`);
+  const expected = new RegExp(`^The user called the skill "security:vault" from the sk library\\..*\\nFollow the SKILL\\.md below as your instructions\\. Its other files are in ${dir}; read relative paths from there\\.\\n[^\\n]*\\n\\n<SKILL\\.md path="${dir}/SKILL\\.md">\\n---\\nname: vault\\n[\\s\\S]*Read scripts/vault\\.sh first\\.\\n</SKILL\\.md>$`);
   const run = spawnSync(process.execPath, [SK, "mcp", "--text"], { encoding: "utf8", env: w.env, input: `${rpc(1, "prompts/list")}\n${rpc(2, "prompts/get", { name: "vault" })}\n${rpc(3, "prompts/get", { name: "nope" })}\n` });
   const [list, get, missing] = run.stdout.trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(list.result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
@@ -97,7 +97,7 @@ test("--text and /mcp/text answer a pick with the skill itself: its SKILL.md in 
     assert.match((await post("/mcp/text", rpc(1, "prompts/get", { name: "vault" }))).result.messages[0].content.text, expected);
     assert.deepEqual((await post("/mcp/text", rpc(2, "prompts/list"))).result.prompts.map((p) => p.name).sort(), ["pack:mode", "security:vault"]);
     // The same server still answers Claude Code's endpoint with the two steps.
-    assert.match((await post("/mcp", rpc(3, "prompts/get", { name: "vault" }))).result.messages[0].content.text, /args "link vault"/);
+    assert.match((await post("/mcp", rpc(3, "prompts/get", { name: "vault" }))).result.messages[0].content.text, /args "link security:vault"/);
   } finally {
     server.kill();
   }

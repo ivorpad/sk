@@ -8,7 +8,8 @@ import type { SkillEntry } from "./bundles.ts";
 import { dataDir, manifestPath, physicalPath } from "./paths.ts";
 import { checkoutPath } from "./source.ts";
 import { now } from "./sync.ts";
-import { catalog, layers, tilde, type CatalogSkill } from "./sources.ts";
+import { matches, chooseName } from "./skill-names.ts";
+import { catalog, ownsPrefix, layers, tilde, type CatalogSkill } from "./sources.ts";
 import { searchMultiselect } from "./vendor/skills-ui.ts";
 import { runSearchPrompt, searchSkills } from "./vendor/skills-find.ts";
 import { shellArg } from "./task-picker.ts";
@@ -127,8 +128,9 @@ function destination(manifest: ImportManifest | undefined, preferred: string | u
       return suffix !== ".." && !suffix.startsWith(".." + sep) && !isAbsolute(suffix);
     });
   }
-  const source = preferred ? explicit.find(item => item.name === preferred) :
-    explicit.find(item => item.dir && !item.repo && writableDirectory(tilde(item.dir)) && !managed(tilde(item.dir)));
+  const writable = explicit.filter(item => item.dir && !item.repo && writableDirectory(tilde(item.dir)) && !managed(tilde(item.dir)));
+  const personal = writable.find(item => item.name === "library" || physicalPath(tilde(item.dir!)) === physicalPath(library));
+  const source = preferred ? explicit.find(item => item.name === preferred) : personal ?? writable[0];
   if (source?.repo) throw Error(preferred + " is a repository source; choose a local library folder for imports");
   if (preferred && !source && preferred !== "local" && (manifest || preferred !== "library"))
     throw Error("unknown import destination: " + preferred);
@@ -222,28 +224,28 @@ function existingOrigin(dir: string): Origin | null {
   return existsSync(join(dir, originFile)) ? readJSON(join(dir, originFile)) : null;
 }
 
-export function needsImport(args: string[], bundles: Set<string>, available: CatalogSkill[] = catalog(undefined, { includeSelf: true })) {
+export function needsImport(args: string[], available: CatalogSkill[]) {
   if (args.some(arg => ["--skill", "--as", "--ref", "--all-paths", "--force", "--update"].includes(arg))) return true;
   const flags = [...args];
   for (const flag of ["--tier", "--from"]) {
     const i = flags.indexOf(flag);
     if (i !== -1) flags.splice(i, 2);
   }
-  if (flags.length !== 1) return false;
   const target = flags[0];
-  if (bundles.has(target) || available.some(skill => [skill.name, skill.title, skill.path].includes(target))) return false;
-  if (!localPath(target) && !/^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/.test(target) && existsSync(manifestPath())) {
+  const local = (value: string) => matches(available, value).length > 0;
+  if (flags.length && existsSync(manifestPath()) && flags.every(t => !localPath(t) && !/^(?:https?:|ssh:|git@|file:)/.test(t))) {
     const manifest = readJSON(manifestPath());
-    if (manifestSources(manifest, library).some(source => source.repo)) {
+    const git = manifestSources(manifest, library).filter(s => s.repo);
+    if (git.length && (git.some(s => !existsSync(checkoutPath(s))) || flags.some(t => !local(t)))) {
       const opened = layers(manifest, {}, { dry: true, unattended: false, timeout: 30_000 });
       try {
-        const found = catalog(opened.map(source => source.root), { includeSelf: true });
-        available.push(...found);
-        for (const skill of found) if (skill.bundle) bundles.add(skill.bundle);
-        if (bundles.has(target) || found.some(skill => [skill.name, skill.title, skill.path].includes(target))) return false;
+        const found = catalog(opened, { includeSelf: true, tasks: false });
+        available.splice(0, available.length, ...found);
       } finally { for (const source of opened) source.done(); }
     }
   }
+  if (flags.length !== 1 || local(target)) return false;
+  if (ownsPrefix(target)) return false;
   if (args.includes("--from") && !localPath(target) && !repoTarget(target)) return false;
   return localPath(target) || repoTarget(target) || !existsSync(manifestPath()) || !available.some(skill => skill.name === target);
 }
@@ -257,13 +259,14 @@ export async function importSkill(args: string[]) {
   // A link or a folder: every library copy of its skills, compared and confirmed one by one.
   if (options.update && (repoTarget(target) || localPath(target))) return (await import("./skill-update.ts")).updateFromLink(target, options);
   if (options.update) {
-    const skill = catalog(undefined, { includeSelf: true }).find(item => [item.name, item.path].includes(target));
+    const found = matches(catalog(undefined, { includeSelf: true }), target, options.from, undefined, false);
+    const skill = (await chooseName("update", target, found))?.skill;
     if (!skill) throw Error("no imported skill named " + target);
     const origin = existingOrigin(skill.dir);
     if (!origin) throw Error(target + " has no import origin");
-    previousSelection = before?.skills?.[skill.name];
+    previousSelection = before?.skills?.[skill.id];
     options.tier ??= previousSelection?.tier;
-    options.from ??= previousSelection?.from;
+    options.from ??= previousSelection?.from ?? skill.source;
     target = safeTarget(origin.repo);
     options.ref ??= origin.ref;
     options.skills = [origin.skill ?? skill.name];
@@ -280,6 +283,7 @@ export async function importSkill(args: string[]) {
       origin = { version: 1, kind: "local", repo: realpathSync(disk), ref: null, commit: null };
     } else {
       if (!localPath(target) && !repoTarget(target)) {
+        if (ownsPrefix(target)) throw Error("no import location for " + target);
         const found = await registryTarget(target, options);
         if (!found) return 0;
         target = found.target;
@@ -300,15 +304,13 @@ export async function importSkill(args: string[]) {
     const planned = selected.map((skill): Planned => {
       const name = options.as ?? skill.name;
       if (!skillName.test(name)) throw Error("invalid imported skill name " + clean(name));
-      if (names.has(name)) throw Error("two selected skills share " + name + "; add one with --as");
+      if (names.has(name)) throw Error("two selected skills share " + name + "");
       names.add(name);
       const dest = join(into.directory, name);
-      const elsewhere = catalog(undefined, { includeSelf: true }).find(existing => existing.name === name && physicalPath(existing.dir) !== physicalPath(dest));
-      if (elsewhere) throw Error(name + " already exists in another source; choose --as <name>");
       const next = { ...origin, skill: skill.name, subpath: skill.path };
       if (existsSync(dest)) {
         const old = existingOrigin(dest);
-        if (!old || !sameOrigin(old, next)) throw Error(name + " already exists from a different origin; choose --as <name>");
+        if (!old || !sameOrigin(old, next)) throw Error(name + " already exists from a different origin");
         if (old.digest !== importedDigest(dest) && !options.force) throw Error(name + " has local edits; keep them or pass --force to replace them");
       }
       return { skill, name, dest, origin: next, stage: null, backup: null, written: false };
@@ -321,7 +323,7 @@ export async function importSkill(args: string[]) {
           item.stage = join(transaction, "stage-" + index);
           if (existsSync(item.dest)) {
             const old = existingOrigin(item.dest);
-            if (!old || !sameOrigin(old, item.origin)) throw Error(item.name + " already exists from a different origin; choose --as <name>");
+            if (!old || !sameOrigin(old, item.origin)) throw Error(item.name + " already exists from a different origin");
             if (old.digest !== importedDigest(item.dest) && !options.force) throw Error(item.name + " has local edits; keep them or pass --force to replace them");
           }
           cpSync(item.skill.dir, item.stage, { recursive: true, verbatimSymlinks: true, filter: path => basename(path) !== ".git" && basename(path) !== originFile });
@@ -349,9 +351,12 @@ export async function importSkill(args: string[]) {
         after.skills ??= {};
         // An import goes into the library and its menus only. It is linked into the agents' own
         // folders, where each session loads it, only when asked with --tier or listed already.
+        const imported = catalog([{ name: into.source, root: into.directory, home: into.directory }], { includeSelf: true, tasks: false });
+        const ids = new Map(planned.map(item => [item.name, imported.find(s => physicalPath(s.dir) === physicalPath(item.dest))!.id]));
         for (const item of planned) {
-          const tier = options.tier ?? after.skills[item.name]?.tier;
-          if (tier) after.skills[item.name] = { ...after.skills[item.name], tier, from: into.source };
+          const id = ids.get(item.name)!;
+          const tier = options.tier ?? after.skills[id]?.tier;
+          if (tier) after.skills[id] = { ...after.skills[id], tier, from: into.source };
         }
         const code = now({ before, after });
         if (code !== 0) return code;
@@ -359,10 +364,10 @@ export async function importSkill(args: string[]) {
         journal.committed = true;
         saveJournal();
         console.log("Imported " + planned.map(item => item.name).join(", ") + " into " + into.directory);
-        const tiers = new Set(planned.map(item => after.skills?.[item.name]?.tier));
+        const tiers = new Set(planned.map(item => after.skills?.[ids.get(item.name)!]?.tier));
         for (const group of tiers.size === 1 ? [planned] : planned.map(item => [item])) {
           const names = origin.kind === "repo" ? group.map(item => item.skill.name) : [];
-          const tier = after.skills[group[0].name]?.tier;
+          const tier = after.skills[ids.get(group[0].name)!]?.tier;
           const replay = ["sk", "add", ...selectionArgs(target, names), ...importFlags({
             ...options, tier: options.tier ?? tier, from: options.from && into.source,
           })];

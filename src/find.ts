@@ -223,7 +223,7 @@ export async function search(args: string[]) {
     );
   const query = flags.join(" "),
     terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const entries = lexical(catalog(undefined, { includeSelf: true }), terms);
+  const entries = lexical(catalog(undefined, { includeSelf: true }).map(s => ({ ...s, name: s.id })), terms);
   let hits: (FindSkill & { fit?: number })[] = entries.filter((s) => s.score > 0).slice(0, 10),
     method = "keyword",
     warning: string | undefined;

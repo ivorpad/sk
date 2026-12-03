@@ -373,9 +373,9 @@ test("uninstall takes out a skill added after setup too, and says what it leaves
   writeSkill(fixture.home, ".skills/security/vault", "vault", "VAULT_AFTER_SETUP");
   run(fixture, ["setup", "--agent", "claude@default", "--empty"]);
   run(fixture, ["add", "vault"]);
-  assert.ok(existsSync(join(fixture.home, ".claude/skills/vault/SKILL.md")));
+  assert.ok(existsSync(join(fixture.home, ".claude/skills/security:vault/SKILL.md")));
   const out = run(fixture, ["uninstall"]);
-  assert.equal(existsSync(join(fixture.home, ".claude/skills/vault")), false);
+  assert.equal(existsSync(join(fixture.home, ".claude/skills/security:vault")), false);
   assert.match(out, /Kept .*config\.json and its lock file: it changed after setup/);
   assert.match(out, /npm uninstall -g @ivorpad\/sk/);
 });
