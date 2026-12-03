@@ -21,3 +21,11 @@ node_modules/
 /.opencode/commands/ticket-report.md
 
 /dist/
+
+# Internal notes and dev tools: kept locally, never published
+/docs/internal/
+/prototypes/
+/.agents/skills/verify-sk-adoption/
+/scripts/verify-native-pickers.mjs
+/scripts/verify-setup-terminal.py
+/scripts/verify-surviving-profile.mjs
