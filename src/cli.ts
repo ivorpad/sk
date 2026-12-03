@@ -53,7 +53,7 @@ import { mcp } from "./mcp.ts";
 import { sync } from "./sync.ts";
 import { evaluate } from "./eval.ts";
 import { installHooks } from "./hook-install.ts";
-import { hook, openCodeStream } from "./hook.ts";
+import { hook, openCodeStream, readStdin } from "./hook.ts";
 import { index } from "./index.ts";
 import { AGENTS, launch } from "./launch.ts";
 import { lint } from "./lint.ts";
@@ -412,7 +412,7 @@ function prune(flags: string[]) {
   let ending: string | undefined;
   if (hook) {
     try {
-      const event = JSON.parse(readFileSync(0, "utf8"));
+      const event = JSON.parse(readStdin());
       if (event.hook_event_name === "SessionEnd") ending = event.session_id;
     } catch {}
   }

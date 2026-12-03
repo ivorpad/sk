@@ -1,5 +1,22 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve } from "node:path";
+
+// All of stdin. An agent may hand the hook a non-blocking pipe, where a read
+// before the event has arrived fails with EAGAIN; wait a moment and read again
+// until the end, for at most 5 s, instead of losing the event.
+export function readStdin() {
+  const chunks: Buffer[] = [], chunk = Buffer.alloc(65536), until = Date.now() + 5000;
+  for (;;) {
+    let n: number;
+    try { n = readSync(0, chunk, 0, chunk.length, null); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EAGAIN" || Date.now() > until) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      continue;
+    }
+    if (n === 0) return Buffer.concat(chunks).toString("utf8");
+    chunks.push(Buffer.from(chunk.subarray(0, n)));
+  }
+}
 import { skillsIn } from "./library.ts";
 import { claudeCommandId, codexEntry, codexLabel, codexPluginOn, folder, menuLabel } from "./menu.ts";
 import { agentHomes, stateDir as stateFolder } from "./paths.ts";
@@ -272,7 +289,7 @@ export function hook(agent: string, line?: HookEvent | string) {
   let name = "unread";
   if (!["claude", "codex", "cursor", "opencode"].includes(agent)) return 0;
   try {
-    const event: HookEvent = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readFileSync(0, "utf8"));
+    const event: HookEvent = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readStdin());
     name = named(event.hook_event_name) ?? "unknown";
     const inject: string[] = [];
     const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];

@@ -118,3 +118,21 @@ test("Cursor's beforeSubmitPrompt hook runs in the foreground so a typed command
   // A second run recognises both forms as sk's and changes nothing.
   assert.match(w.sk("init", "--hooks").stdout, /sk's hooks are already in .*\.cursor\/hooks\.json/);
 });
+
+// Codex hands its hooks a non-blocking stdin. A read before the event arrived
+// failed with EAGAIN, and the hook dropped the event (hook-errors.log: "unread EAGAIN").
+test("a hook waits for its event on a non-blocking stdin instead of dropping it", t => {
+  if (spawnSync("python3", ["-c", "1"]).status !== 0) return t.skip("needs python3 to make a non-blocking pipe");
+  const w = world();
+  const script = [
+    "import os,subprocess,sys,time,json",
+    "r,w=os.pipe(); os.set_blocking(r,False)",
+    "p=subprocess.Popen([sys.argv[1],sys.argv[2],'hook','codex'],stdin=r,env=dict(os.environ,HOME=sys.argv[3]))",
+    "os.close(r); time.sleep(0.3)",
+    "os.write(w,json.dumps({'hook_event_name':'UserPromptSubmit','prompt':'hello','session_id':'t','cwd':'/tmp'}).encode()); os.close(w)",
+    "sys.exit(p.wait())",
+  ].join("\n");
+  const run = spawnSync("python3", ["-I", "-c", script, process.execPath, SK, w.home], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(existsSync(join(w.home, ".sk", "hook-errors.log")), false, existsSync(join(w.home, ".sk", "hook-errors.log")) ? readFileSync(join(w.home, ".sk", "hook-errors.log"), "utf8") : "");
+});
