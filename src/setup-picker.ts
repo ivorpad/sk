@@ -26,7 +26,7 @@ export type SourceReport = {
 
 export class SetupCancelled extends Error {}
 
-const names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode", copilot: "Copilot CLI", pi: "Pi" };
+const names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode", copilot: "Copilot CLI", grok: "Grok", pi: "Pi" };
 const clean = (value: unknown) => stripVTControlCharacters(String(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 function selected<T>(value: T): Exclude<T, symbol> {
   if (typeof value !== "symbol") return value as Exclude<T, symbol>;

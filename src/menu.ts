@@ -40,6 +40,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { cliPath, nodePath, version } from "./distribution.ts";
+import { grokCursorSkills, isGrokMenuHome, sharedMenuTargets } from "./grok.ts";
 import { library } from "./library.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
 import { claudeCommands, openCodeCommands, pruneOpenCodeTask } from "./menu-commands.ts";
@@ -184,7 +185,7 @@ const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   entry: (s) => ({ "SKILL.md": entry({ ...s, description: shorter(s.description) }, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
 });
 
-export const menuAgents = () => ["codex", "cursor", "claude", "opencode", "copilot"];
+export const menuAgents = () => ["codex", "cursor", "claude", "opencode", "copilot", "grok"];
 
 // What "menu" asks for, checked before anything is written.
 export function wanted(manifest: MenuManifest) {
@@ -453,13 +454,14 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
   const { agents } = wanted(manifest);
   const selected = targets ?? (manifest.agents && !Array.isArray(manifest.agents) ? manifest.agents : undefined);
   const options = { dry, unattended, sourceRoot };
-  return agentTargets(selected).filter(target => menuAgents().includes(target.agent)).flatMap((profile) => {
+  const grokOn = agents.includes("grok") && agentTargets(selected ?? manifest.agents).some(t => t.agent === "grok" && grokCursorSkills(t.dir) && (!!manifest.agents || !!selected || existsSync(t.dir)));
+  return sharedMenuTargets(selected).filter(target => menuAgents().includes(target.agent)).flatMap((profile) => {
     const agent = profile.agent;
     const homes = agentHomes(profile);
     // "menu": true with no "agents" means the agents this machine has, not a folder for each.
     const home = homes[agent as keyof typeof homes];
-    const absent = !selected && !manifest.agents && manifest.menu === true && !existsSync(home);
-    const on = agents.includes(agent) && !absent;
+    const absent = !selected && !manifest.agents && manifest.menu === true && !existsSync(home) && !(agent === "cursor" && grokOn && isGrokMenuHome(home));
+    const on = (agents.includes(agent) || agent === "cursor" && grokOn && isGrokMenuHome(home)) && !absent;
     if (absent && !options.unattended && !(agent === "claude" && readJsonc(join(homedir(), ".claude.json"))?.mcpServers?.sk))
       return [`${agent} gets no menu: ${home} does not exist. "agents" in the manifest chooses the agents.`];
     const extra = on ? libServer(agent, homes, options) : [];
@@ -477,7 +479,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
 }
 
 export function pruneTaskMenus(skill: MenuSkill, selection?: AgentSelection) {
-  for (const profile of agentTargets(selection)) {
+  for (const profile of sharedMenuTargets(selection)) {
     const homes = agentHomes(profile);
     if (profile.agent === "opencode") pruneOpenCodeTask(homes.opencode, skill);
     const target = profile.agent === "codex" ? codexMenu(homes, codexPlugin(skill, codexPluginsOf(join(homes.codex, "config.toml")))) :

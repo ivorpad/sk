@@ -184,7 +184,7 @@ A registration can also carry the token itself through a variable, as `"headers"
 
 ## Group your own tasks
 
-A task in your own `~/.sk/config.json` can be named `group:name`. It then gets the same menu names as a library skill in that group: `/sk:betterdisplay:brightness` in Claude Code, `$betterdisplay:brightness` in Codex, `/betterdisplay:brightness` in OpenCode and `/betterdisplay-brightness` in Cursor and Copilot. It works in every project.
+A task in your own `~/.sk/config.json` can be named `group:name`. It then gets the same menu names as a library skill in that group: `/sk:betterdisplay:brightness` in Claude Code, `$betterdisplay:brightness` in Codex, `/betterdisplay:brightness` in OpenCode and `/betterdisplay-brightness` in Cursor, Grok, and Copilot. It works in every project.
 
 ```json
 { "workflows": { "betterdisplay:brightness": { "description": "Main display brightness in percent.", "steps": [
@@ -204,6 +204,8 @@ sk sync
 With sk's hooks installed (`sk init --hooks`), a prompt that is exactly a typed command runs it at once, before the model answers: `/report T-1` in Claude Code and Cursor, `$report T-1` in Codex. The name must be an executable skill or a saved task. The words after it are split like a shell would split them, with `'…'` and `"…"` quoting, and are passed to `sk run` as arguments. Nothing goes through a shell, so `$(...)`, backticks and `;` arrive as text. A mention later in the prompt, inside quotes or in a code block runs nothing.
 
 sk runs the command once, through the same preflight, policy and deadline as `sk run`. The model then gets context that starts `sk already ran report`, gives the status, the result file and a preview of at most 2048 characters, and tells it not to run the command again. A run that needs a `--confirm` token, fails a requirement or fails outright is reported in the same way, not retried. Set `SK_DISPATCH=0` in the agent's environment to turn this off. Hooks installed by an older sk ran the Claude and Cursor prompt hooks in the background, where their output can't reach the model, so run `sk init --hooks` again after updating. OpenCode isn't covered: its command templates go through a shell.
+
+Grok CLI 2.0.9 discards stdout from a `UserPromptSubmit` hook that allows the prompt, including `hookSpecificOutput.additionalContext`. sk therefore leaves pre-model dispatch off in Grok. To run the task directly, use `sk run report T-1`.
 
 For Pi, add `"pi"` to `"agents"` in the manifest and run `sk sync`. sync writes `~/.pi/agent/extensions/sk-dispatch/index.js` (under `$PI_CODING_AGENT_DIR` when set), which registers one command, such as `/report`, for each executable skill sync installed for Pi. The command runs `sk run` with the node and sk.js paths sync saw, and sends the same context into the session. Run `sk sync` again after moving node or sk. Taking `"pi"` out of `"agents"` removes the extension.
 

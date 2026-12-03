@@ -4,7 +4,7 @@ One skill that loads every other skill on demand.
 
 Agents put the description of every installed skill in context at the start of every session, used or not. On my machine that was 78 skills and about 23,000 characters, roughly 6k tokens, before I typed anything. With sk, `sk` is the only skill an agent has installed. The rest stay in a library folder. You load one by asking for it, or by picking it from the agent's own `/` or `$` menu, where `sk setup` lists every library skill without adding anything to the model's context.
 
-It works with Claude Code, Codex, OpenCode, Cursor and GitHub Copilot CLI, on macOS and Linux.
+It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot CLI, and xAI’s Grok CLI on macOS and Linux.
 
 ## Install
 
@@ -27,12 +27,13 @@ The tarball is the release: it holds the compiled `dist/` and the `sk` skill, an
 | Where | What |
 |---|---|
 | `~/.sk/` | sk's own folder: `config.json` (your library, your agents, `"menu": true`), its lock file, and `state.json`, the record of everything below that uninstall reads. With `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `XDG_DATA_HOME` set, that kind of file goes under `$XDG_…/sk` instead |
-| Each agent's skills folder | a link named `sk` (`~/.claude/skills/sk`, `~/.codex/skills/sk`, `~/.config/opencode/skills/sk`, `~/.cursor/skills/sk`, `~/.copilot/skills/sk`) |
+| Each agent's skills folder | a link named `sk` (`~/.claude/skills/sk`, `~/.codex/skills/sk`, `~/.config/opencode/skills/sk`, `~/.cursor/skills/sk`, `~/.copilot/skills/sk`, `~/.grok/skills/sk`) |
 | Claude Code | hooks in `settings.json`, and sk's MCP server, registered as `sk` with `claude mcp add-json` |
 | Codex | hooks in `hooks.json`, one line in `AGENTS.md`, one plugin per skill group in `plugins/cache/sk` and a table for each in `config.toml` |
 | OpenCode | `plugins/sk-telemetry.js`, and one command per library skill in `commands/` |
 | Cursor | hooks in `hooks.json`, and one entry per library skill in `skills/sk-library` |
 | Copilot CLI | `hooks/sk.json` (only `sk sync --hook` at session start), and one entry per library skill in `skills/sk-library` |
+| Grok CLI | `~/.grok/hooks/sk.json` for session sync and usage records. The library menu comes from Cursor’s `skills/sk-library`. |
 | `setup adopt` only | each skill already in an agent's folder moved into the library, with a backup |
 | Beside edited files | backups named `*.sk-setup-*.bak`, `<hooks file>.bak-sk` and `config.toml.bak-sk-menu`, removed by uninstall |
 
@@ -62,10 +63,10 @@ A skill is a folder with a `SKILL.md`, anywhere in the library: `<library>/<name
 | Claude Code | `/vau` | `/sk:security:vault (MCP)` |
 | Codex | `$vau` | `$security:vault` |
 | OpenCode | `/vau` | `/security:vault` |
-| Cursor | `/vau` | `/security-vault` |
+| Cursor and Grok CLI | `/vau` | `/security-vault` |
 | Copilot CLI | `/vau` | `/security:vault` |
 
-A skill at the library's top, with no category, is `/sk:vault (MCP)` in Claude Code, `$skills:vault` in Codex and `/vault` in OpenCode, Cursor and Copilot CLI. Add a request after the name: `/security:vault rotate the staging key`. How each agent lists and loads these: [the library in every agent's own menu](https://github.com/ivorpad/sk/blob/main/docs/menus.md).
+A skill at the library's top, with no category, is `/sk:vault (MCP)` in Claude Code, `$skills:vault` in Codex and `/vault` in OpenCode, Cursor, Copilot CLI, and Grok CLI. Add a request after the name: `/security:vault rotate the staging key`. How each agent lists and loads these: [the library in every agent's own menu](https://github.com/ivorpad/sk/blob/main/docs/menus.md).
 
 ## Ask by name
 
@@ -83,7 +84,7 @@ In Codex, `$sk find pdf`. Saying "use the pdf skill" or "is there a skill for X"
 
 ## When something doesn't work
 
-Run `sk doctor skill <name>` first. It starts each agent briefly to read its menu (`claude -p`, `codex app-server`, `opencode serve`), checks that skill is there, says when a hook last saw a session, and exits 1 only for a failure.
+Run `sk doctor skill <name>` first. It starts each agent briefly to read its menu (`claude -p`, `codex app-server`, `opencode serve`, `grok inspect --json`), checks that skill is there, says when a hook last saw a session, and exits 1 only for a failure.
 
 - **The skill isn't in the menu.** Start a new session: the menus are read at start. Run `sk sync` by hand. It names every skill it left out and why.
 - **Claude Code asks to run `sk` commands on the first pick.** A pick loads the skill through `sk skill show`, `sk link` and `sk unlink`, which your permission mode may ask about. Allow them, or allow `Bash(sk:*)`.

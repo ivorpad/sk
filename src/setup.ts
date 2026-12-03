@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute } from "node:path";
-import { cliPath, skillHome } from "./distribution.ts";
+import { cliPath as cli, skillHome as skillDir } from "./distribution.ts";
 import { parse, modify, applyEdits, type ParseError } from "jsonc-parser";
 import { agentHomes, agentTargets, stateDir, manifestPath, type AgentName } from "./paths.ts";
 import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
@@ -30,12 +30,10 @@ import { library } from "./library.ts";
 import { installHooks, hookReceipt, hookInstalled, hasHooks } from "./hook-install.ts";
 import { sync, lockPath } from "./sync.ts";
 import { menus } from "./menu.ts";
+import { sharedMenuTargets } from "./grok.ts";
 import { planWorkflowMenus, applyWorkflowMenus } from "./workflow-menus.ts";
 import { catalog, tilde } from "./sources.ts";
 import { readLinks, writeLinks, hasUserLinks, USER_SYNC_STATE, type AgentDiscovery, type AgentTarget, type JsonPath, type LibraryChoice, type Patch, type SetupFile, type SetupLink, type SetupManifest, type SetupOptions, type SetupReceipt, type SourceReport, type StoredReceipt, type SyncLink, type SyncState } from "./setup-types.ts";
-
-const cli = cliPath;
-const skillDir = skillHome;
 const receipt = () => SETUP_RECEIPT;
 const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 const entry = (file: string) => lstatSync(file, { throwIfNoEntry: false });
@@ -63,7 +61,7 @@ export const tested: Partial<Record<AgentName, string>> = {
   claude: "2.1.334",
   codex: "0.173.0",
   cursor: "2026.12.02-5c6ebdc",
-  opencode: "2.4.3", copilot: "1.0.119",
+  opencode: "2.4.3", copilot: "1.0.119", grok: "2.0.9",
 };
 export function detected(versions = true) {
   return discoverAgents({ versions }).flatMap(({ agent, bin }) => bin
@@ -365,6 +363,8 @@ async function uninstall(r: SetupReceipt | null, o: SetupOptions) {
     throw Error("No configured profile matches " + o.profile);
   }
   const keys = new Set(removed.map(profileKey)), remaining = r.targets.filter((target) => !keys.has(profileKey(target)));
+  const keptMenus = sharedMenuTargets(remaining);
+  const removedMenus = sharedMenuTargets(removed).filter(t => !keptMenus.some(k => k.agent === t.agent && k.dir === t.dir));
   const files = r.files.filter((file) => file.owners.length ? file.owners.some((owner) => keys.has(owner)) && !file.owners.some((owner) => !keys.has(owner)) : !remaining.length);
   if (files.length) console.log((o["dry-run"] ? "Would restore " : "Restore ") + files.map((file) => file.file).join(", "));
   const hookId = (target: AgentTarget) => (hasHooks(target.agent) ? hookReceipt(target.agent, target.dir) : undefined);
@@ -374,7 +374,7 @@ async function uninstall(r: SetupReceipt | null, o: SetupOptions) {
     for (const target of hooks) console.log(`Would take sk's hooks out of ${target.agent} at ${target.dir}`);
     const links = r.links.filter((link) => link.owners.some((owner) => keys.has(owner)) && !link.owners.some((owner) => !keys.has(owner)));
     if (links.length) console.log(`Would remove ${links.length} sk link(s): ${links.map((link) => link.path).join(", ")}`);
-    for (const line of menus({ ...r.originalManifest, menu: false }, catalog(), { dry: true, unattended: false, sourceRoot: library, targets: removed })) console.log(line);
+    for (const line of menus({ ...r.originalManifest, menu: false }, catalog(), { dry: true, unattended: false, sourceRoot: library, targets: removedMenus })) console.log(line);
     return 0;
   }
   if (!remaining.length && existsSync(join(stateDir(), "service.json"))) await (await import("./service.ts")).service(["remove"]);
@@ -382,9 +382,9 @@ async function uninstall(r: SetupReceipt | null, o: SetupOptions) {
   const removedCodex = r.codexes.filter(config => config.profiles.every(owner => keys.has(owner)));
   const exactCodex = new Set(removedCodex.filter((config) => Object.hasOwn(config, "installed") && read(config.file) === config.installed).map((config) => config.file));
   removeTrackedLinks(r, removed, remaining);
-  applyWorkflowMenus(planWorkflowMenus(manifestPath(), removed, true), false);
+  applyWorkflowMenus(planWorkflowMenus(manifestPath(), removedMenus, true), false);
   // What the menus could not undo themselves (claude missing, say) is said, with the command to run.
-  for (const line of menus({ ...r.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removed })) console.log(line);
+  for (const line of menus({ ...r.originalManifest, menu: false }, catalog(), { dry: false, unattended: false, sourceRoot: library, targets: removedMenus })) console.log(line);
   changeSetupFiles([...files].reverse(), undoFile);
   for (const config of removedCodex) {
     const now = read(config.file);

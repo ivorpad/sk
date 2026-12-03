@@ -33,9 +33,9 @@ export function physicalPath(file: string) {
 }
 
 // Each agent's own config folder, as that agent resolves it.
-export const agentNames = ["claude", "codex", "opencode", "cursor", "copilot", "pi"] as const;
+export const agentNames = ["claude", "codex", "opencode", "cursor", "copilot", "grok", "pi"] as const;
 // Without "agents" in the manifest sync serves these. Pi is served only when named.
-export const defaultAgentNames = ["claude", "codex", "opencode", "cursor", "copilot"] as const;
+export const defaultAgentNames = ["claude", "codex", "opencode", "cursor", "copilot", "grok"] as const;
 export type AgentName = (typeof agentNames)[number];
 export type AgentTarget = { agent: AgentName; id: string; dir: string };
 export type AgentSelection = readonly string[] | Record<string, Record<string, string>> | readonly AgentTarget[];
@@ -46,8 +46,9 @@ export const agentHomes = (target?: AgentTarget) => ({
   opencode: env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || (windows ? env.APPDATA || join(homedir(), "AppData", "Roaming") : join(homedir(), ".config")), "opencode"),
   cursor: join(homedir(), ".cursor"),
   copilot: env.COPILOT_HOME || join(homedir(), ".copilot"),
+  grok: env.GROK_HOME || join(homedir(), ".grok"),
   pi: env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"),
-  // ~/.agents/skills, which Codex, OpenCode, Cursor, Copilot and Pi all read.
+  // ~/.agents/skills, which Codex, OpenCode, Cursor, Copilot, Grok and Pi all read.
   shared: join(homedir(), ".agents"),
   ...(target && { [target.agent]: target.dir }),
 });

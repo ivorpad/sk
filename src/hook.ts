@@ -252,6 +252,7 @@ function extraLoads(agent: string, event: HookEvent): SkillRecord[] {
   if (agent === "opencode" && event.hook_event_name === "session.skill.activated") return picked(event.skill_name, "activation");
   if (
     (agent === "cursor" && event.hook_event_name === "beforeSubmitPrompt") ||
+    (agent === "grok" && event.hook_event_name === "UserPromptSubmit") ||
     (agent === "opencode" && event.hook_event_name === "session.inbox.enqueued")
   ) {
     const match = /^\s*\/(?:lib:)?([\w.:-]+)(?:\s|$)/.exec(event.prompt ?? "");
@@ -260,7 +261,7 @@ function extraLoads(agent: string, event: HookEvent): SkillRecord[] {
     const handedOver = agent === "opencode" && /^The user called the skill "([\w.:-]+)" from the sk library\./.exec(event.prompt ?? "");
     const names = [...(Array.isArray(event.skill_names) ? event.skill_names : []), match?.[1], handedOver ? handedOver[1] : undefined].filter(Boolean);
     // Cursor's names are folder names (security-vault); OpenCode's are too only on Windows.
-    const folders = agent === "cursor" || process.platform === "win32";
+    const folders = agent === "cursor" || agent === "grok" || process.platform === "win32";
     const loads = names.flatMap((n) => picked(n, folders ? "slash" : "slash-label"));
     if (agent === "cursor" && Array.isArray(event.attachments))
       for (const a of event.attachments)
@@ -280,22 +281,27 @@ function fromFiles(agent: string, paths: string[], trigger: string) {
   return catalog().flatMap((s) => {
     const entries = [s.file];
     if (agent === "codex") entries.push(codexEntry(homes.codex, s));
-    if (agent === "cursor") entries.push(join(homes.cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
+    if (agent === "cursor" || agent === "grok") entries.push(join(homes.cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
     return entries.some((p) => files.includes(real(p))) ? [{ ...identify(s.dir), trigger, via: "read" }] : [];
   });
 }
 
 export function hook(agent: string, line?: HookEvent | string) {
   let name = "unread";
-  if (!["claude", "codex", "cursor", "opencode"].includes(agent)) return 0;
+  if (!["claude", "codex", "cursor", "opencode", "grok"].includes(agent)) return 0;
+  if (agent === "claude" && process.env.GROK_HOOK_EVENT) return 0;
   try {
     const event: HookEvent = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readStdin());
+    if (agent === "grok") {
+      if (event.hook_event_name === "Stop" && event.reason !== "end_turn") return 0;
+      event.prompt_id ??= event.promptId;
+    }
     name = named(event.hook_event_name) ?? "unknown";
     const inject: string[] = [];
     const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
     // A prompt that is exactly a typed command runs it now, once, and the model gets the result.
     const prompting = agent === "cursor" ? event.hook_event_name === "beforeSubmitPrompt"
-      : agent !== "opencode" && event.hook_event_name === "UserPromptSubmit";
+      : agent !== "opencode" && agent !== "grok" && event.hook_event_name === "UserPromptSubmit";
     const ran = prompting ? dispatch(event.prompt, agent === "codex" ? "$" : "/", event.cwd ?? event.workspace_roots?.[0] ?? process.cwd()) : undefined;
     if (ran !== undefined) {
       // The skill already ran, so its body is not injected: the model would only run it again.

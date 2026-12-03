@@ -1,6 +1,6 @@
 # Usage records and statistics
 
-`sk setup` installs the hooks in every profile it sets up. With a manifest you wrote by hand, `sk init --hooks` does the same for the Claude Code, Codex, Cursor and OpenCode profiles on this machine. It merges entries into each existing hooks file and writes an event subscriber into OpenCode's `plugins` folder. Open `/hooks` in Codex to review the commands. Cursor also needs a trusted workspace. Restart existing sessions to pick up the configuration.
+`sk setup` installs the hooks in every profile it sets up. With a manifest you wrote by hand, `sk init --hooks` does the same for the configured agent profiles on this machine. It merges entries into each existing hooks file and writes an event subscriber into OpenCode's `plugins` folder. Open `/hooks` in Codex to review the commands. Cursor also needs a trusted workspace. Grok runs `sk hook grok` from `$GROK_HOME/hooks/sk.json` (default `~/.grok/hooks/sk.json`). When Grok imports Claude’s settings, its runner sets `GROK_HOOK_EVENT`. sk uses that marker to skip its Claude hooks, including sync and prune. Other Claude hooks still run. Restart existing sessions to pick up the configuration.
 
 Nothing is recorded until you choose where records go. `sk setup` asks once, and its answer defaults to no. Setup run only with flags records nothing unless it gets `--telemetry local` or `--telemetry <endpoint>`. Change it any time:
 
@@ -11,7 +11,7 @@ sk telemetry local                # usage.jsonl on this machine, read by sk stat
 sk telemetry otlp <endpoint> [--credential env:NAME|keychain:SERVICE|op://…] [--auth bearer|basic|header:NAME] [--read phoenix] [--local]
 ```
 
-`SK_TELEMETRY=off` or `SK_TELEMETRY=local` overrides the setting for one shell, a CI job for example. With a destination chosen, the four adapters append JSON lines to `usage.jsonl` under `$SK_STATE` ([where sk keeps things](library.md#where-sk-keeps-things)), or send them to the OTLP endpoint ([below](#send-usage-to-an-otlp-backend)). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
+`SK_TELEMETRY=off` or `SK_TELEMETRY=local` overrides the setting for one shell, a CI job for example. With a destination chosen, the adapters append JSON lines to `usage.jsonl` under `$SK_STATE` ([where sk keeps things](library.md#where-sk-keeps-things)), or send them to the OTLP endpoint ([below](#send-usage-to-an-otlp-backend)). Each row carries a time, event type, harness, session, turn when available, and the model label the client supplied. With Cursor Auto that label can be `default`. Session, prompt and turn fields hold identifiers. A missing reading is unknown.
 
 | Event | Recorded fields |
 |---|---|

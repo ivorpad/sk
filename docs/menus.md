@@ -8,7 +8,10 @@
 | OpenCode | `/security:vault` | `~/.config/opencode/commands/security:vault.md` | the command tells the agent to read the skill's SKILL.md |
 | Codex | `$security:vault` | a plugin per group, `security@sk`, in `<codex home>/plugins/cache/sk/security/local` | Codex's own skill load |
 | Cursor | `/security-vault` | `~/.cursor/skills/sk-library/security-vault` with `disable-model-invocation: true` | Cursor's own skill load |
+| Grok CLI | `/security-vault` | the same entry in `~/.cursor/skills/sk-library` | Grok’s own skill load |
 | Copilot CLI | `/security:vault` | `~/.copilot/skills/sk-library/security-vault` (`$COPILOT_HOME`), named `security:vault`, with `disable-model-invocation: true` | Copilot's own skill load |
+
+Grok reads Cursor’s skills by default. `sk doctor skill vault` checks the entry against `grok inspect --json`. Setting `GROK_CURSOR_SKILLS_ENABLED=false` or disabling `[compat.cursor] skills` in Grok hides this menu. Grok can also discover sk’s MCP server from `~/.claude.json` when Claude MCP compatibility is enabled.
 
 Claude Code gets no files for the library because the Cursor app imports every file under `~/.claude/commands`, nested, linked or hidden, as a command of its own (checked in the app on 2026-12-02). So Claude's menu is one MCP server, `sk mcp`, which serves each skill as a prompt named `<group>:<name>` and costs nothing in context (`claude -p /context` reads 25.4k tokens with and without it). A hand-run `sk sync` registers it in each Claude profile through Claude's own `claude mcp add-json -s user sk …`, keeps it pointing at the installed sk, and takes it out with `"menu"`; a hook only reports, and without the `claude` command sync prints the command to run. A server named `sk` that isn't sk's stays, and sync says so. Typing part of a name, `/vau`, finds `/sk:security:vault`, and `/sk` lists the whole library under the real `/sk`. A skill Claude already has in its skills folder isn't listed again. Start a fresh session after the first sync.
 

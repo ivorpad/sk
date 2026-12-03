@@ -152,7 +152,7 @@ const fileOperations = new Set([
   "test",
   "[",
 ]);
-const shells = new Set(["bash", "shell", "exec_command", "shell_command", "functions.exec_command", "terminal", "run_terminal_cmd"]);
+const shells = new Set(["bash", "shell", "exec_command", "shell_command", "functions.exec_command", "terminal", "run_terminal_cmd", "run_terminal_command"]);
 const reads = new Set(["read", "read_file", "readfile"]);
 const writes = new Set(["write", "write_file", "writefile", "edit", "edit_file", "strreplace"]);
 export function inputs(tool: unknown, args: ToolInput | string | null | undefined, cwd: string): ToolCall {

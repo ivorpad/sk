@@ -45,6 +45,8 @@ export type HookEvent = TokenUsage & {
   session_id?: unknown;
   conversation_id?: unknown;
   prompt_id?: unknown;
+  promptId?: unknown;
+  reason?: unknown;
   turn_id?: unknown;
   generation_id?: unknown;
   timestamp?: unknown;
@@ -86,7 +88,7 @@ const phases = {
   tool: ["PostToolUse", "PostToolUseFailure", "postToolUse", "postToolUseFailure", "session.tool.success", "session.tool.failed"],
   reading: ["PostModelRequest", "afterAgentResponse", "session.usage.updated", "session.step.ended"],
   model: ["session.step.started"],
-  stop: ["Stop", "stop", "session.execution.interrupted", "session.idle"],
+  stop: ["Stop", "StopFailure", "StopCancelled", "stop", "session.execution.interrupted", "session.idle"],
   end: ["SessionEnd", "sessionEnd", "session.deleted"],
 };
 const kinds = new Map(Object.entries(phases).flatMap(([kind, events]) => events.map((e) => [e, kind])));

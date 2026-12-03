@@ -12,6 +12,7 @@ const events = {
     "SessionEnd",
   ],
   codex: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostModelRequest", "Stop", "SessionEnd"],
+  grok: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "StopCancelled", "SessionEnd"],
   cursor: ["sessionStart", "beforeSubmitPrompt", "postToolUse", "postToolUseFailure", "afterAgentResponse", "stop", "sessionEnd"],
   // Copilot CLI only runs sync: `sk hook` does not read its events.
   copilot: [],
@@ -23,9 +24,9 @@ export function desiredHooks(agent: keyof typeof events): HookSpec[] {
     args: "hook " + agent,
     // A short Claude turn can exit before a background slash expansion runs. The prompt
     // hooks wait, because a typed /name command runs there and its result is the context.
-    async: event !== "SessionEnd" && event !== "UserPromptExpansion" && event !== "UserPromptSubmit" && event !== "beforeSubmitPrompt",
+    async: agent !== "grok" && event !== "SessionEnd" && event !== "UserPromptExpansion" && event !== "UserPromptSubmit" && event !== "beforeSubmitPrompt",
   }));
-  if (agent !== "cursor") result.push({ event: "SessionStart", args: "sync --hook" });
+  if (agent !== "cursor") result.push({ event: "SessionStart", args: agent === "grok" ? "hook grok --sync" : "sync --hook" });
   if (agent === "claude") for (const event of ["SessionStart", "SessionEnd"]) result.push({ event, args: "prune --hook" });
   return result;
 }

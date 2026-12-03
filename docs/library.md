@@ -126,7 +126,7 @@ Everything sk keeps of its own is in one folder, `~/.sk` (`$SK_HOME` moves it). 
 | `state.json` (setup's receipt, sync's links, hook records, the launcher's last refresh), `receipts.jsonl`, `usage.jsonl`, `sessions/` | `$SK_STATE`, else `$XDG_STATE_HOME/sk`, else `~/.sk` |
 | Checkouts of git sources (`sources/`), per-agent copies, Code Mode packages | `$SK_DATA`, else `$XDG_DATA_HOME/sk`, else `~/.sk` |
 | The library | `$SKILLS_HOME`, else `~/.skills`, unless the manifest names its sources |
-| Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor`, `$COPILOT_HOME` or `~/.copilot`, `$PI_CODING_AGENT_DIR` or `~/.pi/agent` |
+| Agent folders | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, `$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.cursor`, `$COPILOT_HOME` or `~/.copilot`, `$GROK_HOME` or `~/.grok`, `$PI_CODING_AGENT_DIR` or `~/.pi/agent` |
 
 Installed skills put their descriptions in every session again, which is the cost `sk` exists to avoid, so keep the list short.
 

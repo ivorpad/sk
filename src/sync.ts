@@ -61,6 +61,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { adaptation, materialize } from "./adapt.ts";
 import { stamp } from "./stamp.ts";
+import { grokSkillRoots } from "./grok.ts";
 import { library, skillsIn } from "./library.ts";
 import { agentHomes, agentTargets, selectedAgentNames, dataDir, manifestPath, stateDir as stateFolder } from "./paths.ts";
 import { selections } from "./bundles.ts";
@@ -81,15 +82,14 @@ const STAMP: StampKey[] = ["source", "path", "version", "dirty", "digest"];
 // loads from: sync never writes there, and reports a different skill it finds
 // there under a manifest name, because the agent would list that one too.
 // Cursor and OpenCode list a skill once however many of their folders hold it.
-// Read folders: each agent's skills docs, checked 26 Nov 2026.
 export function agents(only?: AgentSelection): Agent[] {
   const homes = agentHomes();
   // The folder itself, not a link to it: a second profile whose skills folder
   // links to the first one's must find the links sync recorded under the first.
   const at = (name: keyof typeof homes) => canonicalFolder(join(homes[name], "skills"));
-  const reads = { claude: [], codex: [at("shared")], opencode: [at("claude"), at("shared")], cursor: [at("shared"), at("claude"), at("codex")], copilot: [at("shared")], pi: [at("shared")] };
+  const reads = { claude: [], codex: [at("shared")], opencode: [at("claude"), at("shared")], cursor: [at("shared"), at("claude"), at("codex")], copilot: [at("shared")], grok: [], pi: [at("shared")] };
   return agentTargets(only).map(target => ({ name: target.agent, id: target.id, home: target.dir,
-    write: canonicalFolder(join(target.dir, "skills")), reads: reads[target.agent] }));
+    write: canonicalFolder(join(target.dir, "skills")), reads: target.agent === "grok" ? grokSkillRoots(target.dir).map(canonicalFolder) : reads[target.agent] }));
 }
 
 function real(path: string) {
@@ -627,7 +627,7 @@ function run({ dry = false, unattended = false, frozen, prune, manifestFile, sel
           }
         }
       }
-      const homes: Record<Agent["name"], string> = {claude:".claude",codex:".agents",opencode:".opencode",cursor:".cursor",copilot:".github",pi:".pi"};
+      const homes: Record<Agent["name"], string> = {claude:".claude",codex:".agents",opencode:".opencode",cursor:".cursor",copilot:".github",grok:".grok",pi:".pi"};
       const scopedAgents = agents().map(a => {
         const write=join(root,homes[a.name],"skills");
         // A project configuration cannot install a link through a parent symlink outside its tree.

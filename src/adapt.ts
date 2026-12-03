@@ -118,6 +118,7 @@ const SPELLINGS: Record<string, Spellings | undefined> = {
   cursor: { explicit: noModel, paths: (value: string) => field("paths", JSON.stringify(value)) },
   opencode: { explicit: noModel },
   copilot: { explicit: noModel },
+  grok: { explicit: noModel },
   // Pi follows the Agent Skills field and still offers the skill as /skill:<name>.
   pi: { explicit: noModel },
 };

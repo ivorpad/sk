@@ -188,8 +188,8 @@ function rewrite(agent: HookAgent, before: string | null, argv: string[], file: 
   return same(was, config) ? before : JSON.stringify(config, null, 2) + "\n";
 }
 
-// Copilot CLI reads every hooks/*.json, so sk's hooks there are a file of their own.
-const hookFiles = {claude:"settings.json", codex:"hooks.json", cursor:"hooks.json", opencode:"plugins/sk-telemetry.js", copilot:"hooks/sk.json"};
+// Grok and Copilot CLI read every hooks/*.json, so sk owns one file there.
+const hookFiles = {claude:"settings.json", codex:"hooks.json", cursor:"hooks.json", opencode:"plugins/sk-telemetry.js", copilot:"hooks/sk.json", grok:"hooks/sk.json"};
 export type HookAgent = keyof typeof hookFiles;
 function physical(file: string): string {
   try { return realpathSync(file); } catch {

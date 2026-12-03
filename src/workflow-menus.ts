@@ -18,7 +18,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { claudeCommandName, hasClaudeSubcommands } from "./menu.ts";
-import { agentHomes, agentTargets, manifestPath, selectedAgentNames, stateDir, type AgentSelection } from "./paths.ts";
+import { agentHomes, agentTargets, defaultAgentNames, manifestPath, physicalPath, selectedAgentNames, stateDir, type AgentSelection } from "./paths.ts";
+import { grokCursorSkills, isGrokMenuHome, sharedMenuTargets, sharedMenuSelection } from "./grok.ts";
 import { compositions } from "./composition.ts";
 import { codePolicies, layerFiles, manifestLayers, type CodeWorkflow } from "./manifest-layers.ts";
 
@@ -143,11 +144,15 @@ function configuredAgents(manifest: string): AgentSelection | undefined {
 }
 
 export function hasWorkflowMenuReceipt(manifest: string) {
-  return workflowScopes(manifest, configuredAgents(manifest)).some(({ receipt }) => existsSync(receipt));
+  return workflowScopes(manifest, sharedMenuSelection(configuredAgents(manifest))).some(({ receipt }) => existsSync(receipt));
 }
 
-export function planWorkflowMenus(manifest: string, selection: AgentSelection = configuredAgents(manifest) ?? clients, remove = false, layers = remove ? [] : manifestLayers(manifest), cleanup?: PickerCleanup) {
-  const allowed: readonly string[] = selectedAgentNames(selection);
+export function planWorkflowMenus(manifest: string, selection: AgentSelection = configuredAgents(manifest) ?? defaultAgentNames, remove = false, layers = remove ? [] : manifestLayers(manifest), cleanup?: PickerCleanup) {
+  const selected = agentTargets(selection).filter(target => target.agent !== "grok" || grokCursorSkills(target.dir));
+  const allowedTargets = sharedMenuTargets(selected);
+  const allowed: readonly string[] = selectedAgentNames(allowedTargets);
+  const grokEnabled = selected.some(target => target.agent === "grok");
+  selection = sharedMenuSelection(selection)!;
   const merged = codePolicies(layers);
   const byScope = new Map<string, Map<string, Workflow>>();
   const names = new Map<string, Workflow>();
@@ -182,6 +187,8 @@ export function planWorkflowMenus(manifest: string, selection: AgentSelection = 
   const explicit = !Array.isArray(selection) || selection.some(item => typeof item !== "string");
   for (const { key, root, h, receipt, clients: scopeClients } of workflowScopes(manifest, selection, remove && explicit)) {
     if (cleanup && root !== cleanup.root) continue;
+    const enabled = clients.filter(client => scopeClients.includes(client) && allowed.includes(client) && (root !== undefined ||
+      allowedTargets.some(target => target.agent === client && target.dir === physicalPath(h[client]))));
     const before: string[] = existsSync(receipt) ? JSON.parse(read(receipt)) : [];
     if (!Array.isArray(before) || !before.every((n) => typeof n === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(n)))
       throw Error(`invalid workflow picker receipt: ${receipt}`);
@@ -194,7 +201,7 @@ export function planWorkflowMenus(manifest: string, selection: AgentSelection = 
     const destinations = new Map<string, string>();
     for (const name of active) {
       for (const { client, file } of files(h, name).filter(path => scopeClients.includes(path.client))) {
-        if (!allowed.includes(client)) continue;
+        if (!enabled.includes(client)) continue;
         const other = destinations.get(file);
         if (other) throw Error(`workflow pickers ${other} and ${name} both use ${file}; choose a different picker name`);
         destinations.set(file, name);
@@ -207,8 +214,9 @@ export function planWorkflowMenus(manifest: string, selection: AgentSelection = 
       const paths = files(h, name).filter(path => scopeClients.includes(path.client));
       // The first enabled client owns the one body. Cursor already indexes both the
       // project's .agents/skills and the default personal ~/.codex/skills.
-      const primary = paths.find(({ client }) => allowed.includes(client))?.file;
-      const cursorReadsCodex = allowed.includes("codex") && scopeClients.includes("codex") && (root !== undefined || resolve(h.codex) === join(homedir(), ".codex"));
+      const primary = paths.find(({ client }) => enabled.includes(client))?.file;
+      const grokNeedsCursor = !root && grokEnabled && isGrokMenuHome(h.cursor);
+      const cursorReadsCodex = !grokNeedsCursor && enabled.includes("codex") && scopeClients.includes("codex") && (root !== undefined || resolve(h.codex) === join(homedir(), ".codex"));
       // Older releases exposed a flat Claude command that Cursor imported a second time.
       const { legacy, alternate } = claudePaths(h.claude, name);
       const knownPaths = [...paths, ...(scopeClients.includes("claude") ? [legacy, alternate].map(file => ({ client: "claude" as const, file })) : [])];
@@ -216,9 +224,9 @@ export function planWorkflowMenus(manifest: string, selection: AgentSelection = 
         // A personal skill directory can link outside the managed home. Only
         // inspect an alternate that could contain an earlier managed entry.
         if (file === alternate && (!tracked || !lstatSync(dirname(file), { throwIfNoEntry: false })?.isDirectory())) continue;
-        const install = workflow && allowed.includes(client) && primary !== undefined && file !== alternate;
+        const install = workflow && enabled.includes(client) && primary !== undefined && file !== alternate;
         // Copilot reads a project's .agents/skills, where Codex's entry already is.
-        const redundant = (client === "cursor" && cursorReadsCodex) || (client === "copilot" && root !== undefined && allowed.includes("codex") && scopeClients.includes("codex"));
+        const redundant = (client === "cursor" && cursorReadsCodex) || (client === "copilot" && root !== undefined && enabled.includes("codex") && scopeClients.includes("codex"));
         if (root) inside(root, file);
         else if (existsSync(h[client])) inside(h[client], file);
         const info = lstatSync(file, { throwIfNoEntry: false });

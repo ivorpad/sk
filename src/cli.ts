@@ -13,7 +13,6 @@
 //   node sk.mjs lint [<folder or name>...] [--all] [--json] [--strict]   check skills against the authoring rules
 //   node sk.mjs eval <skill> [--agent claude|codex] [--replay <folder>] [--record <folder>] [--json]   run the skill's eval cases
 //   node sk.mjs stats [skill] [--day YYYY-MM-DD] [--json]   local skill measurements
-//   node sk.mjs hook claude|codex|cursor|opencode               from an agent's hook: record usage where "telemetry" says (nothing by default)
 //   node sk.mjs skill write <folder>            sk's own skill as a generated entry that runs the installed sk
 //   node sk.mjs mcp [--resources] [--text]      MCP server over stdio: one prompt per library skill, so
 //                                               `/<name>` autocompletes in Claude Code's and OpenCode's / menu
@@ -487,7 +486,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "unlink":
     process.exit(unlink(rest[0]));
   case "prune":
-    process.exit(prune(rest));
+    process.exit(rest.includes("--hook") && process.env.GROK_HOOK_EVENT ? 0 : prune(rest));
   case "index":
     process.exit(index(rest));
   case "init":
@@ -524,7 +523,7 @@ switch (helpTopic === undefined ? command : "help") {
     break;
   }
   case "sync":
-    process.exit(sync(rest));
+    process.exit(rest.includes("--hook") && process.env.GROK_HOOK_EVENT ? 0 : sync(rest));
   case "--version":
     console.log(version);
     break;
@@ -557,6 +556,7 @@ switch (helpTopic === undefined ? command : "help") {
     break;
   }
   case "hook":
+    if (rest[0] === "grok" && rest[1] === "--sync") process.exit(sync(["--hook"]));
     if (rest[0] === "opencode" && rest[1] === "--stream") {
       const { createInterface } = await import("node:readline");
       await openCodeStream(createInterface({input:process.stdin,crlfDelay:Infinity}));

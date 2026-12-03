@@ -13,8 +13,8 @@ Instructions for an agent setting up [sk](https://github.com/ivorpad/sk) for its
    - `sk setup repo URL`: a team repository, `--ref REF` for a branch or tag. A private one needs Git credentials on this machine; setup checks the repository can be read before it writes anything.
    - `sk setup adopt`: move the skills already in their agents into the library. Each original gets a backup, and `sk uninstall` puts them back.
 5. Run the chosen command. Add `--agent claude@default,codex@work` when the user named profiles; without it setup takes every profile it ticked in step 3. A pipe without a choice exits 2 and prints the choices.
-6. Verify in a fresh session of each agent: `/` (or `$` in Codex) plus part of a library skill's name offers it under its group, and picking it loads the skill. The names are `/sk:security:vault (MCP)` in Claude Code, `$security:vault` in Codex, `/security:vault` in OpenCode and Copilot CLI, and `/security-vault` in Cursor. Then ask the model how many skills it was given in a list: the library's must not be among them. `sk doctor skill <name>` checks the menus from the terminal and exits 1 only for a failure.
-7. Tell the user what to trust: Codex's `/hooks` entries for sk, and the workspace in Cursor. Tell them that the first pick in Claude Code may ask to run `sk` commands, and in OpenCode to read the library folder, depending on their permission settings.
+6. Verify in a fresh session of each agent: `/` (or `$` in Codex) plus part of a library skill's name offers it under its group, and picking it loads the skill. The names are `/sk:security:vault (MCP)` in Claude Code, `$security:vault` in Codex, `/security:vault` in OpenCode and Copilot CLI, and `/security-vault` in Cursor and Grok CLI. Then ask the model how many skills it was given in a list: the library's must not be among them. `sk doctor skill <name>` checks the menus from the terminal and exits 1 only for a failure.
+7. Tell the user what to trust: Codex's `/hooks` entries for sk, and the workspace in Cursor and Grok. Tell them that the first pick in Claude Code may ask to run `sk` commands, and in OpenCode to read the library folder, depending on their permission settings.
 8. Report: the library, the agents and profiles set up, anything `sk setup` or `sk sync` said it left out, and which pickers you verified. Distinguish a working picker from verified catalog suppression.
 
 To undo everything: `sk uninstall --dry-run`, then `sk uninstall`, then `npm uninstall -g @ivorpad/sk`.
@@ -29,7 +29,7 @@ For Claude Code only, the plugin gives the on-demand loader (`/sk find`, `/sk us
 
 To move the user's existing skills into that folder by hand:
 
-1. Find every skill installed outside the library: each folder holding a SKILL.md directly under ~/.claude/skills, ~/.agents/skills, ~/.codex/skills, ~/.cursor/skills and ~/.copilot/skills, following symlinks. Skip sk itself, any link resolving to the library root, and anything managed elsewhere: plugin caches, ~/.codex/skills/.system, and ~/.claude/skills/synced (claude.ai sync).
+1. Find every skill installed outside the library: each folder holding a SKILL.md directly under ~/.claude/skills, ~/.agents/skills, ~/.codex/skills, ~/.cursor/skills, ~/.copilot/skills and ~/.grok/skills, following symlinks. Skip sk itself, any link resolving to the library root, and anything managed elsewhere: plugin caches, ~/.codex/skills/.system, and ~/.claude/skills/synced (claude.ai sync).
 2. Show the user the list, with whether the library already has a skill of that name. Ask before moving anything.
 3. Back up every folder you will change into one dated tar.gz in their home directory, and tell them its path.
 4. Copy each skill into the library, following symlinks and skipping .git, node_modules, .venv and __pycache__. When the library already has that name with different content, keep the copy whose SKILL.md changed most recently, and list what you dropped.

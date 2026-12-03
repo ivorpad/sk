@@ -16,7 +16,7 @@ import { hasHooks, hookInstalled } from "./hook-install.ts";
 import type { AgentName } from "./paths.ts";
 
 // The library skill doctor checks, and the usage rows it reads.
-type DoctorSkill = { name: string; id: string; path: string; target: string; category?: string; bundle?: string };
+type DoctorSkill = { file: string; name: string; id: string; path: string; target: string; category?: string; bundle?: string };
 type UsageRow = { event?: string; skill?: string; via?: string };
 type Send = (message: object) => boolean;
 type Conversation = (send: Send, msg?: { id?: unknown }) => boolean;
@@ -125,7 +125,7 @@ function deadCommands(targets: { agent: string; id: string; dir: string }[] | un
   const files = (targets ?? []).flatMap(({ agent, id, dir }) =>
     agent === "claude" ? [join(dir, "settings.json"), id === "default" ? join(homedir(), ".claude.json") : join(dir, ".claude.json")]
       : agent === "opencode" ? [join(dir, "plugins", "sk-telemetry.js")]
-      : agent === "copilot" ? [join(dir, "hooks", "sk.json")]
+      : agent === "copilot" || agent === "grok" ? [join(dir, "hooks", "sk.json")]
       : [join(dir, "hooks.json")]);
   const gone = new Set<string>();
   for (const file of files) {
@@ -220,6 +220,20 @@ async function menu(agent: string, bin: string, s: DoctorSkill | undefined, rows
       found = listed.some((k) => k.name === menuLabel(s) && k.enabled !== false && !!k.path && realOf(k.path) === realOf(entry));
     } catch {}
     return { ok: found, detail: "Copilot skill list /" + menuLabel(s) };
+  }
+  if (agent === "grok") {
+    const name = folder(menuLabel(s));
+    const entry = join(agentHomes().cursor, "skills", "sk-library", name, "SKILL.md");
+    const sources = [entry, s.file].filter(existsSync).map(realOf);
+    let found: string | undefined;
+    try {
+      const report = JSON.parse(await native(bin, ["inspect", "--json"], undefined, { ...process.env, GROK_DISABLE_AUTOUPDATER: "1" }));
+      found = report.skills?.find((skill: { name?: string; source?: { path?: string }; userInvocable?: boolean; disabled?: boolean; compatibilityStatus?: string }) => {
+        const source = skill.source?.path;
+        return !skill.disabled && skill.userInvocable !== false && (!skill.compatibilityStatus || skill.compatibilityStatus === "enabled") && !!source && sources.includes(realOf(source));
+      })?.name;
+    } catch {}
+    return { ok: !!found, detail: "Grok inspect /" + (found ?? name) + (found ? " available" : " unavailable in Grok's discovered skills") };
   }
   const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
   const observed = rows.some((r: UsageRow) => r.event === "skill" && r.skill === s.name && r.via === "slash");
