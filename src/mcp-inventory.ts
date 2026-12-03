@@ -159,7 +159,7 @@ function readInventory(options: InventoryOptions, watch: (file: string) => unkno
       path.push("servers");
     }
     const native = object(table) ? table : {};
-    if (!options.nativeOnly && kind !== "pi" && config && mcporter.canImport && mcporter.path && Object.keys(native).length) {
+    if (!options.nativeOnly && process.env.SK_MCP_ADAPTER === "mcporter" && kind !== "pi" && config && mcporter.canImport && mcporter.path && Object.keys(native).length) {
       const args = kind === "mcporter"
         ? ["--config", file, "config", "list", "--source", "local", "--json"]
         : ["config", "import", kind === "claude" ? "claude-code" : kind, "--path", file, "--json"];

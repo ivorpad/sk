@@ -4,8 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { createSetupHome, fixtureCredentials, snapshotTree, writeFile } from "./fixtures/setup-home.mjs";
 
-function report(fixture, command = "discover") {
-  const result = fixture.run(["doctor", command, "--json"]);
+function report(fixture, command = "discover", env) {
+  const result = fixture.run(["doctor", command, "--json"], { env });
   assert.equal(result.status, 0, result.output);
   const value = JSON.parse(result.stdout);
   for (const credential of fixtureCredentials) assert.ok(!result.output.includes(credential), "discovery must redact credentials");
@@ -41,9 +41,15 @@ test("discovery reports off-PATH profiles, conflicts and malformed config alongs
 });
 
 for (const state of ["missing", "ancient", "old", "broken", "ok"]) {
-  test("discovery identifies mcporter " + state + " without contacting servers", t => {
+  test("discovery reads registrations itself while mcporter is " + state + " and not chosen", t => {
     const fixture = createSetupHome(t, { full: true, mcporter: state });
     const value = report(fixture);
+    assert.ok(value.mcp.some(server => server.name === "people"));
+    assert.ok(fixture.records(fixture.porterLog).every(args => args.includes("--version")));
+  });
+  test("discovery identifies mcporter " + state + " without contacting servers", t => {
+    const fixture = createSetupHome(t, { full: true, mcporter: state });
+    const value = report(fixture, "discover", { SK_MCP_ADAPTER: "mcporter" });
     assert.equal(value.mcporter.state, state === "ancient" ? "old" : state);
     assert.equal(value.mcporter.canImport, ["old", "ok"].includes(state));
     assert.equal(value.mcporter.noOAuth, state === "ok");

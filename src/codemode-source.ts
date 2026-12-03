@@ -7,7 +7,7 @@ import type { Choice, taskPicker } from "./task-picker.ts";
 import { npmExecutables } from "./npm-server.ts";
 import { allowed, npmEntry, registrationPolicy } from "./mcp-registrations.ts";
 import { toolReference } from "./composition.ts";
-import { taskRegistrations, taskServers, taskSources, hasPorter } from "./codemode-config.ts";
+import { taskRegistrations, taskServers, taskSources, porterChosen } from "./codemode-config.ts";
 import { validMcpName, validPackage, validVersion, type CodePolicy, type NpmPin } from "./manifest-layers.ts";
 import type { McpTool } from "./codemode-worker.ts";
 import type { ServerEntry } from "./mcp-client.ts";
@@ -62,7 +62,7 @@ export async function findTool(
   if (!query.trim()) throw Error("enter a tool name to search for");
   const matches: Choice[] = [];
   const unavailable: string[] = [];
-  const native = !hasPorter();
+  const native = !porterChosen();
   for (const source of taskSources({ aliases: false })) {
     for (const [server, row] of taskRegistrations(source)) {
       if (!validMcpName(server)) continue;
@@ -148,7 +148,7 @@ export async function selectSource(
       throw Error("invalid server source " + value);
     const registration = taskRegistrations(kind).get(name);
     if (!registration) throw Error("unknown registered server " + value);
-    return { name, prefix: value + ".", entry: registration.entry as ServerEntry, registration, native: !hasPorter(), searchedTool };
+    return { name, prefix: value + ".", entry: registration.entry as ServerEntry, registration, native: !porterChosen(), searchedTool };
   }
   const at = value.lastIndexOf("@");
   const pkg = at > 0 ? value.slice(0, at) : value;

@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { discoverAuthorizationServerMetadata, exchangeAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { discoverAuthorizationServerMetadata, exchangeAuthorization } from "@modelcontextprotocol/client";
 import { stateDir } from "./paths.ts";
 
 type Credential = {
@@ -83,7 +83,7 @@ export async function oauthCommand(action: string, server: string, url: URL) {
   const key = keyOf(server, url);
   if (action === "logout") { await update(server, key, async () => undefined); return; }
   const { extractResourceMetadataUrl, discoverOAuthProtectedResourceMetadata, discoverAuthorizationServerMetadata,
-    registerClient, startAuthorization, exchangeAuthorization } = await import("@modelcontextprotocol/sdk/client/auth.js");
+    registerClient, startAuthorization, exchangeAuthorization } = await import("@modelcontextprotocol/client");
   const signal = AbortSignal.timeout(180_000);
   const fetchFn = oauthFetch(signal);
   const challenge = await fetchFn(url);
@@ -144,7 +144,9 @@ export async function oauthCommand(action: string, server: string, url: URL) {
   }
 }
 
-export function endpointFetch(server: string, url: URL, configured: boolean, signal?: AbortSignal, secrets?: Set<string>) {
+// sameOrigin: an SSE server names its own message endpoint, which the SDK requires to share the
+// registered origin; credentials still never leave that origin.
+export function endpointFetch(server: string, url: URL, configured: boolean, signal?: AbortSignal, secrets?: Set<string>, sameOrigin = false) {
   const key = keyOf(server, url);
   let credential = configured ? undefined : readStore().entries[key];
   if (credential) secure(url);
@@ -153,7 +155,7 @@ export function endpointFetch(server: string, url: URL, configured: boolean, sig
     return update(server, key, async current => {
       if (!current || current.tokens.access_token !== stale.tokens.access_token) return current;
       if (!current.tokens.refresh_token) throw Error("missing refresh token");
-      const { refreshAuthorization } = await import("@modelcontextprotocol/sdk/client/auth.js");
+      const { refreshAuthorization } = await import("@modelcontextprotocol/client");
       const tokens = await refreshAuthorization(current.metadata.issuer, {
         metadata: current.metadata, clientInformation: current.client, resource: url,
         refreshToken: current.tokens.refresh_token, fetchFn: oauthFetch(signal ?? AbortSignal.timeout(30_000)),
@@ -162,7 +164,8 @@ export function endpointFetch(server: string, url: URL, configured: boolean, sig
     }, signal);
   }
   return async (input: string | URL, init?: RequestInit) => {
-    if (new URL(input).href !== url.href) throw Error("unexpected MCP endpoint");
+    const target = new URL(input);
+    if (sameOrigin ? target.origin !== url.origin : target.href !== url.href) throw Error("unexpected MCP endpoint");
     const headers = new Headers(init?.headers);
     const signals = [init?.signal, signal].filter((s): s is AbortSignal => !!s);
     const request = () => fetch(input, { ...init, headers, redirect: "error", signal: AbortSignal.any(signals) });

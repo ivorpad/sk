@@ -5,7 +5,7 @@ import { library } from "./library.ts";
 import { stateDir } from "./paths.ts";
 import { appendUsage } from "./telemetry.ts";
 import { codePolicies, validMcpName as valid, type CodeWorkflow } from "./manifest-layers.ts";
-import { applyMode, discover, hasPorter } from "./codemode-config.ts";
+import { applyMode, discover, porterChosen } from "./codemode-config.ts";
 import { allowed, npmEntry, registrationPolicy, toolResolver } from "./mcp-registrations.ts";
 import type { McpTool } from "./codemode-worker.ts";
 import { callTool, confirmation, gateway, show, showResult, toolResult, type Entry, type Gateway } from "./task-gateway.ts";
@@ -295,7 +295,7 @@ export async function codeMode(command: string, args: string[]) {
     const multi = names.length > 1;
     if (multi && [...confirmed].some((name) => !name.includes(".")))
       throw Error("multi-server workflows require --confirm server.tool");
-    const withPorter = hasPorter();
+    const withPorter = porterChosen();
     const inventory =
       names.length && names.every((name) => policies.get(name)?.npm)
         ? undefined

@@ -38,15 +38,20 @@ export function registrationHeaders(entry: ServerEntry, secrets: Set<string>) {
 
 async function transport(entry: ServerEntry, server: string, secrets: Set<string>, budget?: RunBudget) {
   const url = entry.baseUrl ?? entry.url;
-  if ((entry.auth && entry.auth !== "oauth") || (entry.oauth && entry.oauth !== true) || entry.type === "sse" || entry.transport === "sse")
-    throw Error("this MCP transport needs mcporter or a configured HTTP bearer token");
+  if ((entry.auth && entry.auth !== "oauth") || (entry.oauth && entry.oauth !== true))
+    throw Error("unsupported MCP auth setting for " + server + "; use OAuth (sk codemode login), a header or tokenCommand");
   if (url) {
     const headers = registrationHeaders(entry, secrets);
-    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const endpoint = registrationUrl(entry);
     const { endpointFetch } = await import("./mcp-oauth.ts");
-    return new StreamableHTTPClientTransport(endpoint, { requestInit: { headers },
-      fetch: endpointFetch(server, endpoint, new Headers(headers).has("authorization"), budget?.signal, secrets) });
+    const sse = entry.type === "sse" || entry.transport === "sse";
+    const fetch = endpointFetch(server, endpoint, new Headers(headers).has("authorization"), budget?.signal, secrets, sse);
+    if (sse) {
+      const { SSEClientTransport } = await import("@modelcontextprotocol/client");
+      return new SSEClientTransport(endpoint, { requestInit: { headers }, fetch });
+    }
+    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/client");
+    return new StreamableHTTPClientTransport(endpoint, { requestInit: { headers }, fetch });
   }
   if (typeof entry.command !== "string" || (entry.args !== undefined && !Array.isArray(entry.args)))
     throw Error("expected an MCP command with argv or a Streamable HTTP URL");
@@ -54,16 +59,16 @@ async function transport(entry: ServerEntry, server: string, secrets: Set<string
   for (const variable of Array.isArray(entry.env_vars) ? entry.env_vars : []) {
     if (typeof variable === "string" && process.env[variable] !== undefined) env[variable] = process.env[variable]!;
   }
-  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/client/stdio");
   return new StdioClientTransport({ command: entry.command, args: (entry.args ?? []).map(environment),
     cwd: typeof entry.cwd === "string" ? entry.cwd : undefined, env, stderr: "ignore" });
 }
 
 export async function openMcp(entry: ServerEntry, server: string, budget?: RunBudget) {
-  const [{ Client }, { CallToolResultSchema }] = await Promise.all([
-    import("@modelcontextprotocol/sdk/client/index.js"), import("@modelcontextprotocol/sdk/types.js"),
-  ]);
-  const client = new Client({ name: "sk", version: "1" });
+  const { Client, isCallToolResult } = await import("@modelcontextprotocol/client");
+  // auto: probe with server/discover and speak 2026-07-28 when the server does, else the 2025 handshake.
+  // Newer servers send output schemas (anyOf unions, for one) that the 2025 protocol has no room for.
+  const client = new Client({ name: "sk", version: "1" }, { versionNegotiation: { mode: "auto" } });
   const secrets = new Set<string>();
   try {
     await client.connect(await transport(entry, server, secrets, budget), { signal: budget?.signal, timeout: budget?.remaining() ?? 45_000 });
@@ -84,7 +89,8 @@ export async function openMcp(entry: ServerEntry, server: string, budget?: RunBu
       tools,
       close: () => client.close(),
       async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
-        const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args }, undefined, { signal, timeout: budget?.remaining() }));
+        const result = await client.callTool({ name: tool, arguments: args }, { signal, timeout: budget?.remaining() });
+        if (!isCallToolResult(result)) throw Error(`MCP call returned no tool result: ${tool}`);
         checkToolOutput(result, secrets);
         if (result.isError) throw Error(result.content.filter(item => item.type === "text").map(item => item.text).join("\n") || `MCP call failed: ${tool}`);
         return result.structuredContent ?? result;

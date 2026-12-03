@@ -150,7 +150,7 @@ Add an optional `requires` field to the skill contract to check tools and minimu
 
 `sk check report` prints `ready` after verification. Both check and run resolve tools against the caller's registrations and policy. A missing tool, executable or credential produces `SK_REQUIREMENT_MISSING`. A failed connection or ambiguous registration produces `SK_REQUIREMENT_UNVERIFIED`. Version checks invoke the executable with `--version`.
 
-For a Streamable HTTP registration with OAuth protected-resource metadata, use `sk codemode login directory`. The client registers with the issuer and opens its authorization URL with `$BROWSER`, or prints the URL when that variable is unset. The authorization code returns to a loopback listener. Tokens are stored under the registration name and URL in the private state file `credentials.json`. A 401 triggers one refresh attempt per connection. Use `sk codemode logout directory` to remove that entry. After a successful login sk remembers the native adapter for that server name, including after logout or a URL change. Set `SK_MCP_ADAPTER=native` or `SK_MCP_ADAPTER=mcporter` to select an adapter explicitly.
+For a Streamable HTTP registration with OAuth protected-resource metadata, use `sk codemode login directory`. The client registers with the issuer and opens its authorization URL with `$BROWSER`, or prints the URL when that variable is unset. The authorization code returns to a loopback listener. Tokens are stored under the registration name and URL in the private state file `credentials.json`. A 401 triggers one refresh attempt per connection. Use `sk codemode logout directory` to remove that entry.
 
 ### Get a token from a credential helper
 
@@ -249,7 +249,7 @@ sk codemode update browser
 
 A bare package name opens a version picker with the exact `latest` release highlighted. An exact pin goes straight to the tools shipped by that version. sk saves the executable, launch arguments and selected names, installs the package under its data directory and reuses one stdio connection during the task. Setup or the first run restores a missing pin. An explicit update shows the available tools and detects removed methods or changed input schemas. Newly shipped tools require selection.
 
-mcporter is optional. The SDK handles stdio and Streamable HTTP. More examples, including how to run Chrome with its own CLI or with mcporter, are in the [MCP example guide](../examples/codemode/README.md). Measured on macOS before a task was invoked: Claude Code's and OpenCode's first model requests were the same with and without it, Codex's skill inventory listed it, and Cursor's input token count did not change.
+sk calls MCP servers with its own client over stdio, Streamable HTTP and SSE, whether or not mcporter is installed. If you use mcporter, servers registered in its config are read like any agent's, and `SK_MCP_ADAPTER=mcporter` sends tool calls through it as well. More examples, including how to run Chrome with its own CLI or with mcporter, are in the [MCP example guide](../examples/codemode/README.md). Measured on macOS before a task was invoked: Claude Code's and OpenCode's first model requests were the same with and without it, Codex's skill inventory listed it, and Cursor's input token count did not change.
 
 With the Code Mode dependencies installed, `sk tool list` lists tools from Claude, Codex, Cursor, OpenCode and mcporter. Pass a server name to inspect just that server.
 

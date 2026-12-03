@@ -17,7 +17,7 @@ import {
   type Composition,
   type Step,
 } from "./composition.ts";
-import { taskRegistrations, hasPorter } from "./codemode-config.ts";
+import { taskRegistrations, porterChosen } from "./codemode-config.ts";
 import {
   codePolicies,
   layerFiles,
@@ -438,7 +438,7 @@ export async function author(
         const row = taskRegistrations(scope).get(server);
         if (!row) throw Error("unknown registered server " + source);
         const policy = registrationPolicy(policies, row);
-        const tools = (await inspect(server, row.entry, !hasPorter())).filter(tool => allowed(policy, tool.name));
+        const tools = (await inspect(server, row.entry, !porterChosen())).filter(tool => allowed(policy, tool.name));
         for (const tool of tools) pickedTools.set(source + "." + tool.name, tool);
         return tools;
       }, (calls, input, confirmed, trace) => trial(name, {file, steps: calls, calls}, input, confirmed, policies, false, trace), async calls => {

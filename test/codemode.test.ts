@@ -80,6 +80,8 @@ test("native discovery, filtered generation, bounded result files, apply and byt
     XDG_CONFIG_HOME: join(h, "xdg"),
     MCPORTER_CONFIG: join(h, "mcporter.json"),
     PATH: h + ":" + process.env.PATH,
+    // The calls below go through the mock mcporter, so this run opts into it.
+    SK_MCP_ADAPTER: "mcporter",
   };
   delete env.OPENCODE_CONFIG;
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: h, env, encoding: "utf8" });

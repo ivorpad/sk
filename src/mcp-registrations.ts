@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { configurationInventory, hasPorter, taskSources, taskRegistrations } from "./codemode-config.ts";
+import { configurationInventory, porterChosen, taskSources, taskRegistrations } from "./codemode-config.ts";
 import { appliedRegistrations } from "./codemode-apply.ts";
 import type { CodePolicy } from "./manifest-layers.ts";
 import type { ServerEntry } from "./mcp-client.ts";
@@ -60,7 +60,7 @@ export const allowed = (policy: CodePolicy | undefined, tool: string) =>
 
 // Resolve an exact reference again at run time, keeping transport details in the source config.
 export function toolResolver(policies: Map<string, CodePolicy>, localBindings = false) {
-  const withPorter = hasPorter();
+  const withPorter = porterChosen();
   const configs = new Map<string, Map<string, Registration>>();
   function from(scope: string) {
     if (!configs.has(scope)) configs.set(scope, taskRegistrations(scope));

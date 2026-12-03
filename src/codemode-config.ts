@@ -13,8 +13,10 @@ export function porterPath() {
   return state.path;
 }
 
-export function hasPorter() {
-  return mcporterState().state === "ok";
+// sk calls MCP servers with its own client. mcporter is a tool some people use,
+// so it handles calls only when they pick it with SK_MCP_ADAPTER=mcporter.
+export function porterChosen() {
+  return process.env.SK_MCP_ADAPTER === "mcporter";
 }
 
 export function porter(args: string[], timeout = 45_000) {
@@ -58,11 +60,11 @@ export function taskRegistrations(source: string): Map<string, Registration | Ap
   return map;
 }
 
-export function taskServers(source: string, _withPorter = hasPorter()) {
+export function taskServers(source: string, _withPorter = porterChosen()) {
   return new Map([...taskRegistrations(source)].map(([name, row]) => [name, row.entry]));
 }
 
-export function discover(source = "all", _withPorter = hasPorter()) {
+export function discover(source = "all", _withPorter = porterChosen()) {
   const { registrations, warnings } = configurationInventory({ project: true });
   const selected = registrations.filter(row => source === "all" || source === "harness" && row.kind !== "mcporter" || row.source === source || row.profile === source);
   const bindings: Map<string, Registration | AppliedRow> = source === "all" ? appliedRegistrations() : new Map();
