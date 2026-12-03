@@ -105,3 +105,16 @@ test("Copilot CLI: init --hooks writes sk's own hooks/sk.json, which runs sync i
   assert.equal(existsSync(file), false);
   assert.equal(readFileSync(theirs, "utf8"), '{"version":1,"hooks":{}}');
 });
+
+test("Cursor's beforeSubmitPrompt hook runs in the foreground so a typed command's output reaches Cursor, and its other hooks stay in the background", () => {
+  const w = world();
+  mkdirSync(join(w.home, ".cursor"), { recursive: true });
+  w.write({ agents: ["cursor"] });
+  assert.equal(w.sk("init", "--hooks").status, 0);
+  const hooks = JSON.parse(readFileSync(join(w.home, ".cursor", "hooks.json"), "utf8")).hooks;
+  assert.match(hooks.beforeSubmitPrompt[0].command, /sk\.js hook cursor$/);
+  assert.equal(hooks.beforeSubmitPrompt[0].timeout, 10);
+  assert.match(hooks.postToolUse[0].command, /^\{ .*hook cursor <&3 3<&- >\/dev\/null 2>&1 & \} 3<&0$/);
+  // A second run recognises both forms as sk's and changes nothing.
+  assert.match(w.sk("init", "--hooks").stdout, /sk's hooks are already in .*\.cursor\/hooks\.json/);
+});

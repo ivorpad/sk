@@ -121,9 +121,11 @@ function rewrite(agent: HookAgent, before: string | null, argv: string[], file: 
         ...(async && { async: true }),
       };
     };
+    // In the background unless the event must answer before the model does
+    // (beforeSubmitPrompt runs a typed command and hands Cursor its output).
     const cursorEntry = () => ({
-      command: process.platform === "win32" ? command : "{ " + command + " <&3 3<&- >/dev/null 2>&1 & } 3<&0",
-      timeout: 5,
+      command: process.platform === "win32" || !async ? command : "{ " + command + " <&3 3<&- >/dev/null 2>&1 & } 3<&0",
+      timeout: async ? 5 : 10,
       failClosed: false,
     });
     // Copilot CLI runs a hook's "bash" on macOS and Linux and its "powershell" on Windows, and waits for it.
