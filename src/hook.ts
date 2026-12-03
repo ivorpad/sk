@@ -26,6 +26,7 @@ import { inputs } from "./classify.ts";
 import { catalog, libraries } from "./sources.ts";
 import { stamp } from "./stamp.ts";
 import { dispatch } from "./dispatch.ts";
+import { handOverToGrok, keepForGrok } from "./grok-dispatch.ts";
 
 function real(path: string) {
   try {
@@ -301,9 +302,13 @@ export function hook(agent: string, line?: HookEvent | string) {
     const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
     // A prompt that is exactly a typed command runs it now, once, and the model gets the result.
     const prompting = agent === "cursor" ? event.hook_event_name === "beforeSubmitPrompt"
-      : agent !== "opencode" && agent !== "grok" && event.hook_event_name === "UserPromptSubmit";
+      : agent !== "opencode" && event.hook_event_name === "UserPromptSubmit";
     const ran = prompting ? dispatch(event.prompt, agent === "codex" ? "$" : "/", event.cwd ?? event.workspace_roots?.[0] ?? process.cwd()) : undefined;
-    if (ran !== undefined) {
+    // Grok drops a prompt hook's reply, so its result waits for the first tool call (grok-dispatch.ts).
+    const handover = agent === "grok" && event.hook_event_name === "PreToolUse" ? handOverToGrok(event.session_id, event.tool_name, event.tool_input) : undefined;
+    if (ran !== undefined && agent === "grok") keepForGrok(event.session_id, event.prompt, ran);
+    else if (handover !== undefined) process.stdout.write(handover + "\n");
+    else if (ran !== undefined) {
       // The skill already ran, so its body is not injected: the model would only run it again.
       process.stdout.write(JSON.stringify(agent === "cursor" ? { continue: true, additional_context: ran }
         : { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: ran } }) + "\n");
