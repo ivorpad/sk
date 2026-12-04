@@ -10,7 +10,7 @@ import { readState } from "./state.ts";
 import { nativeName, real } from "./menu-files.ts";
 import { matches } from "./skill-names.ts";
 import { catalog, type CatalogSkill } from "./sources.ts";
-import { codexLabel, folder, menuLabel, openCodeCommandId } from "./menu.ts";
+import { codexLabel, folder, menuLabel, openCodeCommandId, piPromptId } from "./menu.ts";
 import { readUsage } from "./stats.ts";
 import { discoveryReport } from "./mcp-inventory.ts";
 import { recording } from "./telemetry-config.ts";
@@ -239,6 +239,12 @@ async function menu(agent: string, bin: string, s: CatalogSkill | undefined, row
       })?.name;
     } catch {}
     return { ok: !!found, detail: "Grok inspect /" + (found ?? name) + (found ? " available" : " unavailable in Grok's discovered skills") };
+  }
+  if (agent === "pi") {
+    // Pi lists the prompt templates in its folder; sync writes one per library skill.
+    const name = process.platform === "win32" ? folder(menuLabel(s)) : menuLabel(s);
+    const found = piPromptId(agentHomes().pi, name) === s.id;
+    return { ok: found, detail: "Pi prompt template /" + name + (found ? "" : " missing; run sk sync with pi in \"agents\"") };
   }
   const installed = existsSync(join(agentHomes().cursor, "skills", "sk-library", folder(menuLabel(s)), "SKILL.md"));
   const observed = rows.some((r: UsageRow) => r.event === "skill" && r.skill === s.id && r.via === "slash");

@@ -78,3 +78,22 @@ test("Pi gets a prompt template per library skill, only when \"agents\" names it
   assert.equal(dropped.status, 0, dropped.stderr);
   assert.deepEqual(readdirSync(prompts).sort(), ["cloud:odd.md", "review.md"]);
 });
+
+test("sk doctor checks Pi's own prompt template, not Cursor's picker", () => {
+  const w = world();
+  const piHome = join(w.home, ".pi", "agent");
+  const bin = join(w.home, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "pi"), "#!/bin/sh\necho 1.7.0\n", { mode: 0o755 });
+  const doctor = () => spawnSync(process.execPath, [SK, "doctor", "skill", "vault"], { cwd: w.home, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: w.home, SKILLS_HOME: w.lib, SK_TELEMETRY: "local" } });
+  w.write({ menu: false, agents: { pi: { default: piHome } } });
+  assert.equal(w.sk("sync").status, 0);
+  const before = doctor();
+  assert.match(before.stdout + before.stderr, /pi .*Pi prompt template \/security:vault missing/);
+  w.write({ menu: true, agents: { pi: { default: piHome } } });
+  assert.equal(w.sk("sync").status, 0);
+  const after = doctor();
+  const out = after.stdout + after.stderr;
+  assert.match(out, /pi .*Pi prompt template \/security:vault passed/);
+  assert.doesNotMatch(out.split("\n").filter(line => line.startsWith("pi ")).join("\n"), /Cursor/);
+});

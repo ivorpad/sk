@@ -201,8 +201,17 @@ export function piPrompts(home: string, skills: MenuSkill[], enabled: boolean, o
 
 // The library id behind an OpenCode command name, when sync wrote that command.
 export function openCodeCommandId(home: string, name: string): string | undefined {
+  return pointerId(join(home, "commands"), name);
+}
+
+// The library id behind a Pi prompt template, when sync wrote that template.
+export function piPromptId(home: string, name: string): string | undefined {
+  return pointerId(join(home, "prompts"), name);
+}
+
+function pointerId(root: string, name: string): string | undefined {
   if (!/^[a-z0-9_-][a-z0-9._:-]*$/i.test(name)) return;
-  const text = read(join(home, "commands", name + ".md"));
+  const text = read(join(root, name + ".md"));
   const id = text && ownedCommand(text) ? /^sk-library-id: (".*")$/m.exec(text)?.[1] : undefined;
   return id ? JSON.parse(id) : undefined;
 }

@@ -47,7 +47,7 @@ import { codexFolder, codexRoot, codexPluginsOf, codexPlugin, escape } from "./c
 import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
-export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeCommandId } from "./menu-commands.ts";
+export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeCommandId, piPromptId } from "./menu-commands.ts";
 export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
 
 type MenuManifest = { menu?: unknown; agents?: AgentSelection };
