@@ -75,8 +75,8 @@ test("a host that wants a login over HTTPS is fetched over SSH with the user's o
   git("add", ".");
   git("-c", "user.name=F", "-c", "user.email=f@example.invalid", "commit", "-qm", "f");
   execFileSync("git", ["clone", "-q", "--bare", work, join(root, "host/team/ai/skills.git")]);
-  // HTTPS answers 401, as a private GitLab does without a login, and 404 under /missing/. It runs in its own process: sk's git calls block this one.
-  const server = spawn(process.execPath, ["-e", `require("http").createServer((q, s) => { if (q.url.includes("/missing/")) { s.writeHead(404); return s.end(); } s.writeHead(401, { "WWW-Authenticate": "Basic realm=x" }); s.end(); }).listen(0, "127.0.0.1", function () { console.log(this.address().port); });`]);
+  // HTTPS answers 401, as a private GitLab does without a login, and 404 under /missing/. It runs in its own process: sk's git calls block this one. It writes the port as plain text: console.log colors a number when the test runner forces color.
+  const server = spawn(process.execPath, ["-e", `require("http").createServer((q, s) => { if (q.url.includes("/missing/")) { s.writeHead(404); return s.end(); } s.writeHead(401, { "WWW-Authenticate": "Basic realm=x" }); s.end(); }).listen(0, "127.0.0.1", function () { process.stdout.write(String(this.address().port)); });`]);
   t.after(() => server.kill());
   const port = await new Promise<string>(done => server.stdout.once("data", data => done(String(data).trim())));
   // git@git.corp.example: stands for the SSH remote, and reaches the bare copy.

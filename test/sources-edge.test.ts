@@ -177,7 +177,7 @@ test("shallow submodules use the parent's Azure SSH fallback and only selected s
   f.commit(f.repo);
   assert.match(f.git(f.repo, "ls-tree", "-r", "HEAD"), /160000 commit .*other\/unused/);
   f.config("core.hooksPath", "teach/kit/scripts");
-  const server = spawn(process.execPath, ["-e", 'require("http").createServer((q,s)=>{s.writeHead(401,{"WWW-Authenticate":"Basic realm=fixture"});s.end()}).listen(0,"127.0.0.1",function(){console.log(this.address().port)})'], { env: f.env });
+  const server = spawn(process.execPath, ["-e", 'require("http").createServer((q,s)=>{s.writeHead(401,{"WWW-Authenticate":"Basic realm=fixture"});s.end()}).listen(0,"127.0.0.1",function(){process.stdout.write(String(this.address().port))})'], { env: f.env });
   t.after(() => server.kill());
   const port = await new Promise<string>(resolve => server.stdout.once("data", data => resolve(String(data).trim())));
   f.config(`url.http://127.0.0.1:${port}/.insteadOf`, "https://dev.azure.com/");
