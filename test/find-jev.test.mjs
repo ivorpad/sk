@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { jevRank, choice } from "../src/find.ts";
 
 const candidates = ["one", "two"].map(name=>({name,description:"Public description",path:"private/"+name}));
@@ -70,6 +70,66 @@ function library(t){
   const sk=(args,extra={})=>spawnSync(process.execPath,[cli,...args],{encoding:"utf8",cwd:root,env:{...env,...extra}});
   return {root,sk};
 }
+
+test("keyword search ranks the named task first in a whole request and keeps the branch control", t => {
+  const { root, sk } = library(t);
+  const skills = {
+    "ledger-sync": "Push the weekly finance ledger export to reporting.",
+    "git-push": "Push the current branch to the remote.",
+    "command-runner": "How do I run this command? Give it the exact command and run it myself.",
+    "command-guide": "Give me the command and I'll run it myself.",
+  };
+  for (const [name, description] of Object.entries(skills)) {
+    const dir = join(root, "skills", name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n`);
+  }
+  function find(query) {
+    const result = sk(["find", "--keyword", "--local", "--json", query]);
+    assert.equal(result.status, 0, result.stderr);
+    const { method, hits } = JSON.parse(result.stdout);
+    assert.equal(method, "keyword");
+    return hits.map(hit => hit.name);
+  }
+  assert.equal(find("How do I push this week's finance ledger export to reporting? Give me the exact command. I'll run it myself.")[0], "ledger-sync");
+  const branch = find("push my branch to the remote");
+  assert.equal(branch[0], "git-push");
+  assert.ok(!branch.includes("ledger-sync"));
+});
+
+test("sk find keeps Jev's first pick and adds up to three missing keyword hits", t => {
+  const { root, sk } = library(t);
+  for (const name of ["ledger", "ledger-export", "ledger-import", "ledger-report", "ledger-sync"]) {
+    const dir = join(root, "skills", name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: A local procedure\n---\n`);
+  }
+  // Stub the transport in the CLI subprocess, leaving both ranking passes intact.
+  const mock = join(root, "jev.mjs");
+  writeFileSync(mock, `
+    globalThis.fetch = async (_url, { body }) => {
+      const { state, questions } = JSON.parse(body);
+      const pick = "ledger-export";
+      const answers = questions.best ? {
+        anyFits: { type: "noul", noul: 1 },
+        best: { type: "choice", choice: pick, confidence: 1,
+          probabilities: Object.fromEntries(Object.keys(state.skills).map(name => [name, Number(name === pick)])) },
+      } : { fit0: { type: "noul", noul: 0.9 } };
+      return Response.json({ answers });
+    };
+  `);
+  const result = sk(["find", "--jev", "--local", "--json", "ledger"], {
+    TYPESAFE_API_KEY: "test",
+    NODE_OPTIONS: `--import=${pathToFileURL(mock).href}`,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const { method, hits } = JSON.parse(result.stdout);
+  assert.equal(method, "jev");
+  assert.deepEqual(hits.map(hit => [hit.path, hit.fit]), [
+    ["ledger-export", 0.9], ["ledger", undefined], ["ledger-import", undefined], ["ledger-report", undefined],
+  ]);
+});
+
 test("--jev without a key warns and falls back to keyword search including sk itself", t=>{
   const {sk}=library(t);
   const result=sk(["find","--jev","--json","--local","search"]);

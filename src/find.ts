@@ -17,30 +17,43 @@ export type JevSend = (state: object, questions: object) => Promise<JevAnswers>;
 // GROUP, one request each, in parallel; past MAX_CANDIDATES the best keyword
 // matches go first.
 const GROUP = 150, MAX_CANDIDATES = 1200;
+const commonWords = new Set("a an and are as at be by do for from how i in is it me my of on or that the this to with".split(" "));
+
+function queryTerms(query: string) {
+  // Keep punctuation inside identifiers such as node.js and c++, and count a repeated word once.
+  const tokens = query.toLowerCase().replaceAll("’", "'").split(/\s+/)
+    .map(word => word.replace(/^[("'“‘]+|[.,!?;:)"'”’]+$/gu, ""));
+  const words = [...new Set(tokens.filter(Boolean))];
+  const terms = words.filter(word => !commonWords.has(word));
+  return terms.length ? terms : words;
+}
+
 function lexical<T extends FindSkill>(skills: T[], terms: string[]) {
-  return skills
-    .map((skill) => {
-      const [name, path, description] = [
-        skill.name,
-        skill.category,
-        skill.description,
-      ].map((s) => s.toLowerCase());
-      const score = terms.reduce(
-        (n, t) =>
-          n +
-          (name.includes(t) ? 3 : 0) +
-          (path.includes(t) ? 1 : 0) +
-          (description.includes(t) ? 1 : 0),
-        0,
-      );
-      return { ...skill, score };
-    })
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        a.name.localeCompare(b.name) ||
-        a.path.localeCompare(b.path),
-    );
+  const docs = skills.map(skill => ({
+    skill,
+    name: skill.name.toLowerCase(),
+    category: skill.category.toLowerCase(),
+    description: skill.description.toLowerCase().replaceAll("’", "'"),
+    length: skill.description.match(/\S+/g)?.length ?? 0,
+    score: 0,
+  }));
+  const meanLength = docs.reduce((sum, d) => sum + d.length, 0) / docs.length || 1;
+  const k1 = 1.2;
+  for (const term of terms) {
+    // BM25 saturation limits the gain from repeating a word in a description.
+    // The name and category get a fixed boost, independent of description length.
+    const weights = docs.map(d => {
+      const occurrences = d.description.split(term).length - 1;
+      const lengthNorm = 0.5 + 0.5 * d.length / meanLength;
+      return 1.5 * Number(d.name.includes(term)) + Number(d.category.includes(term))
+        + (k1 + 1) * occurrences / (occurrences + k1 * lengthNorm);
+    });
+    const frequency = weights.reduce((n, weight) => n + Number(weight > 0), 0);
+    const idf = Math.log((docs.length + 1) / (frequency + 0.5));
+    docs.forEach((d, i) => { d.score += idf * weights[i]; });
+  }
+  return docs.map(({ skill, score }) => ({ ...skill, score }))
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
 }
 
 const probability = (n: number) => Number.isFinite(n) && n >= 0 && n <= 1;
@@ -222,9 +235,11 @@ export async function search(args: string[]) {
       "usage: sk find [--jev | --keyword] [--context text] [--local] [--json] <words>",
     );
   const query = flags.join(" "),
-    terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    terms = queryTerms(query);
   const entries = lexical(catalog(undefined, { includeSelf: true }).map(s => ({ ...s, name: s.id })), terms);
-  let hits: (FindSkill & { fit?: number })[] = entries.filter((s) => s.score > 0).slice(0, 10),
+  // On multi-word requests, omit weak incidental matches from the displayed tail.
+  const floor = terms.length > 1 ? (entries[0]?.score ?? 0) / 2 : 0;
+  let hits: (FindSkill & { fit?: number })[] = entries.filter(s => s.score > 0 && s.score >= floor).slice(0, 10),
     method = "keyword",
     warning: string | undefined;
   // Jev when --jev or the manifest chose it, unless --keyword. A missing key
@@ -235,7 +250,15 @@ export async function search(args: string[]) {
       key = readCredential(config.credential);
       if (!key) warning = `Jev needs a TypeSafe key in ${config.credential}`;
       if (key) {
-        hits = await jevRank(entries, query, context, (state, questions) => ask(state, questions, key!));
+        const keywordHits = hits;
+        const ranked = await jevRank(entries, query, context, (state, questions) => ask(state, questions, key!));
+        const seen = new Set<string>();
+        const firstTarget = (skill: FindSkill) => {
+          if (seen.has(skill.target)) return false;
+          seen.add(skill.target);
+          return true;
+        };
+        hits = [...ranked.filter(firstTarget), ...keywordHits.filter(firstTarget).slice(0, 3)];
         method = "jev";
       }
     } catch (e) {

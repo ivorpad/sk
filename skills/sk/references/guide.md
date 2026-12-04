@@ -39,7 +39,9 @@ In a repository whose instructions ban npx, add `--runner pnpm` (or `--runner bu
 
 ## Find a skill
 
-`/sk find <words>` (`$sk find <words>` in Codex), or the user asks whether a skill exists.
+When a task needs a procedure you don't know, run `sk find` with the user's whole request and load the best match with `sk use <target>`.
+
+For an explicit search (`/sk find <words>`, `$sk find <words>` in Codex, or a question about which skills exist), use the words the user supplied.
 
 ```bash
 node <sk> find <words>
@@ -67,9 +69,13 @@ Any of these is a request to load a skill now:
 
 For a registry skill, tell the user its source repo before following it, and ask before running any script it ships.
 
-### With a Skill tool (Claude Code)
+### Load the text for this request
 
-Load it natively:
+Run `node <sk> use <target>` to read the skill in the command output. Follow its instructions and resolve relative paths from the supporting-files directory it prints. If the output is truncated, run `node <sk> use <target> --out` and read the complete file at the printed path.
+
+If a native menu selection already supplied the skill, follow those instructions directly.
+
+### When a native hand-off asks you to link a skill
 
 ```bash
 node <sk> link <target>
@@ -84,16 +90,6 @@ node <sk> unlink <name>
 This removes only the copy's `SKILL.md`. The skill's base directory and its `scripts/`, `references/` and other files stay where the skill says for the rest of the session, so run and read them from there.
 
 `link` refuses to replace a skill of the same name it didn't make, and says so. The copy drops `disable-model-invocation`, so a skill its author kept for `/<name>` loads too: the user asked for it. If `link` fails or the Skill tool still refuses the skill, unlink and load it as text instead.
-
-### Through sk in Codex and other agents, or as the fallback
-
-Codex's optional native `$<name>` autocomplete loads the selected library skill directly. Follow instructions already supplied by that selection. When the user invokes sk to find or load a skill, use the text path below.
-
-```bash
-node <sk> use <target> --out
-```
-
-It saves the whole skill to a temp file and prints the path. Read all of it before acting; a skill read halfway is followed wrong. The file is the skill: follow it as your instructions for the user's request. Supporting files (`scripts/`, `references/`) are copied to the temp folder the output names; read relative paths from there.
 
 ## Save or run a task
 
