@@ -71,6 +71,32 @@ function library(t){
   return {root,sk};
 }
 
+test("keyword search ranks the named task first in a whole request and keeps the branch control", t => {
+  const { root, sk } = library(t);
+  const skills = {
+    "ledger-sync": "Push the weekly finance ledger export to reporting.",
+    "git-push": "Push the current branch to the remote.",
+    "command-runner": "How do I run this command? Give it the exact command and run it myself.",
+    "command-guide": "Give me the command and I'll run it myself.",
+  };
+  for (const [name, description] of Object.entries(skills)) {
+    const dir = join(root, "skills", name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n`);
+  }
+  function find(query) {
+    const result = sk(["find", "--keyword", "--local", "--json", query]);
+    assert.equal(result.status, 0, result.stderr);
+    const { method, hits } = JSON.parse(result.stdout);
+    assert.equal(method, "keyword");
+    return hits.map(hit => hit.name);
+  }
+  assert.equal(find("How do I push this week's finance ledger export to reporting? Give me the exact command. I'll run it myself.")[0], "ledger-sync");
+  const branch = find("push my branch to the remote");
+  assert.equal(branch[0], "git-push");
+  assert.ok(!branch.includes("ledger-sync"));
+});
+
 test("sk find keeps Jev's first pick and adds up to three missing keyword hits", t => {
   const { root, sk } = library(t);
   for (const name of ["ledger", "ledger-export", "ledger-import", "ledger-report", "ledger-sync"]) {
