@@ -9,8 +9,21 @@ import { existsSync, realpathSync } from "node:fs";
 const env = process.env;
 const windows = process.platform === "win32";
 
-// sk's one folder: $SK_HOME, else ~/.sk.
-export const skHome = () => env.SK_HOME || join(homedir(), ".sk");
+// The folder OpenHands keeps across upgrades (~/.openhands, mounted from the
+// host), when sk runs inside an OpenHands container. A conversation's shell has
+// OH_PERSISTENCE_DIR; a docker exec into the container has only the build
+// variables, so then ~/.openhands must exist. Everything else in the container
+// is replaced when OpenHands is upgraded.
+export function openhandsDir() {
+  const dir = env.OH_PERSISTENCE_DIR || (env.OPENHANDS_BUILD_GIT_SHA || env.OH_CONVERSATIONS_PATH ? join(homedir(), ".openhands") : "");
+  return dir && existsSync(dir) ? dir : undefined;
+}
+
+// sk's one folder: $SK_HOME, else ~/.sk, or <openhands>/sk inside OpenHands so it survives an upgrade.
+export const skHome = () => {
+  const openhands = env.SK_HOME ? undefined : openhandsDir();
+  return env.SK_HOME || (openhands ? join(openhands, "sk") : join(homedir(), ".sk"));
+};
 // $XDG_<kind>_HOME/sk when the user set it, else sk's folder.
 const folder = (xdg: string) => {
   const directory = env[xdg];

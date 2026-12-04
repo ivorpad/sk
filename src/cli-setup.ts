@@ -11,6 +11,12 @@ export async function setupCommand(command: string, rest: string[]): Promise<num
     const code = (await import("./bootstrap.ts")).bootstrap(command, rest);
     if (code !== undefined) return code;
   }
+  // Inside OpenHands there is no local agent to set up: sk's skill goes where OpenHands lists it.
+  const { openhandsDir } = await import("./paths.ts");
+  if (openhandsDir() && ["setup", "update", "uninstall"].includes(command)) {
+    const oh = await import("./openhands-setup.ts");
+    return command === "uninstall" ? oh.openhandsUninstall() : oh.openhandsSetup(rest);
+  }
   const { setup } = await import("./setup.ts");
   return setup(command, rest, async () => {
     const { codePolicies } = await import("./manifest-layers.ts");

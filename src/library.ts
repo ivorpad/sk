@@ -1,11 +1,13 @@
-// The skill library: $SKILLS_HOME, else ~/.skills. One folder per skill, loose
+// The skill library: $SKILLS_HOME, else ~/.skills (<openhands>/sk/library inside
+// OpenHands, outside the skills folders OpenHands loads). One folder per skill, loose
 // (<library>/<name>/SKILL.md), in a category folder (<library>/<category>/<name>/SKILL.md),
 // or inside a plugin bundle that sits in a category.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { openhandsDir } from "./paths.ts";
 
-export const library = process.env.SKILLS_HOME || join(homedir(), ".skills");
+export const library = process.env.SKILLS_HOME || (openhandsDir() ? join(openhandsDir() as string, "sk", "library") : join(homedir(), ".skills"));
 
 type SkillFolder = { name: string; category: string; dir: string; path: string; bundle?: string };
 export type LibrarySkill = SkillFolder & { file: string; title: string; description: string };

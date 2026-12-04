@@ -23,7 +23,7 @@ type Origin = { version: 1; skill?: string; subpath?: string; digest?: string; d
 type Journal = { items: { name: string; digest: string | undefined; hadOriginal: boolean }[]; committed?: boolean };
 type ImportOptions = {
   targets: string[]; skills: string[]; allPaths: boolean; force: boolean; update: boolean;
-  yes?: boolean; dry?: boolean; patches?: boolean; as?: string; ref?: string | null; tier?: string; from?: string;
+  yes?: boolean; dry?: boolean; patches?: boolean; all?: boolean; as?: string; ref?: string | null; tier?: string; from?: string;
 };
 type ImportManifest = { version?: number; skills?: Record<string, SkillEntry>; source?: unknown; sources?: ManifestSource[] };
 type Picked = { name: string; path: string; dir: string };
@@ -146,10 +146,11 @@ async function selectSkills(skills: RepositorySkill[], names: string[], source: 
     if (missing.length) throw Error("unknown --skill " + missing.join(", ") + "; valid skills: " + valid.join(", "));
     return skills.filter(skill => names.includes(skill.name));
   }
-  if (skills.length <= 1) return skills;
+  if (skills.length <= 1 || options.all) return skills;
   if (!tty()) {
     const choices = valid.map(name => ["sk", "add", ...selectionArgs(source, [name]), ...importFlags(options)].map(shellArg).join(" "));
-    throw Error("Select a skill from " + clean(source) + "\n" + choices.join("\n"));
+    const all = ["sk", "add", source, "--all", ...importFlags(options)].map(shellArg).join(" ");
+    throw Error("Select a skill from " + clean(source) + ", or all of them with: " + all + "\n" + choices.join("\n"));
   }
   const picked = await searchMultiselect({
     message: "Select skills to install", items: skills.map(skill => ({ value: skill.path, label: clean(skill.name), detail: clean(skill.description ?? ""), group: clean(skill.group ?? "General") })),
@@ -170,6 +171,7 @@ function parse(args: string[]) {
       if (key === "skills") options.skills.push(...value.split(",").filter(Boolean)); else if (key) options[key] = value;
     } else if (arg === "--all-paths") options.allPaths = true;
     else if (arg === "--force") options.force = true;
+    else if (arg === "--all") options.all = true;
     else if (arg === "--update") options.update = true;
     else if (arg === "--yes" || arg === "-y") options.yes = true;
     else if (arg === "--dry-run") options.dry = true;
@@ -213,7 +215,7 @@ function existingOrigin(dir: string): Origin | null {
 }
 
 export function needsImport(args: string[], available: CatalogSkill[]) {
-  if (args.some(arg => ["--skill", "--as", "--ref", "--all-paths", "--force", "--update"].includes(arg))) return true;
+  if (args.some(arg => ["--skill", "--as", "--ref", "--all-paths", "--all", "--force", "--update"].includes(arg))) return true;
   const flags = [...args];
   for (const flag of ["--tier", "--from"]) {
     const i = flags.indexOf(flag);
