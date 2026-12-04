@@ -235,7 +235,15 @@ export async function search(args: string[]) {
       key = readCredential(config.credential);
       if (!key) warning = `Jev needs a TypeSafe key in ${config.credential}`;
       if (key) {
-        hits = await jevRank(entries, query, context, (state, questions) => ask(state, questions, key!));
+        const keywordHits = hits;
+        const ranked = await jevRank(entries, query, context, (state, questions) => ask(state, questions, key!));
+        const seen = new Set<string>();
+        const firstTarget = (skill: FindSkill) => {
+          if (seen.has(skill.target)) return false;
+          seen.add(skill.target);
+          return true;
+        };
+        hits = [...ranked.filter(firstTarget), ...keywordHits.filter(firstTarget).slice(0, 3)];
         method = "jev";
       }
     } catch (e) {
