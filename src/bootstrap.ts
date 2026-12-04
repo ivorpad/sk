@@ -72,7 +72,8 @@ export function bootstrap(command: string, args: string[]): number | undefined {
   // PATH stays as the user has it: with bin missing, the installed copy writes
   // `node "<path>/sk.js"` into hooks instead of a bare `sk` that would not resolve.
   const run = spawnSync(process.execPath, [installed, command, ...args], { env: { ...env, SK_NO_BOOTSTRAP: "1" }, stdio: "inherit" });
-  if (!onPath) console.log(`\n${pathAdvice(bin)}`);
+  // Inside OpenHands the skill setup wrote names this sk by path, and no shell profile outlasts an upgrade.
+  if (!onPath && !openhandsDir()) console.log(`\n${pathAdvice(bin)}`);
   return run.status ?? 1;
 }
 
