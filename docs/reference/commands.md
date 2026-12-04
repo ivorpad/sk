@@ -20,7 +20,7 @@ Search for a skill.
 sk find <words...>
 ```
 
-Searches your library, then skills.sh. Use --local for the library alone or --json for local results as JSON. Local results are ranked by keyword, or with TypeSafe Jev once sk ranking jev turns it on. --jev uses Jev for one search, --keyword skips it, and --context TEXT adds a task constraint for Jev.
+Searches your library. Add --registry to search skills.sh too, which sends your words there. Use --json for local results as JSON. Local results are ranked by keyword, or with TypeSafe Jev once sk ranking jev turns it on. --jev uses Jev for one search, --keyword skips it, and --context TEXT adds a task constraint for Jev.
 
 ### `sk ranking`
 

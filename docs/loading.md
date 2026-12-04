@@ -37,7 +37,7 @@ sk ranking jev --credential op://API\ Keys/TypeSafe/credential
 sk ranking keyword                                  # back to keyword only
 ```
 
-`--credential` takes `env:NAME`, `keychain:SERVICE` or an `op://` reference, never the key itself. The choice is saved as `"search"` in your user manifest. For one search, `--jev` uses Jev and `--keyword` skips it. `--context "text"` adds a task constraint. Without `--local`, text output also searches skills.sh. JSON output covers local results only.
+`--credential` takes `env:NAME`, `keychain:SERVICE` or an `op://` reference, never the key itself. The choice is saved as `"search"` in your user manifest. For one search, `--jev` uses Jev and `--keyword` skips it. `--context "text"` adds a task constraint. `sk find` searches your library only. `--registry` also searches skills.sh, which sends your words there. JSON output covers local results only.
 
 Jev receives your query, any `--context` text, and every skill's name with the first 160 characters of its description, in groups of 150 sent in parallel (up to 1,200 skills, best keyword matches first). For each group it answers whether any skill fits and which fits best. Each group that has a fit offers up to three picks, and a second request asks, for up to eight of them, whether the longer description covers the request. sk shows the skills that clearly fit (above 0.7), or the unsettled ones (0.3 to 0.7) when none clearly does, so a poor match returns an empty list. With 724 skills a search took under a second and about 70,000 input tokens, roughly $0.003 at TypeSafe's December 2026 price. A missing key or a failed request prints a warning and shows the keyword results. Skill bodies, transcripts, usage records and filesystem paths stay on your machine.
 
@@ -45,7 +45,7 @@ Jev receives your query, any `--context` text, and every skill's name with the f
 
 `sk` calls `npx skills@1.9.0 use` for a registry skill and builds the same prompt itself for a library one, so the skill still isn't installed. The release is pinned, and a runner that hasn't answered in 90 seconds (`$SK_RUNNER_TIMEOUT`, in milliseconds) is stopped with an error instead of hanging the agent. What it adds:
 
-- Finding. `skills use` needs the exact `owner/repo@skill` or path. `/sk find` searches your library and skills.sh and you answer with a number, and "use the pdf skill" works because `sk` is the one description the agent always sees.
+- Finding. `skills use` needs the exact `owner/repo@skill` or path. `/sk find` searches your library (add `--registry` for skills.sh) and you answer with a number, and "use the pdf skill" works because `sk` is the one description the agent always sees.
 - Short names. `/sk use pdf` means `$SKILLS_HOME/pdf`.
 - A native load on Claude Code. `skills use` gives the agent the skill as Bash output. `sk` links it, launches it through the Skill tool, then unlinks it.
 - Whole skills. `--out` writes the output to a file the agent reads in full, so a long `SKILL.md` isn't cut off in tool output.

@@ -214,7 +214,10 @@ export async function search(args: string[]) {
       flags.splice(i, 1);
       return true;
     };
-  const local = take("--local"),
+  // The library only, unless --registry asks for skills.sh too: a search there sends the words to skills.sh.
+  // --local is the default and stays accepted.
+  take("--local");
+  const registry = take("--registry"),
     json = take("--json"),
     explicit = take("--jev"),
     offline = take("--keyword");
@@ -232,7 +235,7 @@ export async function search(args: string[]) {
     (explicit && offline)
   )
     throw Error(
-      "usage: sk find [--jev | --keyword] [--context text] [--local] [--json] <words>",
+      "usage: sk find [--jev | --keyword] [--context text] [--registry] [--json] <words>",
     );
   const query = flags.join(" "),
     terms = queryTerms(query);
@@ -295,5 +298,5 @@ export async function search(args: string[]) {
         `  ${s.name}${s.category ? "  (" + s.path + ")" : ""}\n    ${s.description.length > 140 ? s.description.slice(0, 139) + "…" : s.description}`,
       );
   }
-  return { registry: !local && !json, words: flags };
+  return { registry: registry && !json, words: flags };
 }

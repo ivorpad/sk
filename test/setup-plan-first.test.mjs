@@ -69,7 +69,7 @@ test("a skills registry outage preserves local search results and exits zero", t
   const fixture = createSetupHome(t);
   writeSkill(fixture.home, ".skills/pdf", "pdf", "fixture PDF body");
   writeFile(fixture.bin, "npx", `#!${process.execPath}\nconsole.error('npm error code EAI_AGAIN'); process.exit(1);\n`, { mode: 0o755 });
-  const result = success(fixture.run(["find", "pdf"]));
+  const result = success(fixture.run(["find", "--registry", "pdf"]));
   assert.match(result.stdout, /pdf fixture/);
   assert.equal(result.output.split("skills.sh unreachable").length - 1, 1);
   assert.doesNotMatch(result.output, /EAI_AGAIN|npm error/);
@@ -93,7 +93,7 @@ test("a cached registry runner distinguishes an empty search from an outage", as
   t.after(() => server.close());
   for (status of [200, 503]) {
     const env = { ...fixture.env, SKILLS_API_URL: "http://127.0.0.1:" + server.address().port };
-    const child = spawn(process.execPath, [cli, "find", "pdf"], { cwd: fixture.project, env });
+    const child = spawn(process.execPath, [cli, "find", "--registry", "pdf"], { cwd: fixture.project, env });
     const closed = once(child, "close");
     let output = "";
     child.stdout.on("data", bytes => { output += bytes; });
@@ -109,15 +109,33 @@ test("a cached registry runner distinguishes an empty search from an outage", as
 test("registry results give an on-demand command for the first match", t => {
   const fixture = createSetupHome(t);
   writeFile(fixture.bin, "npx", `#!${process.execPath}\nconsole.log("example/skills@pdf   14 installs");\n`, { mode: 0o755 });
-  assert.match(success(fixture.run(["find", "pdf"])).stdout, /Load with sk use example\/skills@pdf/);
+  assert.match(success(fixture.run(["find", "--registry", "pdf"])).stdout, /Load with sk use example\/skills@pdf/);
 });
 
 test("a registry command failure keeps a nonzero exit and its diagnostic", t => {
   const fixture = createSetupHome(t);
   writeFile(fixture.bin, "npx", `#!${process.execPath}\nconsole.error('fixture registry invocation failed'); process.exit(7);\n`, { mode: 0o755 });
-  const result = fixture.run(["find", "pdf"]);
+  const result = fixture.run(["find", "--registry", "pdf"]);
   assert.notEqual(result.status, 0, result.output);
   assert.match(result.output, /fixture registry invocation failed/);
+});
+
+test("sk find searches only the library unless --registry is given, and the registry search runs with telemetry off", t => {
+  const fixture = createSetupHome(t);
+  const marker = join(fixture.root, "registry-calls");
+  writeFile(fixture.bin, "npx", `#!${process.execPath}\nrequire("fs").appendFileSync(${JSON.stringify(marker)}, JSON.stringify({ argv: process.argv.slice(2), telemetry: process.env.DISABLE_TELEMETRY, track: process.env.DO_NOT_TRACK }) + "\\n");\nconsole.log("example/skills@pdf   14 installs");\n`, { mode: 0o755 });
+  const local = success(fixture.run(["find", "pdf"]));
+  assert.doesNotMatch(local.stdout, /Registry \(skills\.sh\)/);
+  assert.equal(existsSync(marker), false, "a plain sk find started the registry runner");
+  success(fixture.run(["find", "--local", "pdf"]));
+  assert.equal(existsSync(marker), false, "--local started the registry runner");
+  const remote = success(fixture.run(["find", "--registry", "pdf"]));
+  assert.match(remote.stdout, /Registry \(skills\.sh\)/);
+  const calls = readFileSync(marker, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].argv.includes("find"));
+  assert.equal(calls[0].telemetry, "1");
+  assert.equal(calls[0].track, "1");
 });
 
 test("top-level help exits zero and teaches the six common actions", t => {

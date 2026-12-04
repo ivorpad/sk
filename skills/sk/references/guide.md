@@ -43,6 +43,8 @@ When a task needs a procedure you don't know, run `sk find` with the user's whol
 
 For an explicit search (`/sk find <words>`, `$sk find <words>` in Codex, or a question about which skills exist), use the words the user supplied.
 
+`sk find` searches the user's library only. Add `--registry` only when the user asks for public skills from skills.sh, because it sends their words there.
+
 ```bash
 node <sk> find <words>
 ```

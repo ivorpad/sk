@@ -152,12 +152,12 @@ function run(cliArgs: string[], { cwd, quiet }: { cwd?: string; quiet?: boolean 
   if (quiet) {
     return finished(bin, spawnSync(bin, argv, { stdio: "ignore", shell: windows, cwd, timeout: RUNNER_TIMEOUT }));
   }
-  const search = cliArgs[0] === "find";
+  const search = cliArgs[0] === "find"; // its search runs with telemetry off: the skills CLI reports each query to skills.sh
   if (!out && !search) {
     return finished(bin, spawnSync(bin, argv, { stdio: "inherit", shell: windows, timeout: RUNNER_TIMEOUT }));
   }
   const result = spawnSync(bin, argv, {
-    stdio: ["ignore", "pipe", search ? "pipe" : "inherit"],
+    stdio: ["ignore", "pipe", search ? "pipe" : "inherit"], ...(search && { env: { ...process.env, DISABLE_TELEMETRY: "1", DO_NOT_TRACK: "1" } }),
     shell: windows,
     maxBuffer: 64 * 1024 * 1024,
     timeout: RUNNER_TIMEOUT,
