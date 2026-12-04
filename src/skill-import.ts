@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { importedDigest, matchesDigest } from "./import-digest.ts";
+import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { library } from "./library.ts";
@@ -15,8 +15,10 @@ import { runSearchPrompt, searchSkills } from "./vendor/skills-find.ts";
 import { shellArg } from "./task-picker.ts";
 import { openSkillRepository, parseRepositoryTarget, repositoryHead, type RepositorySkill, type SkillRepository } from "./skill-fetch.ts";
 
+export { importedDigest };
+
 // Where an imported skill came from, as .sk-origin.json beside it records it.
-type Origin = { version: 1; skill?: string; subpath?: string; digest?: string }
+type Origin = { version: 1; skill?: string; subpath?: string; digest?: string; digestVersion?: number }
   & ({ kind: "local"; repo: string; ref: null; commit: null } | { kind: "repo"; repo: string; ref: string; commit: string });
 type Journal = { items: { name: string; digest: string | undefined; hadOriginal: boolean }[]; committed?: boolean };
 type ImportOptions = {
@@ -49,7 +51,8 @@ function recoverImport(transaction: string) {
     const dest = join(dirname(transaction), item.name);
     if (!existsSync(backup) && item.hadOriginal) continue;
     if (existsSync(dest)) {
-      if (existingOrigin(dest)?.digest !== item.digest || importedDigest(dest) !== item.digest)
+      const origin = existingOrigin(dest);
+      if (!origin || origin.digest !== item.digest || !matchesDigest(dest, origin))
         throw Error("interrupted import has local edits at " + dest + (existsSync(backup) ? "; original at " + backup : ""));
       rmSync(dest, { recursive: true });
     }
@@ -94,21 +97,6 @@ function safeTarget(target: string | undefined) {
     if ((url.protocol !== "ssh:" && url.username) || url.password || url.search || url.hash) throw Error("use a repository URL without credentials, query parameters, or fragments; configure Git authentication separately");
   }
   return target;
-}
-
-export function importedDigest(dir: string) {
-  const hash = createHash("sha256");
-  function visit(path: string, name: string) {
-    const st = lstatSync(path);
-    hash.update(JSON.stringify([name, st.mode & 0o777, st.isDirectory() ? "directory" : st.isSymbolicLink() ? "link" : "file"]));
-    if (st.isDirectory()) {
-      for (const child of readdirSync(path).sort()) if (child !== originFile && child !== ".git") visit(join(path, child), name ? name + "/" + child : child);
-    } else if (st.isSymbolicLink()) hash.update(readlinkSync(path));
-    else if (st.isFile()) hash.update(readFileSync(path));
-    else throw Error("unsupported file in skill: " + path);
-  }
-  visit(dir, "");
-  return hash.digest("hex");
 }
 
 function writableDirectory(path: string) {
@@ -256,6 +244,7 @@ export async function importSkill(args: string[]) {
   const before: ImportManifest | undefined = existsSync(file) ? readJSON(file) : undefined;
   let target = safeTarget(options.targets[0]);
   let previousSelection;
+  let repoPath: string | undefined;
   // A link or a folder: every library copy of its skills, compared and confirmed one by one.
   if (options.update && (repoTarget(target) || localPath(target))) return (await import("./skill-update.ts")).updateFromLink(target, options);
   if (options.update) {
@@ -264,6 +253,7 @@ export async function importSkill(args: string[]) {
     if (!skill) throw Error("no imported skill named " + target);
     const origin = existingOrigin(skill.dir);
     if (!origin) throw Error(target + " has no import origin");
+    if (origin.kind === "repo") repoPath = origin.subpath;
     previousSelection = before?.skills?.[skill.id];
     options.tier ??= previousSelection?.tier;
     options.from ??= previousSelection?.from ?? skill.source;
@@ -277,7 +267,7 @@ export async function importSkill(args: string[]) {
   let origin: Origin;
   try {
     const disk = resolve(tilde(target));
-    if (localPath(target) && existsSync(join(disk, "SKILL.md"))) {
+    if (!repoPath && localPath(target) && existsSync(join(disk, "SKILL.md"))) {
       selected = [{ name: basename(disk), path: ".", dir: disk }];
       if (options.skills.length && !options.skills.includes(selected[0].name)) throw Error("unknown --skill " + options.skills.join(", ") + "; valid skills: " + selected[0].name);
       origin = { version: 1, kind: "local", repo: realpathSync(disk), ref: null, commit: null };
@@ -291,8 +281,9 @@ export async function importSkill(args: string[]) {
       }
       const at = /^([^\s/@]+\/[^\s/@]+)@([^\s]+)$/.exec(target);
       if (at) { target = at[1]; if (!options.skills.length) options.skills = [at[2]]; }
-      repository = await openSkillRepository(target, { ref: options.ref ?? undefined, allPaths: options.allPaths });
-      const choices = await selectSkills(repository.skills, options.skills, target, options);
+      repository = await openSkillRepository(target, { ref: options.ref ?? undefined, allPaths: options.allPaths || !!repoPath });
+      const skills = repoPath ? repository.skills.filter(skill => skill.path === repoPath) : repository.skills;
+      const choices = await selectSkills(skills, options.skills, target, options);
       if (!choices) return 0;
       if (!choices.length) throw Error("no published skills in " + clean(target));
       selected = await repository.checkout(choices.map(skill => skill.path));
@@ -311,7 +302,7 @@ export async function importSkill(args: string[]) {
       if (existsSync(dest)) {
         const old = existingOrigin(dest);
         if (!old || !sameOrigin(old, next)) throw Error(name + " already exists from a different origin");
-        if (old.digest !== importedDigest(dest) && !options.force) throw Error(name + " has local edits; keep them or pass --force to replace them");
+        if (!matchesDigest(dest, old) && !options.force) throw Error(name + " has local edits; keep them or pass --force to replace them");
       }
       return { skill, name, dest, origin: next, stage: null, backup: null, written: false };
     });
@@ -324,10 +315,11 @@ export async function importSkill(args: string[]) {
           if (existsSync(item.dest)) {
             const old = existingOrigin(item.dest);
             if (!old || !sameOrigin(old, item.origin)) throw Error(item.name + " already exists from a different origin");
-            if (old.digest !== importedDigest(item.dest) && !options.force) throw Error(item.name + " has local edits; keep them or pass --force to replace them");
+            if (!matchesDigest(item.dest, old) && !options.force) throw Error(item.name + " has local edits; keep them or pass --force to replace them");
           }
           cpSync(item.skill.dir, item.stage, { recursive: true, verbatimSymlinks: true, filter: path => basename(path) !== ".git" && basename(path) !== originFile });
           item.origin.digest = importedDigest(item.stage);
+          item.origin.digestVersion = 2;
           writeFileSync(join(item.stage, originFile), JSON.stringify(item.origin, null, 2) + "\n", { mode: 0o600 });
         }
         const journal: Journal = { items: planned.map(item => ({ name: item.name, digest: item.origin.digest, hadOriginal: existsSync(item.dest) })) };
@@ -403,7 +395,7 @@ export async function outdated(args: string[]) {
   const rows = [];
   for (const { skill, origin } of found) {
     const latest = await repositoryHead(origin.repo, origin.ref);
-    rows.push({ name: skill.name, current: origin.commit, latest, outdated: latest !== origin.commit, edited: importedDigest(skill.dir) !== origin.digest });
+    rows.push({ name: skill.name, current: origin.commit, latest, outdated: latest !== origin.commit, edited: !matchesDigest(skill.dir, origin) });
   }
   if (json) console.log(JSON.stringify(rows, null, 2));
   else for (const row of rows) console.log(row.name + " " + (row.outdated ? "outdated" : "up to date") + (row.edited ? " (local edits)" : ""));

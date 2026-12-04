@@ -1,9 +1,13 @@
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { git, gitAvailable, reach, safeRef, sshHost } from "./repository-git.ts";
+import { parseRepositoryTarget, resolveRepositoryTarget } from "./repository-target.ts";
+import { lfsPointer, materialize, safePath, skipLfs, tree, type TreeEntry } from "./repository-files.ts";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 import { PLUGIN_MANIFESTS } from "./library.ts";
+
+export { parseRepositoryTarget, gitAvailable };
 
 export type RepositorySkill = { name: string; path: string; description: string; group: string };
 export type SkillRepository = {
@@ -14,78 +18,7 @@ export type SkillRepository = {
   checkout(paths: string[]): Promise<(RepositorySkill & { dir: string })[]>;
   cleanup(): void;
 };
-type TreeEntry = { path: string; mode: string; type: string; sha: string };
 type RepositoryOptions = { ref?: string; allPaths?: boolean };
-
-function expanded(target: string) {
-  return target.startsWith("~/") ? join(homedir(), target.slice(2)) : target;
-}
-
-export function parseRepositoryTarget(target: string): { repo: string; github: string | undefined; ref?: string; path?: string } {
-  const value = expanded(target);
-  if (value.startsWith("file://")) return { repo: fileURLToPath(value), github: undefined };
-  if (existsSync(value) || isAbsolute(value) || value.startsWith("./") || value.startsWith("../"))
-    return { repo: resolve(value), github: undefined };
-  const github = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(value)?.[1];
-  if (github) return { repo: `https://github.com/${github}.git`, github };
-  // A link to a folder or file on GitHub: .../tree/<branch>/<path> or .../blob/<branch>/<path>/SKILL.md.
-  // The branch is the first part after tree/; one with a "/" in its name needs --ref and the repository's URL.
-  const page = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/(?:tree|blob)\/([^/?#]+)(?:\/([^?#]*?))?\/?(?:[?#].*)?$/.exec(value);
-  if (page) return { repo: `https://github.com/${page[1]}.git`, github: page[1], ...linked(page[2], page[3]) };
-  // A GitLab link, on gitlab.com or a host of its own: <project>/-/tree/<branch>/<path>. GitLab reserves "-" as a group
-  // or project name, so everything before /-/ is the project, however many subgroups deep.
-  const gitlab = /^(https?:\/\/[^/?#]+)\/((?:(?!-\/)[\w.-]+\/)+(?!-\/)[\w.-]+?)(?:\.git)?\/-\/(?:tree|blob)\/([^/?#]+)(?:\/([^?#]*?))?\/?(?:[?#].*)?$/i.exec(value);
-  if (gitlab) return { repo: `${gitlab[1].toLowerCase()}/${gitlab[2]}.git`, github: undefined, ...linked(gitlab[3], gitlab[4]) };
-  return { repo: value.replace(/\/$/, ""), github: undefined };
-}
-
-function linked(ref: string, folder = "") {
-  const decode = (part: string) => { try { return decodeURIComponent(part); } catch { throw Error("the link has a malformed %-escape: " + part); } };
-  const path = decode(folder).replace(/(?:^|\/)SKILL\.md$/, "");
-  return { ref: decode(ref), ...(path && { path }) };
-}
-
-// A ref reaches git fetch and ls-remote as an argument, where "-..." would be an option (--upload-pack runs a command).
-function safeRef(ref: string) {
-  if (ref.startsWith("-")) throw Error("invalid ref " + ref);
-  return ref;
-}
-
-function git(args: string[], cwd?: string, input?: string, env: NodeJS.ProcessEnv = {}) {
-  const result = spawnSync("git", args, {
-    cwd, input, encoding: "utf8", timeout: 45_000, maxBuffer: 64 * 1024 * 1024,
-    // English messages, so reach() can tell a login from other failures.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env },
-  });
-  // git's own last line says why (a repository that is not there, a ref it does not have). After an ssh failure git
-  // adds a fixed hint, so the line before it, ssh's own, is the reason.
-  const hint = /^(?:fatal: Could not read from remote repository\.|Please make sure you have the correct access rights|and the repository exists\.)$/;
-  const why = result.stderr?.trim().split("\n").map(line => line.trim()).filter(line => line && !hint.test(line)).at(-1)?.replace(/^(fatal|error): /, "");
-  if (result.error || result.status !== 0) throw Error(`could not fetch repository (git ${(result.error as NodeJS.ErrnoException | undefined)?.code ?? `exited ${result.status}`}${why ? `: ${why}` : ""})`);
-  return result.stdout;
-}
-
-// A private host may want a login over HTTPS that this user has no credential helper for, while their SSH key gets in.
-// So an HTTPS URL that hits a login gets one more try as git@host:path, the way go get tries each scheme in turn. The
-// HTTPS URL stays the one recorded, so an import keeps one origin whichever transport answered on a given day, and
-// every later fetch comes through here again. Nothing in the user's git or ssh settings changes.
-function reach<T>(repo: string, attempt: (url: string, env?: NodeJS.ProcessEnv) => T): T {
-  try { return attempt(repo); } catch (error) {
-    const https = /^https:\/\/([^/@:]+)\/(.+)$/.exec(repo);
-    if (!https || !/could not read Username|error: 40[13]\b|Authentication failed for|\bredirect: https?:\/\//.test((error as Error).message)) throw error;
-    const ssh = `git@${https[1]}:${https[2]}`;
-    // A host key or passphrase prompt would wait on a terminal sk does not show. The user's own ssh command still wins.
-    const own = process.env.GIT_SSH_COMMAND || process.env.GIT_SSH || spawnSync("git", ["config", "--get", "core.sshCommand"], { cwd: tmpdir(), encoding: "utf8", timeout: 5_000 }).stdout?.trim();
-    try { return attempt(ssh, own ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=10" }); } catch (second) {
-      throw Error(`${(error as Error).message}; over SSH as ${ssh}: ${(second as Error).message.replace(/^could not fetch repository /, "")}. The repository may not exist, or neither transport has your login`);
-    }
-  }
-}
-
-export function gitAvailable() {
-  const result = spawnSync("git", ["--version"], { encoding: "utf8", timeout: 5_000 });
-  return !result.error && result.status === 0;
-}
 
 function endpoint(variable: string, fallback: string) {
   const configured = process.env[variable];
@@ -95,13 +28,29 @@ function endpoint(variable: string, fallback: string) {
   return configured.replace(/\/$/, "");
 }
 
-async function request(url: string) {
-  const response = await fetch(url, {
+async function githubResponse(url: string) {
+  return fetch(url, {
     headers: { "User-Agent": "sk-cli/1.0", Accept: "application/vnd.github+json" },
     signal: AbortSignal.timeout(30_000),
   }).catch(() => { throw Error("repository host unreachable"); });
+}
+
+async function request(url: string) {
+  const response = await githubResponse(url);
   if (!response.ok) throw Error(`repository request failed (HTTP ${response.status}); install git for authenticated repositories`);
   return response;
+}
+
+async function githubRefs(repository: string, prefix: string) {
+  const api = endpoint("SK_GITHUB_API_URL", "https://api.github.com");
+  const groups = await Promise.all(["heads", "tags"].map(async kind => {
+    const response = await githubResponse(`${api}/repos/${repository}/git/matching-refs/${kind}/${encodeURIComponent(prefix)}`);
+    if (response.status === 404) return [];
+    if (!response.ok) throw Error(`repository request failed (HTTP ${response.status})`);
+    const rows = await response.json() as { ref: string }[];
+    return rows.map(row => row.ref);
+  }));
+  return groups.flat();
 }
 
 async function githubCommit(repository: string, ref: string) {
@@ -115,7 +64,9 @@ export async function repositoryHead(target: string, ref = "HEAD") {
   const { repo, github } = parseRepositoryTarget(target);
   if (gitAvailable()) {
     safeRef(ref);
-    const output = reach(repo, (url, env) => git(["ls-remote", url, ref === "HEAD" ? "HEAD" : ref, ...(ref === "HEAD" ? [] : [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`])], tmpdir(), undefined, env));
+    if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref)) return ref;
+    const patterns = ref === "HEAD" ? [ref] : ref.startsWith("refs/") ? [ref, ref + "^{}"] : [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`];
+    const output = reach(repo, (url, env) => git(["ls-remote", "--", url, ...patterns], tmpdir(), undefined, env));
     const rows = output.trim().split("\n").filter(Boolean);
     const row = rows.find(line => line.endsWith("^{}")) ?? rows[0];
     const commit = row?.split(/\s/)[0];
@@ -124,12 +75,6 @@ export async function repositoryHead(target: string, ref = "HEAD") {
   }
   if (!github) throw Error("install git to fetch this repository");
   return githubCommit(github, ref);
-}
-
-function safePath(path: string) {
-  if (!path || /[\x00-\x1f\\]/.test(path) || path.startsWith("/") || /^[a-z]:/i.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part === ".git"))
-    throw Error("repository contains an unsafe path");
-  return path;
 }
 
 function treePath(path: string) {
@@ -220,30 +165,31 @@ async function batch<T>(values: T[], action: (value: T) => Promise<void>) {
 }
 
 export async function openSkillRepository(target: string, options: RepositoryOptions = {}): Promise<SkillRepository> {
-  const { repo, github, ref: linked, path: within } = parseRepositoryTarget(target);
+  const useGit = gitAvailable();
+  const { repo, github, ref: linked, path: within, transport } = await resolveRepositoryTarget(target, useGit, githubRefs);
   const ref = safeRef(options.ref ?? linked ?? "HEAD");
   const root = mkdtempSync(join(tmpdir(), "sk-fetch-"));
   const work = join(root, "repository");
   const content = new Map<string, Buffer>();
-  const useGit = gitAvailable();
   let commit: string;
   let entries: TreeEntry[];
-  let remote: NodeJS.ProcessEnv | undefined;
+  let remote: NodeJS.ProcessEnv = {};
+  let parentHost: string | undefined;
   try {
     if (useGit) {
       // The clone is partial, so checkout fetches file contents later over the same transport.
-      remote = reach(repo, (url, env) => {
+      function clone(url: string, env: NodeJS.ProcessEnv = {}) {
         rmSync(work, { force: true, recursive: true });
-        git(["clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout", "--", url, work], undefined, undefined, env);
+        // Git ignores depth and filtering for a bare filesystem path.
+        const cloneUrl = isAbsolute(url) ? pathToFileURL(url).href : url;
+        git(["clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout", "--", cloneUrl, work], undefined, undefined, env);
+        parentHost = sshHost(url);
         return env;
-      });
+      }
+      remote = transport && transport.url !== repo ? clone(transport.url, transport.env) : reach(repo, clone);
       if (ref !== "HEAD") git(["fetch", "--quiet", "--depth", "1", "origin", ref], work, undefined, remote);
-      commit = git(["rev-parse", ref === "HEAD" ? "HEAD" : "FETCH_HEAD"], work).trim();
-      entries = git(["ls-tree", "-r", "-z", commit], work).split("\0").filter(Boolean).map(row => {
-        const tab = row.indexOf("\t");
-        const [mode, type, sha] = row.slice(0, tab).split(" ");
-        return { mode, type, sha, path: safePath(row.slice(tab + 1)) };
-      });
+      commit = git(["rev-parse", ref === "HEAD" ? "HEAD" : "FETCH_HEAD^{commit}"], work).trim();
+      entries = tree(work, commit, remote);
     } else {
       if (!github) throw Error("install git to fetch this repository");
       commit = await githubCommit(github, ref);
@@ -255,13 +201,13 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
     }
     const metadata = entries.filter(entry => entry.type === "blob" && entry.mode !== "120000" && /(?:^|\/)(?:SKILL\.md|plugin\.json|marketplace\.json)$/.test(entry.path));
     if (useGit && metadata.length) {
-      git(["sparse-checkout", "set", "--no-cone", "--stdin"], work, metadata.map(entry => sparsePattern(entry.path)).join("\n") + "\n");
-      git(["checkout", "--quiet", "--detach", commit], work, undefined, remote);
+      git([...skipLfs, "sparse-checkout", "set", "--no-cone", "--stdin"], work, metadata.map(entry => sparsePattern(entry.path)).join("\n") + "\n", remote);
+      git([...skipLfs, "checkout", "--quiet", "--detach", commit], work, undefined, remote);
     }
     async function read(entry: TreeEntry) {
       if (content.has(entry.path)) return content.get(entry.path)!;
       const data = useGit
-        ? entry.mode === "120000" ? Buffer.from(readlinkSync(join(work, entry.path))) : readFileSync(join(work, entry.path))
+        ? readFileSync(join(work, entry.path))
         : Buffer.from(await (await request(`${endpoint("SK_GITHUB_RAW_URL", "https://raw.githubusercontent.com")}/${github}/${commit}/${entry.path.split("/").map(encodeURIComponent).join("/")}`)).arrayBuffer());
       content.set(entry.path, data);
       return data;
@@ -278,14 +224,15 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
         if (!skill) throw Error("unknown skill path " + path);
         return skill;
       });
-      const wanted = entries.filter(entry => selected.some(skill => skill.path === "." || entry.path.startsWith(skill.path + "/")));
-      if (wanted.some(entry => entry.type !== "blob")) throw Error("skill contains a submodule; fetch its contents before importing");
+      let wanted = entries.filter(entry => selected.some(skill => skill.path === "." || entry.path.startsWith(skill.path + "/")));
+      if (!useGit && wanted.some(entry => entry.type !== "blob")) throw Error("install git to fetch the submodule");
       if (useGit && wanted.length) {
         const patterns = new Set([...metadata.map(entry => sparsePattern(entry.path)), ...selected.map(skill => skill.path === "." ? "/*" : sparsePattern(skill.path) + "/")]);
-        git(["sparse-checkout", "set", "--no-cone", "--stdin"], work, [...patterns].join("\n") + "\n");
-        git(["checkout", "--quiet", "--force", "--detach", commit], work, undefined, remote);
-      }
-      await batch(wanted, async entry => { await read(entry); });
+        if (wanted.some(entry => entry.mode === "160000")) patterns.add("/.gitmodules");
+        git([...skipLfs, "sparse-checkout", "set", "--no-cone", "--stdin"], work, [...patterns].join("\n") + "\n", remote);
+        git([...skipLfs, "checkout", "--quiet", "--force", "--detach", commit], work, undefined, remote);
+        wanted = materialize(work, wanted, paths, remote, parentHost);
+      } else await batch(wanted, async entry => { await read(entry); });
       return selected.map((skill, index) => {
         const destination = join(root, "selected", String(index));
         rmSync(destination, { force: true, recursive: true });
@@ -295,16 +242,21 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
           const local = skill.path === "." ? entry.path : entry.path.slice(skill.path.length + 1);
           const file = join(destination, local);
           mkdirSync(dirname(file), { recursive: true });
-          const bytes = content.get(entry.path)!;
+          const source = join(work, entry.path);
           if (entry.mode === "120000") {
-            const link = bytes.toString("utf8");
+            const link = useGit ? readlinkSync(source) : content.get(entry.path)!.toString("utf8");
             const resolved = resolve(dirname(file), link);
             const inside = relative(destination, resolved);
             if (isAbsolute(link) || inside === ".." || inside.startsWith(".." + sep)) throw Error("skill contains a link outside its folder");
             symlinkSync(link, file);
           } else {
             const mode = entry.mode === "100755" ? 0o755 : 0o644;
-            writeFileSync(file, bytes, { mode });
+            if (useGit) copyFileSync(source, file);
+            else {
+              const bytes = content.get(entry.path)!;
+              if (lfsPointer(bytes)) throw Error(`install git and git-lfs to fetch ${entry.path}`);
+              writeFileSync(file, bytes);
+            }
             chmodSync(file, mode);
           }
         }
@@ -312,6 +264,8 @@ export async function openSkillRepository(target: string, options: RepositoryOpt
           const local = skill.path === "." ? entry.path : entry.path.slice(skill.path.length + 1);
           const file = join(destination, local);
           if (!existsSync(file) || !lstatSync(file).isSymbolicLink()) throw Error("skill contains a broken or cyclic link");
+          const inside = relative(realpathSync(destination), realpathSync(file));
+          if (inside === ".." || inside.startsWith(".." + sep) || isAbsolute(inside)) throw Error("skill contains a link outside its folder");
         }
         return { ...skill, dir: destination };
       });
