@@ -82,7 +82,7 @@ test("Copilot CLI: a manifest skill is linked into its skills folder", () => {
   assert.match(run.stdout, /Reachable: copilot 1\. Every agent gets the same skills/);
 });
 
-test("Copilot CLI: init --hooks writes sk's own hooks/sk.json, which runs sync in the background, and uninstall --hooks takes it away", () => {
+test("Copilot CLI: init --hooks writes sk's own hooks/sk.json, which runs sync and the usage hook in the background, and uninstall --hooks takes it away", () => {
   const w = world();
   w.write({ agents: ["copilot"] });
   const file = join(w.home, ".copilot", "hooks", "sk.json");
@@ -93,13 +93,18 @@ test("Copilot CLI: init --hooks writes sk's own hooks/sk.json, which runs sync i
   assert.equal(run.status, 0, run.stdout + run.stderr);
   const config = JSON.parse(readFileSync(file, "utf8"));
   assert.equal(config.version, 1);
-  assert.deepEqual(Object.keys(config.hooks), ["SessionStart"]);
-  const [hook] = config.hooks.SessionStart;
-  assert.equal(hook.type, "command");
-  assert.match(hook.bash, /^\{ \S+ \S+sk\.js sync --hook <\/dev\/null >\/dev\/null 2>&1 & \}$/);
-  assert.match(hook.powershell, /^Start-Process -WindowStyle Hidden -FilePath '[^']+' -ArgumentList '"[^"]+sk\.js" sync --hook'$/);
+  // Claude Code's event names, so Copilot hands the hook Claude Code's fields.
+  assert.deepEqual(Object.keys(config.hooks), ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd"]);
+  const [usage, sync] = config.hooks.SessionStart;
+  assert.equal(sync.type, "command");
+  assert.match(sync.bash, /^\{ \S+ \S+sk\.js sync --hook <\/dev\/null >\/dev\/null 2>&1 & \}$/);
+  assert.match(sync.powershell, /^Start-Process -WindowStyle Hidden -FilePath '[^']+' -ArgumentList '"[^"]+sk\.js" sync --hook'$/);
+  // The usage hook reads its event on stdin, so the background process keeps it.
+  assert.match(usage.bash, /^\{ \S+ \S+sk\.js hook copilot <&3 3<&- >\/dev\/null 2>&1 & \} 3<&0$/);
+  assert.match(usage.powershell, /^& '[^']+' '[^']+sk\.js' hook copilot$/);
+  assert.match(config.hooks.PostToolUse[0].bash, /sk\.js hook copilot <&3/);
   assert.match(w.sk("init", "--hooks").stdout, /sk's hooks are already in .*hooks\/sk\.json/);
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).hooks.SessionStart.length, 1);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).hooks.SessionStart.length, 2);
 
   assert.equal(w.sk("uninstall", "--hooks").status, 0);
   assert.equal(existsSync(file), false);

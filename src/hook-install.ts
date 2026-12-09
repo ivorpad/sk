@@ -130,15 +130,19 @@ function rewrite(agent: HookAgent, before: string | null, argv: string[], file: 
       failClosed: false,
     });
     // Copilot CLI runs a hook's "bash" on macOS and Linux and its "powershell" on Windows, and waits for it.
+    // `sk hook` reads the event on stdin, so its bash entry hands stdin on to the
+    // background process; on Windows it runs in the foreground for the same reason.
+    const reads = args.startsWith("hook ");
     const copilotEntry = () => ({
       type: "command",
-      bash: "{ " + command + " </dev/null >/dev/null 2>&1 & }",
-      powershell: "Start-Process -WindowStyle Hidden -FilePath " + single(argv[0]) + " -ArgumentList " + single([...argv.slice(1).map((a) => '"' + a + '"'), args].join(" ")),
+      bash: reads ? "{ " + command + " <&3 3<&- >/dev/null 2>&1 & } 3<&0" : "{ " + command + " </dev/null >/dev/null 2>&1 & }",
+      powershell: reads ? "& " + argv.map(single).join(" ") + " " + args
+        : "Start-Process -WindowStyle Hidden -FilePath " + single(argv[0]) + " -ArgumentList " + single([...argv.slice(1).map((a) => '"' + a + '"'), args].join(" ")),
       timeoutSec: 5,
     });
     for (const group of groups) {
       if (agent === "copilot") {
-        const inner = /^\{ (.*) <\/dev\/null >\/dev\/null 2>&1 & \}$/.exec(String(group?.bash))?.[1] ?? group?.bash;
+        const inner = /^\{ (.*) (?:<\/dev\/null|<&3 3<&-) >\/dev\/null 2>&1 & \}(?: 3<&0)?$/.exec(String(group?.bash))?.[1] ?? group?.bash;
         if (!owned(inner, args)) updated.push(group);
         else if (!remove && !added) {
           updated.push({ ...group, ...copilotEntry() });

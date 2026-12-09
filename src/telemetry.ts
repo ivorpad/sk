@@ -59,6 +59,7 @@ export type HookEvent = TokenUsage & {
   tool_name?: unknown;
   tool_input?: ToolInput | string;
   tool_response?: { success?: unknown; exit_code?: unknown; exitCode?: unknown };
+  tool_result?: { result_type?: unknown };
   exit_code?: unknown;
   transcript_path?: unknown;
   duration_ms?: unknown;

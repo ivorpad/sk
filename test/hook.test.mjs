@@ -284,3 +284,28 @@ test("OpenCode: a typed /name is the skill of that id, not a Cursor folder name"
   w.hook("opencode", { hook_event_name: "session.inbox.enqueued", prompt: "/security:threat-model check", cwd: w.lib, session_id: "b" });
   assert.deepEqual(w.usage().map((r) => r.path), process.platform === "win32" ? ["security/threat-model", "security/threat-model"] : ["security/security-threat-model", "security/threat-model"]);
 });
+
+// Payloads as Copilot CLI 1.0.119 sends them to hooks under Claude Code's event names.
+test("Copilot CLI: a / pick of a library entry and a skill the model loads are logged; a failed load and a plain prompt are not", () => {
+  const w = world();
+  const pick = (name, base) => `The user explicitly invoked the "/${name}" skill. Follow its instructions now.\n\n<skill-context name="${name}">\nBase directory for this skill: ${base}\n\nBody\n\n\nARGUMENTS: go\n</skill-context>`;
+  quiet(w.hook("copilot", { hook_event_name: "UserPromptSubmit", prompt: pick("security:vault", join(w.home, ".copilot", "skills", "sk-library", "security-vault")) }));
+  quiet(w.hook("copilot", { hook_event_name: "UserPromptSubmit", prompt: "/security:vault but typed as plain text", session_id: "s2" }));
+  mkdirSync(join(w.home, ".copilot", "skills"), { recursive: true });
+  symlinkSync(join(w.lib, "git", "commit"), join(w.home, ".copilot", "skills", "commit"));
+  quiet(w.hook("copilot", { hook_event_name: "PostToolUse", session_id: "s3", tool_use_id: "call_1", tool_name: "skill", tool_input: { skill: "commit" }, tool_result: { result_type: "success", text_result_for_llm: "loaded" } }));
+  quiet(w.hook("copilot", { hook_event_name: "PostToolUse", session_id: "s4", tool_use_id: "call_2", tool_name: "skill", tool_input: { skill: "commit" }, tool_result: { result_type: "failure" } }));
+  assert.deepEqual(w.usage().map((r) => [r.agent, r.skill, r.path, r.trigger, r.via, r.session]), [
+    ["copilot", "security:vault", "security/vault", "user", "slash", "s1"],
+    ["copilot", "git:commit", "git/commit", "agent", "skill-tool", "s3"],
+  ]);
+});
+
+test("Copilot CLI: a picked skill sk doesn't know is logged under its own folder", () => {
+  const w = world();
+  const own = join(w.home, ".copilot", "skills", "notes");
+  mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, "SKILL.md"), "---\nname: notes\ndescription: x\n---\n");
+  quiet(w.hook("copilot", { hook_event_name: "UserPromptSubmit", prompt: `The user explicitly invoked the "/notes" skill. Follow its instructions now.\n\n<skill-context name="notes">\nBase directory for this skill: ${own}\n\nx\n</skill-context>` }));
+  assert.deepEqual(w.usage().map((r) => [r.skill, r.source, r.trigger, r.via]), [["notes", "user", "user", "slash"]]);
+});

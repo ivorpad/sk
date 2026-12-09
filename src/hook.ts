@@ -142,6 +142,31 @@ function claude(event: HookEvent): SkillRecord[] {
   return [];
 }
 
+// Copilot CLI, through hooks under Claude Code's event names, which give it
+// Claude Code's fields. A / pick reaches the prompt hook as a prompt that
+// holds the skill ("The user explicitly invoked the "/name" skill." and its
+// base directory); the model's own pick is its skill tool.
+function copilot(event: HookEvent): SkillRecord[] {
+  if (event.hook_event_name === "UserPromptSubmit") {
+    const prompt = event.prompt ?? "";
+    const name = named(/^The user explicitly invoked the "\/([^"]+)" skill\./.exec(prompt)?.[1]);
+    if (!name) return [];
+    const byName = picked(name, "slash-label");
+    if (byName.length) return byName;
+    const base = /^Base directory for this skill: (.+)$/m.exec(prompt)?.[1];
+    return base && existsSync(join(base, "SKILL.md")) ? [{ ...identify(base), trigger: "user", via: "slash" }] : [unresolved(name, "user", "slash")];
+  }
+  if (event.hook_event_name === "PostToolUse" && event.tool_name === "skill") {
+    if (event.tool_result?.result_type !== "success") return [];
+    const name = named(typeof event.tool_input === "object" ? event.tool_input?.skill : undefined);
+    if (!name) return [];
+    const installed = join(agentHomes().copilot, "skills", name);
+    const found = existsSync(join(installed, "SKILL.md")) ? [identify(installed)] : picked(name, "slash-label");
+    return found.length ? found.map((s) => ({ ...s, trigger: "agent", via: "skill-tool" })) : [unresolved(name, "agent", "skill-tool")];
+  }
+  return [];
+}
+
 // Is this skill folder one Codex loads by itself: an entry of one of its skill
 // folders that is the skill, or leads to a folder that holds it?
 function codexHolds(dir: string, roots: string[]) {
@@ -310,7 +335,7 @@ function fromFiles(agent: string, paths: string[], trigger: string) {
 
 export function hook(agent: string, line?: HookEvent | string) {
   let name = "unread";
-  if (!["claude", "codex", "cursor", "opencode", "grok"].includes(agent)) return 0;
+  if (!["claude", "codex", "cursor", "opencode", "grok", "copilot"].includes(agent)) return 0;
   if (agent === "claude" && process.env.GROK_HOOK_EVENT) return 0;
   try {
     const event: HookEvent = typeof line === "object" && line !== null ? line : JSON.parse(line ?? readStdin());
@@ -321,10 +346,10 @@ export function hook(agent: string, line?: HookEvent | string) {
     }
     name = named(event.hook_event_name) ?? "unknown";
     const inject: string[] = [];
-    const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : [];
+    const loads = agent === "claude" ? claude(event) : agent === "codex" ? codex(event, inject) : agent === "copilot" ? copilot(event) : [];
     // A prompt that is exactly a typed command runs it now, once, and the model gets the result.
     const prompting = agent === "cursor" ? event.hook_event_name === "beforeSubmitPrompt"
-      : agent !== "opencode" && event.hook_event_name === "UserPromptSubmit";
+      : agent !== "opencode" && agent !== "copilot" && event.hook_event_name === "UserPromptSubmit";
     const ran = prompting ? dispatch(event.prompt, agent === "codex" ? "$" : "/", event.cwd ?? event.workspace_roots?.[0] ?? process.cwd()) : undefined;
     // Grok drops a prompt hook's reply, so its result waits for the first tool call (grok-dispatch.ts).
     const handover = agent === "grok" && event.hook_event_name === "PreToolUse" ? handOverToGrok(event.session_id, event.tool_name, event.tool_input) : undefined;
