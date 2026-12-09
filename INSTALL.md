@@ -19,6 +19,10 @@ Instructions for an agent setting up [sk](https://github.com/ivorpad/sk) for its
 
 To undo everything: `sk uninstall --dry-run`, then `sk uninstall`, then the `npm uninstall` command that `sk uninstall` prints.
 
+## From GitHub instead of npm
+
+For main before it is released: `npx -y github:ivorpad/sk setup`. npx builds sk from the repository and setup installs that copy. npm 12 refuses git packages unless you add `--allow-git=all` after `-y`. `npm install -g github:ivorpad/sk` doesn't work on npm 11: npm prepares the clone with a second global install into the folder it is filling, and fails with ENOTEMPTY.
+
 ## If an earlier install registered a `lib` server
 
 Older versions registered `sk mcp` as a server named `lib`, which lists every skill a second time as `/lib:<name>`. `sk sync` names each one it finds: `claude mcp get lib`, `mcp.lib` in `opencode.json`, a `lib` server in Codex's `config.toml`. If one runs `sk.mjs mcp` or `sk mcp`, or is a URL on sk's local service (`http://127.0.0.1:7339/mcp`, `/mcp/text` or `/mcp/resources`), ask once, then remove it with the agent's own command (`claude mcp remove lib -s user`, with `CLAUDE_CONFIG_DIR=<its folder>` in front for a second Claude profile) or by deleting that entry. Leave a `lib` server that runs something else.
