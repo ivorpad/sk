@@ -29,3 +29,5 @@ node_modules/
 /scripts/verify-native-pickers.mjs
 /scripts/verify-setup-terminal.py
 /scripts/verify-surviving-profile.mjs
+/scripts/verify-goals*
+/.claude/skills/verify-sk/
