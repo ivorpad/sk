@@ -1,7 +1,7 @@
 // What every library menu shares: the name a skill goes by, the entry text
 // sync writes for it, and the small file operations that never touch anything
 // sync did not write.
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { CatalogSkill } from "./sources.ts";
@@ -115,69 +115,15 @@ export function skillFiles(s: MenuSkill, skip: string[] = []) {
   return files;
 }
 
-// Is the file at `file` what the entry wants there?
-export const holds = (file: string, want: EntryFile) => {
-  if (typeof want === "string") return read(file) === want;
-  const kind = lstatSync(file, { throwIfNoEntry: false });
-  if (kind?.isSymbolicLink()) return readlinkSync(file) === want.link;
-  // A copy stands in where links cannot be made (Windows without the right).
-  try {
-    return !!kind?.isFile() && readFileSync(file).equals(readFileSync(want.link));
-  } catch {
-    return false;
-  }
-};
-
-// The links under an entry's folder that are not in `keep` go, and then any
-// folder they leave empty. Sync puts no link of its own anywhere else, and
-// nothing in an entry but SKILL.md and its files, so a link there is sync's.
-export function sweep(dir: string, keep: Set<string>, at = "") {
-  let names: string[];
-  try {
-    names = readdirSync(join(dir, at));
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    const path = at ? `${at}/${name}` : name;
-    const kind = lstatSync(join(dir, path), { throwIfNoEntry: false });
-    if (kind?.isSymbolicLink() && !keep.has(path)) rmSync(join(dir, path), { force: true });
-    else if (kind?.isDirectory()) {
-      sweep(dir, keep, path);
-      fold(join(dir, path), join(dir, path));
-    }
-  }
-}
-
-export function put(file: string, want: EntryFile, dry: boolean) {
-  if (holds(file, want)) return false;
+// A text file of an entry, written unless it already reads so. Links and
+// copies of the skill's files are the ledger's (menu-ledger.ts).
+export function put(file: string, want: string, dry: boolean) {
+  if (read(file) === want) return false;
   if (dry) return true;
   mkdirSync(dirname(file), { recursive: true });
-  if (typeof want === "string") {
-    if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(file);
-    writeFileSync(file, want);
-    return true;
-  }
-  rmSync(file, { force: true });
-  try {
-    symlinkSync(want.link, file);
-  } catch (e) {
-    // Windows makes links only with Developer Mode or as an administrator: a copy then, brought up to date by each sync.
-    if (!(e instanceof Error && "code" in e && e.code === "EPERM")) throw e;
-    copyFileSync(want.link, file);
-  }
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(file);
+  writeFileSync(file, want);
   return true;
-}
-
-// One entry taken out: the files sync writes in it and its links, nothing
-// else. A file someone put beside them stays, and so does its folder.
-export function drop(root: string, path: string, files: string[]) {
-  sweep(join(root, path), new Set());
-  for (const file of files) {
-    rmSync(join(root, path, file), { force: true });
-    fold(dirname(join(root, path, file)), join(root, path));
-  }
-  fold(join(root, path), join(root, path.split(/[\\/]/)[0]));
 }
 
 // A folder that is empty goes, and then its parents up to `stop`, each only if empty.

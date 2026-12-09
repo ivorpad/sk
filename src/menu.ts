@@ -47,7 +47,8 @@ import { library } from "./library.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
 import { claudeCommands, openCodeCommands, piPrompts, prunePiTask } from "./menu-commands.ts";
 import { codexFolder, codexRoot, codexPluginsOf, codexPlugin, escape } from "./codex-names.ts";
-import { entry, checkMenuKeys, drop, fold, folder, menuLabel, menuName, put, read, real, rewrite, skillFiles, sweep, type EntryFile, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, put, read, real, rewrite, skillFiles, type EntryFile, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { drop, Ledger, MARK, readMark } from "./menu-ledger.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
 export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, piPromptId } from "./menu-commands.ts";
@@ -67,10 +68,8 @@ export type FileMenu = {
   config?: { file: string; table: string; block: string; named: RegExp; header: RegExp; written: RegExp };
   limit?: (folders: number) => string | undefined;
 };
-type MenuMark = { entries: string[] };
 export { codexEntry, codexLabel } from "./codex-names.ts";
 
-const MARK = ".sk-menu.json";
 // Codex stops listing a skills root after this many folders, an entry's own and its subfolders.
 const CODEX_FOLDERS = 2000;
 
@@ -190,19 +189,6 @@ export function wanted(manifest: MenuManifest) {
   return { agents: menu.filter((a) => menuAgents().includes(a)), problems };
 }
 
-// An entry the mark may name: a path of plain folder names below the menu's
-// root. Anything else in a damaged or edited mark is ignored, never removed.
-const plain = (path: unknown) => typeof path === "string" && path.length > 0 && path.split(/[\\/]/).every((part) => /^[A-Za-z0-9._:-]+$/.test(part) && (process.platform !== "win32" || !part.includes(":")) && part !== "." && part !== "..");
-
-function readMark(root: string): MenuMark | undefined {
-  try {
-    const mark = JSON.parse(readFileSync(join(root, MARK), "utf8"));
-    return mark !== null && typeof mark === "object" && Array.isArray(mark.entries) ? { ...mark, entries: mark.entries.filter(plain) } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 // One menu brought in line with the catalog. Returns what it did, as lines.
 function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unattended, sourceRoot }: MenuOptions) {
   const said = [];
@@ -225,16 +211,17 @@ function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unat
       names.set(name, s);
     }
   }
+  const ledger = new Ledger(root, mark);
   let written = 0;
   let folders = 1;
   for (const [file, text] of Object.entries(target.extra([...names.keys()], sourceRoot))) if (put(join(root, file), text, dry)) written++;
   for (const [name, s] of names) {
     let changed = false;
     const files = target.entry(s);
-    const dir = join(root, target.place(name));
-    for (const [file, want] of Object.entries(files)) changed = put(join(dir, file), want, dry) || changed;
+    const at = target.place(name).split(sep).join("/");
+    for (const [file, want] of Object.entries(files)) changed = (typeof want === "string" ? put(join(root, at, file), want, dry) : ledger.link(`${at}/${file}`, want.link, dry)) || changed;
     // A file the skill no longer has leaves its link behind otherwise.
-    if (!dry) sweep(dir, new Set(Object.keys(files)));
+    if (!dry) ledger.sweep(at, new Set(Object.keys(files)));
     folders += new Set(Object.keys(files).flatMap((file) => file.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/")))).size + 1;
     if (changed) written++;
   }
@@ -243,8 +230,9 @@ function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unat
   // Only what an earlier sync wrote here is ever removed: each entry is the folder it wrote, from the menu's root.
   const entries = [...names.keys()].map((name) => target.place(name).split(sep).join("/")).sort();
   const gone = (mark?.entries ?? []).filter((path) => !entries.includes(path));
-  if (!dry) for (const path of gone) drop(root, path, target.files);
-  if (!dry && (written > 0 || gone.length > 0 || !mark || mark.entries.join("\n") !== entries.join("\n"))) put(join(root, MARK), `${JSON.stringify({ by: `sk ${version}`, agent, entries })}\n`, dry);
+  if (!dry) for (const path of gone) drop(ledger, path, target.files);
+  if (!dry && (written > 0 || gone.length > 0 || ledger.changed || !mark || mark.entries.join("\n") !== entries.join("\n"))) put(join(root, MARK), `${JSON.stringify({ by: `sk ${version}`, agent, entries, placed: ledger.placed })}\n`, dry);
+  if (ledger.kept.length) said.push(`${ledger.kept.length} files in ${agent}'s menu were not put there by sync, so they stay as they are and their skills' own files are not linked there (${join(root, ledger.kept[0])}${ledger.kept.length > 1 ? " and others" : ""}); remove them to have them linked`);
   if (written > 0 || gone.length > 0) said.push(`${verb} bring ${agent}'s library menu up to date: ${written} written, ${gone.length} removed, ${names.size} skills in ${root}`);
 
   // The one table of the agent's config that turns the menu on. It is added
@@ -286,7 +274,8 @@ function clear(agent: string, target: FileMenu, { dry, unattended }: MenuOptions
   const said = [];
   const verb = dry ? "would" : "did";
   if (!dry) {
-    for (const path of mark.entries) drop(target.root, path, target.files);
+    const ledger = new Ledger(target.root, mark);
+    for (const path of mark.entries) drop(ledger, path, target.files);
     for (const file of [...target.own, MARK]) {
       rmSync(join(target.root, file), { force: true });
       fold(dirname(join(target.root, file)), target.root);
