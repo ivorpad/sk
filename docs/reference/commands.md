@@ -106,6 +106,16 @@ sk init
 
 Use --dir PATH or --repo URL (--ref REF for a branch or tag), with --name NAME for another source, and --hooks to install the usage hooks. sk setup does all of this for you.
 
+### `sk source`
+
+List, add or remove skill sources.
+
+```sh
+sk source list | add <name> --repo <url> [--ref <ref>] | add <name> --dir <folder> | remove <name>
+```
+
+Each source's skills are listed as <name>:<group>:<skill> in every agent, served by the same sk server. Removing a source takes its skills out of every agent's menu and deletes the checkout sk made for it. Your own folder or repository stays.
+
 ## Installation
 
 ### `sk setup`

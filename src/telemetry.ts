@@ -22,6 +22,7 @@ import { reconcile } from "./transcript.ts";
 import type { Emit, Load, Observation, SessionState } from "./transcript.ts";
 import { withFileLock } from "./file-lock.ts";
 import { stateDir } from "./paths.ts";
+import { sourceOf } from "./sources.ts";
 import { dispatch, place, sink } from "./ship.ts";
 import type { Memory, Placed, UsageRow } from "./ship.ts";
 
@@ -129,8 +130,11 @@ function commit(entries: Entry[]) {
   }
   outbox.push(...placed);
 }
-function append(record: UsageRow, memory: Memory = {}) {
+function append(row: UsageRow, memory: Memory = {}) {
   const { local, otlp } = telemetryConfig();
+  // A record about a skill names its source, so one owner's records can be routed or purged.
+  const owner = typeof row.skill === "string" && row.source === undefined ? sourceOf(row.skill) : undefined;
+  const record = owner ? { ...row, source: owner } : row;
   const entries: Entry[] = [...(otlp ? place(record, memory) : []), ...(local ? [{ local: record }] : [])];
   if (!entries.length) return;
   if (staged) staged.push(...entries);

@@ -57,7 +57,7 @@ import { hook, openCodeStream, readStdin } from "./hook.ts";
 import { index } from "./index.ts";
 import { AGENTS, launch } from "./launch.ts";
 import { lint } from "./lint.ts";
-import { add, init, outdated } from "./manifest.ts";
+import { add, init, outdated, source } from "./manifest.ts";
 import { agentHomes, dataDir } from "./paths.ts";
 import { groupedTask } from "./composition.ts";
 
@@ -479,8 +479,8 @@ switch (helpTopic === undefined ? command : "help") {
     process.exit(rest.includes("--hook") && process.env.GROK_HOOK_EVENT ? 0 : prune(rest));
   case "index":
     process.exit(index(rest));
-  case "init":
-    try { process.exitCode = init(rest); } catch (error) { fail((error as Error).message); }
+  case "init": case "source":
+    try { process.exitCode = (command === "init" ? init : source)(rest); } catch (error) { fail((error as Error).message); }
     break;
   case "add":
     try {

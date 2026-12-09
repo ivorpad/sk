@@ -26,7 +26,7 @@ const EVENTS = new Set([
   "gateway",
 ]);
 const AGENTS = new Set(["claude", "codex", "cursor", "opencode", "sk"]);
-const NAMES = ["tool", "skill", "version", "trigger", "via", "outcome", "verdict", "basis", "action", "model", "server", "method"];
+const NAMES = ["tool", "skill", "source", "version", "trigger", "via", "outcome", "verdict", "basis", "action", "model", "server", "method"];
 const COUNTERS = ["durationMs", "exitCode", "input", "output", "cached", "cacheWrite", "reasoning", "total", "cost", "bytes"];
 
 /** A usage record as the hook writes it. Fields beyond these depend on the event. */

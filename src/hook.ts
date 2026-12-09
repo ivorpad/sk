@@ -24,7 +24,7 @@ import { agentHomes, dataDir, stateDir as stateFolder } from "./paths.ts";
 import { record } from "./telemetry.ts";
 import type { HookEvent, SkillRecord } from "./telemetry.ts";
 import { inputs } from "./classify.ts";
-import { catalog, type CatalogSkill } from "./sources.ts";
+import { catalog, sourceOf, type CatalogSkill } from "./sources.ts";
 import { stamp } from "./stamp.ts";
 import { dispatch } from "./dispatch.ts";
 import { clearForGrok, handOverToGrok, keepForGrok } from "./grok-dispatch.ts";
@@ -78,7 +78,7 @@ function unresolved(name: string, trigger: string, via: string) {
   return {
     skill: name,
     path: null,
-    source: name.includes(":") ? "plugin" : "unknown",
+    source: sourceOf(name) ?? (name.includes(":") ? "plugin" : "unknown"),
     version: null,
     dirty: null,
     digest: null,

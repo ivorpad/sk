@@ -34,18 +34,20 @@ function configured(manifest: unknown) {
   return sources;
 }
 
-function sourceRoots(): CatalogRoot[] {
+// Every configured source, the personal library included, with the folder its skills are read from.
+export function sourceEntries() {
   const config = existsSync(manifestPath()) ? JSON.parse(readFileSync(manifestPath(), "utf8")) : {};
-  return configured(config).map(s => {
-    const home = s.dir ? tilde(s.dir) : checkoutPath(s);
-    return { name: s.name, home, root: home };
-  });
+  return configured(config).map(s => ({ ...s, home: s.dir ? tilde(s.dir) : checkoutPath(s) }));
+}
+
+function sourceRoots(): CatalogRoot[] {
+  return sourceEntries().map(s => ({ name: s.name, home: s.home, root: s.home }));
 }
 const taskRoot = () => join(skHome(), "task-skills");
 export const isPersonal = (s: CatalogRoot) => s.name === "library" || physicalPath(s.home) === physicalPath(library);
-export function ownsPrefix(name: string) {
-  return name.includes(":") && sourceRoots().some(s => !isPersonal(s) && name.startsWith(s.name + ":"));
-}
+// The source a qualified skill id comes from, for a skill outside the personal library: "work" for work:w:b.
+export const sourceOf = (id: string) => id.includes(":") ? sourceRoots().find(s => !isPersonal(s) && id.startsWith(s.name + ":"))?.name : undefined;
+export const ownsPrefix = (name: string) => sourceOf(name) !== undefined;
 
 export function libraries() {
   return unique([...sourceRoots().map(s => s.home), library, taskRoot()]);

@@ -57,6 +57,7 @@ Use --set FIELD=VALUE for fixed tool input or --append to extend a task. A docs 
   tool: ["Inspect or invoke an MCP tool", "<server.tool> [--args JSON]", "Use sk codemode types SERVER for tool names and argument schemas. Pass --confirm server.tool when requested. A source:server.tool reference selects one registration. HTTP bearer tokens can come from codeMode.SERVER.tokenCommand in ~/.sk/config.json. See sk skill show for the config shape."],
   "tool list": ["List available MCP tools", "[server]"],
   init: ["Configure a library source", "", "Use --dir PATH or --repo URL (--ref REF for a branch or tag), with --name NAME for another source, and --hooks to install the usage hooks. sk setup does all of this for you."],
+  source: ["List, add or remove skill sources", "list | add <name> --repo <url> [--ref <ref>] | add <name> --dir <folder> | remove <name>", "Each source's skills are listed as <name>:<group>:<skill> in every agent, served by the same sk server. Removing a source takes its skills out of every agent's menu and deletes the checkout sk made for it. Your own folder or repository stays."],
   sync: ["Install the skills selected in the manifest", "", "Use --dry-run for a preview, --json for a report, --frozen to require the locked revisions or --prune to also remove dangling links sync did not make."],
   remove: ["Remove a saved task, skill, or bundle", "<name>...", "Use sk remove group:name for a personal task. If a plain name identifies both a selected skill and a saved task, choose which to remove in a terminal."],
   outdated: ["Check imported skills for newer revisions", "[name...]", "Use --json for machine-readable results."],
@@ -87,7 +88,7 @@ Use --set FIELD=VALUE for fixed tool input or --append to extend a task. A docs 
 
 const common = ["setup", "find", "use", "add", "run", "remove"];
 const groups: Record<string, string[]> = {
-  Library: ["find", "ranking", "use", "add", "remove", "sync", "outdated", "index", "init"],
+  Library: ["find", "ranking", "use", "add", "remove", "sync", "outdated", "index", "init", "source"],
   Installation: ["setup", "doctor", "update", "uninstall", "skill", "service"],
   "Saved tasks": ["codemode", "check", "run", "tool"],
   "Agent launch": ["claude", "codex", "opencode", "cursor", "copilot", "grok"],

@@ -1,20 +1,22 @@
 // sk init, add and remove: the manifest and the agents' hooks, without editing JSON by hand.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { SkillEntry } from "./bundles.ts";
 import { chooseName, matches, type NameMatch } from "./skill-names.ts";
-import { catalog, ownsPrefix } from "./sources.ts";
-import { manifestPath } from "./paths.ts";
+import { catalog, ownsPrefix, sourceEntries } from "./sources.ts";
+import { dataDir, manifestPath } from "./paths.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { installHooks } from "./hook-install.ts";
 import { installRecord } from "./telemetry.ts";
 import { now } from "./sync.ts";
-import { requireRepositoryGit } from "./source.ts";
+import { checkoutPath, requireRepositoryGit } from "./source.ts";
 import { importSkill, needsImport } from "./skill-import.ts";
 export { outdated } from "./skill-import.ts";
 
 import { tiers, isTier } from "./manifest-data.ts";
 
-type SourceEntry = { name: string; repo?: string; dir?: string; ref?: string; branch?: string };
+type SourceEntry = { name: string; repo?: string; dir?: string; ref?: string; branch?: string; path?: string };
 // The parts of the manifest init, add and remove change; the rest is carried as it is.
 export type EditableManifest = {
   version?: number;
@@ -83,6 +85,64 @@ export function init(args: string[]) {
   if (withHooks && installHooks() !== 0) return 2;
   console.log("Next: sk add <skill name>...");
   return 0;
+}
+
+// source list | add <name> --repo <url> [--ref <ref>] | add <name> --dir <folder> | remove <name>
+export function source(args: string[]) {
+  const [verb, name, ...rest] = args;
+  if (verb === "list" && args.length === 1) return listSources();
+  if (verb === "add" && name && SOURCE_NAME.test(name) && name !== "library") {
+    const repo = take(rest, "--repo"), dir = take(rest, "--dir"), ref = take(rest, "--ref");
+    if (rest.length === 0 && Boolean(repo) !== Boolean(dir) && ref !== null && !(dir && ref)) return addSource({ name, ...(repo ? { repo } : { dir: resolve(dir!) }), ...(ref ? { ref } : {}) });
+  }
+  if (verb === "remove" && name && rest.length === 0) return removeSource(name);
+  return fail("usage: source list | add <name> --repo <git url> [--ref <branch or tag>] | add <name> --dir <folder> | remove <name>");
+}
+const SOURCE_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+// Adding the same source again changes nothing. A different source under a taken name is refused, so nothing is replaced unseen.
+function addSource(entry: SourceEntry) {
+  if (entry.repo) requireRepositoryGit();
+  const said = `Added source ${entry.name}: its skills are listed as ${entry.name}:<group>:<skill>`;
+  return edit((_skills, manifest) => {
+    // An earlier manifest's single "source" becomes the first of "sources", as init does.
+    manifest.sources ??= manifest.source ? [{ name: "team", ...manifest.source }] : [];
+    delete manifest.source;
+    const taken = manifest.sources.find(s => s.name === entry.name);
+    if (taken) return isDeepStrictEqual(taken, entry) ? said : fail(`a source named ${entry.name} already exists; sk source remove ${entry.name} first`);
+    manifest.sources.push(entry);
+    return said;
+  }, { create: true });
+}
+
+function listSources() {
+  const counts = new Map<string, number>();
+  for (const s of catalog(undefined, { tasks: false })) counts.set(s.source, (counts.get(s.source) ?? 0) + 1);
+  for (const s of sourceEntries()) {
+    const from = s.repo ? `${s.repo}${s.ref ?? s.branch ? "#" + (s.ref ?? s.branch) : ""}` : s.home;
+    console.log(`${s.name}\t${counts.get(s.name) ?? 0} skills\t${from}`);
+  }
+  return 0;
+}
+
+// Takes the source out of the manifest with every skill and bundle chosen from it, then syncs:
+// its menu entries and links leave every agent, open MCP sessions get list_changed from the
+// folder scan, and a checkout sk made for it is deleted. The source's own folder or repository stays.
+function removeSource(name: string) {
+  if (name === "library") return fail("library is your own skills folder (SKILLS_HOME), not a source sk can remove");
+  const text = read(manifestPath());
+  const entry = text === undefined ? undefined : (JSON.parse(text) as EditableManifest).sources?.find(s => s.name === name);
+  if (!entry) return fail(`no source named ${name}; sk source list shows the sources`);
+  const checkout = entry.repo ? checkoutPath(entry) : null;
+  const code = edit((skills, manifest) => {
+    manifest.sources = manifest.sources?.filter(s => s.name !== name);
+    if (!manifest.sources?.length) delete manifest.sources;
+    for (const table of [skills, manifest.bundles ?? {}])
+      for (const [key, chosen] of Object.entries(table)) if (key.startsWith(name + ":") || chosen.from === name) delete table[key];
+    return `Removed source ${name}`;
+  });
+  if (code === 0 && checkout && checkout.startsWith(dataDir() + "/") && existsSync(checkout)) rmSync(checkout, { recursive: true, force: true });
+  return code;
 }
 
 // Sync against a proposed selection. A failed install has no manifest write to undo.
