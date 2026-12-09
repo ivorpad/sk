@@ -112,6 +112,25 @@ function writeLocal(rows: unknown[]) {
     closeSync(fd);
   }
 }
+// The local log's records about one source's skills: how many, and a way to delete them.
+// Delete reads the log again, so a record a hook appended meanwhile is kept.
+export function sourceRecords(name: string) {
+  const file = join(stateDir(), "usage.jsonl");
+  const lines = () => (existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
+  const theirs = (line: string) => {
+    try { return JSON.parse(line).source === name; } catch { return false; }
+  };
+  return {
+    file,
+    count: lines().filter(theirs).length,
+    forget() {
+      const kept = lines().filter((line) => !theirs(line));
+      const temporary = `${file}.${process.pid}.tmp`;
+      writeFileSync(temporary, kept.map((line) => line + "\n").join(""), { mode: 0o600 });
+      renameSync(temporary, file);
+    },
+  };
+}
 // An entry is a span placed for Phoenix, or { local: row } for the local log.
 function commit(entries: Entry[]) {
   const local = entries.filter((x) => x.local).map((x) => x.local);

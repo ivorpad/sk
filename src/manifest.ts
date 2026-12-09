@@ -8,7 +8,8 @@ import { catalog, ownsPrefix, sourceEntries } from "./sources.ts";
 import { dataDir, manifestPath } from "./paths.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 import { installHooks } from "./hook-install.ts";
-import { installRecord } from "./telemetry.ts";
+import { installRecord, sourceRecords } from "./telemetry.ts";
+import { confirm } from "@clack/prompts";
 import { now } from "./sync.ts";
 import { checkoutPath, requireRepositoryGit } from "./source.ts";
 import { importSkill, needsImport } from "./skill-import.ts";
@@ -88,7 +89,7 @@ export function init(args: string[]) {
 }
 
 // source list | add <name> --repo <url> [--ref <ref>] | add <name> --dir <folder> | remove <name>
-export function source(args: string[]) {
+export async function source(args: string[]) {
   const [verb, name, ...rest] = args;
   if (verb === "list" && args.length === 1) return listSources();
   if (verb === "add" && name && SOURCE_NAME.test(name) && name !== "library") {
@@ -128,7 +129,7 @@ function listSources() {
 // Takes the source out of the manifest with every skill and bundle chosen from it, then syncs:
 // its menu entries and links leave every agent, open MCP sessions get list_changed from the
 // folder scan, and a checkout sk made for it is deleted. The source's own folder or repository stays.
-function removeSource(name: string) {
+async function removeSource(name: string) {
   if (name === "library") return fail("library is your own skills folder (SKILLS_HOME), not a source sk can remove");
   const text = read(manifestPath());
   const entry = text === undefined ? undefined : (JSON.parse(text) as EditableManifest).sources?.find(s => s.name === name);
@@ -141,8 +142,16 @@ function removeSource(name: string) {
       for (const [key, chosen] of Object.entries(table)) if (key.startsWith(name + ":") || chosen.from === name) delete table[key];
     return `Removed source ${name}`;
   });
-  if (code === 0 && checkout && checkout.startsWith(dataDir() + "/") && existsSync(checkout)) rmSync(checkout, { recursive: true, force: true });
-  return code;
+  if (code !== 0) return code;
+  if (checkout && checkout.startsWith(dataDir() + "/") && existsSync(checkout)) rmSync(checkout, { recursive: true, force: true });
+  // Its usage records are history the person may still want, so only a yes in a terminal deletes them.
+  const records = sourceRecords(name);
+  if (!records.count) return 0;
+  const yes = process.stdin.isTTY && process.stdout.isTTY &&
+    await confirm({ message: `Delete the ${records.count} usage records about ${name}'s skills from ${records.file}? Copies sent to a collector stay there`, initialValue: false }) === true;
+  if (yes) records.forget();
+  console.log(yes ? `Deleted ${records.count} usage records about ${name}'s skills` : `Kept ${records.count} usage records about ${name}'s skills in ${records.file}`);
+  return 0;
 }
 
 // Sync against a proposed selection. A failed install has no manifest write to undo.

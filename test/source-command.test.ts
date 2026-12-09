@@ -155,4 +155,8 @@ test("usage records about a source's skill name that source", (t) => {
   const about = rows.filter((r) => r.skill === "work:ops:deploy");
   assert.ok(about.length > 0, JSON.stringify(rows));
   assert.deepEqual([...new Set(about.map((r) => r.source))], ["work"], JSON.stringify(about));
+
+  // Without a terminal to ask in, removing the source keeps its records and says where they are.
+  assert.match(f.ok(["source", "remove", "work"]), new RegExp(`Kept ${about.length} usage records about work's skills in .*usage\\.jsonl`));
+  assert.equal(readFileSync(join(f.home, ".sk/usage.jsonl"), "utf8").trim().split("\n").length, rows.length);
 });

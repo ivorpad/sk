@@ -54,7 +54,7 @@ sk source add notes --dir "$HOME/notes-skills"
 sk source list
 ```
 
-A running session picks up the change within five seconds. `sk source remove work` takes that library's skills out of every agent's menu, drops the skills you chose from it out of the manifest, and deletes the checkout sk made. Your folder or repository stays. Usage records about its skills carry `"source": "work"`, and spans sent to an OTLP collector carry it as `sk.source`, so one owner's records can be routed or deleted on their own.
+A running session picks up the change within five seconds. `sk source remove work` takes that library's skills out of every agent's menu, drops the skills you chose from it out of the manifest, and deletes the checkout sk made. Your folder or repository stays. Usage records about its skills carry `"source": "work"`, and spans sent to an OTLP collector carry it as `sk.source`, so a collector can route one owner's records. Run in a terminal, `sk source remove` asks whether to delete the source's records from sk's local log. Run unattended, it keeps them and says where they are. Copies already sent to a collector stay there, so delete those with the collector's own tools.
 
 ## The manifest
 

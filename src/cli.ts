@@ -480,7 +480,7 @@ switch (helpTopic === undefined ? command : "help") {
   case "index":
     process.exit(index(rest));
   case "init": case "source":
-    try { process.exitCode = (command === "init" ? init : source)(rest); } catch (error) { fail((error as Error).message); }
+    try { process.exitCode = await (command === "init" ? init : source)(rest); } catch (error) { fail((error as Error).message); }
     break;
   case "add":
     try {

@@ -114,7 +114,7 @@ List, add or remove skill sources.
 sk source list | add <name> --repo <url> [--ref <ref>] | add <name> --dir <folder> | remove <name>
 ```
 
-Each source's skills are listed as <name>:<group>:<skill> in every agent, served by the same sk server. Removing a source takes its skills out of every agent's menu and deletes the checkout sk made for it. Your own folder or repository stays.
+Each source's skills are listed as <name>:<group>:<skill> in every agent, served by the same sk server. Removing a source takes its skills out of every agent's menu and deletes the checkout sk made for it. Your own folder or repository stays. In a terminal it asks whether to delete the source's usage records from the local log too.
 
 ## Installation
 
