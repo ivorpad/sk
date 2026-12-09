@@ -18,7 +18,7 @@ test("install, init, add, sync from a git repository, and the hooks, in a clean 
   const prefix = join(root, "npm-global");
   mkdirSync(home);
   const npmEnv = { ...process.env, HOME: home, npm_config_cache: join(root, "npm-cache"), npm_config_update_notifier: "false" };
-  // prepack compiles dist while the other test files are starting sk from it.
+  // prepare compiles dist while the other test files are starting sk from it.
   const source = join(root, "package");
   mkdirSync(source);
   for (const name of ["package.json", "tsconfig.json", "tsconfig.build.json", "scripts", "src", "skills", "README.md", "LICENSE"])

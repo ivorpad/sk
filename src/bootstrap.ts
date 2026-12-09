@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { delimiter, join, sep } from "node:path";
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, join, sep } from "node:path";
 import { cliPath, version } from "./distribution.ts";
 import { openhandsDir } from "./paths.ts";
 
@@ -39,6 +39,30 @@ export function cleanEnv(env: NodeJS.ProcessEnv) {
   return out;
 }
 
+// What `npx <spec>` was given, as npx records it beside its cache folder
+// (_npx/<hash>/package.json): a version range for the registry, or
+// github:owner/repo, a git URL, a file: path for anything else.
+export function npxSpec(path = cliPath) {
+  const parts = path.split(sep), at = parts.lastIndexOf("_npx");
+  if (at < 0) return undefined;
+  try { return JSON.parse(readFileSync(join(parts.slice(0, at + 2).join(sep), "package.json"), "utf8")).dependencies?.["@ivorpad/sk"] as string | undefined; }
+  catch { return undefined; }
+}
+export const fromRegistry = (spec: string | undefined) => !spec || /^([\^~>=<]*\d|latest$|next$|\*$)/.test(spec);
+
+// The running copy as a tarball. A copy npx built from GitHub can't be
+// installed from its spec again: npm 11 prepares a git dependency with a
+// nested `npm install` that inherits -g, and that install writes into the
+// same global folder the outer one is filling (ENOTEMPTY). The copy npx
+// already built has dist, so it is packed as it is, without scripts.
+function packRunning(env: NodeJS.ProcessEnv) {
+  const dir = mkdtempSync(join(tmpdir(), "sk-bootstrap-"));
+  const pack = spawnSync("npm", ["pack", "--ignore-scripts", "--silent", "--pack-destination", dir, dirname(dirname(cliPath))], { env, encoding: "utf8" });
+  const file = pack.stdout?.trim().split("\n").pop();
+  if (pack.status !== 0 || !file) { rmSync(dir, { recursive: true, force: true }); return undefined; }
+  return { spec: join(dir, file), done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
 function installedVersion(prefix: string) {
   try { return JSON.parse(readFileSync(join(prefix, "lib", "node_modules", "@ivorpad", "sk", "package.json"), "utf8")).version as string; }
   catch { return undefined; }
@@ -59,9 +83,12 @@ export function bootstrap(command: string, args: string[]): number | undefined {
     console.log(`sk ${version} is already installed in ${bin}.`);
   } else {
     console.log(`Installing sk ${version} in ${bin}${prefix === global ? "" : ` (npm's global folder ${global ?? "(unknown)"} needs root)`}.`);
+    // SK_INSTALL_SPEC lets scripts/verify-linux-install.sh install a packed tarball.
+    const packed = process.env.SK_INSTALL_SPEC || fromRegistry(npxSpec()) ? undefined : packRunning(env);
+    const spec = process.env.SK_INSTALL_SPEC || packed?.spec || `@ivorpad/sk@${version}`;
     const install = spawnSync("npm", ["install", "-g", "--prefix", prefix, `--allow-scripts=${SCRIPTS}`, "--no-fund", "--no-audit",
-      // SK_INSTALL_SPEC lets scripts/verify-linux-install.sh install a packed tarball.
-      "--loglevel=error", process.env.SK_INSTALL_SPEC || `@ivorpad/sk@${version}`], { env, stdio: "inherit" });
+      "--loglevel=error", spec], { env, stdio: "inherit" });
+    packed?.done();
     if (install.status !== 0) {
       console.error(`sk: npm install failed (exit ${install.status ?? install.signal}). Run it yourself: npm install -g --prefix ${prefix} @ivorpad/sk`);
       return 1;

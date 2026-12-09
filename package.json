@@ -29,7 +29,7 @@
   },
   "scripts": {
     "build": "node scripts/build.ts",
-    "prepack": "npm run build",
+    "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test \"test/*.test.{mjs,ts}\"",
     "docs": "node scripts/command-reference.ts"

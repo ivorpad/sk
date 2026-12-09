@@ -1,9 +1,27 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { cleanEnv, installPrefix, pathAdvice, uninstallCommand } from "../src/bootstrap.ts";
+import { cleanEnv, fromRegistry, installPrefix, npxSpec, pathAdvice, uninstallCommand } from "../src/bootstrap.ts";
+
+test("npx from GitHub installs the running copy; npx from the registry installs the version", () => {
+  const cache = mkdtempSync(join(tmpdir(), "sk-npx-"));
+  try {
+    const cli = (hash: string, spec: string) => {
+      mkdirSync(join(cache, "_npx", hash), { recursive: true });
+      writeFileSync(join(cache, "_npx", hash, "package.json"), JSON.stringify({ dependencies: { "@ivorpad/sk": spec }, _npx: { packages: [spec] } }));
+      return join(cache, "_npx", hash, "node_modules", "@ivorpad", "sk", "dist", "sk.js");
+    };
+    assert.equal(npxSpec(cli("a1", "^0.5.3")), "^0.5.3");
+    assert.equal(fromRegistry(npxSpec(cli("a1", "^0.5.3"))), true);
+    assert.equal(fromRegistry(npxSpec(cli("b2", "github:ivorpad/sk"))), false);
+    assert.equal(fromRegistry("git+file:///srv/sk.git#main"), false);
+    assert.equal(fromRegistry("file:../sk.tgz"), false);
+    assert.equal(fromRegistry("latest"), true);
+    assert.equal(npxSpec("/usr/lib/node_modules/@ivorpad/sk/dist/sk.js"), undefined);
+  } finally { rmSync(cache, { recursive: true, force: true }); }
+});
 
 test("npx setup installs into npm's global folder when the user can write it, else ~/.local", () => {
   assert.equal(installPrefix("/opt/homebrew", "/home/u", () => true), "/opt/homebrew");
