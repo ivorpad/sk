@@ -44,6 +44,18 @@ sk add debug-api
 
 If a source named `team` already points to a folder, change its `dir` to `repo` and `ref` in the user manifest before syncing. In 0.4.0, `sk init --name team --repo …` retains an existing `dir`. To keep the folder too, give it its own source name and point its personal selections at that name. [Manifest example](#the-manifest)
 
+## A second library, such as an employer's
+
+Add each extra library as a source. Its skills appear in every agent as `<source>:<group>:<skill>`, served by the same sk server, so a second library starts no extra process.
+
+```sh
+sk source add work --repo git@github.com:YOUR-ORG/skills.git --ref main
+sk source add notes --dir "$HOME/notes-skills"
+sk source list
+```
+
+A running session picks up the change within five seconds. `sk source remove work` takes that library's skills out of every agent's menu, drops the skills you chose from it out of the manifest, and deletes the checkout sk made. Your folder or repository stays. Usage records about its skills carry `"source": "work"`, and spans sent to an OTLP collector carry it as `sk.source`, so one owner's records can be routed or deleted on their own.
+
 ## The manifest
 
 ```json
@@ -58,7 +70,7 @@ If a source named `team` already points to a folder, change its `dir` to `repo` 
 }
 ```
 
-`init --repo <url>` or `--dir <folder>` adds a source (`--name`, `--ref`). `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others. Without `"agents"`, sk serves Claude Code, Codex, OpenCode and Cursor. Pi is served only when named, as in `"agents": ["claude", "codex", "pi"]`: sk links skills into `$PI_CODING_AGENT_DIR/skills` or `~/.pi/agent/skills`, and writes Pi's [command extension](codemode.md#run-a-typed-command-before-the-model-replies).
+`sk source add <name> --repo <url>` or `--dir <folder>` adds a source (`--ref` for a branch or tag), and `init` still takes the same flags. `add` and `remove` edit the skill list and install the result straight away. If it can't be installed, the manifest goes back to what it was. A tier is `always-on`, `core` or `domain`, a label for you. `"agents": ["claude", "codex"]` limits sk to those agents and takes its links back out of the others. Without `"agents"`, sk serves Claude Code, Codex, OpenCode and Cursor. Pi is served only when named, as in `"agents": ["claude", "codex", "pi"]`: sk links skills into `$PI_CODING_AGENT_DIR/skills` or `~/.pi/agent/skills`, and writes Pi's [command extension](codemode.md#run-a-typed-command-before-the-model-replies).
 
 ## Sources are layers
 
