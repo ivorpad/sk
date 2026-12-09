@@ -258,13 +258,13 @@ function fromCodexMenu(codexHome: string, name: string) {
     const skill = hits.length === 1 ? hits[0].skill : undefined;
     return skill && { skill, legacy };
   }
-  const label = /\n\nThis is "([^"]+)" from the sk skill library/.exec(readFileSync(file, "utf8"))?.[1];
-  const skill = label && catalog().find((s) => menuLabel(s) === label);
+  // The entry's place names it: sync writes each skill at the one path codexEntry gives.
+  const skill = catalog().find((s) => real(codexEntry(codexHome, s)) === real(file));
   return skill && { skill, legacy };
 }
 
 // A skill by name: a menu entry's name first (security:vault), then, for a
-// pick typed in a picker, Cursor's folder name (security-vault), then the
+// pick typed in a picker or any name on Windows, the folder name (security-vault), then the
 // skill's own id or title. A skill tool's name is never a Cursor folder name.
 function picked(name: unknown, via: string): SkillRecord[] {
   if (!isName(name)) return [];
@@ -275,7 +275,7 @@ function picked(name: unknown, via: string): SkillRecord[] {
   const all = catalog();
   const s =
     all.find((s) => menuLabel(s) === name) ??
-    (via === "slash" ? all.find((s) => folder(menuLabel(s)) === name) : undefined) ??
+    (via === "slash" || process.platform === "win32" ? all.find((s) => folder(menuLabel(s)) === name) : undefined) ??
     all.find(s => s.id === name || folder(s.id) === name || (s.personal && [s.name, s.title].includes(name)));
   return s ? [{ ...identify(s.dir), trigger: "user", via: via === "slash-label" ? "slash" : via }] : [];
 }

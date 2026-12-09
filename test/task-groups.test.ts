@@ -33,7 +33,7 @@ test("a group:name task in ~/.sk/config.json runs, confirms by its step and gets
   assert.equal(synced.status, 0, synced.stderr);
   const skill = join(h, "sk", "task-skills", "display", "hello", "SKILL.md");
   assert.match(readFileSync(skill, "utf8"), /Run `sk run display:hello`/);
-  assert.ok(existsSync(join(h, "home", ".config", "opencode", "commands", "display:hello.md")));
+  assert.ok(existsSync(join(h, "home", ".config", "opencode", "skills", "sk-library", "display:hello", "SKILL.md")));
   assert.ok(existsSync(join(h, "home", ".codex", "plugins", "cache", "sk", "display", "local", "skills", "hello", "SKILL.md")));
   assert.ok(!existsSync(join(h, "home", ".config", "opencode", "commands", "display-hello.md")), "no plain workflow picker as well");
 
@@ -41,7 +41,7 @@ test("a group:name task in ~/.sk/config.json runs, confirms by its step and gets
   writeFileSync(extra, "Keep these notes.");
   const removed = sk("remove", "display:hello");
   assert.equal(removed.status, 0, removed.stderr);
-  assert.ok(!existsSync(join(h, "home", ".config", "opencode", "commands", "display:hello.md")));
+  assert.ok(!existsSync(join(h, "home", ".config", "opencode", "skills", "sk-library", "display:hello", "SKILL.md")));
   assert.ok(!existsSync(join(h, "home", ".codex", "plugins", "cache", "sk", "display", "local", "skills", "hello", "SKILL.md")));
   assert.equal(readFileSync(extra, "utf8"), "Keep these notes.");
   assert.ok(!existsSync(dirname(skill)), "a removed task loses its menu folder");

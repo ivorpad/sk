@@ -40,14 +40,15 @@ function fixture(t: TestContext) {
     assert.equal(result.status, 0, result.output);
     return result.output;
   }
-  // Every file under the agents' folders that names a skill of this source.
+  // Every entry file under the agents' folders that is a skill of this source,
+  // by its menu name (team:kit, team-kit) or its plugin folder (Codex's team/).
   function menus(source: string) {
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) walk(path);
-        else if (entry.isFile() && readFileSync(path, "utf8").includes(source + ":")) hits.push(path.slice(home.length + 1));
+        else if (entry.isFile() && (readFileSync(path, "utf8").includes(source + ":") || new RegExp(`[/:]${source}[-/:]`).test(path.slice(home.length)))) hits.push(path.slice(home.length + 1));
       }
     };
     for (const agent of [".codex", ".cursor", ".copilot", ".config"]) walk(join(home, agent));

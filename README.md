@@ -26,7 +26,7 @@ That installs the `sk` command and runs setup with it. No sudo needed: when npm'
 | Each agent's skills folder | a link named `sk` (`~/.claude/skills/sk`, `~/.codex/skills/sk`, `~/.config/opencode/skills/sk`, `~/.cursor/skills/sk`, `~/.copilot/skills/sk`, `~/.grok/skills/sk`) |
 | Claude Code | hooks in `settings.json`, and sk's MCP server, registered as `sk` with `claude mcp add-json` |
 | Codex | hooks in `hooks.json`, one line in `AGENTS.md`, one plugin per skill group in `plugins/cache/sk` and a table for each in `config.toml` |
-| OpenCode | `plugins/sk-telemetry.js`, and one command per library skill in `commands/` |
+| OpenCode | `plugins/sk-telemetry.js`, and one hidden skill per library skill in `skills/sk-library/` |
 | Cursor | hooks in `hooks.json`, and one entry per library skill in `skills/sk-library` |
 | Copilot CLI | `hooks/sk.json` (only `sk sync --hook` at session start), and one entry per library skill in `skills/sk-library` |
 | Grok CLI | `~/.grok/hooks/sk.json` for session sync and usage records. The library menu comes from Cursor’s `skills/sk-library`. |
@@ -58,7 +58,7 @@ A skill is a folder with a `SKILL.md`, anywhere in the library: `<library>/<name
 |---|---|---|
 | Claude Code | `/vau` | `/sk:security:vault (MCP)` |
 | Codex | `$vau` | `$security:vault` |
-| OpenCode | `/vau` | `/security:vault` |
+| OpenCode | `@vau` | `@security:vault` |
 | Cursor and Grok CLI | `/vau` | `/security-vault` |
 | Copilot CLI | `/vau` | `/security:vault` |
 

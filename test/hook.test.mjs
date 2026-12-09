@@ -217,11 +217,11 @@ test("Codex: a pick from one of sync's plugins is one Codex loads itself, so the
   const submit = (prompt) => w.hook("codex", { hook_event_name: "UserPromptSubmit", turn_id: "t9-" + turn++, prompt_id: undefined, prompt });
   // Without the plugin on disk, $security:vault is the skill by its menu name, handed over by the hook.
   assert.match(submit("$security:vault please").stdout, /<name>security:vault<\/name>/);
-  // The entries as sync writes them: each names the skill it stands for.
-  for (const [plugin, name, label] of [["security", "vault", "security:vault"], ["pack", "mode", "pack:mode"]]) {
+  // The entries as sync writes them: the place of each is the skill it stands for.
+  for (const [plugin, name] of [["security", "vault"], ["pack", "mode"]]) {
     const dir = join(w.home, ".codex", "plugins", "cache", "sk", plugin, "local", "skills", name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "SKILL.md"), `---\nname: "${name}"\ndescription: "x"\n---\n\nThis is "${label}" from the sk skill library, loaded because the user called it.\n`);
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: "${name}"\ndescription: "x"\n---\n\n# ${name}\n`);
   }
   // On disk but not turned on in config.toml (a hook-run sync adds no table): Codex lists nothing, so the hook hands it over.
   assert.match(submit("$pack:mode go").stdout, /<name>pack:mode<\/name>/);

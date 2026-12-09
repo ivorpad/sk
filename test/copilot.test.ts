@@ -40,7 +40,7 @@ test("Copilot CLI: each library skill is a <group>:<name> entry in its / menu th
   // Copilot takes ":" in a name, so the entry keeps the one name every menu uses.
   const vault = readFileSync(join(w.menu, "security-vault", "SKILL.md"), "utf8");
   assert.match(vault, /^---\nname: "security:vault"\ndescription: "Read secrets\. Use when asked\."\ndisable-model-invocation: true\n---\n/);
-  assert.match(vault, new RegExp(`Its other files are in ${join(w.lib, "security", "vault").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(vault, /---\n\n# Vault\n$/);
   // The skill's own flag cannot undo sync's.
   const deploy = readFileSync(join(w.menu, "cloud-deploy", "SKILL.md"), "utf8");
   assert.equal(deploy.match(/disable-model-invocation/g)?.length, 1);

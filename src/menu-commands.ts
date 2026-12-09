@@ -1,4 +1,4 @@
-// Library skills as Claude Code and OpenCode commands. Both folders are the
+// Library skills as Claude Code commands, and Pi prompt templates. Both folders are the
 // user's own as well, so each file sync writes carries a checksum of itself:
 // sync rewrites or removes only a file that still matches it, and an edited
 // or hand-made command keeps its name.
@@ -128,11 +128,9 @@ export function claudeCommandId(home: string, name: string): string | undefined 
   }
 }
 
-// OpenCode runs !`...` and fills $1 and $ARGUMENTS and @file in a command's
-// text, and Pi fills $1, $@, $ARGUMENTS and ${...} in a prompt template's. A
-// skill holds those as plain text, so the command only points at the skill's
-// SKILL.md, from a folder whose path holds none of them.
-const unsafe = /[`$!@]/;
+// Pi fills $1, $@, $ARGUMENTS and ${...} in a prompt template's text. A
+// skill holds those as plain text, so the template only points at the
+// skill's SKILL.md, from a folder whose path holds none of them.
 function pointerText(s: MenuSkill, label: string) {
   const dir = real(s.dir);
   return signed(
@@ -141,7 +139,6 @@ function pointerText(s: MenuSkill, label: string) {
       `The user's request, if any: $ARGUMENTS\n`,
   );
 }
-const openCodeText = pointerText;
 
 // Pi's own commands take a typed /name before a prompt template does, and
 // /skill:<name> is Pi's skill command (checked in Pi 1.7.0).
@@ -188,20 +185,17 @@ function pointerMenu(menu: PointerMenu, skills: MenuSkill[], enabled: boolean, {
   return notes;
 }
 
-// OpenCode: <home>/commands/<group>:<name>.md, listed as /<group>:<name>.
-export function openCodeCommands(home: string, skills: MenuSkill[], enabled: boolean, options: MenuOptions) {
-  return pointerMenu({ agent: "OpenCode", kind: "command", root: join(home, "commands"), unsafe }, skills, enabled, options);
+// OpenCode lists the library as skills now (menu.ts). The command files
+// earlier versions wrote in <home>/commands go; an edited one stays.
+export function openCodeCommands(home: string, { dry }: Pick<MenuOptions, "dry">) {
+  const removed = prune(scan(join(home, "commands"), 0).owned, new Set(), [join(home, "commands")], dry);
+  return removed ? [`${dry ? "would" : "did"} remove ${removed} OpenCode command files earlier versions of sync wrote; OpenCode lists the library as @<group>:<name> skills`] : [];
 }
 
 // Pi: <home>/prompts/<group>:<name>.md, a prompt template listed as
 // /<group>:<name>. Pi loads only the folder's direct .md children.
 export function piPrompts(home: string, skills: MenuSkill[], enabled: boolean, options: MenuOptions) {
   return pointerMenu({ agent: "Pi", kind: "prompt template", root: join(home, "prompts"), unsafe: piUnsafe, reserved: (key) => piReserved.has(key) || key.startsWith("skill:") }, skills, enabled, options);
-}
-
-// The library id behind an OpenCode command name, when sync wrote that command.
-export function openCodeCommandId(home: string, name: string): string | undefined {
-  return pointerId(join(home, "commands"), name);
 }
 
 // The library id behind a Pi prompt template, when sync wrote that template.
@@ -214,15 +208,6 @@ function pointerId(root: string, name: string): string | undefined {
   const text = read(join(root, name + ".md"));
   const id = text && ownedCommand(text) ? /^sk-library-id: (".*")$/m.exec(text)?.[1] : undefined;
   return id ? JSON.parse(id) : undefined;
-}
-
-export function pruneOpenCodeTask(home: string, skill: MenuSkill) {
-  const root = join(home, "commands");
-  const label = process.platform === "win32" ? folder(menuLabel(skill)) : menuLabel(skill);
-  const file = join(root, label + ".md");
-  const text = read(file);
-  if (!isFile(file) || !ownedCommand(text) || text !== openCodeText(skill, label)) return;
-  rmSync(file);
 }
 
 export function prunePiTask(home: string, skill: MenuSkill) {

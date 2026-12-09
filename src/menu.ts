@@ -8,9 +8,10 @@
 // - Claude Code: sk's MCP server, registered as sk, one prompt per skill
 //   (/sk:<group>:<name>). No files: Cursor imports every file under
 //   <claude home>/commands as a command of its own.
-// - OpenCode: <opencode home>/commands/<group>:<name>.md. The file is a short
-//   pointer to the skill's SKILL.md, not a copy: OpenCode runs !`...` and
-//   fills $1 and $ARGUMENTS in a command's text, and skills hold both.
+// - OpenCode: <opencode home>/skills/sk-library/<group>:<name>, picked with
+//   @<group>:<name>, each with disable-model-invocation: true. OpenCode's
+//   skill id is the folder's name. The command files earlier versions wrote
+//   in <opencode home>/commands are taken out.
 // - Codex: one plugin per group in <codex home>/plugins/cache/sk/<group>/local
 //   and `[plugins."<group>@sk"]` in config.toml. The $ picker lists
 //   <group>:<name>. Each entry carries agents/openai.yaml with
@@ -28,26 +29,28 @@
 //   the skill's SKILL.md, as for OpenCode: Pi fills $1 and $ARGUMENTS in a
 //   template's text. Pi is in a menu only when "agents" names it.
 //
-// The Claude and OpenCode commands and the Pi templates are in menu-commands.ts. An entry here is
-// the skill's text under a frontmatter sync writes (menu-files.ts), so a
-// changed skill reaches the menu on the next sync, which Claude Code's and
+// The Claude and Pi files are in menu-commands.ts. An entry here is the
+// skill's folder: its text under a frontmatter sync writes and a link to
+// each of its other files (menu-files.ts), so the agent's own skill tool
+// gives the entry as the skill's base directory and its relative paths
+// resolve. A changed skill reaches the menu on the next sync, which Claude Code's and
 // Codex's SessionStart hooks run. .sk-menu.json in each folder lists the
 // entries sync wrote there. It removes only the files it writes in them, and a
 // folder only once it is empty.
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { cliPath, nodePath, version } from "./distribution.ts";
 import { grokCursorSkills, isGrokMenuHome, sharedMenuTargets } from "./grok.ts";
 import { library } from "./library.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
-import { claudeCommands, openCodeCommands, piPrompts, pruneOpenCodeTask, prunePiTask } from "./menu-commands.ts";
+import { claudeCommands, openCodeCommands, piPrompts, prunePiTask } from "./menu-commands.ts";
 import { codexFolder, codexRoot, codexPluginsOf, codexPlugin, escape } from "./codex-names.ts";
-import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { entry, checkMenuKeys, drop, fold, folder, menuLabel, menuName, put, read, real, rewrite, skillFiles, sweep, type EntryFile, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
-export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, openCodeCommandId, piPromptId } from "./menu-commands.ts";
+export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, piPromptId } from "./menu-commands.ts";
 export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
 
 type MenuManifest = { menu?: unknown; agents?: AgentSelection };
@@ -58,17 +61,17 @@ export type FileMenu = {
   key: (skill: MenuSkill) => string;
   place: (name: string) => string;
   extra: (names: string[], sourceRoot?: string) => Record<string, string>;
-  entry: (skill: MenuSkill) => Record<string, string>;
+  entry: (skill: MenuSkill) => Record<string, EntryFile>;
   files: string[];
   own: string[];
   config?: { file: string; table: string; block: string; named: RegExp; header: RegExp; written: RegExp };
-  limit?: (names: string[]) => string | undefined;
+  limit?: (folders: number) => string | undefined;
 };
 type MenuMark = { entries: string[] };
 export { codexEntry, codexLabel } from "./codex-names.ts";
 
 const MARK = ".sk-menu.json";
-// Codex stops listing a skills root after this many folders, two per entry here.
+// Codex stops listing a skills root after this many folders, an entry's own and its subfolders.
 const CODEX_FOLDERS = 2000;
 
 // Is <plugin>@sk turned on in Codex's config: its table there, not switched off?
@@ -101,7 +104,7 @@ function codexMenu(homes: ReturnType<typeof agentHomes>, plugin: string): FileMe
       };
       return { ".codex-plugin/plugin.json": JSON.stringify(manifest, null, 2) + "\n" };
     },
-    entry: (s) => ({ "SKILL.md": entry(s, { name: menuName(s).name }), "agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n" }),
+    entry: (s) => ({ ...skillFiles(s, ["agents/openai.yaml"]), "SKILL.md": entry(s, { name: menuName(s).name }), "agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n" }),
     files: ["SKILL.md", "agents/openai.yaml"],
     own: [".codex-plugin/plugin.json"],
     // The folders sync made above the plugin's own, removed with it when empty: plugins/cache/sk.
@@ -118,8 +121,8 @@ function codexMenu(homes: ReturnType<typeof agentHomes>, plugin: string): FileMe
       // The table as sync wrote it and nothing added to it, with or without the comment above it.
       written: new RegExp(`(?:\\n# (?:Library skills|The sk skill library) in the \\$ picker[^\\n]*)?\\n\\[plugins\\."${id}"\\]\\nenabled = true\\n(?=\\n*(?:\\[|# (?:Library skills|The sk skill library) in the \\$ picker|$))`),
     },
-    limit: (names) =>
-      names.length * 2 + 1 > CODEX_FOLDERS ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and ${plugin} needs more: some of its skills will be missing from the $ picker` : undefined,
+    limit: (folders) =>
+      folders > CODEX_FOLDERS ? `Codex lists at most ${CODEX_FOLDERS} folders from one skills root, and ${plugin} needs ${folders}: some of its skills will be missing from the $ picker` : undefined,
   };
 }
 // Earlier versions of sync wrote one plugin for the whole library ($lib:vault),
@@ -136,7 +139,7 @@ const cursorMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   files: ["SKILL.md"],
   own: [],
   top: join(homes.cursor, "skills", "sk-library"),
-  entry: (s) => ({ "SKILL.md": entry(s, { name: folder(menuLabel(s)), "disable-model-invocation": "true" }) }),
+  entry: (s) => ({ ...skillFiles(s), "SKILL.md": entry(s, { name: folder(menuLabel(s)), "disable-model-invocation": "true" }) }),
 });
 
 // Copilot CLI takes ":" in a skill's name, so its entry keeps the menu's one name.
@@ -157,7 +160,20 @@ const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   files: ["SKILL.md"],
   own: [],
   top: join(homes.copilot, "skills", "sk-library"),
-  entry: (s) => ({ "SKILL.md": entry({ ...s, description: shorter(s.description) }, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
+  entry: (s) => ({ ...skillFiles(s), "SKILL.md": entry({ ...s, description: shorter(s.description) }, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
+});
+
+// OpenCode's skill id is its folder's name, ":" included except on Windows.
+export const openCodeKey = (s: MenuSkill) => (process.platform === "win32" ? folder(menuLabel(s)) : menuLabel(s));
+export const openCodeMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
+  root: join(homes.opencode, "skills", "sk-library"),
+  key: openCodeKey,
+  place: (name) => name,
+  extra: () => ({}),
+  files: ["SKILL.md"],
+  own: [],
+  top: join(homes.opencode, "skills", "sk-library"),
+  entry: (s) => ({ ...skillFiles(s), "SKILL.md": entry(s, { name: openCodeKey(s), "disable-model-invocation": "true" }) }),
 });
 
 export const menuAgents = () => ["codex", "cursor", "claude", "opencode", "copilot", "grok", "pi"];
@@ -187,25 +203,6 @@ function readMark(root: string): MenuMark | undefined {
   }
 }
 
-function put(file: string, text: string, dry: boolean) {
-  if (read(file) === text) return false;
-  if (!dry) {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
-  }
-  return true;
-}
-
-// One entry taken out: the files sync writes in it and nothing else. A file
-// someone put beside them stays, and so does its folder.
-function drop(root: string, path: string, files: string[]) {
-  for (const file of files) {
-    rmSync(join(root, path, file), { force: true });
-    fold(dirname(join(root, path, file)), join(root, path));
-  }
-  fold(join(root, path), join(root, path.split(/[\\/]/)[0]));
-}
-
 // One menu brought in line with the catalog. Returns what it did, as lines.
 function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unattended, sourceRoot }: MenuOptions) {
   const said = [];
@@ -228,16 +225,21 @@ function build(agent: string, target: FileMenu, skills: MenuSkill[], { dry, unat
       names.set(name, s);
     }
   }
-  const over = target.limit?.([...names.keys()]);
-  if (over) said.push(over);
-
   let written = 0;
+  let folders = 1;
   for (const [file, text] of Object.entries(target.extra([...names.keys()], sourceRoot))) if (put(join(root, file), text, dry)) written++;
   for (const [name, s] of names) {
     let changed = false;
-    for (const [file, text] of Object.entries(target.entry(s))) changed = put(join(root, target.place(name), file), text, dry) || changed;
+    const files = target.entry(s);
+    const dir = join(root, target.place(name));
+    for (const [file, want] of Object.entries(files)) changed = put(join(dir, file), want, dry) || changed;
+    // A file the skill no longer has leaves its link behind otherwise.
+    if (!dry) sweep(dir, new Set(Object.keys(files)));
+    folders += new Set(Object.keys(files).flatMap((file) => file.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/")))).size + 1;
     if (changed) written++;
   }
+  const over = target.limit?.(folders);
+  if (over) said.push(over);
   // Only what an earlier sync wrote here is ever removed: each entry is the folder it wrote, from the menu's root.
   const entries = [...names.keys()].map((name) => target.place(name).split(sep).join("/")).sort();
   const gone = (mark?.entries ?? []).filter((path) => !entries.includes(path));
@@ -456,8 +458,9 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
   const profiles = menuProfiles(manifest, targets);
   const options = { dry, unattended, sourceRoot, nativeCodex };
   const targeted = profiles.map(({ profile }) => profile.agent + " " + real(profile.dir));
-  const dropped = [["opencode", openCodeCommands], ["pi", piPrompts]] as const;
-  const gone = dropped.filter(([agent]) => !targeted.includes(agent + " " + real(agentHomes()[agent]))).flatMap(([agent, clean]) => clean(agentHomes()[agent], [], false, options));
+  // An agent no profile names still loses the files earlier versions wrote for it, in a run someone watches.
+  const untargeted = (agent: "opencode" | "pi") => !targeted.includes(agent + " " + real(agentHomes()[agent]));
+  const gone = [...(untargeted("pi") ? piPrompts(agentHomes().pi, [], false, options) : []), ...(untargeted("opencode") && !unattended ? openCodeCommands(agentHomes().opencode, options) : [])];
   return [...gone, ...profiles.flatMap(({ profile, enabled, absent }) => {
     const agent = profile.agent;
     const homes = agentHomes(profile);
@@ -472,7 +475,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
       // With the menu off, as for the other agents, only a run someone watches takes the files out.
       return [...server.said, ...(server.ready || (!on && !unattended) ? claudeCommands(homes.claude, options, on) : []), ...extra];
     }
-    if (agent === "opencode") return [...openCodeCommands(homes.opencode, skills, on, options), ...extra];
+    if (agent === "opencode") return [...openCodeCommands(homes.opencode, options), ...(on ? build(agent, openCodeMenu(homes), skills, options) : clear(agent, openCodeMenu(homes), options)), ...extra];
     if (agent === "pi") return piPrompts(homes.pi, skills, on, options);
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     const files = agent === "copilot" ? copilotMenu(homes) : cursorMenu(homes);
@@ -483,10 +486,9 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
 export function pruneTaskMenus(skill: MenuSkill, selection?: AgentSelection) {
   for (const profile of sharedMenuTargets(selection)) {
     const homes = agentHomes(profile);
-    if (profile.agent === "opencode") pruneOpenCodeTask(homes.opencode, skill);
     if (profile.agent === "pi") prunePiTask(homes.pi, skill);
     const target = profile.agent === "codex" ? codexMenu(homes, codexPlugin(skill, codexPluginsOf(join(homes.codex, "config.toml")))) :
-      profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : undefined;
+      profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : profile.agent === "opencode" ? openCodeMenu(homes) : undefined;
     if (target) pruneFileMenu(target, skill, readMark(target.root));
   }
 }

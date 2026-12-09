@@ -46,7 +46,7 @@ function world() {
     lib,
     codex: join(home, ".codex", "plugins", "cache", "sk"),
     commands: join(home, ".claude", "commands"),
-    opencode: join(home, ".config", "opencode", "commands"),
+    opencode: join(home, ".config", "opencode", "skills", "sk-library"),
     cursor: join(home, ".cursor", "skills", "sk-library"),
     write: (manifest: Record<string, unknown>) => writeFileSync(join(home, ".sk", "config.json"), JSON.stringify({ version: 1, skills: {}, ...manifest })),
     sk: (...args: string[]) => spawnSync(process.execPath, [SK, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, SKILLS_HOME: lib, SK_CLAUDE_BIN: claude, SK_TELEMETRY: "local" } }),
@@ -67,7 +67,7 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   assert.match(dry.stdout, /would bring codex cloud@sk's library menu up to date: 3 written, 0 removed, 2 skills/);
   assert.match(dry.stdout, /would add \[plugins\."security@sk"\] to .*config\.toml\n/);
   assert.match(dry.stdout, /would add sk's MCP server in .*\.claude\.json \(claude mcp add-json\)/);
-  assert.match(dry.stdout, /would update OpenCode library commands: 5 written, 0 removed/);
+  assert.match(dry.stdout, /would bring opencode's library menu up to date: 5 written, 0 removed, 5 skills/);
   assert.equal(existsSync(w.codex), false);
   assert.equal(existsSync(join(w.home, ".cursor", "skills")), false);
   assert.equal(existsSync(w.commands), false);
@@ -85,11 +85,11 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   assert.deepEqual(readdirSync(join(w.codex, "pack", "local", "skills")), ["mode"]);
   const vaultDir = join(w.codex, "security", "local", "skills", "vault");
   assert.equal(readFileSync(join(vaultDir, "agents", "openai.yaml"), "utf8"), "policy:\n  allow_implicit_invocation: false\n");
-  assert.equal(readFileSync(join(vaultDir, "SKILL.md"), "utf8"), `---\nname: "vault"\ndescription: "Read secrets. Use when asked."\n---\n\nThis is "security:vault" from the sk skill library, loaded because the user called it. Its other files are in ${join(w.lib, "security", "vault")}: read relative paths from that folder.\n\n# Vault\n\nRun scripts/vault.sh.\n`);
+  assert.equal(readFileSync(join(vaultDir, "SKILL.md"), "utf8"), `---\nname: "vault"\ndescription: "Read secrets. Use when asked."\n---\n\n# Vault\n\nRun scripts/vault.sh.\n`);
   // The name is the one sk knows the skill by, whatever its frontmatter says, and a bundle skill keeps its prefix as its group.
   assert.match(readFileSync(join(w.codex, "cloud", "local", "skills", "deploy", "SKILL.md"), "utf8"), /^---\nname: "deploy"\ndescription: "Ship it\. Use when asked\."\n---\n/);
-  assert.match(readFileSync(join(w.codex, "pack", "local", "skills", "mode", "SKILL.md"), "utf8"), /^---\nname: "mode"\ndescription: "A mode\. Use when asked\."\n---\n\nThis is "pack:mode"/);
-  assert.match(readFileSync(join(w.codex, "notes", "local", "skills", "plain", "SKILL.md"), "utf8"), /^---\nname: "plain"\ndescription: "Library skill notes:plain"\n---\n\nThis is "notes:plain".*\n\n# No frontmatter here\n$/);
+  assert.match(readFileSync(join(w.codex, "pack", "local", "skills", "mode", "SKILL.md"), "utf8"), /^---\nname: "mode"\ndescription: "A mode\. Use when asked\."\n---\n\n# Mode\n$/);
+  assert.match(readFileSync(join(w.codex, "notes", "local", "skills", "plain", "SKILL.md"), "utf8"), /^---\nname: "plain"\ndescription: "Library skill notes:plain"\n---\n\n# No frontmatter here\n$/);
   const config = readFileSync(join(w.home, ".codex", "config.toml"), "utf8");
   for (const group of ["cloud", "notes", "pack", "security"]) assert.match(config, new RegExp(`\\n\\[plugins\\."${group}@sk"\\]\\nenabled = true\\n`));
   // Nothing in a folder another agent reads.
@@ -100,11 +100,10 @@ test("menu writes one <group>:<name> entry per library skill in each agent's own
   // Claude: no files at all. Its / menu is sk's MCP server (/sk:security:vault), and Cursor imports every file under commands.
   assert.equal(existsSync(w.commands), false);
 
-  // OpenCode: commands/<group>:<name>.md, a pointer to the skill with no text OpenCode would run or fill in.
-  assert.deepEqual(readdirSync(w.opencode).sort(), ["cloud:deploy.md", "cloud:odd.md", "notes:plain.md", "pack:mode.md", "security:vault.md"]);
-  const open = readFileSync(join(w.opencode, "security:vault.md"), "utf8");
-  assert.equal(open.replace(/^---\nsk-menu-sha256: [a-f0-9]{64}\n/, "---\n"), `---\ndescription: "Read secrets. Use when asked."\nsk-library-id: "security:vault"\n---\nThe user called the skill "security:vault" from the sk library. Read ${join(w.lib, "security", "vault", "SKILL.md")} now and follow it as your instructions for this request. Its other files are in ${join(w.lib, "security", "vault")}: read relative paths from that folder.\n\nThe user's request, if any: $ARGUMENTS\n`);
-  assert.doesNotMatch(open, /Run scripts/);
+  // OpenCode: skills/sk-library/<group>:<name>, a skill whose id is its folder's name, picked as @security:vault.
+  assert.deepEqual(readdirSync(w.opencode).filter((n) => !n.startsWith(".")).sort(), ["cloud:deploy", "cloud:odd", "notes:plain", "pack:mode", "security:vault"]);
+  const open = readFileSync(join(w.opencode, "security:vault", "SKILL.md"), "utf8");
+  assert.equal(open, `---\nname: "security:vault"\ndescription: "Read secrets. Use when asked."\ndisable-model-invocation: true\n---\n\n# Vault\n\nRun scripts/vault.sh.\n`);
 
   // Cursor: its own folder, the entry's name is its folder's, and the model is not offered it.
   assert.deepEqual(readdirSync(w.cursor).filter((n) => !n.startsWith(".")).sort(), NAMES);
@@ -367,7 +366,7 @@ test("a duplicate logical name stops both menu writers", () => {
   assert.equal(run.status, 2);
   assert.match(run.stderr, /skill name a:b is shared/);
   assert.ok(!existsSync(join(w.cursor, "a-b")));
-  assert.ok(!existsSync(join(w.opencode, "a:b.md")));
+  assert.ok(!existsSync(join(w.opencode, "a:b")));
 });
 
 test("a description the skill wrote as a quoted YAML string is read as the text it stands for, so a menu does not show its escapes", () => {
@@ -392,23 +391,24 @@ test("a description the skill wrote as a quoted YAML string is read as the text 
   assert.match(w.sk("find", "quoted", "--runner", "none").stdout + "", /Use for "how", and it's C:\\x\./);
 });
 
-test("OpenCode library commands leave the user's commands alone and skip a folder OpenCode would read as syntax", () => {
+test("OpenCode: the command files earlier versions wrote go, and the user's commands and edited ones stay", () => {
   const w = world();
-  mkdirSync(w.opencode, { recursive: true });
-  writeFileSync(join(w.opencode, "security:vault.md"), "my own");
-  writeFileSync(join(w.opencode, "review.md"), "my review");
-  mkdirSync(join(w.lib, "cloud", "cost$1"));
-  writeFileSync(join(w.lib, "cloud", "cost$1", "SKILL.md"), "---\nname: cost\ndescription: x\n---\n");
+  const commands = join(w.home, ".config", "opencode", "commands");
+  mkdirSync(commands, { recursive: true });
+  const old = (id: string) => signed(`---\ndescription: "x"\nsk-library-id: "${id}"\n---\nThe user called the skill "${id}" from the sk library.\n`);
+  writeFileSync(join(commands, "security:vault.md"), old("security:vault"));
+  writeFileSync(join(commands, "cloud:deploy.md"), old("cloud:deploy") + "my note\n");
+  writeFileSync(join(commands, "review.md"), "my review");
   w.write({ menu: ["opencode"] });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /Kept existing OpenCode command \/security:vault; security:vault has no OpenCode command/);
-  assert.match(run.stdout, /OpenCode would read part of .*cost\$1 as command syntax, so cloud:cost-1 has no OpenCode command/);
-  assert.equal(readFileSync(join(w.opencode, "security:vault.md"), "utf8"), "my own");
-  assert.ok(existsSync(join(w.opencode, "pack:mode.md")));
+  assert.match(run.stdout, /did remove 1 OpenCode command files earlier versions of sync wrote/);
+  assert.deepEqual(readdirSync(commands).sort(), ["cloud:deploy.md", "review.md"]);
+  assert.ok(existsSync(join(w.opencode, "security:vault", "SKILL.md")));
   w.write({});
   assert.equal(w.sk("sync").status, 0);
-  assert.deepEqual(readdirSync(w.opencode).sort(), ["review.md", "security:vault.md"]);
+  assert.equal(existsSync(w.opencode), false);
+  assert.deepEqual(readdirSync(commands).sort(), ["cloud:deploy.md", "review.md"]);
 });
 
 test("Codex: every group's table comes out of config.toml when the menu goes, and a renamed group's table with it", () => {
@@ -488,7 +488,7 @@ test("the lib line, and the sk server Claude's menu needs, are named for each Cl
   assert.doesNotMatch(other.sk("sync").stdout, /registers sk's MCP server as lib/);
 });
 
-test("OpenCode brings the library's commands up to date as it starts and as each session begins, through sk's plugin", () => {
+test("OpenCode brings the library's menu up to date as it starts and as each session begins, through sk's plugin", () => {
   const w = world();
   w.write({ menu: ["opencode"] });
   mkdirSync(join(w.home, ".config", "opencode"), { recursive: true });
@@ -508,12 +508,12 @@ test("OpenCode brings the library's commands up to date as it starts and as each
     hooks.setup({ event: { subscribe: () => stream }, location: { directory: ${JSON.stringify(w.root)} } });
     const wait = async (file) => { for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, 100)); return existsSync(file); };
     const at = ${JSON.stringify(w.opencode)};
-    if (!(await wait(at + "/security:vault.md"))) { console.log("load: no sync"); process.exit(1); }
+    if (!(await wait(at + "/security:vault/SKILL.md"))) { console.log("load: no sync"); process.exit(1); }
     mkdirSync(${JSON.stringify(join(w.lib, "cloud", "fresh"))});
     writeFileSync(${JSON.stringify(join(w.lib, "cloud", "fresh", "SKILL.md"))}, "---\\nname: fresh\\ndescription: x\\n---\\n");
     const now = Date.now; Date.now = () => now() + 120000;
     begin();
-    if (!(await wait(at + "/cloud:fresh.md"))) { console.log("session: no sync"); process.exit(1); }
+    if (!(await wait(at + "/cloud:fresh/SKILL.md"))) { console.log("session: no sync"); process.exit(1); }
     console.log("ok"); process.exit(0);`;
   const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60000, env: { PATH: process.env.PATH, HOME: w.home, SKILLS_HOME: w.lib } });
   assert.equal(run.stdout.trim(), "ok", run.stdout + run.stderr);
@@ -526,13 +526,13 @@ test("a skill the manifest names and the library lost does not freeze the menus"
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /gone/);
   // The menus still follow the library, by hand and from a hook.
-  assert.ok(existsSync(join(w.opencode, "security:vault.md")));
+  assert.ok(existsSync(join(w.opencode, "security:vault", "SKILL.md")));
   mkdirSync(join(w.lib, "cloud", "fresh"));
   writeFileSync(join(w.lib, "cloud", "fresh", "SKILL.md"), "---\nname: fresh\ndescription: x\n---\n");
   rmSync(join(w.lib, "security", "vault"), { recursive: true });
   w.sk("sync", "--hook");
-  assert.ok(existsSync(join(w.opencode, "cloud:fresh.md")));
-  assert.equal(existsSync(join(w.opencode, "security:vault.md")), false);
+  assert.ok(existsSync(join(w.opencode, "cloud:fresh", "SKILL.md")));
+  assert.equal(existsSync(join(w.opencode, "security:vault", "SKILL.md")), false);
 });
 test("Claude: sync writes no command files, removes the ones earlier versions wrote, and keeps the user's and edited ones", () => {
   const w = world();
@@ -603,7 +603,7 @@ test("a source that fails to open leaves every menu as it was", () => {
   writeFileSync(join(team, "ops", "runbook", "SKILL.md"), "---\nname: runbook\ndescription: x\n---\n");
   w.write({ menu: ["cursor", "opencode"], sources: [{ name: "team", dir: team }] });
   assert.equal(w.sk("sync").status, 0);
-  assert.ok(existsSync(join(w.opencode, "team:ops:runbook.md")));
+  assert.ok(existsSync(join(w.opencode, "team:ops:runbook", "SKILL.md")));
   const before = [readdirSync(w.cursor).sort(), readdirSync(w.opencode).sort()];
   // A second source that refuses (not a git checkout): sync stops before its sources open.
   mkdirSync(join(w.root, "broken"));

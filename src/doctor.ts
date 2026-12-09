@@ -10,7 +10,7 @@ import { readState } from "./state.ts";
 import { nativeName, real } from "./menu-files.ts";
 import { matches } from "./skill-names.ts";
 import { catalog, type CatalogSkill } from "./sources.ts";
-import { codexLabel, folder, menuLabel, openCodeCommandId, piPromptId } from "./menu.ts";
+import { codexLabel, folder, menuLabel, openCodeKey, openCodeMenu, piPromptId } from "./menu.ts";
 import { readUsage } from "./stats.ts";
 import { discoveryReport } from "./mcp-inventory.ts";
 import { recording } from "./telemetry-config.ts";
@@ -75,7 +75,8 @@ async function copilotSkills(bin: string) {
   }
   return out;
 }
-async function openCodeCommands(bin: string, expected: string) {
+// OpenCode's own list of skills, which feeds its @ menu, from a private server.
+async function openCodeSkills(bin: string, expected: string) {
   const env = { ...process.env, OPENCODE_PASSWORD: randomBytes(32).toString("hex") };
   const child = spawn(bin, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
     env,
@@ -106,7 +107,7 @@ async function openCodeCommands(bin: string, expected: string) {
       ).data?.id;
       if (!session) throw Error("OpenCode did not open the probe session");
       for (let attempt = 0; attempt < 8; attempt++) {
-        const list = await api("command.list");
+        const list = await api("skill.list");
         if (list.includes(JSON.stringify(expected)) || attempt === 7) return list;
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
@@ -206,15 +207,15 @@ async function menu(agent: string, bin: string, s: CatalogSkill | undefined, row
     return { ok: found, detail: "Codex skills/list $" + (found ? expected : name) };
   }
   if (agent === "opencode") {
-    const name = process.platform === "win32" ? folder(menuLabel(s)) : menuLabel(s);
-    const list = await openCodeCommands(bin, name);
+    const name = openCodeKey(s);
+    const entry = join(openCodeMenu(agentHomes()).root, name, "SKILL.md");
     let found = false;
     try {
-      const result = JSON.parse(list);
-      const commands = Array.isArray(result) ? result : result.data;
-      found = (commands?.some((x: { name?: string }) => x.name === name) ?? false) && openCodeCommandId(agentHomes().opencode, name) === s.id;
+      const result = JSON.parse(await openCodeSkills(bin, name));
+      const skills: { id?: string; path?: string }[] = (Array.isArray(result) ? result : result.data) ?? [];
+      found = skills.some((k) => k.id === name && !!k.path && realOf(k.path) === realOf(entry));
     } catch {}
-    return { ok: found, detail: "OpenCode command.list /" + name };
+    return { ok: found, detail: "OpenCode skill.list @" + name };
   }
   if (agent === "copilot") {
     // Copilot's own list of skills, which feeds its / menu, from the folder sync wrote.

@@ -65,7 +65,7 @@ test("all four prompts and commands retain their descriptions, including after i
   assert.deepEqual(rows.map((p: {name: string}) => p.name).sort(), names);
   for (const [name, desc] of [[mine,"Personal copy"],[copy,"Employer copy"],[theirs,"Independent QA skill"],[mutation,"Mutation skill"]]) {
     assert.equal(rows.find((p: {name: string}) => p.name === name).description, desc);
-    assert.ok(readFileSync(join(f.agents.opencode.default, "commands", name + ".md"), "utf8").includes(desc));
+    assert.ok(readFileSync(join(f.agents.opencode.default, "skills", "sk-library", name, "SKILL.md"), "utf8").includes(desc));
   }
 });
 
@@ -124,7 +124,7 @@ test("Cursor flattening conflicts fail before installing skills or menus", t => 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /juniper-qa-testing/);
   assert.ok(!existsSync(join(f.homes[0], "skills", "reframe")));
-  assert.ok(!existsSync(join(f.agents.opencode.default, "commands")));
+  assert.ok(!existsSync(join(f.agents.opencode.default, "skills", "sk-library")));
 });
 
 test("a renamed source keeps its selected skill, bundle and locked provenance", t => {
