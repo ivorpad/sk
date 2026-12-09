@@ -70,7 +70,9 @@ test("explicit profile setup replays its printed command and selectively restore
     // Claude lists the library from sk's MCP server, registered as sk, and no command files.
     assert.equal(existsSync(join(fixture.home, profile, "commands", "pdf", "SKILL.md")), false);
     const config = profile === ".claude" ? join(fixture.home, ".claude.json") : join(fixture.home, profile, ".claude.json");
-    assert.deepEqual(JSON.parse(readFileSync(config, "utf8")).mcpServers.sk.args.slice(-1), ["mcp"]);
+    const { args } = JSON.parse(readFileSync(config, "utf8")).mcpServers.sk;
+    // Node starts each session's server with a small young heap.
+    assert.deepEqual([args[0], args.at(-1)], ["--max-semi-space-size=1", "mcp"]);
   }
   run(fixture, ["uninstall", "--profile", "work"]);
   // Claude's CLI writes .claude.json in its own format: what it holds is what must come back.

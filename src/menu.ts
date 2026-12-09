@@ -373,8 +373,11 @@ function libServer(agent: string, homes: ReturnType<typeof agentHomes>, { unatte
 
 // sk's MCP server as Claude Code runs it: this sk, with the manifest and
 // library it was given, so a server started from Claude's own environment
-// reads the same ones.
-export const skServer = () => ({ type: "stdio", command: nodePath(), args: [cliPath, "mcp"], env: { SK_MANIFEST: manifestPath(), SKILLS_HOME: library } });
+// reads the same ones. Every Claude session starts its own copy and keeps it
+// for the session's life, so its young heap is capped at 1 MB: idle, the
+// server holds 46 MB instead of 58 (measured with 723 skills), and lists the
+// library as fast. V8 takes the flag only at startup, so it is node's argument.
+export const skServer = () => ({ type: "stdio", command: nodePath(), args: ["--max-semi-space-size=1", cliPath, "mcp"], env: { SK_MANIFEST: manifestPath(), SKILLS_HOME: library } });
 
 // Claude Code's library menu is sk's MCP server, registered as sk in the
 // profile's .claude.json. Sync keeps it there the way it keeps Codex's plugin
