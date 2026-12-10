@@ -97,3 +97,17 @@ test("sk doctor checks Pi's own prompt template, not Cursor's picker", () => {
   assert.match(out, /pi .*Pi prompt template \/security:vault passed/);
   assert.doesNotMatch(out.split("\n").filter(line => line.startsWith("pi ")).join("\n"), /Cursor/);
 });
+
+test("Pi named in a list of agents, as the README says, gets its templates, and loses them when the list drops it", () => {
+  const w = world();
+  const prompts = join(w.home, ".pi", "agent", "prompts");
+  mkdirSync(join(w.home, ".pi", "agent"), { recursive: true });
+  writeFileSync(join(w.home, ".pi", "agent", "settings.json"), "{}");
+  w.write({ menu: true, agents: ["cursor", "pi"] });
+  const run = w.sk("sync");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(prompts, "security:vault.md")), run.stdout);
+  w.write({ menu: true, agents: ["cursor"] });
+  assert.equal(w.sk("sync").status, 0);
+  assert.equal(existsSync(join(prompts, "security:vault.md")), false);
+});

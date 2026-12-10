@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute } from "node:path";
 import { cliPath as cli, skillHome as skillDir } from "./distribution.ts";
 import { parse, modify, applyEdits, type ParseError } from "jsonc-parser";
-import { agentHomes, agentTargets, stateDir, manifestPath, type AgentName } from "./paths.ts";
+import { agentHomes, agentTargets, stateDir, manifestPath, withNamedTargets, type AgentName } from "./paths.ts";
 import { discoverAgents, isWindowsProfilePath, windowsProfilesInWsl } from "./profiles.ts";
 import { planAdoptions, moveSkill, restoreAdoptions } from "./setup-adoption.ts";
 import { subcommandRows } from "./cli-help.ts";
@@ -486,9 +486,9 @@ async function setupWork(command: string, args: string[], onInstalled?: () => un
     // A new repository is read once before anything is written for it.
     if (o.repo && !savedSource && !dry) requireReachable(o.repo, o.ref);
     const effectiveChoice: LibraryChoice | undefined = savedSource ? savedSource.dir ? { dir: tilde(savedSource.dir) } : { repo: savedSource.repo, ...(savedSource.ref && { ref: savedSource.ref }) } : r?.choice;
-    targets = r && !o.agent ? r.targets : selectedTargets(o, manifest, agents);
+    targets = r && !o.agent ? withNamedTargets(r.targets, manifest.agents) : selectedTargets(o, manifest, agents);
     assertWritableProfiles(targets, [manifestPath(), stateDir(), library]);
-    if (fresh || o.agent || !r) {
+    if (fresh || o.agent || !r || targets.length > r.targets.length) {
       const allTargets = [...(r?.targets ?? []), ...targets.filter((target) => !(r?.targets ?? []).some((old) => old.agent === target.agent && old.dir === target.dir))];
       const desired = { ...manifest, version: manifest.version ?? 1, skills: manifest.skills ?? {},
         // Folders, not names, whenever a name alone would mean another folder in a shell with other variables set.

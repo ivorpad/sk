@@ -425,7 +425,11 @@ function menuProfiles(manifest: MenuManifest, targets?: AgentSelection) {
   const selected = targets ?? (manifest.agents && !Array.isArray(manifest.agents) ? manifest.agents : undefined);
   const grokOn = agents.includes("grok") && agentTargets(selected ?? manifest.agents).some(t =>
     t.agent === "grok" && grokCursorSkills(t.dir) && (!!manifest.agents || !!selected || existsSync(t.dir)));
-  const profiles = sharedMenuTargets(selected).map(profile => {
+  // A list of agent names selects nothing by itself: the default homes, plus any it names that aren't among them (Pi).
+  const named = !selected && Array.isArray(manifest.agents) ? sharedMenuTargets(manifest.agents) : [];
+  const base = sharedMenuTargets(selected);
+  const all = [...base, ...named.filter(t => !base.some(b => b.agent === t.agent && real(b.dir) === real(t.dir)))];
+  const profiles = all.map(profile => {
     const home = profile.dir;
     const shared = profile.agent === "cursor" && grokOn && isGrokMenuHome(home);
     const enabled = agents.includes(profile.agent) || shared;

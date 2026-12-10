@@ -99,3 +99,9 @@ export function agentTargets(selection?: AgentSelection): AgentTarget[] {
 }
 
 export const selectedAgentNames = (selection?: AgentSelection) => [...new Set(agentTargets(selection).map(target => target.agent))];
+
+// The agents a setup receipt holds, plus any that "agents" names and it doesn't: one added since, such as Pi.
+export function withNamedTargets(held: AgentTarget[], named?: AgentSelection): AgentTarget[] {
+  const extra = named ? agentTargets(named).filter((t) => !held.some((h) => h.agent === t.agent && profileDirectory(h.dir) === t.dir)) : [];
+  return [...held, ...extra];
+}

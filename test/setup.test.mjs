@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, existsSync, symlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -111,4 +111,33 @@ for (const scenario of ["missing backup", "edited backup", "edited harness", "ha
 
 test("the shared service unit listens on loopback", () => {
   assert.match(serviceUnit("darwin", 7340).text, /127\.0\.0\.1:7340/);
+});
+
+test("setup run again sets up an agent added to \"agents\" since, such as Pi, and uninstall takes it out", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sk-setup-pi-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  for (const name of ["cursor-agent", "pi"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  mkdirSync(join(root, ".cursor"), { recursive: true });
+  mkdirSync(join(root, ".pi", "agent"), { recursive: true });
+  writeFileSync(join(root, ".pi", "agent", "settings.json"), "{}");
+  mkdirSync(join(root, "lib", "a", "one"), { recursive: true });
+  writeFileSync(join(root, "lib", "a", "one", "SKILL.md"), "---\nname: one\ndescription: One.\n---\nbody\n");
+  const env = { HOME: root, PATH: bin, SK_DISCOVERY_SYSTEM_PATHS: "0", SK_STATE: join(root, "state"), SK_MANIFEST: join(root, "manifest.json"), SKILLS_HOME: join(root, "library") };
+  const run = (...args) => {
+    const p = spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8" });
+    assert.equal(p.status, 0, p.stderr + p.stdout);
+  };
+  run("setup", "--dir", join(root, "lib"), "--yes");
+  const manifest = JSON.parse(readFileSync(env.SK_MANIFEST, "utf8"));
+  assert.deepEqual(manifest.agents, ["cursor"], "setup leaves Pi out by itself");
+  writeFileSync(env.SK_MANIFEST, JSON.stringify({ ...manifest, agents: ["cursor", "pi"] }));
+  run("setup");
+  assert.equal(existsSync(join(root, ".pi", "agent", "skills", "sk", "SKILL.md")), true);
+  assert.equal(existsSync(join(root, ".pi", "agent", "prompts", "team:a:one.md")), true);
+  assert.deepEqual(JSON.parse(readFileSync(env.SK_MANIFEST, "utf8")).agents, ["cursor", "pi"]);
+  run("uninstall");
+  assert.equal(existsSync(join(root, ".pi", "agent", "skills", "sk")), false);
+  assert.equal(existsSync(join(root, ".pi", "agent", "prompts", "team:a:one.md")), false);
 });

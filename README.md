@@ -4,7 +4,7 @@ One skill that loads every other skill on demand.
 
 Agents put the description of every installed skill in context at the start of every session, used or not. On my machine that was 78 skills and about 23,000 characters, roughly 6k tokens, before I typed anything. With sk, `sk` is the only skill an agent has installed. The rest stay in a library folder. You load one by asking for it, or by picking it from the agent's own `/` or `$` menu, where `sk setup` lists every library skill without adding anything to the model's context.
 
-It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot CLI and xAI’s Grok CLI on macOS and Linux, and with Pi when you add `"pi"` to the manifest's agents.
+It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot CLI and xAI’s Grok CLI on macOS and Linux, and with Pi when you add `"pi"` to the manifest's agents and run `sk setup` again.
 
 ## Install
 
