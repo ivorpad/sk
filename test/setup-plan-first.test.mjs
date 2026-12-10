@@ -65,6 +65,15 @@ test("missing Git stops init and setup repository choices before any home write"
   }
 });
 
+test("sk find names the folder it searched, not a personal library that isn't there", t => {
+  const fixture = createSetupHome(t);
+  writeSkill(fixture.root, "library/pdf", "pdf");
+  success(fixture.run(["setup", "--dir", join(fixture.root, "library")]));
+  const find = success(fixture.run(["find", "pdf"]));
+  assert.ok(find.stdout.includes("Local (" + join(fixture.root, "library") + "):"), find.stdout);
+  assert.ok(!find.stdout.includes(join(fixture.home, ".skills")), find.stdout);
+});
+
 test("a skills registry outage preserves local search results and exits zero", t => {
   const fixture = createSetupHome(t);
   writeSkill(fixture.home, ".skills/pdf", "pdf", "fixture PDF body");
@@ -203,6 +212,8 @@ test("doctor on an empty machine explains which agents it searched for", t => {
 test("doctor distinguishes a configured empty library from a missing agent", t => {
   const fixture = createSetupHome(t, { agents: ["codex"] });
   const setup = success(fixture.run(["setup", "empty"]));
+  assert.ok(existsSync(join(fixture.home, ".skills")), "an empty library is a folder on disk");
+  assert.doesNotMatch(setup.output, /does not exist/);
   assert.equal(setup.stdout.split("Open /hooks").length - 1, 1);
   assert.match(setup.stdout, /sk find pdf/);
   const doctor = fixture.run(["doctor"]);

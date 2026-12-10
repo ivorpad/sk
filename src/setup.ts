@@ -532,7 +532,7 @@ async function setupWork(command: string, args: string[], onInstalled?: () => un
       r.skillDir = skillDir;
       save(r);
     }
-    for (const target of r.targets) mkdirSync(target.dir, { recursive: true });
+    for (const dir of [...r.targets.map((target) => target.dir), ...(r.choice?.empty ? [library] : [])]) mkdirSync(dir, { recursive: true });
     for (const move of r.moves) moveSkill(move);
     changeSetupFiles(r.files, (file) => {
       // A file is setup's to write while it holds what it had before setup, or

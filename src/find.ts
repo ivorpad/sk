@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { manifestPath } from "./paths.ts";
-import { library } from "./library.ts";
-import { catalog } from "./sources.ts";
+import { catalog, sourceEntries } from "./sources.ts";
 import { CREDENTIAL, readCredential } from "./credential.ts";
 import { withManifestLock, writeManifest } from "./manifest-file.ts";
 
@@ -288,7 +287,7 @@ export async function search(args: string[]) {
       ),
     );
   else {
-    console.log(method === "jev" ? "Local (Jev):" : "Local (" + library + "):");
+    console.log(method === "jev" ? "Local (Jev):" : "Local (" + sourceEntries().map(s => s.home).join(", ") + "):");
     if (!hits.length)
       console.log(
         method === "jev" ? "  Jev found no suitable skill." : "  none",
