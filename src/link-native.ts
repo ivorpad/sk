@@ -1,6 +1,6 @@
 // What `sk link` tells the model in an agent other than Claude Code: how that
 // agent's own skill tool loads the library skill. Each agent marks the shells
-// it runs: COPILOT_CLI, OPENCODE, CODEX_THREAD_ID, CURSOR_AGENT (Cursor and Grok Build). Claude Code
+// it runs: COPILOT_CLI, OPENCODE, CODEX_THREAD_ID, CURSOR_AGENT (Cursor and Grok Build), PI_CODING_AGENT. Claude Code
 // (CLAUDECODE) and a shell no agent marked keep link's copy for the Skill tool.
 // Returns undefined for those, and the lines to print otherwise.
 import { existsSync } from "node:fs";
@@ -14,13 +14,14 @@ import { ours, readJsonc } from "./menu.ts";
 import { openCodeKey, openCodeMenu } from "./menu.ts";
 import { agentHomes } from "./paths.ts";
 
-export type NativeAgent = "copilot" | "opencode" | "codex" | "cursor";
+export type NativeAgent = "copilot" | "opencode" | "codex" | "cursor" | "pi";
 export function callingAgent(env = process.env): NativeAgent | undefined {
   if (env.CLAUDECODE) return undefined;
   if (env.COPILOT_CLI) return "copilot";
   if (env.OPENCODE) return "opencode";
   if (env.CODEX_THREAD_ID) return "codex";
   if (env.CURSOR_AGENT) return "cursor";
+  if (env.PI_CODING_AGENT) return "pi";
   return undefined;
 }
 
@@ -41,6 +42,8 @@ export function nativeLoad(agent: NativeAgent, skill: MenuSkill | undefined, tar
     if (!existsSync(join(openCodeMenu(homes).root, id, "SKILL.md"))) return [`OpenCode has no library entry ${id}: run ${skCommand()} sync, then start a new session.`, ...text];
     return [`Call the skill tool with id "${id}".`];
   }
+  // Pi's menu entry is a prompt template that points at the skill's own folder.
+  if (agent === "pi") return [`Read ${join(real(dir), "SKILL.md")} and follow it as the skill ${menuLabel(skill)}. Its base directory is ${real(dir)}: resolve its relative paths from there.`];
   // Codex and Cursor's model has no skill tool: it uses a skill by reading its
   // SKILL.md, and the library entry is that file, with the entry as base directory.
   const file = agent === "codex" ? codexEntry(homes.codex, skill) : join(homes.cursor, "skills", "sk-library", folder(menuLabel(skill)), "SKILL.md");
