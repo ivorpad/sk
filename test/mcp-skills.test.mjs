@@ -82,6 +82,7 @@ test("sk link names the calling agent's own skill tool call, and copies nothing 
   assert.match(link({ OPENCODE: "1" }), /Call the skill tool with id "security:vault"\./);
   assert.match(link({ CODEX_THREAD_ID: "t" }), /Read .*SKILL\.md and follow it as the skill security:vault/);
   assert.match(link({ CURSOR_AGENT: "1" }), /Read .*\.cursor\/skills\/sk-library\/security-vault\/SKILL\.md and follow it as the skill security:vault/);
+  assert.match(link({ GROK_AGENT: "1" }), /Read .*\.cursor\/skills\/sk-library\/security-vault\/SKILL\.md/);
   assert.match(link({ PI_CODING_AGENT: "true" }), /Read .*\/security\/vault\/SKILL\.md and follow it as the skill security:vault\. Its base directory is .*\/security\/vault:/);
   assert.equal(existsSync(join(w.home, ".claude", "skills")), false);
 });

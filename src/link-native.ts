@@ -1,6 +1,6 @@
 // What `sk link` tells the model in an agent other than Claude Code: how that
 // agent's own skill tool loads the library skill. Each agent marks the shells
-// it runs: COPILOT_CLI, OPENCODE, CODEX_THREAD_ID, CURSOR_AGENT (Cursor and Grok Build), PI_CODING_AGENT. Claude Code
+// it runs: COPILOT_CLI, OPENCODE, CODEX_THREAD_ID, CURSOR_AGENT (Cursor), GROK_AGENT (Grok Build), PI_CODING_AGENT. Claude Code
 // (CLAUDECODE) and a shell no agent marked keep link's copy for the Skill tool.
 // Returns undefined for those, and the lines to print otherwise.
 import { existsSync } from "node:fs";
@@ -20,7 +20,7 @@ export function callingAgent(env = process.env): NativeAgent | undefined {
   if (env.COPILOT_CLI) return "copilot";
   if (env.OPENCODE) return "opencode";
   if (env.CODEX_THREAD_ID) return "codex";
-  if (env.CURSOR_AGENT) return "cursor";
+  if (env.CURSOR_AGENT || env.GROK_AGENT) return "cursor"; // Grok Build reads Cursor's skills folder
   if (env.PI_CODING_AGENT) return "pi";
   return undefined;
 }
