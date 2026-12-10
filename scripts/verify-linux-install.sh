@@ -65,7 +65,8 @@ check "nothing points into the npx cache" '! vm "grep -rl _npx ~/.sk ~/.codex" >
 check "Codex hooks call ~/.local/bin/sk" 'vm "grep -q /.local/bin/sk ~/.codex/hooks.json"'
 check "Code Mode runs with install scripts blocked" '[ "$(vm "node ~/codemode.mjs")" = 42 ]'
 plain=$(vm "npm install -g --prefix ~/plain $pkg 2>&1") || true
-check "plain npm install -g asks only about workerd's install script" '! printf %s "$plain" | grep "install-scripts   " | grep -v workerd@ | grep -q .'
+# A tarball or git install also lists sk's own prepare (the build), which a registry install never runs.
+check "plain npm install -g asks only about workerd's install script" '! printf %s "$plain" | grep "install-scripts   " | grep -v workerd@ | grep -v "@ivorpad/sk@[^ ]* (prepare: npm run build)" | grep -q .'
 check "uninstall names the ~/.local prefix" 'vm "sk uninstall" | grep -q "npm uninstall -g --prefix ~/.local @ivorpad/sk"'
 
 [ "$fail" = 0 ] && echo "== Linux install of sk $version: all checks passed" || { echo "== Linux install of sk $version: FAILED" >&2; exit 1; }
