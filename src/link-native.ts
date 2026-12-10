@@ -35,7 +35,7 @@ export function nativeLoad(agent: NativeAgent, skill: MenuSkill | undefined, tar
     const server = readJsonc(join(homes.copilot, "mcp-config.json"))?.mcpServers?.sk;
     if (!server || !ours(server)) return [`Copilot loads library skills from sk's MCP server, which ${join(homes.copilot, "mcp-config.json")} doesn't register: run ${skCommand()} sync.`, ...text];
     if (!flagOn(env)) return ["This Copilot session started without MCP_SKILLS in COPILOT_CLI_ENABLED_FEATURE_FLAGS, so its skill tool can't load from sk; a new terminal after sk sync has it.", ...text];
-    return [`Call the skill tool with server "sk" and uri "${skillUri(skill)}". Copilot asks the user to allow the load.`, files];
+    return [`Call the skill tool with server "sk" and uri "${skillUri(skill)}", and no skill name. Copilot asks the user to allow the load.`, files];
   }
   if (agent === "opencode") {
     const id = openCodeKey(skill);
