@@ -20,7 +20,7 @@ function world() {
   writeFileSync(join(lib, "security", "vault", "scripts", "get.sh"), "#!/bin/sh\necho ok\n");
   writeFileSync(join(lib, "security", "vault", "scripts", "blob.bin"), Buffer.from([0xff, 0x00, 0xfe]));
   const home = join(root, "home");
-  for (const d of [".copilot", ".config/opencode", ".codex"]) mkdirSync(join(home, d), { recursive: true });
+  for (const d of [".copilot", ".config/opencode", ".codex", ".cursor"]) mkdirSync(join(home, d), { recursive: true });
   const env = { PATH: process.env.PATH, HOME: home, SHELL: "/bin/zsh", SKILLS_HOME: lib, SK_STATE: join(root, "state"), SK_MANIFEST: join(home, ".sk", "config.json") };
   return { root, home, lib, env };
 }
@@ -74,13 +74,13 @@ test("sync registers sk's skills server and the MCP_SKILLS block for Copilot, an
 test("sk link names the calling agent's own skill tool call, and copies nothing for it", () => {
   const w = world();
   mkdirSync(dirname(w.env.SK_MANIFEST), { recursive: true });
-  writeFileSync(w.env.SK_MANIFEST, JSON.stringify({ version: 1, menu: true, agents: { copilot: { default: join(w.home, ".copilot") }, opencode: { default: join(w.home, ".config", "opencode") }, codex: { default: join(w.home, ".codex") } } }));
+  writeFileSync(w.env.SK_MANIFEST, JSON.stringify({ version: 1, menu: true, agents: { copilot: { default: join(w.home, ".copilot") }, opencode: { default: join(w.home, ".config", "opencode") }, codex: { default: join(w.home, ".codex") }, cursor: { default: join(w.home, ".cursor") } } }));
   assert.equal(sk(w, ["sync"]).status, 0);
   const link = (extra) => sk(w, ["link", "vault"], { CLAUDECODE: "", ...extra }).stdout;
   assert.match(link({ COPILOT_CLI: "1", COPILOT_CLI_ENABLED_FEATURE_FLAGS: "MCP_SKILLS" }), /Call the skill tool with server "sk" and uri "skill:\/\/security\/vault\/SKILL\.md"/);
   assert.match(link({ COPILOT_CLI: "1" }), /started without MCP_SKILLS[\s\S]*use vault/);
   assert.match(link({ OPENCODE: "1" }), /Call the skill tool with id "security:vault"\./);
   assert.match(link({ CODEX_THREAD_ID: "t" }), /Read .*SKILL\.md and follow it as the skill security:vault/);
-  assert.match(link({ CURSOR_AGENT: "1" }), /no skill tool[\s\S]*use vault/);
+  assert.match(link({ CURSOR_AGENT: "1" }), /Read .*\.cursor\/skills\/sk-library\/security-vault\/SKILL\.md and follow it as the skill security:vault/);
   assert.equal(existsSync(join(w.home, ".claude", "skills")), false);
 });

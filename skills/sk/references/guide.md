@@ -87,7 +87,7 @@ node <sk> link <target>
 
 - Copilot CLI: call the skill tool with the `server` and `uri` it prints. Copilot asks the user to allow the load. The skill's files are on disk in the folder it prints.
 - OpenCode: call the skill tool with the id it prints.
-- Codex: read the SKILL.md it prints and follow it; its folder is the base directory.
+- Codex, Cursor and Grok Build: read the SKILL.md it prints and follow it; its folder is the base directory.
 - Any other agent, or a skill outside the library: it says to load the text with `use`.
 
 In Claude Code it copies the skill into Claude Code's skills folder as `<session>-<name>`, where it shows up within seconds, and prints that name. Call the Skill tool with that name, not the skill's own, and follow the skill. Once it has launched, take it out of the listing:

@@ -1,6 +1,6 @@
 // What `sk link` tells the model in an agent other than Claude Code: how that
 // agent's own skill tool loads the library skill. Each agent marks the shells
-// it runs: COPILOT_CLI, OPENCODE, CODEX_THREAD_ID, CURSOR_AGENT. Claude Code
+// it runs: COPILOT_CLI, OPENCODE, CODEX_THREAD_ID, CURSOR_AGENT (Cursor and Grok Build). Claude Code
 // (CLAUDECODE) and a shell no agent marked keep link's copy for the Skill tool.
 // Returns undefined for those, and the lines to print otherwise.
 import { existsSync } from "node:fs";
@@ -9,7 +9,7 @@ import { skCommand } from "./distribution.ts";
 import { codexEntry } from "./codex-names.ts";
 import { flagOn } from "./copilot-skills.ts";
 import { skillUri } from "./mcp-skills.ts";
-import { menuLabel, real, type MenuSkill } from "./menu-files.ts";
+import { folder, menuLabel, real, type MenuSkill } from "./menu-files.ts";
 import { ours, readJsonc } from "./menu.ts";
 import { openCodeKey, openCodeMenu } from "./menu.ts";
 import { agentHomes } from "./paths.ts";
@@ -41,12 +41,12 @@ export function nativeLoad(agent: NativeAgent, skill: MenuSkill | undefined, tar
     if (!existsSync(join(openCodeMenu(homes).root, id, "SKILL.md"))) return [`OpenCode has no library entry ${id}: run ${skCommand()} sync, then start a new session.`, ...text];
     return [`Call the skill tool with id "${id}".`];
   }
-  if (agent === "codex") {
-    const file = codexEntry(homes.codex, skill);
-    if (!existsSync(file)) return [`Codex has no library entry for ${menuLabel(skill)}: run ${skCommand()} sync.`, ...text];
-    return [`Read ${file} and follow it as the skill ${menuLabel(skill)}. Its base directory is ${dirname(file)}: resolve its relative paths from there.`];
-  }
-  return [`This agent's model has no skill tool that loads ${menuLabel(skill)}.`, ...text];
+  // Codex and Cursor's model has no skill tool: it uses a skill by reading its
+  // SKILL.md, and the library entry is that file, with the entry as base directory.
+  const file = agent === "codex" ? codexEntry(homes.codex, skill) : join(homes.cursor, "skills", "sk-library", folder(menuLabel(skill)), "SKILL.md");
+  const name = agent === "codex" ? "Codex" : "Cursor";
+  if (!existsSync(file)) return [`${name} has no library entry for ${menuLabel(skill)}: run ${skCommand()} sync.`, ...text];
+  return [`Read ${file} and follow it as the skill ${menuLabel(skill)}. Its base directory is ${dirname(file)}: resolve its relative paths from there.`];
 }
 
 export function printNativeLoad(skill: MenuSkill | undefined, target: string, dir: string) {
