@@ -44,3 +44,18 @@ Why these routes, from each agent's source or bundle:
 On 27 Nov 2026 all four Mac pickers listed 656 library skills. We compared the first model turn with zero, 656, then zero entries visible. Claude Code 2.1.332 sent identical system text, messages and tool definitions. OpenCode 2.4.2 sent identical messages and tools. Cursor Agent 2026.11.22 counted 17,782 input tokens including cache reads in each run.
 
 With other plugins already enabled, Codex CLI 0.172.0 sent identical first-turn input after removing request-specific IDs. In a separate profile where sk was the first plugin, Codex added 1,014 bytes of generic plugin instructions. That block contained no library skill names or bodies.
+
+## When the model picks a skill itself
+
+The menus are for you. The model finds a library skill with `sk find` and loads it with `sk link <name>`, which prints the call for the agent it runs in, so the skill comes in through that agent's own skill tool and the library still adds nothing to a session that loads none (measured with 715 skills in Claude Code, Codex, OpenCode and Copilot CLI on 2026-12-10).
+
+| Agent | What `sk link` prints | What loads it |
+|---|---|---|
+| Claude Code | a name to call the Skill tool with, after copying the skill into `~/.claude/skills` | the Skill tool |
+| OpenCode | `Call the skill tool with id "security:vault"` | OpenCode's skill tool, which loads a hidden entry by id |
+| Copilot CLI | `Call the skill tool with server "sk" and uri "skill://security/vault/SKILL.md"` | Copilot's skill tool, from sk's MCP server |
+| Codex | the entry's `SKILL.md` to read | the model reads it, the way Codex's own skills are used |
+| Cursor, Grok | `sk use <name>`, the text | no native route yet |
+
+Copilot's skill tool refuses a skill marked `disable-model-invocation` and finds no skill added during a session. It does take an MCP skill by URI that its server never listed (MCP's skills extension, `io.modelcontextprotocol/skills`). Sync registers `sk mcp --skills` as `sk` in `~/.copilot/mcp-config.json`: it answers `skills/list` with nothing, `tools/list` with nothing, and `skills/get` and `resources/read` for every library skill. Two things are Copilot's and can't be changed by sk. MCP skills sit behind the rollout flag `MCP_SKILLS`, so sync adds it to `COPILOT_CLI_ENABLED_FEATURE_FLAGS` in a marked block of `~/.zshenv` (zsh) or `~/.bashrc` (bash), which takes effect in a new terminal; the flag adds about 2 KB of Copilot's own text to its skill tool. And Copilot asks the user to allow each MCP skill load (Allow once or Decline), even under `--allow-all`, so `copilot -p` can't load one. Turning the menu off removes the server and the block.
+

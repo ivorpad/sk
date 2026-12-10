@@ -28,7 +28,8 @@ That installs the `sk` command and runs setup with it. No sudo needed: when npm'
 | Codex | hooks in `hooks.json`, one line in `AGENTS.md`, one plugin per skill group in `plugins/cache/sk` and a table for each in `config.toml` |
 | OpenCode | `plugins/sk-telemetry.js`, and one hidden skill per library skill in `skills/sk-library/` |
 | Cursor | hooks in `hooks.json`, and one entry per library skill in `skills/sk-library` |
-| Copilot CLI | `hooks/sk.json` (only `sk sync --hook` at session start), and one entry per library skill in `skills/sk-library` |
+| Copilot CLI | `hooks/sk.json` (only `sk sync --hook` at session start), one entry per library skill in `skills/sk-library`, and sk's MCP server in `mcp-config.json` (`sk mcp --skills`, which lists nothing) |
+| Your shell's startup file | for Copilot CLI, a marked block in `~/.zshenv` or `~/.bashrc` that adds `MCP_SKILLS` to `COPILOT_CLI_ENABLED_FEATURE_FLAGS` |
 | Grok CLI | `~/.grok/hooks/sk.json` for session sync and usage records. The library menu comes from Cursor’s `skills/sk-library`. |
 | `setup adopt` only | each skill already in an agent's folder moved into the library, with a backup |
 | Beside edited files | backups named `*.sk-setup-*.bak`, `<hooks file>.bak-sk` and `config.toml.bak-sk-menu`, removed by uninstall |

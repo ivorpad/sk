@@ -24,6 +24,7 @@
 // $SK_RUNNER_TIMEOUT milliseconds, else 90 seconds.
 // --out writes the output to a temp file and prints the path instead.
 
+import { callingAgent, printNativeLoad } from "./link-native.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { alive } from "./session-pid.ts";
 import {
@@ -286,16 +287,14 @@ async function resolveDir(target: string, extra: string[]) {
   return join(root, found[0]);
 }
 
-// Claude Code: copy the skill into its skills folder, where the watcher lists it
-// for the Skill tool. A copy, not a symlink: the Skill tool hands the skill paths
-// under claudeSkills/<name>, and a copy keeps them working after unlink with
-// nothing to dangle. The copy's SKILL.md drops disable-model-invocation, since
-// sk only loads a skill the user asked for.
+// Claude Code: copy the skill into its skills folder for the Skill tool. A copy, not a symlink: its paths
+// stay valid after unlink. The copy drops disable-model-invocation: sk loads only a skill someone asked for.
 async function link(target: string | undefined, extra: string[]) {
   target = alias(target);
   if (!target) fail("link needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = await resolveDir(target, extra);
   const skill = catalog().find(s => s.dir === dir);
+  if (callingAgent()) return printNativeLoad(skill, target, dir); // another agent's own skill tool: say how, copy nothing
   let name = folderName(skill ? nativeName("claude", skill) : dir.split(/[\\/]/).pop() ?? "");
   const installed = real(join(claudeSkills, name));
   if (installed === real(dir) || (skill && installed === real(join(dataDir(), "adapted", "claude", nativeName("claude", skill))))) name = "sk-link-" + name;

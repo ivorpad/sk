@@ -7,6 +7,7 @@ import { skCommand, version } from "./distribution.ts";
 import { join } from "node:path";
 import { folders } from "./library.ts";
 import { menuLabel } from "./menu-files.ts";
+import { skillsHandlers } from "./mcp-skills.ts";
 import { matches } from "./skill-names.ts";
 import { catalog, libraries } from "./sources.ts";
 import type { CatalogSkill } from "./sources.ts";
@@ -179,7 +180,9 @@ export function mcp(flags: string[]) {
   if (at !== -1) return serveHttp(flags[at + 1], makeHandlers, answer, watch);
 
   const withResources = flags.includes("--resources");
-  const handlers = makeHandlers(withResources, flags.includes("--text"));
+  // --skills: the library through MCP's skills extension, for Copilot (mcp-skills.ts).
+  const skills = flags.includes("--skills");
+  const handlers = skills ? skillsHandlers() : makeHandlers(withResources, flags.includes("--text"));
   const send = (msg: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
   let buffer = "";
   process.stdin.setEncoding("utf8");
@@ -206,7 +209,7 @@ export function mcp(flags: string[]) {
     setTimeout(() => process.exit(0), 2000).unref();
     process.stdout.write("", () => process.exit(0));
   });
-  watch(() => {
+  if (!skills) watch(() => {
     send({ method: "notifications/prompts/list_changed" });
     if (withResources) send({ method: "notifications/resources/list_changed" });
   });

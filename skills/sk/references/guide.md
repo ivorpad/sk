@@ -39,7 +39,7 @@ In a repository whose instructions ban npx, add `--runner pnpm` (or `--runner bu
 
 ## Find a skill
 
-When a task needs a procedure you don't know, run `sk find` with the user's whole request and load the best match with `sk use <target>`.
+When a task needs a procedure you don't know, run `sk find` with the user's whole request and load the best match with `sk link <target>` (see below).
 
 For an explicit search (`/sk find <words>`, `$sk find <words>` in Codex, or a question about which skills exist), use the words the user supplied.
 
@@ -51,7 +51,7 @@ node <sk> find <words>
 
 It prints local hits (name and description), then registry hits (`owner/repo@skill` and install count). Show them as one numbered list and ask which to load. Nothing found: try other words once, then say none fits.
 
-When the user confirms one ("2", "yes", "the pdf one"), run **use** on it straight away. Don't ask again.
+When the user confirms one ("2", "yes", "the pdf one"), **link** it straight away. Don't ask again.
 
 ## Load a skill
 
@@ -77,13 +77,20 @@ Run `node <sk> use <target>` to read the skill in the command output. Follow its
 
 If a native menu selection already supplied the skill, follow those instructions directly.
 
-### When a native hand-off asks you to link a skill
+### Link a skill: load it through this agent's own skill tool
 
 ```bash
 node <sk> link <target>
 ```
 
-It copies the skill into Claude Code's skills folder as `<session>-<name>`, where it shows up within seconds, and prints that name. Call the Skill tool with that name, not the skill's own, and follow the skill. Once it has launched, take it out of the listing:
+`link` prints the step for the agent it runs in. Do exactly that:
+
+- Copilot CLI: call the skill tool with the `server` and `uri` it prints. Copilot asks the user to allow the load. The skill's files are on disk in the folder it prints.
+- OpenCode: call the skill tool with the id it prints.
+- Codex: read the SKILL.md it prints and follow it; its folder is the base directory.
+- Any other agent, or a skill outside the library: it says to load the text with `use`.
+
+In Claude Code it copies the skill into Claude Code's skills folder as `<session>-<name>`, where it shows up within seconds, and prints that name. Call the Skill tool with that name, not the skill's own, and follow the skill. Once it has launched, take it out of the listing:
 
 ```bash
 node <sk> unlink <name>

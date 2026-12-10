@@ -44,6 +44,7 @@ import { dirname, join, sep } from "node:path";
 import { cliPath, nodePath, version } from "./distribution.ts";
 import { grokCursorSkills, isGrokMenuHome, sharedMenuTargets } from "./grok.ts";
 import { library } from "./library.ts";
+import { copilotSkills } from "./copilot-skills.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
 import { claudeCommands, openCodeCommands, piPrompts, prunePiTask } from "./menu-commands.ts";
 import { codexFolder, codexRoot, codexPluginsOf, codexPlugin, escape } from "./codex-names.ts";
@@ -468,7 +469,8 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
     if (agent === "pi") return piPrompts(homes.pi, skills, on, options);
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     const files = agent === "copilot" ? copilotMenu(homes) : cursorMenu(homes);
-    return on ? build(agent, files, skills, options) : clear(agent, files, options);
+    const loader = agent === "copilot" ? copilotSkills(homes.copilot, on, options) : [];
+    return [...(on ? build(agent, files, skills, options) : clear(agent, files, options)), ...loader];
   })];
 }
 
