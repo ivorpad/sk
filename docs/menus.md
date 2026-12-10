@@ -47,7 +47,7 @@ With other plugins already enabled, Codex CLI 0.172.0 sent identical first-turn 
 
 ## When the model picks a skill itself
 
-The menus are for you. The model finds a library skill with `sk find` and loads it with `sk link <name>`, which prints the call for the agent it runs in, so the skill comes in through that agent's own skill tool and the library still adds nothing to a session that loads none (measured with 715 skills in Claude Code, Codex, OpenCode and Copilot CLI on 2026-12-10).
+The menus are for you. The model finds a library skill with `sk find` and loads it with `sk link <name>`, which prints the call for the agent it runs in, so the skill comes in through that agent's own skill tool and the library still adds nothing to a session that loads none (measured with 715 skills in Claude Code, Codex, OpenCode and Copilot CLI, and with 725 in Grok Build and Pi, on 2026-12-10).
 
 | Agent | What `sk link` prints | What loads it |
 |---|---|---|
