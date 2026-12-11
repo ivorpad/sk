@@ -2,7 +2,7 @@
 
 One skill that loads every other skill on demand.
 
-Agents put the description of every installed skill in context at the start of every session, used or not. On my machine that was 78 skills and about 23,000 characters, roughly 6k tokens, before I typed anything. With sk, `sk` is the only skill an agent has installed. The rest stay in a library folder. You load one by asking for it, or by picking it from the agent's own `/` or `$` menu, where `sk setup` lists every library skill without adding anything to the model's context.
+Agents put the description of every installed skill in context at the start of every session, used or not. On my machine that was 78 skills and about 23,000 characters, roughly 6k tokens, before I typed anything. With sk, `sk` is the only skill an agent has installed. The rest stay in a library folder. You load one by asking for it, or by picking it from the agent's own `/` or `$` menu (`@` in OpenCode), where `sk setup` lists every library skill without adding anything to the model's context.
 
 It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot CLI and xAI’s Grok CLI on macOS and Linux, and with Pi when you add `"pi"` to the manifest's agents and run `sk setup` again.
 
@@ -63,7 +63,7 @@ A skill is a folder with a `SKILL.md`, anywhere in the library: `<library>/<name
 | Cursor and Grok CLI | `/vau` | `/security-vault` |
 | Copilot CLI | `/vau` | `/security:vault` |
 
-A skill at the library's top, with no category, is `/sk:vault (MCP)` in Claude Code, `$skills:vault` in Codex and `/vault` in OpenCode, Cursor, Copilot CLI, and Grok CLI. Add a request after the name: `/security:vault rotate the staging key`. How each agent lists and loads these: [the library in every agent's own menu](https://github.com/ivorpad/sk/blob/main/docs/menus.md).
+A skill at the library's top, with no category, is `/sk:vault (MCP)` in Claude Code, `$skills:vault` in Codex, `@vault` in OpenCode and `/vault` in Cursor, Copilot CLI, and Grok CLI. Add a request after the name: `/security:vault rotate the staging key`. How each agent lists and loads these: [the library in every agent's own menu](https://github.com/ivorpad/sk/blob/main/docs/menus.md).
 
 ## Ask by name
 
