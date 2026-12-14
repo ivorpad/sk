@@ -97,6 +97,156 @@ test("keyword search ranks the named task first in a whole request and keeps the
   assert.ok(!branch.includes("ledger-sync"));
 });
 
+test("keyword search finds a skill typed as a slash command, a $mention or a pack/name path", t => {
+  const { root, sk } = library(t);
+  const skills = {
+    interrogate: "Adversaries try to break a change.",
+    tdd: "Write a failing test first.",
+    "git-pull": "Pull the latest main into my branch.",
+  };
+  for (const [name, description] of Object.entries(skills)) {
+    const dir = join(root, "skills", name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n`);
+  }
+  const first = query => {
+    const result = sk(["find", "--keyword", "--json", query]);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).hits[0]?.name;
+  };
+  assert.equal(first("/interrogate"), "interrogate");
+  assert.equal(first("/interrogate my branch"), "interrogate");
+  assert.equal(first("run /tdd on this bug"), "tdd");
+  assert.equal(first("$tdd"), "tdd");
+  assert.equal(first("pstack/interrogate"), "interrogate");
+});
+
+test("sk use takes a library skill typed as /name, $name or pack/name before any path or repository", t => {
+  const { root, sk } = library(t);
+  const pack = join(root, "skills", "eng", "pstack");
+  mkdirSync(join(pack, "skills", "interrogate"), { recursive: true });
+  writeFileSync(join(pack, "plugin.json"), '{"name":"pstack"}');
+  writeFileSync(join(pack, "skills", "interrogate", "SKILL.md"), "---\nname: interrogate\ndescription: Adversaries break a change.\n---\nBODY-INTERROGATE\n");
+  mkdirSync(join(root, "skills", "tdd"));
+  writeFileSync(join(root, "skills", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Failing test first.\n---\nBODY-TDD\n");
+  const use = target => {
+    const result = sk(["use", target], { CI: "1" });
+    assert.equal(result.status, 0, target + ": " + result.stderr);
+    return result.stdout;
+  };
+  for (const target of ["/interrogate", "$interrogate", "pstack/interrogate", "/pstack:interrogate"])
+    assert.match(use(target), /BODY-INTERROGATE/, target);
+  assert.match(use("/tdd"), /BODY-TDD/);
+  // A real folder at the typed path still wins over the library.
+  const folder = join(root, "own", "tdd");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "SKILL.md"), "---\nname: tdd\ndescription: Mine.\n---\nBODY-OWN\n");
+  assert.match(use(folder), /BODY-OWN/);
+});
+
+test("keyword search keeps a slash the library has as written, and reads pack/name as the id pack:name", t => {
+  const { root, sk } = library(t);
+  const write = (dir, name, description) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n`);
+  };
+  write(join(root, "skills", "pipeline"), "pipeline", "Set up CI/CD for a repository.");
+  write(join(root, "skills", "compact"), "compact", "CI CI CD CD");
+  const pack = join(root, "skills", "eng", "pstack");
+  mkdirSync(pack, { recursive: true });
+  writeFileSync(join(pack, "plugin.json"), '{"name":"pstack"}');
+  write(join(pack, "skills", "review"), "review", "Look at code");
+  write(join(pack, "skills", "review-extra"), "review-extra", "Review a document");
+  const names = query => {
+    const result = sk(["find", "--keyword", "--json", query]);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).hits.map(hit => hit.name);
+  };
+  assert.deepEqual(names("CI/CD"), ["pipeline"]);
+  assert.equal(names("pstack/review")[0], "pstack:review");
+  assert.deepEqual(names("pstack/review"), names("pstack:review"));
+});
+
+test("owner/repo with --skill is a repository even when the library has owner:repo", t => {
+  const { root, sk } = library(t);
+  const pack = join(root, "skills", "eng", "pstack");
+  mkdirSync(join(pack, "skills", "review"), { recursive: true });
+  writeFileSync(join(pack, "plugin.json"), '{"name":"pstack"}');
+  writeFileSync(join(pack, "skills", "review", "SKILL.md"), "---\nname: review\ndescription: Look at code.\n---\nBODY-REVIEW\n");
+  // A runner that records its arguments and fetches nothing.
+  const log = join(root, "runner.log");
+  const runner = join(root, "npx");
+  writeFileSync(runner, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nexit 1\n`, { mode: 0o755 });
+  const env = { CI: "1", SK_RUNNER: "npx", PATH: root + ":" + process.env.PATH };
+  for (const verb of ["use", "link"]) {
+    writeFileSync(log, "");
+    const result = sk([verb, "pstack/review", "--skill", "other"], env);
+    assert.doesNotMatch(result.stdout + result.stderr, /BODY-REVIEW|skills\/review/, verb);
+    assert.match(readFileSync(log, "utf8"), /pstack\/review( .*)? --skill other/, verb);
+  }
+  writeFileSync(log, "");
+  assert.match(sk(["use", "pstack/review"], env).stdout, /BODY-REVIEW/);
+  assert.equal(readFileSync(log, "utf8"), "");
+});
+
+test("a name as each agent's menu shows it loads that skill, loose or grouped, in use, link and find", t => {
+  const { root, sk } = library(t);
+  const write = (dir, name, body) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${body} skill.\n---\n${body}\n`);
+  };
+  write(join(root, "skills", "vault"), "vault", "BODY-LOOSE");
+  write(join(root, "skills", "security", "vault"), "vault", "BODY-GROUP");
+  write(join(root, "skills", "tdd"), "tdd", "BODY-TDD");
+  write(join(root, ".claude", "skills", "solo"), "solo", "BODY-SOLO");
+  const shown = {
+    "@vault": "BODY-LOOSE", "/sk:vault": "BODY-LOOSE", "$skills:vault": "BODY-LOOSE", "@lib:vault": "BODY-LOOSE",
+    "@security:vault": "BODY-GROUP", "/sk:security:vault": "BODY-GROUP", "$security:vault": "BODY-GROUP",
+    "@sk:security:vault": "BODY-GROUP", "@plugin:sk:lib:security:vault": "BODY-GROUP", "security:vault": "BODY-GROUP",
+    "$skills:tdd": "BODY-TDD", "$sk-skills:tdd": "BODY-TDD", "@tdd": "BODY-TDD",
+    "solo": "BODY-SOLO", "/solo": "BODY-SOLO", "$solo": "BODY-SOLO",
+  };
+  for (const [typed, body] of Object.entries(shown)) {
+    const used = sk(["use", typed], { CI: "1" });
+    assert.equal(used.status, 0, typed + ": " + used.stderr);
+    assert.match(used.stdout, new RegExp(body), typed);
+  }
+  const folders = { "@vault": "skills/vault", "@security:vault": "skills/security/vault", "$skills:tdd": "skills/tdd", "/sk:security:vault": "skills/security/vault" };
+  for (const [typed, folder] of Object.entries(folders)) {
+    const linked = sk(["link", typed], { PI_CODING_AGENT: "1" });
+    assert.equal(linked.status, 0, typed + ": " + linked.stderr);
+    assert.match(linked.stdout, new RegExp("Read \\S*/" + folder + "/SKILL\\.md "), typed);
+  }
+  const first = query => JSON.parse(sk(["find", "--keyword", "--json", query]).stdout).hits[0]?.name;
+  assert.equal(first("$skills:tdd"), "tdd");
+  assert.equal(first("/sk:security:vault"), "security:vault");
+});
+
+test("a real folder at the typed path wins over the library in use and link", t => {
+  const { root, sk } = library(t);
+  const write = (dir, body) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${dir.split("/").at(-1)}\ndescription: x\n---\n${body}\n`);
+  };
+  // The library's literal path security/vault, and the nested plugin id pstack:review.
+  write(join(root, "skills", "security", "vault"), "BODY-LIBRARY");
+  writeFileSync(join(root, "skills", "plugin.json"), "{}");
+  mkdirSync(join(root, "skills", "eng", "pstack"), { recursive: true });
+  writeFileSync(join(root, "skills", "eng", "pstack", "plugin.json"), '{"name":"pstack"}');
+  write(join(root, "skills", "eng", "pstack", "skills", "review"), "BODY-LIBRARY");
+  const use = target => sk(["use", target], { CI: "1" }).stdout;
+  const link = target => sk(["link", target], { PI_CODING_AGENT: "1" }).stdout;
+  for (const target of ["security/vault", "pstack/review"]) {
+    assert.match(use(target), /BODY-LIBRARY/, target);
+    write(join(root, target), "BODY-CWD");
+    assert.match(use(target), /BODY-CWD/, target);
+    assert.match(use("./" + target), /BODY-CWD/, target);
+    assert.match(link(target), /not in the library/, target);
+  }
+  assert.match(use("security:vault"), /BODY-LIBRARY/);
+  assert.match(use("pstack:review"), /BODY-LIBRARY/);
+});
+
 test("sk find keeps Jev's first pick and adds up to three missing keyword hits", t => {
   const { root, sk } = library(t);
   for (const name of ["ledger", "ledger-export", "ledger-import", "ledger-report", "ledger-sync"]) {

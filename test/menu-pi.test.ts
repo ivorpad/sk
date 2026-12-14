@@ -2,7 +2,7 @@
 // Pi's library menu: an extension sync writes, with one command per library skill.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -83,6 +83,12 @@ test("Pi gets a library extension with a command per skill, only when \"agents\"
   assert.equal(result.content[0].text, sent[0].split("\n\nrotate")[0]);
   assert.equal(await hooks.get("tool_result")!({ toolName: "bash", isError: false, input: { command: "cat notes.txt" }, content: [{ type: "text", text: linked }] }), undefined);
 
+  // A compound command keeps the rest of its output and its other parts.
+  const image = { type: "image", data: "x" };
+  const compound = await hooks.get("tool_result")!({ toolName: "bash", isError: false, input: { command: "sk link security:vault && echo CHECK" }, content: [image, { type: "text", text: "BEFORE\n" + linked + "CHECK\n" }] }) as { content: { text?: string }[] };
+  assert.deepEqual(compound.content[0], image);
+  assert.equal(compound.content[1].text, "BEFORE\n" + sent[0].split("\n\nrotate")[0] + "\nCHECK\n");
+
   // A second sync changes nothing; the menu off takes out only what sync wrote.
   assert.doesNotMatch(w.sk("sync").stdout, /library menu/);
   w.write({ menu: false, agents: { pi: { default: piHome } } });
@@ -131,4 +137,33 @@ test("Pi named in a list of agents, as the README says, gets its menu, and loses
   w.write({ menu: true, agents: ["cursor"] });
   assert.equal(w.sk("sync").status, 0);
   assert.equal(existsSync(ext), false);
+});
+
+test("Pi's extension folder is sync's only when sync made it, and its removal leaves the user's files", () => {
+  const w = world();
+  const piHome = join(w.home, ".pi", "agent");
+  const ext = join(piHome, "extensions", "sk-library");
+  const on = () => { w.write({ menu: true, agents: { pi: { default: piHome } } }); return w.sk("sync"); };
+  const off = () => { w.write({ menu: false, agents: { pi: { default: piHome } } }); return w.sk("sync"); };
+  // The user's own folder of that name: sync writes nothing in it, on or off.
+  mkdirSync(ext, { recursive: true });
+  writeFileSync(join(ext, "skills.json"), "MY JSON");
+  writeFileSync(join(ext, "user-note.txt"), "MY NOTE");
+  const mine = () => [readdirSync(ext).sort(), readFileSync(join(ext, "skills.json"), "utf8"), readFileSync(join(ext, "user-note.txt"), "utf8")];
+  const untouched = [["skills.json", "user-note.txt"], "MY JSON", "MY NOTE"];
+  for (const run of [on(), on(), off()]) {
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(mine(), untouched);
+  }
+  assert.match(on().stdout, /holds files sync did not write, so Pi gets no library menu/);
+  // A folder sync made: a note added later survives on, on again and off, and the folder stays for it.
+  rmSync(ext, { recursive: true });
+  assert.equal(on().status, 0);
+  assert.deepEqual(readdirSync(ext).sort(), ["index.js", "skills.json"]);
+  writeFileSync(join(ext, "user-note.txt"), "MY NOTE");
+  assert.equal(on().status, 0);
+  assert.equal(readFileSync(join(ext, "user-note.txt"), "utf8"), "MY NOTE");
+  assert.match(off().stdout, /keeping the files sync did not write/);
+  assert.deepEqual(readdirSync(ext), ["user-note.txt"]);
+  assert.equal(readFileSync(join(ext, "user-note.txt"), "utf8"), "MY NOTE");
 });

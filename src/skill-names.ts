@@ -22,6 +22,33 @@ export function matches(available: CatalogSkill[], input: string, from?: string,
   return exact.length ? exact : hits;
 }
 
+// What Claude Code inserts when the user picks a skill from the @ menu (mcp --resources):
+// @lib:vault from a server added as `lib`, @plugin:sk:lib:vault from a plugin one.
+export const alias = (target: string | undefined) => target?.replace(/^@(plugin:[^:]+:)?[^:\s]+:(?!\/\/)/, "");
+
+// Agents pass a name as the user typed it or as a menu showed it. The names it may stand for, the
+// most literal first: itself; without its /, $ or @; pack/name as pack:name; and without what the
+// menu put in front: /sk:security:vault in Claude Code, $skills:tdd and $sk-<group>:<name> in Codex,
+// @<server>:<name> from Claude Code's @ menu. Literal keeps the one spelling: owner/repo with
+// --skill names a repository, never the library's owner:repo.
+export function spellings(input: string, literal = false) {
+  if (literal) return [input];
+  const sigil = /^[/$@](?=[\w.:-]+$)/.exec(input)?.[0];
+  const bare = sigil ? input.slice(1) : input;
+  const shown = sigil === "/" ? bare.replace(/^sk:/, "")
+    : sigil === "$" ? bare.replace(/^(sk-)?skills:|^sk-/, "")
+    : sigil === "@" ? alias(input)! : bare;
+  return [...new Set([input, bare, input.replace(/^([\w.-]+)\/([\w.-]+)$/, "$1:$2"), shown])];
+}
+
+export function typedMatches(available: CatalogSkill[], input: string, literal: boolean): [string, NameMatch[]] {
+  for (const spelling of spellings(input, literal)) {
+    const found = matches(available, spelling, undefined, undefined, false);
+    if (found.length) return [spelling, found];
+  }
+  return [input, []];
+}
+
 export function ambiguity(verb: string, input: string, hits: NameMatch[]) {
   return [`Several skills or bundles match ${input}. Choose one:`, ...hits.map(h => "  sk " + verb + " " + shellArg(h.name))].join("\n");
 }

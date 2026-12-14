@@ -20,8 +20,10 @@ const commonWords = new Set("a an and are as at be by do for from how i in is it
 
 function queryTerms(query: string) {
   // Keep punctuation inside identifiers such as node.js and c++, and count a repeated word once.
+  // A leading slash is a slash menu's command, a leading $ or @ another menu's mention. A slash inside
+  // a word stays here: lexical() reads it against the library.
   const tokens = query.toLowerCase().replaceAll("’", "'").split(/\s+/)
-    .map(word => word.replace(/^[("'“‘]+|[.,!?;:)"'”’]+$/gu, ""));
+    .map(word => word.replace(/^[("'“‘$@/]+|[.,!?;:)"'”’/]+$/gu, ""));
   const words = [...new Set(tokens.filter(Boolean))];
   const terms = words.filter(word => !commonWords.has(word));
   return terms.length ? terms : words;
@@ -37,6 +39,15 @@ function lexical<T extends FindSkill>(skills: T[], terms: string[]) {
     score: 0,
   }));
   const meanLength = docs.reduce((sum, d) => sum + d.length, 0) / docs.length || 1;
+  // A word with a slash is, in order: text the library has as written (CI/CD), a pack/name for the
+  // id pack:name, or else its parts, so pstack/interrogate still finds a loose interrogate.
+  // A menu's own prefix goes when the library has no such text: sk:security:vault, skills:tdd.
+  const has = (term: string) => docs.some(d => [d.name, d.category, d.description].some(text => text.includes(term)));
+  terms = [...new Set(terms.map(term => has(term) ? term : term.replace(/^(sk|(sk-)?skills):(?=.)/, "")).flatMap(term => {
+    if (!term.includes("/") || docs.some(d => [d.name, d.category, d.description].some(text => text.includes(term)))) return [term];
+    const id = term.replace(/^([\w.-]+)\/([\w.-]+)$/, "$1:$2");
+    return id !== term && docs.some(d => d.name.includes(id)) ? [id] : term.split("/").filter(Boolean);
+  }))];
   const k1 = 1.2;
   for (const term of terms) {
     // BM25 saturation limits the gain from repeating a word in a description.

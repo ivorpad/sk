@@ -45,7 +45,7 @@ import { stripVTControlCharacters } from "node:util";
 import { exitOnMissingArguments, helpPage, helpRequest } from "./cli-help.ts";
 import { cliPath, skCommand, version } from "./distribution.ts";
 import { library } from "./library.ts";
-import { chooseName, matches } from "./skill-names.ts";
+import { alias, chooseName, spellings, typedMatches } from "./skill-names.ts";
 import { nativeName, real } from "./menu-files.ts";
 import { catalog, ownsPrefix } from "./sources.ts";
 import { Refusal } from "./source.ts";
@@ -178,15 +178,17 @@ function save(text: string) {
 }
 
 // Extra flags (--skill <name>, as skills.sh prompts give) pass through to `skills use`.
-async function use(target: string | undefined, extra: string[]) {
-  target = alias(target);
+async function use(typed: string | undefined, extra: string[]) {
+  const target = alias(typed);
   if (!target) fail("use needs a skill name, owner/repo@skill, or a repo URL with --skill");
   const dir = resolve(target.replace(/^~(?=$|[\/\\])/, homedir()));
-  const fromLibrary = await named(target, "use");
+  // A real folder at the typed path is the user's own skill: it wins over the library, as in link.
+  const folder = existsSync(join(dir, "SKILL.md")) ? dir : undefined;
+  const fromLibrary = folder ? undefined : await named(target, "use", extra.includes("--skill"), typed);
   if (fromLibrary && /^[\w.-]+\/[\w.-]+$/.test(target) && !target.startsWith(".")) {
     console.error(`Using the library skill ${target}. For the repository, use https://github.com/${target}.`);
   }
-  const local = fromLibrary ?? (existsSync(join(dir, "SKILL.md")) ? dir : undefined);
+  const local = folder ?? fromLibrary;
   if (local && extra.length === 0) return useLocal(local);
   if (local) return skills("use", local, ...extra);
   if (target.includes("/")) {
@@ -227,21 +229,15 @@ function useLocal(dir: string) {
   return 0;
 }
 
-// What Claude Code inserts when the user picks a skill from the @ menu (mcp --resources):
-// @lib:vault from a server added as `lib`, @plugin:sk:lib:vault from a plugin one.
-function alias(target: string | undefined) {
-  return target?.replace(/^@(plugin:[^:]+:)?[^:\s]+:(?!\/\/)/, "");
-}
-
 // A library path (security/vault), a bare name or a menu's <group>:<name>: the library first, then a skill
 // installed in this project's or the user's .claude/skills. An installed skill the Skill tool won't take
-// (disable-model-invocation) still loads here when the user asks for it.
-async function named(name: string, verb: string) {
-  const hit = await chooseName(verb, name, matches(catalog(undefined, { includeSelf: true }), name, undefined, undefined, false));
+// (disable-model-invocation) still loads here. With --skill, owner/repo is a repository: its spelling stays.
+async function named(name: string, verb: string, selector = false, typed = name) {
+  const hit = await chooseName(verb, ...typedMatches(catalog(undefined, { includeSelf: true }), typed, selector));
   if (hit) return hit.skill.dir;
   if (ownsPrefix(name)) throw Error("no skill named " + name);
   const dirs = [join(process.cwd(), ".claude", "skills"), claudeSkills];
-  return dirs.map((d) => join(d, name)).find((d) => existsSync(join(d, "SKILL.md")));
+  return dirs.flatMap((d) => [name, ...spellings(typed, selector)].map((s) => join(d, s))).find((d) => existsSync(join(d, "SKILL.md")));
 }
 
 // owner/repo@skill, or a source plus --skill <name>.
@@ -258,10 +254,10 @@ function remote(target: string, extra: string[]): { source: string; skill: strin
 
 // The skill's folder on disk: the library copy, or a registry skill fetched
 // into a temp project with `skills add --copy`, which never touches real skill folders.
-async function resolveDir(target: string, extra: string[]) {
+async function resolveDir(target: string, extra: string[], typed: string) {
   // A folder on disk: path/to/skill
   if (existsSync(join(resolve(target), "SKILL.md"))) return resolve(target);
-  const local = await named(target, "link");
+  const local = await named(target, "link", extra.includes("--skill"), typed);
   if (local) return local;
   if (!target.includes("/")) {
     fail(`no skill named ${target} in ${library} or .claude/skills; run: ${skCommand()} find ${target}`);
@@ -289,10 +285,10 @@ async function resolveDir(target: string, extra: string[]) {
 
 // Claude Code: copy the skill into its skills folder for the Skill tool. A copy, not a symlink: its paths
 // stay valid after unlink. The copy drops disable-model-invocation: sk loads only a skill someone asked for.
-async function link(target: string | undefined, extra: string[]) {
-  target = alias(target);
+async function link(typed: string | undefined, extra: string[]) {
+  const target = alias(typed);
   if (!target) fail("link needs a skill name, owner/repo@skill, or a repo URL with --skill");
-  const dir = await resolveDir(target, extra);
+  const dir = await resolveDir(target, extra, typed!);
   const skill = catalog().find(s => s.dir === dir);
   if (callingAgent()) return printNativeLoad(skill, target, dir); // another agent's own skill tool: say how, copy nothing
   let name = folderName(skill ? nativeName("claude", skill) : dir.split(/[\\/]/).pop() ?? "");
