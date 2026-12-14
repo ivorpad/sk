@@ -136,9 +136,9 @@ export function openCodeCommands(home: string, { dry }: Pick<MenuOptions, "dry">
   return removed ? [`${dry ? "would" : "did"} remove ${removed} OpenCode command files earlier versions of sync wrote; OpenCode lists the library as @<group>:<name> skills`] : [];
 }
 
-// Pi lists the library as skills now (menu.ts). The prompt templates
+// Pi lists the library as extension commands now (menu-pi.ts). The prompt templates
 // earlier versions wrote in <home>/prompts go; an edited one stays.
 export function piPrompts(home: string, { dry }: Pick<MenuOptions, "dry">) {
   const removed = prune(scan(join(home, "prompts"), 0).owned, new Set(), [join(home, "prompts")], dry);
-  return removed ? [`${dry ? "would" : "did"} remove ${removed} Pi prompt templates earlier versions of sync wrote; Pi lists the library as /skill:<name> skills`] : [];
+  return removed ? [`${dry ? "would" : "did"} remove ${removed} Pi prompt templates earlier versions of sync wrote; Pi lists the library as /<group>:<name> commands`] : [];
 }

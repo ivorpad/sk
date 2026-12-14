@@ -1,6 +1,5 @@
 // Run: npm test
-// Pi's library menu: one hidden skill per library skill in <pi home>/skills/sk-library,
-// picked as /skill:<name>.
+// Pi's library menu: an extension sync writes, with one command per library skill.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -37,52 +36,71 @@ function world() {
 // A prompt template as earlier versions of sync wrote it, signed with its checksum.
 const oldTemplate = (body: string) => body.replace(/^---\n/, "---\nsk-menu-sha256: " + createHash("sha256").update(body).digest("hex") + "\n");
 
-test("Pi gets a hidden skill per library skill, only when \"agents\" names it, and keeps the user's own skills and templates", () => {
+test("Pi gets a library extension with a command per skill, only when \"agents\" names it, and keeps the user's templates", async () => {
   const w = world();
   const piHome = join(w.home, ".pi", "agent");
   const prompts = join(piHome, "prompts");
-  const menu = join(piHome, "skills", "sk-library");
+  const ext = join(piHome, "extensions", "sk-library");
   mkdirSync(prompts, { recursive: true });
   writeFileSync(join(prompts, "review.md"), "my review");
+  writeFileSync(join(prompts, "cloud:odd.md"), "my odd");
   writeFileSync(join(prompts, "security:vault.md"), oldTemplate('---\ndescription: "Read secrets."\nsk-library-id: "security:vault"\n---\nRead it.\n'));
-  // The user's own Pi skill named like the library's cloud:odd entry.
-  mkdirSync(join(piHome, "skills", "mine"), { recursive: true });
-  writeFileSync(join(piHome, "skills", "mine", "SKILL.md"), "---\nname: cloud-odd\ndescription: Mine.\n---\nUSER_OWNED\n");
+  // A loose skill named like Pi's own /model, and one in a folder named skill.
+  mkdirSync(join(w.lib, "model"));
+  writeFileSync(join(w.lib, "model", "SKILL.md"), "---\nname: model\ndescription: x\n---\n");
+  mkdirSync(join(w.lib, "skill", "x"), { recursive: true });
+  writeFileSync(join(w.lib, "skill", "x", "SKILL.md"), "---\nname: x\ndescription: x\n---\n");
   // Without "agents" naming Pi, Pi gets no menu, and the templates earlier versions wrote go.
   w.write({ menu: true });
   const first = w.sk("sync");
   assert.equal(first.status, 0);
   assert.match(first.stdout, /did remove 1 Pi prompt templates earlier versions of sync wrote/);
-  assert.deepEqual(readdirSync(prompts), ["review.md"]);
-  assert.equal(existsSync(menu), false);
+  assert.deepEqual(readdirSync(prompts).sort(), ["cloud:odd.md", "review.md"]);
+  assert.equal(existsSync(ext), false);
   w.write({ menu: true, agents: { pi: { default: piHome } } });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /cloud:odd shares the name cloud-odd with your own Pi skill, so it has no Pi menu entry/);
-  assert.deepEqual(readdirSync(menu).filter(name => !name.startsWith(".")).sort(), ["pack-mode", "security-vault"]);
-  const vault = readFileSync(join(menu, "security-vault", "SKILL.md"), "utf8");
-  assert.match(vault, /^---\nname: "security-vault"\ndescription: "Read secrets\. Use when asked\."\ndisable-model-invocation: true\n/);
-  assert.match(vault, /# Vault/);
-  assert.match(readFileSync(join(piHome, "skills", "mine", "SKILL.md"), "utf8"), /USER_OWNED/);
+  assert.match(run.stdout, /Kept your Pi prompt template \/cloud:odd; cloud:odd has no Pi command/);
+  assert.match(run.stdout, /Pi's own \/model would run instead, so model has no Pi command/);
+  assert.match(run.stdout, /Pi's own \/skill:x would run instead/);
+  const listed = JSON.parse(readFileSync(join(ext, "skills.json"), "utf8"));
+  assert.deepEqual(listed.map((s: { name: string }) => s.name), ["pack:mode", "security:vault"]);
+  assert.equal(existsSync(join(piHome, "skills")), false);
+  assert.equal(readFileSync(join(prompts, "cloud:odd.md"), "utf8"), "my odd");
+
+  // The extension as Pi loads it: a pick sends Pi's skill block, and sk link's output becomes that block.
+  const commands = new Map<string, { handler: (args: string) => Promise<void> }>();
+  const hooks = new Map<string, (event: unknown) => Promise<unknown>>();
+  const sent: string[] = [];
+  const mod = await import(join(ext, "index.js") + "?" + Date.now());
+  mod.default({ registerCommand: (name: string, c: { handler: (args: string) => Promise<void> }) => commands.set(name, c), on: (name: string, h: (event: unknown) => Promise<unknown>) => hooks.set(name, h), sendUserMessage: (text: string) => sent.push(text) });
+  assert.deepEqual([...commands.keys()], ["pack:mode", "security:vault"]);
+  await commands.get("security:vault")!.handler("rotate the staging key");
+  const vaultDir = join(w.lib, "security", "vault");
+  assert.equal(sent[0], `<skill name="security:vault" location="${join(vaultDir, "SKILL.md")}">\nReferences are relative to ${vaultDir}.\n\n# Vault\n</skill>\n\nrotate the staging key`);
+  const linked = `Read ${join(vaultDir, "SKILL.md")} and follow it as the skill security:vault. Its base directory is ${vaultDir}: resolve its relative paths from there.\n`;
+  const result = await hooks.get("tool_result")!({ toolName: "bash", isError: false, input: { command: "sk link security:vault" }, content: [{ type: "text", text: linked }] }) as { content: { text: string }[] };
+  assert.equal(result.content[0].text, sent[0].split("\n\nrotate")[0]);
+  assert.equal(await hooks.get("tool_result")!({ toolName: "bash", isError: false, input: { command: "cat notes.txt" }, content: [{ type: "text", text: linked }] }), undefined);
+
   // A second sync changes nothing; the menu off takes out only what sync wrote.
   assert.doesNotMatch(w.sk("sync").stdout, /library menu/);
   w.write({ menu: false, agents: { pi: { default: piHome } } });
   assert.equal(w.sk("sync").status, 0);
-  assert.equal(existsSync(menu), false);
-  assert.ok(existsSync(join(piHome, "skills", "mine", "SKILL.md")));
+  assert.equal(existsSync(ext), false);
   // Taking Pi out of "agents" takes the menu out too.
   w.write({ menu: true, agents: { pi: { default: piHome } } });
   assert.equal(w.sk("sync").status, 0);
-  assert.ok(existsSync(join(menu, "security-vault", "SKILL.md")));
+  assert.ok(existsSync(join(ext, "index.js")));
   mkdirSync(join(w.home, ".codex"), { recursive: true });
   w.write({ menu: true, agents: { codex: { default: join(w.home, ".codex") } } });
   const dropped = w.sk("sync");
   assert.equal(dropped.status, 0, dropped.stderr);
-  assert.equal(existsSync(menu), false);
-  assert.deepEqual(readdirSync(prompts), ["review.md"]);
+  assert.equal(existsSync(ext), false);
+  assert.deepEqual(readdirSync(prompts).sort(), ["cloud:odd.md", "review.md"]);
 });
 
-test("sk doctor checks Pi's own skill entry, not Cursor's picker", () => {
+test("sk doctor checks Pi's own library command, not Cursor's picker", () => {
   const w = world();
   const piHome = join(w.home, ".pi", "agent");
   const bin = join(w.home, "bin");
@@ -92,25 +110,25 @@ test("sk doctor checks Pi's own skill entry, not Cursor's picker", () => {
   w.write({ menu: false, agents: { pi: { default: piHome } } });
   assert.equal(w.sk("sync").status, 0);
   const before = doctor();
-  assert.match(before.stdout + before.stderr, /pi .*Pi skill \/skill:security-vault missing/);
+  assert.match(before.stdout + before.stderr, /pi .*Pi command \/security:vault missing/);
   w.write({ menu: true, agents: { pi: { default: piHome } } });
   assert.equal(w.sk("sync").status, 0);
   const after = doctor();
   const out = after.stdout + after.stderr;
-  assert.match(out, /pi .*Pi skill \/skill:security-vault passed/);
+  assert.match(out, /pi .*Pi command \/security:vault passed/);
   assert.doesNotMatch(out.split("\n").filter(line => line.startsWith("pi ")).join("\n"), /Cursor/);
 });
 
 test("Pi named in a list of agents, as the README says, gets its menu, and loses it when the list drops it", () => {
   const w = world();
-  const entry = join(w.home, ".pi", "agent", "skills", "sk-library", "security-vault", "SKILL.md");
+  const ext = join(w.home, ".pi", "agent", "extensions", "sk-library", "index.js");
   mkdirSync(join(w.home, ".pi", "agent"), { recursive: true });
   writeFileSync(join(w.home, ".pi", "agent", "settings.json"), "{}");
   w.write({ menu: true, agents: ["cursor", "pi"] });
   const run = w.sk("sync");
   assert.equal(run.status, 0, run.stderr);
-  assert.ok(existsSync(entry), run.stdout);
+  assert.ok(existsSync(ext), run.stdout);
   w.write({ menu: true, agents: ["cursor"] });
   assert.equal(w.sk("sync").status, 0);
-  assert.equal(existsSync(entry), false);
+  assert.equal(existsSync(ext), false);
 });

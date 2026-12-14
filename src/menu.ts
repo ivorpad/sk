@@ -25,8 +25,8 @@
 //   <group>:<name>, each with disable-model-invocation: true, which keeps it in
 //   the / menu and out of the model's skill list (checked in 1.0.119).
 //   Copilot reads ~/.agents/skills too, and no other agent reads this.
-// - Pi: <pi home>/skills/sk-library/<group>-<name>, picked with
-//   /skill:<group>-<name> (menu-pi.ts). Pi is in a menu only when "agents"
+// - Pi: an extension, <pi home>/extensions/sk-library, with one command per
+//   skill, /<group>:<name> (menu-pi.ts). Pi is in a menu only when "agents"
 //   names it.
 //
 // The Claude files are in menu-commands.ts. An entry here is the
@@ -47,15 +47,14 @@ import { library } from "./library.ts";
 import { copilotSkills } from "./copilot-skills.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
 import { claudeCommands, openCodeCommands, piPrompts } from "./menu-commands.ts";
-import { piMenu, piOwnNames } from "./menu-pi.ts";
-export { piMenu } from "./menu-pi.ts";
+import { piLibrary, piMenu } from "./menu-pi.ts";
 import { codexFolder, codexRoot, codexPluginsOf, codexPlugin, escape } from "./codex-names.ts";
-import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, piKey, put, read, real, rewrite, skillFiles, type EntryFile, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, put, read, real, rewrite, skillFiles, type EntryFile, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { drop, Ledger, MARK, readMark } from "./menu-ledger.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
 export { claudeCommandId, claudeCommandName, hasClaudeSubcommands } from "./menu-commands.ts";
-export { entry, folder, menuLabel, menuName, piKey } from "./menu-files.ts";
+export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
 
 type MenuManifest = { menu?: unknown; agents?: AgentSelection };
 export type FileMenu = {
@@ -148,7 +147,7 @@ const cursorMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
 // It refuses a description over 1,024 characters, so a longer one is cut, in
 // UTF-8 bytes to be safe. Only the menu shows it: the model never sees the entry.
 const COPILOT_DESCRIPTION = 1024;
-export const shorter = (text: string) => {
+const shorter = (text: string) => {
   if (Buffer.byteLength(text) <= COPILOT_DESCRIPTION) return text;
   let chars = [...text];
   while (Buffer.byteLength(chars.join("").trimEnd() + "…") > COPILOT_DESCRIPTION) chars = chars.slice(0, -1);
@@ -165,10 +164,9 @@ const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   entry: (s) => ({ ...skillFiles(s), "SKILL.md": entry({ ...s, description: shorter(s.description) }, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
 });
 
+// The prompt templates and skill folders earlier builds wrote go; the extension takes their place.
 function piMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], on: boolean, options: MenuOptions) {
-  const own = piOwnNames(homes), shadowed = skills.filter((s) => own.has(piKey(s)));
-  const said = shadowed.map((s) => `${s.id} shares the name ${piKey(s)} with your own Pi skill, so it has no Pi menu entry`);
-  return [...piPrompts(homes.pi, options), ...(on ? [...said, ...build("pi", piMenu(homes), skills.filter((s) => !shadowed.includes(s)), options)] : clear("pi", piMenu(homes), options))];
+  return [...piPrompts(homes.pi, options), ...clear("pi", piMenu(homes), options, "Pi lists the library as commands now"), ...piLibrary(homes.pi, skills, on, options)];
 }
 
 // OpenCode's skill id is its folder's name, ":" included except on Windows.
@@ -490,7 +488,7 @@ export function pruneTaskMenus(skill: MenuSkill, selection?: AgentSelection) {
   for (const profile of sharedMenuTargets(selection)) {
     const homes = agentHomes(profile);
     const target = profile.agent === "codex" ? codexMenu(homes, codexPlugin(skill, codexPluginsOf(join(homes.codex, "config.toml")))) :
-      profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : profile.agent === "opencode" ? openCodeMenu(homes) : profile.agent === "pi" ? piMenu(homes) : undefined;
+      profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : profile.agent === "opencode" ? openCodeMenu(homes) : undefined;
     if (target) pruneFileMenu(target, skill, readMark(target.root));
   }
 }
