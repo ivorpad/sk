@@ -25,11 +25,11 @@
 //   <group>:<name>, each with disable-model-invocation: true, which keeps it in
 //   the / menu and out of the model's skill list (checked in 1.0.119).
 //   Copilot reads ~/.agents/skills too, and no other agent reads this.
-// - Pi: <pi home>/prompts/<group>:<name>.md, a prompt template pointing at
-//   the skill's SKILL.md, as for OpenCode: Pi fills $1 and $ARGUMENTS in a
-//   template's text. Pi is in a menu only when "agents" names it.
+// - Pi: <pi home>/skills/sk-library/<group>-<name>, picked with
+//   /skill:<group>-<name> (menu-pi.ts). Pi is in a menu only when "agents"
+//   names it.
 //
-// The Claude and Pi files are in menu-commands.ts. An entry here is the
+// The Claude files are in menu-commands.ts. An entry here is the
 // skill's folder: its text under a frontmatter sync writes and a link to
 // each of its other files (menu-files.ts), so the agent's own skill tool
 // gives the entry as the skill's base directory and its relative paths
@@ -46,14 +46,16 @@ import { grokCursorSkills, isGrokMenuHome, sharedMenuTargets } from "./grok.ts";
 import { library } from "./library.ts";
 import { copilotSkills } from "./copilot-skills.ts";
 import { pruneFileMenu } from "./task-menu-prune.ts";
-import { claudeCommands, openCodeCommands, piPrompts, prunePiTask } from "./menu-commands.ts";
+import { claudeCommands, openCodeCommands, piPrompts } from "./menu-commands.ts";
+import { piMenu, piOwnNames } from "./menu-pi.ts";
+export { piMenu } from "./menu-pi.ts";
 import { codexFolder, codexRoot, codexPluginsOf, codexPlugin, escape } from "./codex-names.ts";
-import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, put, read, real, rewrite, skillFiles, type EntryFile, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { entry, checkMenuKeys, fold, folder, menuLabel, menuName, piKey, put, read, real, rewrite, skillFiles, type EntryFile, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 import { drop, Ledger, MARK, readMark } from "./menu-ledger.ts";
 import { agentHomes, agentTargets, manifestPath, selectedAgentNames, type AgentSelection } from "./paths.ts";
 
-export { claudeCommandId, claudeCommandName, hasClaudeSubcommands, piPromptId } from "./menu-commands.ts";
-export { entry, folder, menuLabel, menuName } from "./menu-files.ts";
+export { claudeCommandId, claudeCommandName, hasClaudeSubcommands } from "./menu-commands.ts";
+export { entry, folder, menuLabel, menuName, piKey } from "./menu-files.ts";
 
 type MenuManifest = { menu?: unknown; agents?: AgentSelection };
 export type FileMenu = {
@@ -146,7 +148,7 @@ const cursorMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
 // It refuses a description over 1,024 characters, so a longer one is cut, in
 // UTF-8 bytes to be safe. Only the menu shows it: the model never sees the entry.
 const COPILOT_DESCRIPTION = 1024;
-const shorter = (text: string) => {
+export const shorter = (text: string) => {
   if (Buffer.byteLength(text) <= COPILOT_DESCRIPTION) return text;
   let chars = [...text];
   while (Buffer.byteLength(chars.join("").trimEnd() + "…") > COPILOT_DESCRIPTION) chars = chars.slice(0, -1);
@@ -162,6 +164,12 @@ const copilotMenu = (homes: ReturnType<typeof agentHomes>): FileMenu => ({
   top: join(homes.copilot, "skills", "sk-library"),
   entry: (s) => ({ ...skillFiles(s), "SKILL.md": entry({ ...s, description: shorter(s.description) }, { name: menuLabel(s), "disable-model-invocation": "true" }) }),
 });
+
+function piMenus(homes: ReturnType<typeof agentHomes>, skills: MenuSkill[], on: boolean, options: MenuOptions) {
+  const own = piOwnNames(homes), shadowed = skills.filter((s) => own.has(piKey(s)));
+  const said = shadowed.map((s) => `${s.id} shares the name ${piKey(s)} with your own Pi skill, so it has no Pi menu entry`);
+  return [...piPrompts(homes.pi, options), ...(on ? [...said, ...build("pi", piMenu(homes), skills.filter((s) => !shadowed.includes(s)), options)] : clear("pi", piMenu(homes), options))];
+}
 
 // OpenCode's skill id is its folder's name, ":" included except on Windows.
 export const openCodeKey = (s: MenuSkill) => (process.platform === "win32" ? folder(menuLabel(s)) : menuLabel(s));
@@ -454,7 +462,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
   const targeted = profiles.map(({ profile }) => profile.agent + " " + real(profile.dir));
   // An agent no profile names still loses the files earlier versions wrote for it, in a run someone watches.
   const untargeted = (agent: "opencode" | "pi") => !targeted.includes(agent + " " + real(agentHomes()[agent]));
-  const gone = [...(untargeted("pi") ? piPrompts(agentHomes().pi, [], false, options) : []), ...(untargeted("opencode") && !unattended ? openCodeCommands(agentHomes().opencode, options) : [])];
+  const gone = [...(untargeted("pi") ? piMenus(agentHomes(), [], false, options) : []), ...(untargeted("opencode") && !unattended ? openCodeCommands(agentHomes().opencode, options) : [])];
   return [...gone, ...profiles.flatMap(({ profile, enabled, absent }) => {
     const agent = profile.agent;
     const homes = agentHomes(profile);
@@ -470,7 +478,7 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
       return [...server.said, ...(server.ready || (!on && !unattended) ? claudeCommands(homes.claude, options, on) : []), ...extra];
     }
     if (agent === "opencode") return [...openCodeCommands(homes.opencode, options), ...(on ? build(agent, openCodeMenu(homes), skills, options) : clear(agent, openCodeMenu(homes), options)), ...extra];
-    if (agent === "pi") return piPrompts(homes.pi, skills, on, options);
+    if (agent === "pi") return piMenus(homes, skills, on, options);
     if (agent === "codex") return [...codexMenus(homes, skills, on, options), ...extra];
     const files = agent === "copilot" ? copilotMenu(homes) : cursorMenu(homes);
     const loader = agent === "copilot" ? copilotSkills(homes.copilot, on, options) : [];
@@ -481,9 +489,8 @@ export function menus(manifest: MenuManifest, skills: MenuSkill[], { dry, unatte
 export function pruneTaskMenus(skill: MenuSkill, selection?: AgentSelection) {
   for (const profile of sharedMenuTargets(selection)) {
     const homes = agentHomes(profile);
-    if (profile.agent === "pi") prunePiTask(homes.pi, skill);
     const target = profile.agent === "codex" ? codexMenu(homes, codexPlugin(skill, codexPluginsOf(join(homes.codex, "config.toml")))) :
-      profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : profile.agent === "opencode" ? openCodeMenu(homes) : undefined;
+      profile.agent === "cursor" ? cursorMenu(homes) : profile.agent === "copilot" ? copilotMenu(homes) : profile.agent === "opencode" ? openCodeMenu(homes) : profile.agent === "pi" ? piMenu(homes) : undefined;
     if (target) pruneFileMenu(target, skill, readMark(target.root));
   }
 }

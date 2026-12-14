@@ -42,7 +42,7 @@ export function nativeLoad(agent: NativeAgent, skill: MenuSkill | undefined, tar
     if (!existsSync(join(openCodeMenu(homes).root, id, "SKILL.md"))) return [`OpenCode has no library entry ${id}: run ${skCommand()} sync, then start a new session.`, ...text];
     return [`Call the skill tool with id "${id}".`];
   }
-  // Pi's menu entry is a prompt template that points at the skill's own folder.
+  // Pi has no skill tool: its model loads a skill by reading the SKILL.md.
   if (agent === "pi") return [`Read ${join(real(dir), "SKILL.md")} and follow it as the skill ${menuLabel(skill)}. Its base directory is ${real(dir)}: resolve its relative paths from there.`];
   // Codex and Cursor's model has no skill tool: it uses a skill by reading its
   // SKILL.md, and the library entry is that file, with the entry as base directory.

@@ -135,9 +135,9 @@ test("setup run again sets up an agent added to \"agents\" since, such as Pi, an
   writeFileSync(env.SK_MANIFEST, JSON.stringify({ ...manifest, agents: ["cursor", "pi"] }));
   run("setup");
   assert.equal(existsSync(join(root, ".pi", "agent", "skills", "sk", "SKILL.md")), true);
-  assert.equal(existsSync(join(root, ".pi", "agent", "prompts", "team:a:one.md")), true);
+  assert.equal(existsSync(join(root, ".pi", "agent", "skills", "sk-library", "team-a-one", "SKILL.md")), true);
   assert.deepEqual(JSON.parse(readFileSync(env.SK_MANIFEST, "utf8")).agents, ["cursor", "pi"]);
   run("uninstall");
   assert.equal(existsSync(join(root, ".pi", "agent", "skills", "sk")), false);
-  assert.equal(existsSync(join(root, ".pi", "agent", "prompts", "team:a:one.md")), false);
+  assert.equal(existsSync(join(root, ".pi", "agent", "skills", "sk-library", "team-a-one", "SKILL.md")), false);
 });

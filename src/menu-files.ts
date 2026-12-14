@@ -55,6 +55,9 @@ export const menuLabel = (s: Named) => {
   const { group, name } = menuName(s);
   return group ? `${group}:${name}` : name;
 };
+// Pi warns at startup about a skill name that is more than a-z, 0-9 and single
+// hyphens, so its entry is security-vault, picked as /skill:security-vault.
+export const piKey = (s: Named) => menuLabel(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // Half of a surrogate pair on its own is no character: a YAML reader refuses its escape.
 const wellFormed = (value: string) => String(value).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
@@ -162,6 +165,7 @@ export function checkMenuKeys(profiles: AgentTarget[], skills: MenuSkill[], code
     for (const skill of skills) {
       let key = menuLabel(skill);
       if (codexLabel) key = codexLabel(skill);
+      else if (profile.agent === "pi") key = piKey(skill);
       else if (["cursor", "copilot", "grok"].includes(profile.agent) || process.platform === "win32") key = folder(key);
       const old = keys.get(key.toLowerCase());
       if (old) throw new NameCollision(profile.agent + " menu entry " + key + " is shared by " + old.id + " and " + skill.id);

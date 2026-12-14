@@ -1,11 +1,12 @@
-// Library skills as Claude Code commands, and Pi prompt templates. Both folders are the
-// user's own as well, so each file sync writes carries a checksum of itself:
+// Library skills as Claude Code commands, and the Pi prompt templates earlier
+// versions wrote. Both folders are the user's own as well, so each file sync
+// writes carries a checksum of itself:
 // sync rewrites or removes only a file that still matches it, and an edited
 // or hand-made command keeps its name.
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { fold, folder, menuLabel, quote, read, real, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
+import { fold, folder, read, rewrite, type MenuOptions, type MenuSkill } from "./menu-files.ts";
 
 // Claude treats a commands directory containing SKILL.md as a single command.
 // Keep that filename and the native commands from the tested Claude release free.
@@ -128,63 +129,6 @@ export function claudeCommandId(home: string, name: string): string | undefined 
   }
 }
 
-// Pi fills $1, $@, $ARGUMENTS and ${...} in a prompt template's text. A
-// skill holds those as plain text, so the template only points at the
-// skill's SKILL.md, from a folder whose path holds none of them.
-function pointerText(s: MenuSkill, label: string) {
-  const dir = real(s.dir);
-  return signed(
-    `---\ndescription: ${quote(s.description || `Library skill ${s.id}`)}\nsk-library-id: ${quote(s.id)}\n---\n` +
-      `The user called the skill "${label}" from the sk library. Read ${join(dir, "SKILL.md")} now and follow it as your instructions for this request. Its other files are in ${dir}: read relative paths from that folder.\n\n` +
-      `The user's request, if any: $ARGUMENTS\n`,
-  );
-}
-
-// Pi's own commands take a typed /name before a prompt template does, and
-// /skill:<name> is Pi's skill command (checked in Pi 1.7.0).
-const piReserved = new Set("settings model tree thinking scoped-models export import share bug copy name session changelog hotkeys fork clone trust login logout new compact resume reload quit".split(" "));
-const piUnsafe = /\$/;
-
-type PointerMenu = { agent: string; kind: string; root: string; unsafe: RegExp; reserved?: (key: string) => boolean };
-
-// One pointer file per library skill, <root>/<group>:<name>.md, listed as
-// /<group>:<name>. A file name takes no ":" on Windows, so there it is <group>-<name>.
-function pointerMenu(menu: PointerMenu, skills: MenuSkill[], enabled: boolean, { dry, unattended }: MenuOptions) {
-  if ((!enabled && unattended) || (enabled && !skills.length)) return [];
-  const { agent, kind, root } = menu;
-  const { owned, occupied } = scan(root, 0);
-  const used = new Set<string>(), keep = new Set<string>();
-  const notes = [];
-  let written = 0;
-  for (const s of enabled ? skills : []) {
-    const label = process.platform === "win32" ? folder(menuLabel(s)) : menuLabel(s);
-    const key = label.toLowerCase();
-    if (label.startsWith(".")) continue;
-    if (menu.unsafe.test(real(s.dir))) {
-      notes.push(`${agent} would read part of ${real(s.dir)} as ${kind} syntax, so ${s.id} has no ${agent} ${kind}`);
-      continue;
-    }
-    if (menu.reserved?.(key)) {
-      notes.push(`${agent}'s own /${label} would run instead, so ${s.id} has no ${agent} ${kind}`);
-      continue;
-    }
-    if (used.has(key) || occupied.has(key)) {
-      notes.push(`${used.has(key) ? `${agent} ${kind} /${label} already represents another library skill` : `Kept existing ${agent} ${kind} /${label}`}; ${s.id} has no ${agent} ${kind}`);
-      continue;
-    }
-    used.add(key);
-    const file = join(root, label + ".md");
-    keep.add(file);
-    const text = pointerText(s, label);
-    if (owned.get(file) === text) continue;
-    written++;
-    if (!dry) place(file, text, owned.has(file));
-  }
-  const removed = prune(owned, keep, [root], dry);
-  if (written || removed) notes.push(`${dry ? "would" : "did"} update ${agent} library ${kind}s: ${written} written, ${removed} removed`);
-  return notes;
-}
-
 // OpenCode lists the library as skills now (menu.ts). The command files
 // earlier versions wrote in <home>/commands go; an edited one stays.
 export function openCodeCommands(home: string, { dry }: Pick<MenuOptions, "dry">) {
@@ -192,28 +136,9 @@ export function openCodeCommands(home: string, { dry }: Pick<MenuOptions, "dry">
   return removed ? [`${dry ? "would" : "did"} remove ${removed} OpenCode command files earlier versions of sync wrote; OpenCode lists the library as @<group>:<name> skills`] : [];
 }
 
-// Pi: <home>/prompts/<group>:<name>.md, a prompt template listed as
-// /<group>:<name>. Pi loads only the folder's direct .md children.
-export function piPrompts(home: string, skills: MenuSkill[], enabled: boolean, options: MenuOptions) {
-  return pointerMenu({ agent: "Pi", kind: "prompt template", root: join(home, "prompts"), unsafe: piUnsafe, reserved: (key) => piReserved.has(key) || key.startsWith("skill:") }, skills, enabled, options);
-}
-
-// The library id behind a Pi prompt template, when sync wrote that template.
-export function piPromptId(home: string, name: string): string | undefined {
-  return pointerId(join(home, "prompts"), name);
-}
-
-function pointerId(root: string, name: string): string | undefined {
-  if (!/^[a-z0-9_-][a-z0-9._:-]*$/i.test(name)) return;
-  const text = read(join(root, name + ".md"));
-  const id = text && ownedCommand(text) ? /^sk-library-id: (".*")$/m.exec(text)?.[1] : undefined;
-  return id ? JSON.parse(id) : undefined;
-}
-
-export function prunePiTask(home: string, skill: MenuSkill) {
-  const label = process.platform === "win32" ? folder(menuLabel(skill)) : menuLabel(skill);
-  const file = join(home, "prompts", label + ".md");
-  const text = read(file);
-  if (!isFile(file) || !ownedCommand(text) || text !== pointerText(skill, label)) return;
-  rmSync(file);
+// Pi lists the library as skills now (menu.ts). The prompt templates
+// earlier versions wrote in <home>/prompts go; an edited one stays.
+export function piPrompts(home: string, { dry }: Pick<MenuOptions, "dry">) {
+  const removed = prune(scan(join(home, "prompts"), 0).owned, new Set(), [join(home, "prompts")], dry);
+  return removed ? [`${dry ? "would" : "did"} remove ${removed} Pi prompt templates earlier versions of sync wrote; Pi lists the library as /skill:<name> skills`] : [];
 }
