@@ -6,7 +6,16 @@
 // model, so the library adds nothing to its context. When the model runs
 // `sk link <name>` itself, the extension puts that same block in place of the
 // link line in the command's output, so the skill comes in with that tool call
-// and whatever else the command printed stays. skills.json
+// and whatever else the command printed stays. Pi runs a command only at the
+// start of a prompt, so a second /<name> in the same prompt would reach the
+// model as bare text and it would go looking for the skill: the extension
+// sends that skill's block too, for /<name> or $<name> anywhere in a prompt.
+// Pi's editor completes / only at the start and takes no / trigger from an
+// extension (pi-tui 1.10.0 editor.js setAutocompleteTriggerCharacters), so
+// the extension wraps the editor's insertCharacter to ask for completions at a
+// later / too, and answers them with the library; a pick writes /<name>. Where
+// a Pi has no such method the wrap is skipped, and $ lists the library there.
+// skills.json
 // beside index.js lists the commands; SKILL.md is read at the pick, so an
 // edited skill needs no sync.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
@@ -43,6 +52,50 @@ const block = (name, file, dir) => {
   const body = readFileSync(file, "utf8").replace(frontmatter, "").trim();
   return '<skill name="' + name + '" location="' + file + '">\\nReferences are relative to ' + dir + ".\\n\\n" + body + "\\n</skill>";
 };
+const byName = new Map(skills.map((s) => [s.name.toLowerCase(), s]));
+// The blocks of the library skills a text names as /name or $name, each once.
+const named = /(?:^|[\\s(])[\/$]([^\\s\/$]+)/g;
+const mentioned = (text, seen = new Set()) => {
+  const blocks = [];
+  for (const [, word] of String(text).matchAll(named)) {
+    const key = word.toLowerCase();
+    const s = byName.get(key) ?? byName.get(key.replace(/[.,;:!?)]+$/, ""));
+    if (!s || seen.has(s.name)) continue;
+    seen.add(s.name);
+    try {
+      blocks.push(block(s.name, s.file, s.dir));
+    } catch {}
+  }
+  return blocks;
+};
+// Up to 20 skills for what is typed: a name or its last part starting with it, then any name holding it.
+const suggest = (typed) => {
+  const q = typed.toLowerCase();
+  const rank = (name) => (name.startsWith(q) ? 0 : name.slice(name.lastIndexOf(":") + 1).startsWith(q) ? 1 : name.includes(q) ? 2 : 3);
+  return skills.map((s) => [rank(s.name.toLowerCase()), s]).filter(([r]) => r < 3).sort((a, b) => a[0] - b[0]).slice(0, 20)
+    .map(([, s]) => ({ value: "/" + s.name, label: "/" + s.name, description: s.description }));
+};
+// A / or $ after other text, or on a later line, with the name typed so far. Pi's own menu has the / that starts a prompt.
+const later = (before, cursorLine) => {
+  const at = /(?:^|[\\s(])([\/$])([^\\s\/$]*)$/.exec(before);
+  return at && (at[1] === "$" || cursorLine > 0 || before.trimStart().length > at[2].length + 1) ? at : null;
+};
+// Pi's editor asks for completions at a / only when it starts the prompt: ask at a later one too.
+const WRAPPED = Symbol.for("sk-library.later-slash");
+const wrapEditor = async () => {
+  const proto = (await import("@earendil-works/pi-tui")).Editor?.prototype;
+  if (!proto || proto[WRAPPED] || typeof proto.insertCharacter !== "function" || typeof proto.tryTriggerAutocomplete !== "function") return;
+  const insert = proto.insertCharacter;
+  proto[WRAPPED] = true;
+  proto.insertCharacter = function (...args) {
+    const out = insert.apply(this, args);
+    try {
+      const before = (this.state.lines[this.state.cursorLine] ?? "").slice(0, this.state.cursorCol);
+      if (!this.autocompleteState && later(before, this.state.cursorLine)?.[1] === "/") this.tryTriggerAutocomplete();
+    } catch {}
+    return out;
+  };
+};
 // What sk link prints in Pi.
 const linked = /^Read (.+\\/SKILL\\.md) and follow it as the skill (\\S+)\\. Its base directory is (.+): resolve its relative paths from there\\.$/m;
 
@@ -52,10 +105,45 @@ export default function (pi) {
       description: s.description,
       handler: async (args) => {
         const request = typeof args === "string" ? args.trim() : "";
-        pi.sendUserMessage(block(s.name, s.file, s.dir) + (request ? "\\n\\n" + request : ""));
+        const blocks = [block(s.name, s.file, s.dir), ...mentioned(request, new Set([s.name]))];
+        pi.sendUserMessage(blocks.join("\\n\\n") + (request ? "\\n\\n" + request : ""));
       },
     });
   }
+  // A prompt that starts with no library command: the skills it names come in with it. One that starts
+  // with Pi's own /skill:<name> or a template keeps its start, which is what Pi expands.
+  pi.on("input", async (event) => {
+    if (event.source === "extension" || typeof event.text !== "string") return;
+    const blocks = mentioned(event.text).join("\\n\\n");
+    if (!blocks) return;
+    return { action: "transform", text: event.text.startsWith("/") ? event.text + "\\n\\n" + blocks : blocks + "\\n\\n" + event.text };
+  });
+  pi.on("session_start", async (_event, ctx) => {
+    if (!ctx?.ui?.addAutocompleteProvider) return;
+    await wrapEditor().catch(() => {});
+    try {
+      ctx.ui.addAutocompleteProvider((current) => ({
+        triggerCharacters: ["$"],
+        async getSuggestions(lines, cursorLine, cursorCol, options) {
+          const before = (lines[cursorLine] ?? "").slice(0, cursorCol);
+          const at = later(before, cursorLine);
+          // Tab on a / is a path's.
+          const items = at && (at[1] === "$" || !options?.force) ? suggest(at[2]) : [];
+          return items.length ? { prefix: at[1] + at[2], items } : current.getSuggestions(lines, cursorLine, cursorCol, options);
+        },
+        applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
+          const line = lines[cursorLine] ?? "";
+          const head = line.slice(0, cursorCol - prefix.length);
+          if (!later(line.slice(0, cursorCol), cursorLine) || !byName.has(String(item.value).slice(1).toLowerCase()))
+            return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
+          const next = [...lines];
+          next[cursorLine] = head + item.value + " " + line.slice(cursorCol);
+          return { lines: next, cursorLine, cursorCol: head.length + item.value.length + 1 };
+        },
+        shouldTriggerFileCompletion: (...args) => current.shouldTriggerFileCompletion?.(...args) ?? true,
+      }));
+    } catch {}
+  });
   pi.on("tool_result", async (event) => {
     if (event.toolName !== "bash" || event.isError || !/\\bsk(\\.js)?["']?\\s+link\\b/.test(String(event.input?.command ?? ""))) return;
     // Only the link line becomes the block: the rest of a compound command's output and other parts stay.
@@ -74,7 +162,8 @@ export default function (pi) {
 }
 `;
 
-const generated = (file: string) => existsSync(file) && readFileSync(file, "utf8").startsWith(MARK);
+// The mark's first sentence: 0.7.7 and earlier ended the line differently, and their folder is sync's too.
+const generated = (file: string) => existsSync(file) && readFileSync(file, "utf8").startsWith(MARK.slice(0, MARK.indexOf(".") + 1));
 const write = (file: string, text: string) => {
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   writeFileSync(tmp, text);
